@@ -4,6 +4,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from . import ai, config, db, instagram, jobs
+from .engine import render
 
 app = FastAPI(title='Postmade Studio')
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
@@ -121,8 +122,8 @@ async def patch_lib(lid: str, req: Request):
 @app.delete('/api/library/{lid}')
 def del_lib(lid: str):
     c = db.get('library', lid) or {}
-    for k in ('file', 'sheet'):
-        try: os.remove(c.get(k) or '')
+    for f in [c.get('file'), c.get('sheet'), os.path.join(config.LIB, f'{lid}.thumb.jpg')] + ([render.graded_name(c['file'])] if c.get('file') else []):
+        try: os.remove(f or '')
         except OSError: pass
     db.delete('library', lid); return {'ok': True}
 

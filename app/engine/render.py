@@ -13,7 +13,7 @@ Reel plan:
 Carousel plan:
   {"slides": [{"clip":"/data/library/x.mp4","t":2.0,"lines":["He's *building* again."],"size":46?}]}
 """
-import os, re, subprocess
+import os, re, subprocess, tempfile
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from . import safezone
@@ -129,6 +129,24 @@ def block_y(frames_bgr, width, height):
     if face is None: return 0.5
     return safezone.center_or_dodge(face, width, height)
 
+# ---------- graded library clips ----------
+def graded_name(clip):
+    return os.path.splitext(clip)[0] + '.graded.mp4'
+
+def graded(clip):
+    """The clip with the video LUT already applied (made once per clip), or None when there is none yet or the LUT changed."""
+    g = graded_name(clip)
+    try: return g if os.path.getmtime(g) >= max(os.path.getmtime(clip), os.path.getmtime(LUT_VIDEO)) else None
+    except OSError: return None
+
+def grade(clip):
+    """Apply the video LUT to a whole library clip once, so renders skip the (slow) LUT step."""
+    g = graded_name(clip); tmp = g + '.part.mp4'
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', clip, '-vf', f"lut3d='{LUT_VIDEO}',format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast',
+                        '-crf', '16', '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('ffmpeg grade: ' + r.stderr[-400:])
+    os.replace(tmp, g); return g
+
 # ---------- reel ----------
 def render_reel(plan, out, audio=None, W=1080, H=1920, log=print):
     shots = plan['shots']; blocks = plan.get('blocks', []); dur = float(plan['dur'])
@@ -152,29 +170,88 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print):
         y = b['y'] if b.get('y') is not None else block_y(frs, tw, th)
         b['y_used'] = y; laid.append((b, items, (W / 2, H * y)))
         log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y}')
-    if not audio:
-        audio_args = ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo']
-    else:
-        audio_args = ['-i', audio]
-    enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-', *audio_args,
-                            '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-level', '4.1', '-b:v', '6M',
-                            '-maxrate', '7M', '-bufsize', '12M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out],
-                           stdin=subprocess.PIPE)
-    rng = np.random.default_rng(3); yy, xx = np.mgrid[0:H, 0:W]
+    # one ffmpeg graph does everything per frame (multi-threaded): decode, LUT, speed/zoom, vignette + text, grain, encode
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd = ['ffmpeg', '-v', 'error', '-y']; chains = []; k = 0
+        for s in shots:
+            n = int(round(s['t1'] * FPS)) - int(round(s['t0'] * FPS))
+            if n <= 0: continue
+            g = graded(s['clip'])
+            cmd += ['-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{_src_need(s, n) / FPS + 0.5:.3f}', '-i', g or s['clip']]
+            chains.append(f'[{k}:v]{_shot_filter(s, n, W, H, lut=not g)}[s{k}]'); k += 1
+        if not k: raise RuntimeError('Geen shots om te renderen')
+        N = int(round(dur * FPS))
+        graph = chains + [''.join(f'[s{i}]' for i in range(k)) + f'concat=n={k}:v=1:a=0,trim=end_frame={N}[v0]']
+        # vignette + text: one overlay stream, each image converted once and repeated for its stretch of frames
+        ovs = _overlays(laid, N, W, H, tmp)
+        for j, (f0, f1, png) in enumerate(ovs):
+            cmd += ['-i', png]
+            graph.append(f'[{k}:v]format=yuva420p,loop=loop={f1 - f0 - 1}:size=1:start=0,setpts=N/{FPS}/TB[o{j}]'); k += 1
+        graph.append(''.join(f'[o{j}]' for j in range(len(ovs))) + f'concat=n={len(ovs)}:v=1:a=0[ov]')
+        graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
+        # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
+        graph.append('[w]noise=c0s=4:c0f=t[vout]')
+        cmd += ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
+        cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(FPS),
+                '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-level', '4.1', '-b:v', '6M', '-maxrate', '7M', '-bufsize', '12M',
+                '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0 or not os.path.exists(out): raise RuntimeError('ffmpeg render: ' + r.stderr[-600:])
+    log(f'reel done: {out}')
+    return out
+
+def _src_need(s, n):
+    """Source frames a shot reads (speed ramps read more or fewer than they output)."""
+    sp = s.get('speed')
+    if not sp or n <= 1: return n
+    v0, v1 = (sp, sp) if isinstance(sp, (int, float)) else sp
+    return int(np.ceil(v0 * (n - 1) + (v1 - v0) * (n - 1) / 2)) + 2
+
+def _shot_filter(s, n, W, H, lut=True):
+    """Filter chain for one shot: n output frames at FPS, graded, sped up/down and zoomed like the old per-frame code."""
+    f = [f'fps={FPS}', f'scale={W}:{H}:force_original_aspect_ratio=increase', f'crop={W}:{H}', 'setpts=PTS-STARTPTS']
+    sp = s.get('speed')
+    if sp and n > 1:
+        # velocity ramps linearly v0 -> v1 over the output frames: source frame P(i) = v0*i + a*i*(i-1)/2, solved for i
+        v0, v1 = (sp, sp) if isinstance(sp, (int, float)) else sp
+        a = (v1 - v0) / (n - 1); b = v0 - a / 2
+        if abs(a) < 1e-6: f.append(f'setpts=PTS/{v0:.6f}')
+        else: f.append(f'setpts=((sqrt({b * b:.8f}+{2 * a:.8f}*T*{FPS})-({b:.8f}))/({a:.8f})/{FPS})/TB')
+        f.append(f'fps={FPS}')
+    f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
+    if lut: f.append(f"lut3d='{LUT_VIDEO}'")
+    f += [f"eq=brightness={s.get('bright', -0.02)}:saturation={s.get('sat', 0.95)}:gamma={s.get('gamma', 1.0)}"]
+    z = s.get('zoom')
+    if z:
+        z0, z1 = (z, z) if isinstance(z, (int, float)) else z
+        p = f'(on/{max(1, n - 1)})'
+        f.append(f"zoompan=z='{z0}+({z1 - z0})*{p}*{p}*(3-2*{p})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={W}x{H}:fps={FPS}")
+    f += ['setsar=1', 'format=yuv420p']
+    return ','.join(f)
+
+def _overlays(laid, N, W, H, tmp):
+    """Vignette + text as one straight-alpha RGBA image per stretch of frames with the same text.
+    Vignette and draw_text are affine per pixel (out = in*K + C), so 'over' with alpha = 1-K and colour = C/alpha is exact."""
+    yy, xx = np.mgrid[0:H, 0:W]
     vig = (1 - 0.35 * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2)[..., None].astype(np.float32)
-    fi = 0; N = int(round(dur * FPS))
-    for s in shots:
-        n = int(round(s['t1'] * FPS)) - int(round(s['t0'] * FPS))
-        if n <= 0: continue
-        for f in shot_frames(s, n, W, H):
-            if fi >= N: break
-            a = f.astype(np.float32) * vig
-            for b, items, anchor in laid:
-                if int(round(b['t0'] * FPS)) <= fi < int(round(b['t1'] * FPS)): a = draw_text(a, items, anchor)
-            a += rng.normal(0, 2.5, (H, W, 1)).astype(np.float32)
-            enc.stdin.write(np.clip(a, 0, 255).astype(np.uint8).tobytes()); fi += 1
-    enc.stdin.close(); enc.wait()
-    log(f'reel done: {out} ({fi} frames)')
+    span = [(int(round(b['t0'] * FPS)), int(round(b['t1'] * FPS))) for b, _, _ in laid]
+    cuts = sorted({0, N} | {max(0, min(N, x)) for sp in span for x in sp})
+    segs = []
+    for f0, f1 in zip(cuts, cuts[1:]):
+        if f1 <= f0: continue
+        on = tuple(i for i, (a, b) in enumerate(span) if a <= f0 < b)
+        if segs and segs[-1][2] == on: segs[-1][1] = f1
+        else: segs.append([f0, f1, on])
+    out = []
+    for f0, f1, on in segs:
+        lo = np.zeros((H, W, 3), np.float32); hi = np.repeat(vig * 255, 3, 2)
+        for i in on:
+            _, items, anchor = laid[i]; lo = draw_text(lo, items, anchor); hi = draw_text(hi, items, anchor)
+        K = np.clip((hi - lo) / 255, 0, 1)[..., :1]; al = 1 - K
+        col = np.where(al > 1e-4, lo / np.maximum(al, 1e-4), 0)
+        rgba = np.concatenate([np.clip(col, 0, 255), al * 255], 2)
+        p = os.path.join(tmp, f'ov{len(out)}.png'); Image.fromarray(np.round(rgba).astype(np.uint8), 'RGBA').save(p, compress_level=1)
+        out.append((f0, f1, p))
     return out
 
 # ---------- carousel ----------
