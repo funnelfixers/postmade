@@ -207,6 +207,7 @@ async def edit_item(iid: str, req: Request):
     if 'caption' in b: upd['caption'] = b['caption']
     if 'hashtags' in b: upd['hashtags'] = [h.strip() for h in b['hashtags'] if h.strip()]
     if 'title' in b: upd['title'] = b['title']
+    if 'archived' in b: upd['archived'] = bool(b['archived'])
     if 'texts' in b and it.get('plan'):
         p = it['plan']; arr = p.get('blocks') if it['kind'] == 'reel' else p.get('slides')
         for i, lines in enumerate(b['texts']):
