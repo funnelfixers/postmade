@@ -16,6 +16,10 @@ function pim(st, el) {
 }
 const pimEmpty = t => `<div class="empty">${PIM()}${t}</div>`;
 
+const MIC = '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg>';
+function grow(t) { if (!t) return; t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; }
+document.addEventListener('input', e => { if (e.target.matches('textarea.auto')) grow(e.target); });
+const growAll = root => (root || document).querySelectorAll('textarea.auto').forEach(grow);
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2600); }
 async function api(path, opt = {}) {
   const r = await fetch(path, {credentials: 'same-origin', ...opt, headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type': 'application/json', ...(opt.headers || {})} : opt.headers});
@@ -43,7 +47,7 @@ function tab(name) {
   if (name === 'content' || name === 'plan') loadItems();
   if (name === 'lib') loadLib();
   if (name === 'brand') loadBrand();
-  scrollTo(0, 0);
+  scrollTo(0, 0); requestAnimationFrame(() => growAll($('#tab-' + name)));
 }
 $$('.nav button').forEach(b => b.onclick = () => tab(b.dataset.tab));
 function seg(id, cb) { $$(`#${id} button`).forEach(b => b.onclick = () => { $$(`#${id} button`).forEach(x => x.classList.toggle('on', x === b)); cb && cb(b.dataset.v); }); }
@@ -75,9 +79,23 @@ function recorder(btn, target, hint) {
 }
 
 /* ---------- maak ---------- */
-const MODE_HINT = {concept: 'Maakt een uitgewerkt idee dat je bewaart en later kunt laten maken.', make: 'Maakt meteen een reel of carousel. Een link gebruik ik als voorbeeld.', remake: 'Elke link wordt precies nagemaakt: zelfde opbouw, timing en layout, met jouw verhaal en beelden.'};
-seg('mkMode', v => { $('#modeHint').textContent = MODE_HINT[v]; $('#fmtWrap').classList.toggle('hidden', v !== 'make'); });
+const MODE_HINT = {concept: 'Een uitgewerkt idee: hook, teksten, shots. Laten maken kan later.', make: 'Meteen een reel of carousel. Een link gebruik ik als voorbeeld.', remake: 'Plak een of meer links. Ik maak ze precies na, met jouw verhaal en beelden.'};
+const MODE_GO = {concept: 'Maak concept', make: 'Maak het', remake: 'Maak na'};
+function mkState() {
+  const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
+  $('#mkGo').disabled = m === 'remake' ? !urls : !(txt || urls);
+}
+function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
+seg('mkMode', v => {
+  $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkGo').textContent = MODE_GO[v];
+  $('#urlLbl').textContent = v === 'remake' ? 'Welke posts wil je namaken? Eén link per regel' : 'Instagram-links, één per regel';
+  if (v === 'remake') showUrls(true); else if (!$('#mkUrls').value.trim()) showUrls(false);
+  $('#mkText').placeholder = v === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
+  mkState();
+});
 seg('mkFmt');
+$('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
+$('#mkText').addEventListener('input', mkState); $('#mkUrls').addEventListener('input', mkState);
 recorder($('#recBtn'), $('#mkText'), $('#recHint'));
 $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
@@ -86,11 +104,11 @@ $('#mkGo').onclick = async () => {
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = '';
+    $('#mkText').value = ''; $('#mkUrls').value = ''; growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
     tab('content'); if (r.ids.length === 1) setTimeout(() => openItem(r.ids[0]), 300);
   } catch (e) { $('#mkErr').textContent = e.message; pim('error'); }
-  $('#mkGo').disabled = false;
+  mkState();
 };
 
 /* ---------- content ---------- */
@@ -103,37 +121,56 @@ function schedulePoll() {
   if (busy) poll = setTimeout(async () => { await loadItems(); if (!$('#tab-lib').classList.contains('hidden')) loadLib(); if (OPEN) refreshOpen(); }, 4000);
 }
 function thumbOf(it) { return it.media?.slides?.[0] || ''; }
+const KIND = {concept: 'Concept', reel: 'Reel', carousel: 'Carousel'};
+function thumb(it) {
+  if (it.kind === 'reel' && it.media?.video) return `<video class="th" src="${it.media.video}#t=0.5" muted playsinline preload="metadata"></video>`;
+  const t = thumbOf(it);
+  return `<div class="th ${it.kind === 'concept' ? 'sq' : ''}" ${t ? `style="background-image:url('${t}')"` : ''}>${t ? '' : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}</div>`;
+}
 function card(it) {
-  const st = BUSY.includes(it.status) ? 'busy' : it.status;
-  const kind = {concept: 'Concept', reel: 'Reel', carousel: 'Carousel'}[it.kind] || 'Nieuw';
+  const kind = KIND[it.kind] || 'Nieuw';
   const pub = it.publish?.status === 'planned' ? ` · gepland ${fmtTime(it.publish.at)}` : it.publish?.status === 'posted' ? ' · gepost' : '';
-  const th = it.kind === 'reel' && it.media?.video ? `<video class="th" src="${it.media.video}#t=0.5" muted playsinline preload="metadata"></video>` : `<div class="th ${it.kind === 'concept' ? 'sq' : ''}" style="background-image:url('${thumbOf(it)}')"></div>`;
-  return `<button class="card" data-id="${it.id}">${th}<div class="meta"><div class="t">${esc(it.title || 'Zonder titel')}</div><div class="s">${kind}${pub}</div><span class="pill ${st}">${ST[it.status] || it.status}</span></div></button>`;
+  const pill = BUSY.includes(it.status) ? `<span class="pill busy">${ST[it.status]}</span>` : it.status === 'error' ? '<span class="pill error">Mislukt</span>' : '';
+  return `<button class="card" data-id="${it.id}">${thumb(it)}<div class="meta"><div class="t">${esc(it.title || 'Zonder titel')}</div><div class="s">${kind}${pub}</div>${pill}</div></button>`;
 }
 function renderList() {
   const f = segVal('flt'); const xs = ITEMS.filter(i => f === 'all' || i.kind === f);
-  $('#list').innerHTML = xs.length ? xs.map(card).join('') : pimEmpty('Nog niks. Begin bij Maak.');
+  const n = k => ITEMS.filter(i => k === 'all' || i.kind === k).length;
+  $$('#flt button').forEach(b => { const c = n(b.dataset.v); b.innerHTML = b.textContent.replace(/\d+$/, '').trim() + (c && b.dataset.v !== 'all' ? `<i>${c}</i>` : ''); });
+  $('#list').innerHTML = xs.length ? xs.map(card).join('') : pimEmpty(f === 'all' ? 'Nog niks. Begin bij Maak.' : 'Hier staat nog niks van.');
   $$('#list .card').forEach(c => c.onclick = () => openItem(c.dataset.id));
+  $('#busyBadge').classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+}
+function dayLabel(ts) {
+  const d = new Date(ts * 1000), t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - t) / 864e5);
+  if (diff === 0) return 'Vandaag'; if (diff === 1) return 'Morgen'; if (diff === -1) return 'Gisteren';
+  return d.toLocaleDateString('nl-NL', {weekday: 'long', day: 'numeric', month: 'long'});
 }
 function renderPlan() {
-  const xs = ITEMS.filter(i => i.publish).sort((a, b) => (a.publish.at || 0) - (b.publish.at || 0));
-  $('#planList').innerHTML = xs.length ? xs.map(it => {
-    const p = it.publish; const done = p.status === 'posted', late = !done && p.at && p.at * 1000 < Date.now();
-    const th = it.kind === 'reel' && it.media?.video ? `<video class="th" src="${it.media.video}#t=0.5" muted playsinline preload="metadata"></video>` : `<div class="th" style="background-image:url('${thumbOf(it)}')"></div>`;
-    return `<button class="card" data-id="${it.id}">${th}<div class="meta"><div class="t">${esc(it.title)}</div><div class="s">${p.at ? fmtTime(p.at) : ''}</div><span class="pill ${done ? 'ready' : late ? 'error' : 'busy'}">${done ? 'Gepost' : late ? 'Nog niet gepost' : 'Gepland'}</span></div></button>`;
-  }).join('') : pimEmpty('Nog niks ingepland.');
+  const xs = ITEMS.filter(i => i.publish && i.publish.at), now = Date.now() / 1000;
+  const late = xs.filter(i => i.publish.status !== 'posted' && i.publish.at < now).sort((a, b) => a.publish.at - b.publish.at);
+  const up = xs.filter(i => i.publish.status !== 'posted' && i.publish.at >= now).sort((a, b) => a.publish.at - b.publish.at);
+  const done = xs.filter(i => i.publish.status === 'posted').sort((a, b) => (b.publish.at_done || b.publish.at) - (a.publish.at_done || a.publish.at)).slice(0, 10);
+  const row = (it, dim) => `<button class="card ${dim ? 'dim' : ''}" data-id="${it.id}">${thumb(it)}<div class="meta"><span class="time">${new Date((dim ? it.publish.at_done || it.publish.at : it.publish.at) * 1000).toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'})}</span><div class="t">${esc(it.title)}</div><div class="s">${KIND[it.kind] || ''}</div></div></button>`;
+  let h = '';
+  if (late.length) h += `<div class="day"><h3 class="late">Nog niet gepost</h3><div class="list">${late.map(i => row(i)).join('')}</div></div>`;
+  const groups = {}; up.forEach(i => (groups[dayLabel(i.publish.at)] ||= []).push(i));
+  for (const [d, arr] of Object.entries(groups)) h += `<div class="day"><h3>${d}</h3><div class="list">${arr.map(i => row(i)).join('')}</div></div>`;
+  if (done.length) h += `<div class="day"><h3>Gepost</h3><div class="list">${done.map(i => row(i, 1)).join('')}</div></div>`;
+  $('#planList').innerHTML = h || pimEmpty('Nog niks ingepland.<br><span class="hint">Open een reel of carousel en kies een moment bij Plannen.</span>');
   $$('#planList .card').forEach(c => c.onclick = () => openItem(c.dataset.id));
 }
 
 /* ---------- item sheet ---------- */
 $('#sheetBack').onclick = () => { OPEN = null; $('#sheet').classList.add('hidden'); loadItems(); };
-async function openItem(id) { OPEN = id; $('#sheet').classList.remove('hidden'); $('#sBody').innerHTML = pimEmpty('Even kijken…'); await refreshOpen(true); }
+async function openItem(id) { OPEN = id; $('#sheet').dataset.sig = ''; $('#sStatus').className = 'pill hidden'; $('#sTitle').textContent = ''; $('#sheet').classList.remove('hidden'); $('#sheet').scrollTop = 0; $('#sBody').innerHTML = pimEmpty('Even kijken…'); await refreshOpen(true); }
 async function refreshOpen(force) {
   if (!OPEN) return;
   const it = await api('/api/items/' + OPEN);
   const was = $('#sheet').dataset.sig, sig = it.status + it.version;
   $('#sTitle').textContent = it.title || 'Item';
-  $('#sStatus').className = 'pill ' + (BUSY.includes(it.status) ? 'busy' : it.status); $('#sStatus').textContent = ST[it.status] || it.status;
+  $('#sStatus').className = 'pill ' + (BUSY.includes(it.status) ? 'busy' : it.status === 'error' ? 'error' : 'hidden'); $('#sStatus').textContent = it.status === 'error' ? 'Mislukt' : ST[it.status] || it.status;
   if (!force && was === sig && !BUSY.includes(it.status)) return;
   if (!force && BUSY.includes(it.status) && was === sig) return;
   const wasBusy = was && BUSY.some(s => was.startsWith(s));
@@ -141,89 +178,94 @@ async function refreshOpen(force) {
   $('#sheet').dataset.sig = sig; renderItem(it);
   if (BUSY.includes(it.status)) { clearTimeout(poll); poll = setTimeout(() => { loadItems(); refreshOpen(); }, 4000); }
 }
+const SHARE_IC = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>';
+const EDIT_IC = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
+const CHECK_IC = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 function renderItem(it) {
-  const b = $('#sBody'); let h = '';
-  if (BUSY.includes(it.status)) h += `<div class="pimbox">${PIM(it.status === 'rendering' ? 'edit' : 'scan')}<p>${it.status === 'rendering' ? 'Ik ben aan het knippen. Een reel duurt een paar minuten.' : it.status === 'queued' ? 'Even wachten, ik kom eraan.' : 'Ik kijk het voorbeeld en je footage door.'}</p></div>`;
+  const b = $('#sBody'), busy = BUSY.includes(it.status); let h = '';
+  if (busy) h += `<div class="pimbox">${PIM(it.status === 'rendering' ? 'edit' : 'scan')}<p>${it.status === 'rendering' ? 'Ik ben aan het knippen. Een reel duurt een paar minuten.' : it.status === 'queued' ? 'Even wachten, ik kom eraan.' : 'Ik kijk het voorbeeld en je footage door.'}</p><p class="hint">Je kunt dit scherm gewoon sluiten.</p></div>`;
   if (it.status === 'error') h += `<div class="pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
   if (it._justDone) h += `<div class="pimbox" id="pimDone">${PIM('done')}<p>Staat klaar. Check hem even.</p></div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
-  const busy = BUSY.includes(it.status);
-  if (!busy && it.kind === 'reel' && it.media?.video) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="hint" style="text-align:center">Voorbeeld met het originele geluid. Je upload is stil.</p>' : ''}${it.plan ? '<button class="btn primary wide" id="openEd" style="margin-top:12px">Zelf bewerken</button>' : ''}`;
-  if (!busy && it.kind === 'carousel' && it.media?.slides?.length) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
-  if (!busy && it.plan && it.kind !== 'concept') h += editorView(it);
-  if (!busy && it.kind !== 'concept') h += captionView(it);
-  if (!busy && it.outputs) h += publishView(it);
-  h += `<button class="btn ghost danger small" id="delItem" style="margin-top:18px">Verwijderen</button>`;
-  b.innerHTML = h; bindItem(it);
+  const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
+  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
+  if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
+  if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Deel naar Instagram</button></div>
+    <p class="subtle">Caption gaat mee op je klembord. In Instagram: ${reel ? 'geluid toevoegen, ' : ''}caption plakken en inplannen.</p>
+    <div class="actions">${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Bewerken</button>` : ''}${it.publish?.status !== 'posted' ? `<button class="btn" id="posted">${CHECK_IC}Staat erop</button>` : ''}</div>`;
+  if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
+  if (has) h += publishView(it);
+  if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
+  h += `<div class="linkrow">${has ? `<a href="${reel ? it.media.video : it.media.zip}" download>Download</a>` : ''}<button class="danger" id="delItem">Verwijderen</button></div>`;
+  if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Maak reel</button><button class="btn" data-make="carousel">Maak carousel</button></div>`;
+  b.innerHTML = h; bindItem(it); growAll(b);
 }
 function conceptView(it) {
   const c = it.concept;
-  return `<div class="box"><p class="kv">${esc(c.format)} · ${esc(c.role || '')}</p><p><b>${lime(c.hook)}</b></p><p>${esc(c.idea)}</p></div>
-  <h3>Teksten</h3><div class="box">${(c.texts || []).map(t => `<p>${lime(t)}</p>`).join('')}</div>
-  <h3>Beelden</h3><div class="box">${(c.shots || []).map(t => `<p>${esc(t)}</p>`).join('')}</div>
-  ${c.missing ? `<h3>Nog nodig</h3><div class="box"><p>${esc(c.missing)}</p></div>` : ''}
-  <h3>Caption</h3><div class="box"><p style="white-space:pre-wrap">${esc(c.caption)}</p><p class="kv">${esc((c.hashtags || []).join(' '))}</p></div>
-  <div class="row"><button class="btn primary" data-make="reel">Maak reel</button><button class="btn" data-make="carousel">Maak carousel</button></div>`;
+  return `<div class="box"><p class="kv">${esc(KIND[c.format] || c.format)}${c.role ? ' · ' + esc(c.role) : ''}</p><p><b>${lime(c.hook)}</b></p><p>${esc(c.idea)}</p></div>
+  <div class="sec"><h3>Teksten</h3><div class="box">${(c.texts || []).map(t => `<p>${lime(t)}</p>`).join('')}</div></div>
+  <div class="sec"><h3>Beelden</h3><div class="box">${(c.shots || []).map(t => `<p>${esc(t)}</p>`).join('')}</div></div>
+  ${c.missing ? `<div class="sec"><h3>Nog nodig</h3><div class="box"><p>${esc(c.missing)}</p></div></div>` : ''}
+  <div class="sec"><h3>Caption</h3><div class="box"><p style="white-space:pre-wrap">${esc(c.caption)}</p><p class="kv">${esc((c.hashtags || []).join(' '))}</p></div></div>`;
+}
+function feedbackView(it) {
+  return `<details class="more" id="fbMore" style="margin-top:26px"><summary>Laat mij iets aanpassen</summary>
+  <div class="fb"><textarea id="fb" class="auto" rows="2" placeholder="Bijv. andere clip in blok 2, en sneller op het einde"></textarea><button class="mic sm" id="fbRec" type="button" aria-label="Feedback inspreken">${MIC}</button></div>
+  <button class="btn wide" id="sendFb" style="margin-top:10px" disabled>Pas aan</button></details>`;
 }
 function editorView(it) {
   const p = it.plan, reel = it.kind === 'reel', arr = (reel ? p.blocks : p.slides) || [];
-  const ys = it.engine ? (reel ? [] : []) : [];
-  const pos = y => [['', 'Auto (midden)'], ['0.3', 'Hoger'], ['0.5', 'Midden'], ['0.7', 'Lager']].map(([v, l]) => `<option value="${v}" ${String(y ?? '') === v ? 'selected' : ''}>${l}</option>`).join('');
-  return `<h3>Teksten</h3><p class="hint" style="margin:-4px 0 10px">Eén regel per regel. Zet *sterretjes* om het stuk dat lime moet worden.</p>
-  ${arr.map((x, i) => `<div class="block"><div class="lbl"><span>${reel ? `Blok ${i + 1} · ${(+x.t0).toFixed(1)}–${(+x.t1).toFixed(1)}s` : `Slide ${i + 1}`}</span><select data-y="${i}">${pos(x.y)}</select></div>
-  <textarea rows="${Math.max(2, (x.lines || []).length + 1)}" data-t="${i}">${esc((x.lines || []).join('\n'))}</textarea></div>`).join('')}
-  <div class="row"><div class="seg" id="tsize" style="flex:1">${['small', 'medium', 'large'].map(s => `<button data-v="${s}" class="${(p.text_size || 'medium') === s ? 'on' : ''}">${{small: 'Klein', medium: 'Normaal', large: 'Groter'}[s]}</button>`).join('')}</div></div>
-  <button class="btn primary wide" id="saveRender" style="margin-top:12px">Opslaan en opnieuw renderen</button>
-  <h3>Feedback</h3><div class="row" style="align-items:flex-start"><textarea id="fb" rows="3" placeholder="Bijv. andere clip in blok 2, en sneller op het einde" style="flex:1"></textarea>
-  <button class="rec" id="fbRec" style="width:52px;height:52px" aria-label="Feedback inspreken"><span style="width:18px;height:18px"></span></button></div>
-  <button class="btn wide" id="sendFb" style="margin-top:10px">Pas aan met feedback</button>`;
+  const pos = y => [['', 'Auto'], ['0.3', 'Hoger'], ['0.5', 'Midden'], ['0.7', 'Lager']].map(([v, l]) => `<option value="${v}" ${String(y ?? '') === v ? 'selected' : ''}>${l}</option>`).join('');
+  return `<details class="more" id="txMore"><summary>${reel ? 'Teksten snel aanpassen' : 'Teksten aanpassen'}</summary>
+  <p class="hint">Zet *sterretjes* om het stuk dat lime moet worden.</p>
+  ${arr.map((x, i) => `<div class="block"><div class="lbl"><span>${reel ? `Tekst ${i + 1} · ${(+x.t0).toFixed(1)}–${(+x.t1).toFixed(1)}s` : `Slide ${i + 1}`}</span><select data-y="${i}" aria-label="Positie">${pos(x.y)}</select></div>
+  <textarea class="auto" rows="2" data-t="${i}">${esc((x.lines || []).join('\n'))}</textarea></div>`).join('')}
+  <div class="seg" id="tsize">${['small', 'medium', 'large'].map(s => `<button data-v="${s}" class="${(p.text_size || 'medium') === s ? 'on' : ''}">${{small: 'Klein', medium: 'Normaal', large: 'Groter'}[s]}</button>`).join('')}</div>
+  <button class="btn primary wide" id="saveRender" style="margin-top:12px">Opslaan en opnieuw maken</button></details>`;
 }
 function captionView(it) {
-  return `<h3>Caption</h3><textarea id="cap" rows="6">${esc(it.caption || '')}</textarea>
-  <input id="tags" style="margin-top:8px" value="${esc((it.hashtags || []).join(' '))}" placeholder="#lifebydesign">
-  <div class="row" style="margin-top:8px"><button class="btn small" id="saveCap">Caption opslaan</button><button class="btn small ghost" id="copyCap">Kopieer caption</button></div>`;
+  return `<div class="sec"><h3>Caption <button id="copyCap" type="button">Kopieer</button></h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
+  <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (max 3)"></div></div>`;
 }
 function publishView(it) {
-  const p = it.publish, reel = it.kind === 'reel';
+  const p = it.publish;
   const local = p?.at ? new Date(p.at * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   let st = '';
-  if (p?.status === 'planned') st = `<p>Gepland voor <b>${fmtTime(p.at)}</b></p>`;
-  else if (p?.status === 'posted') st = `<p class="lime">Gepost${p.at_done ? ' op ' + fmtTime(p.at_done) : ''}.</p>`;
-  return `<h3>Plannen</h3><div class="box">${st}
-  <label class="field"><span>Wanneer wil je hem posten?</span><input type="datetime-local" id="when" value="${local}"></label>
-  <div class="row"><button class="btn small" id="sched">${p?.status === 'planned' ? 'Tijd aanpassen' : 'In mijn planning zetten'}</button>${p?.status === 'planned' ? '<button class="btn small ghost" id="unsched">Weghalen</button>' : ''}</div></div>
-  <h3>Naar Instagram</h3><div class="box">
-  <ol class="steps"><li>Tik op <b>Deel naar Instagram</b>. De caption en hashtags staan dan op je klembord.</li>
-  <li>Kies Instagram ${reel ? 'Reels' : 'Feed'} in het deelmenu${reel ? ' en voeg het geluid toe' : ''}.</li>
-  <li>Plak de caption en kies in Instagram <b>Inplannen</b> (bij Geavanceerde instellingen).</li></ol>
-  <div class="row"><button class="btn primary" id="share">Deel naar Instagram</button>
-  <a class="btn ghost small" href="${reel ? it.media.video : it.media.zip}" download>Download</a>
-  ${p?.status !== 'posted' ? '<button class="btn small ghost" id="posted">Staat erop</button>' : ''}</div></div>`;
+  if (p?.status === 'planned') st = `<div class="state"><p>Gepland voor <b>${fmtTime(p.at)}</b></p><button class="btn small ghost" id="unsched">Weghalen</button></div>`;
+  else if (p?.status === 'posted') st = `<div class="state ok"><p>Gepost${p.at_done ? ' op ' + fmtTime(p.at_done) : ''}</p></div>`;
+  return `<div class="sec"><h3>Plannen</h3>${st}${p?.status === 'posted' ? '' : `<div class="when"><input type="datetime-local" id="when" value="${local}" aria-label="Wanneer posten"><button class="btn" id="sched">${p?.status === 'planned' ? 'Wijzig' : 'Plan in'}</button></div>`}</div>`;
 }
 function bindItem(it) {
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
-  on('#openEd', () => { $('#pv')?.pause(); openEditor(it); });
+  const tags = () => ($('#tags')?.value || '').split(/[\s,]+/);
+  const saveCap = async quiet => { if (!$('#cap')) return; await put('/api/items/' + it.id, {caption: $('#cap').value, hashtags: tags()}); if (!quiet) toast('Caption bewaard'); };
+  on('#openEd', () => {
+    if (it.kind === 'reel') { $('#pv')?.pause(); openEditor(it); }
+    else { const d = $('#txMore'); d.open = true; growAll(d); d.scrollIntoView({behavior: 'smooth', block: 'start'}); }
+  });
   on('#retry', async () => { await post(`/api/items/${it.id}/retry`); refreshOpen(true); });
   on('#delItem', async () => { if (!confirm('Dit item verwijderen?')) return; await api('/api/items/' + it.id, {method: 'DELETE'}); $('#sheetBack').click(); });
   $$('[data-make]').forEach(b => b.onclick = async () => { const r = await post(`/api/items/${it.id}/make`, {format: b.dataset.make}); toast('Gestart'); openItem(r.id); });
   if ($('#tsize')) seg('tsize');
+  $$('details.more').forEach(d => d.addEventListener('toggle', () => growAll(d)));
   on('#saveRender', async () => {
     const texts = $$('[data-t]').map(t => t.value.split('\n')); const ys = $$('[data-y]').map(s => s.value === '' ? null : +s.value);
-    await put('/api/items/' + it.id, {texts, ys, text_size: segVal('tsize'), caption: $('#cap')?.value, hashtags: ($('#tags')?.value || '').split(/[\s,]+/), render: true});
-    toast('Opnieuw renderen…'); refreshOpen(true);
+    await put('/api/items/' + it.id, {texts, ys, text_size: segVal('tsize'), caption: $('#cap')?.value, hashtags: tags(), render: true});
+    toast('Opnieuw maken…'); refreshOpen(true);
   });
   if ($('#fbRec')) recorder($('#fbRec'), $('#fb'));
+  $('#fb')?.addEventListener('input', () => $('#sendFb').disabled = !$('#fb').value.trim());
   on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); toast('Feedback verwerken…'); refreshOpen(true); } catch (e) { toast(e.message); } });
-  on('#saveCap', async () => { await put('/api/items/' + it.id, {caption: $('#cap').value, hashtags: $('#tags').value.split(/[\s,]+/)}); toast('Opgeslagen'); });
+  ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('change', () => saveCap().catch(e => toast(e.message))));
   const capText = () => ($('#cap')?.value || '').trim() + (($('#tags')?.value || '').trim() ? '\n\n' + $('#tags').value.trim() : '');
   on('#copyCap', async () => { await navigator.clipboard.writeText(capText()); toast('Caption gekopieerd'); });
   on('#sched', async () => {
-    const v = $('#when').value; if (!v) return toast('Kies een dag en tijd');
-    try { await put('/api/items/' + it.id, {caption: $('#cap').value, hashtags: $('#tags').value.split(/[\s,]+/)}); await post(`/api/items/${it.id}/schedule`, {at: new Date(v).getTime() / 1000}); toast('In je planning gezet'); refreshOpen(true); }
+    const v = $('#when').value; if (!v) { $('#when').focus(); return toast('Kies een dag en tijd'); }
+    try { await saveCap(true); await post(`/api/items/${it.id}/schedule`, {at: new Date(v).getTime() / 1000}); toast('In je planning gezet'); refreshOpen(true); }
     catch (e) { toast(e.message); }
   });
   on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); });
-  on('#posted', async () => { await post(`/api/items/${it.id}/posted`); refreshOpen(true); });
+  on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Gemarkeerd als gepost'); refreshOpen(true); });
   on('#share', async () => {
     try {
       await navigator.clipboard.writeText(capText()).catch(() => {});
@@ -238,10 +280,11 @@ function bindItem(it) {
 /* ---------- library ---------- */
 async function loadLib() { try { LIB = await api('/api/library'); renderLib(); schedulePoll(); } catch (e) {} }
 function renderLib() {
-  $('#libCount').textContent = LIB.length ? LIB.length + ' clips' : '';
+  $('#libCount').textContent = LIB.length ? LIB.length + (LIB.length === 1 ? ' clip' : ' clips') : '';
   const lab = {queued: 'wachtrij', working: 'verwerken', analysing: 'analyseren', error: 'fout'};
   const ups = UPS.map(u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}<i>${u.err ? 'mislukt' : u.pct >= 100 ? 'verwerken' : 'uploaden ' + u.pct + '%'}</i><b style="width:${u.pct}%"></b></button>`).join('');
-  $('#libGrid').innerHTML = ups + LIB.map(c => `<button data-id="${c.id}" style="background-image:url('${c.thumb || ''}')">${lab[c.status] ? `<i>${lab[c.status]}</i>` : c.kind === 'photo' ? '<i>foto</i>' : ''}</button>`).join('') || '';
+  if (!LIB.length && !UPS.length) { $('#libGrid').innerHTML = `<div style="grid-column:1/-1">${pimEmpty('Nog geen beelden. Upload je eerste clips, dan kan ik aan de slag.')}</div>`; return; }
+  $('#libGrid').innerHTML = ups + LIB.map(c => `<button data-id="${c.id}" style="background-image:url('${c.thumb || ''}')" aria-label="${esc(c.desc || 'Clip')}">${lab[c.status] ? `<i class="st">${lab[c.status]}</i>` : ''}${c.kind === 'photo' ? '<i class="dur">foto</i>' : c.dur ? `<i class="dur">${Math.round(c.dur)}s</i>` : ''}</button>`).join('') || '';
   $$('#libGrid button').forEach(b => b.onclick = () => openClip(b.dataset.id));
 }
 const CHUNK = 8 * 1024 * 1024;
@@ -288,7 +331,7 @@ $('#libFiles').onchange = async e => {
     try { await uploadFile(files[i], note, label, UPS[i]); UPS[i].pct = 100; ok++; } catch (err) { UPS[i].err = 1; fail.push(err.message); }
     renderLib();
   }
-  input.value = ''; $('.upload').classList.remove('busy'); $('#libBtn').textContent = "Foto's en video's uploaden";
+  input.value = ''; $('.upload').classList.remove('busy'); $('#libBtn').textContent = "+ Foto's en video's uploaden";
   if (fail.length) { pim('error'); toast(`${ok} gelukt, ${fail.length} mislukt. ${fail[0]}`); }
   else { pim('done'); toast(ok === 1 ? 'Geüpload, wordt nu verwerkt' : `${ok} bestanden geüpload, worden nu verwerkt`); }
   UPS.forEach(u => URL.revokeObjectURL(u.vid || u.img)); UPS = UPS.filter(u => u.err);
@@ -301,26 +344,30 @@ function openClip(id) {
   $('#clipBody').innerHTML = `${c.url ? `<video class="player" src="${c.url}" controls playsinline muted></video>` : ''}
   <div class="box" style="margin-top:12px"><p>${esc(c.desc || (c.status === 'error' ? c.error : 'Nog niet geanalyseerd'))}</p><p class="kv">${esc((c.tags || []).join(' · '))}</p>
   <p class="kv">${c.kind || ''}${c.dur ? ' · ' + c.dur.toFixed(1) + 's' : ''}</p></div>
-  <label class="field"><span>Notitie (helpt bij het kiezen)</span><input id="clipNote" value="${esc(c.note || '')}"></label>
-  <div class="row"><button class="btn small" id="clipSave">Opslaan</button><button class="btn small ghost danger" id="clipDel">Verwijderen</button></div>`;
-  $('#clipSave').onclick = async () => { await api('/api/library/' + id, {method: 'PATCH', body: JSON.stringify({note: $('#clipNote').value})}); toast('Opgeslagen'); loadLib(); };
+  <label class="field"><span>Notitie (helpt mij bij het kiezen)</span><input id="clipNote" value="${esc(c.note || '')}" placeholder="Bijv. gym maandag"></label>
+  <div class="linkrow"><button class="danger" id="clipDel">Verwijderen</button></div>`;
+  $('#clipNote').onchange = async () => { await api('/api/library/' + id, {method: 'PATCH', body: JSON.stringify({note: $('#clipNote').value})}); toast('Notitie bewaard'); loadLib(); };
   $('#clipDel').onclick = async () => { if (!confirm('Clip verwijderen?')) return; await api('/api/library/' + id, {method: 'DELETE'}); $('#clip').classList.add('hidden'); loadLib(); };
 }
 
 /* ---------- merk ---------- */
-const BF = [['concept', 'Wie ik ben en waar ik sta'], ['facts', 'Feiten (alleen deze gebruikt de AI als waarheid)'], ['tone', 'Toon'], ['pillars', 'Pijlers'], ['dos', 'Do\'s'], ['donts', 'Don\'ts'], ['style', 'Stijl'], ['hashtags', 'Vaste hashtags']];
+const BF = [['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie.'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid.'], ['tone', 'Toon', ''], ['pillars', 'Pijlers', 'De onderwerpen waar je over post.'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', ''], ['style', 'Stijl', ''], ['hashtags', 'Vaste hashtags', '']];
 let BRAND = {};
 async function loadBrand() {
   BRAND = await api('/api/brand'); await loadStatus();
   const k = STATUS.keys || {};
-  $('#keys').innerHTML = [['claude', 'Claude'], ['whisper', 'Whisper'], ['apify', 'Apify']].map(([key, l]) => `<div><b>${l}</b><span class="${k[key] ? 'ok' : 'no'}">${k[key] ? 'Verbonden' : 'Ontbreekt'}</span></div>`).join('');
-  $('#brandForm').innerHTML = BF.map(([key, l]) => `<label class="field"><span>${l}</span><textarea rows="${key === 'hashtags' ? 1 : 6}" data-b="${key}">${esc(BRAND[key] || '')}</textarea></label>`).join('');
+  $('#keys').innerHTML = [['claude', 'Claude', 'schrijven en plannen'], ['whisper', 'Whisper', 'inspreken'], ['apify', 'Apify', 'Instagram-links ophalen']].map(([key, l, w]) => `<div><span><b>${l}</b> <span class="hint" style="margin:0">· ${w}</span></span><span class="${k[key] ? 'ok' : 'no'}">${k[key] ? 'Verbonden' : 'Ontbreekt'}</span></div>`).join('');
+  $('#brandForm').innerHTML = BF.map(([key, l, h]) => `<label class="field"><span>${l}${h ? ` <span style="opacity:.7">· ${h}</span>` : ''}</span><textarea class="auto" rows="${key === 'hashtags' ? 1 : 2}" data-b="${key}">${esc(BRAND[key] || '')}</textarea></label>`).join('');
+  growAll($('#brandForm')); brandDirty(false);
+  $$('[data-b]').forEach(t => t.addEventListener('input', () => brandDirty(true)));
 }
-$('#brandSave').onclick = async () => { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); await put('/api/brand', BRAND); toast('Opgeslagen'); };
+function brandDirty(d) { const b = $('#brandSave'); b.disabled = !d; b.parentElement.classList.toggle('hidden', !d); }
+$('#brandSave').onclick = async () => { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); await put('/api/brand', BRAND); brandDirty(false); toast('Opgeslagen'); };
+$('#keyWarn').onclick = () => tab('brand');
 
 async function loadStatus() {
   STATUS = await api('/api/status'); const k = STATUS.keys, all = k.claude && k.whisper && k.apify;
-  const d = $('#statusDot'); d.className = 'dot ' + (all ? 'ok' : 'warn'); d.title = all ? 'Alles verbonden' : 'Niet alle keys staan erin (zie Merk)';
+  $('#keyWarn').classList.toggle('hidden', !!all);
 }
 async function boot() {
   try { await loadStatus(); } catch (e) { return; }
