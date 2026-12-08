@@ -143,9 +143,9 @@ async function refreshOpen(force) {
 }
 function renderItem(it) {
   const b = $('#sBody'); let h = '';
-  if (BUSY.includes(it.status)) h += `<div class="box pimbox">${PIM('scan')}<p>${it.status === 'rendering' ? 'Ik ben aan het knippen. Een reel duurt een paar minuten.' : it.status === 'queued' ? 'Even wachten, ik kom eraan.' : 'Ik kijk het voorbeeld en je footage door.'}</p></div>`;
-  if (it.status === 'error') h += `<div class="box pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
-  if (it._justDone) h += `<div class="box pimbox" id="pimDone">${PIM('done')}<p>Staat klaar. Check hem even.</p></div>`;
+  if (BUSY.includes(it.status)) h += `<div class="pimbox">${PIM(it.status === 'rendering' ? 'edit' : 'scan')}<p>${it.status === 'rendering' ? 'Ik ben aan het knippen. Een reel duurt een paar minuten.' : it.status === 'queued' ? 'Even wachten, ik kom eraan.' : 'Ik kijk het voorbeeld en je footage door.'}</p></div>`;
+  if (it.status === 'error') h += `<div class="pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
+  if (it._justDone) h += `<div class="pimbox" id="pimDone">${PIM('done')}<p>Staat klaar. Check hem even.</p></div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const busy = BUSY.includes(it.status);
   if (!busy && it.kind === 'reel' && it.media?.video) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="hint" style="text-align:center">Voorbeeld met het originele geluid. Je upload is stil.</p>' : ''}`;
