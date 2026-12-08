@@ -131,6 +131,8 @@ def _item_view(it):
     it = dict(it); o = it.get('outputs') or {}
     it['media'] = {'video': media_url(o.get('video')), 'preview': media_url(o.get('preview')), 'zip': media_url(o.get('zip')),
                    'slides': [media_url(s) for s in o.get('slides', [])]}
+    ra = (it.get('ref') or {}).get('audio')
+    it['media']['audio'] = media_url(ra) if ra and os.path.exists(ra) else None
     if it.get('ref'):
         r = it['ref']; it['ref'] = {'url': r.get('url'), 'owner': r.get('owner'), 'kind': r.get('kind'), 'plays': r.get('plays'), 'likes': r.get('likes'),
                                      'summary': (r.get('analysis') or {}).get('summary')}
@@ -196,6 +198,39 @@ async def edit_item(iid: str, req: Request):
         upd['plan'] = p
     db.update('items', iid, **upd)
     if b.get('render') and it.get('plan'):
+        db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
+    return _item_view(db.get('items', iid))
+
+@app.put('/api/items/{iid}/timeline')
+async def edit_timeline(iid: str, req: Request):
+    """Video editor save: {shots: [{clip_id, start, len, speed?, zoom?}] in play order,
+    blocks: [{t0, t1, lines[], y?, size?}], text_size?, render: bool}. Shots run back to back."""
+    b = await req.json(); it = db.get('items', iid)
+    if not it or it.get('kind') != 'reel' or not it.get('plan'): raise HTTPException(404)
+    shots, t = [], 0.0
+    for s in b.get('shots') or []:
+        c = db.get('library', s.get('clip_id') or '')
+        if not c or c.get('status') != 'ready': raise HTTPException(400, 'Een clip in je tijdlijn bestaat niet meer')
+        ln = round(min(30.0, max(0.2, float(s.get('len', 1)))), 3)
+        sh = {'t0': round(t, 3), 't1': round(t + ln, 3), 'clip_id': c['id'], 'start': round(max(0.0, float(s.get('start', 0))), 3)}
+        sp = s.get('speed')
+        if isinstance(sp, list) and len(sp) == 2: sh['speed'] = [max(0.25, min(4.0, float(v))) for v in sp]
+        elif sp not in (None, 1, 1.0): sh['speed'] = max(0.25, min(4.0, float(sp)))
+        if s.get('zoom'): sh['zoom'] = s['zoom']
+        shots.append(sh); t += ln
+    if not shots: raise HTTPException(400, 'Zet minstens één shot in je tijdlijn')
+    dur = round(t, 3); blocks = []
+    for x in b.get('blocks') or []:
+        lines = [l for l in (x.get('lines') or []) if l.strip()]
+        t0 = max(0.0, min(dur, float(x.get('t0', 0)))); t1 = max(0.0, min(dur, float(x.get('t1', dur))))
+        if not lines or t1 - t0 < 0.1: continue
+        bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': x.get('y')}
+        if x.get('size'): bl['size'] = x['size']
+        blocks.append(bl)
+    p = it['plan']; p.update(shots=shots, blocks=sorted(blocks, key=lambda x: x['t0']), dur=dur)
+    if b.get('text_size') in ('small', 'medium', 'large'): p['text_size'] = b['text_size']
+    db.update('items', iid, plan=p, edited=True)
+    if b.get('render'):
         db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
 
