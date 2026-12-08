@@ -46,6 +46,8 @@ h3{font-weight:600;font-size:13px;color:var(--mute);margin:26px 0 10px;letter-sp
 .rec.on{border-color:var(--live);animation:pulse 1.4s infinite}
 .rec.busy{opacity:.5}
 @keyframes pulse{50%{transform:scale(1.05)}}
+@keyframes pimEdit{0%,100%{transform:translateY(0) rotate(0) scale(1,1)}15%{transform:translateY(0) rotate(0) scale(1.08,.9)}35%{transform:translateY(-14px) rotate(-7deg) scale(.95,1.06)}50%{transform:translateY(0) rotate(0) scale(1.06,.93)}65%{transform:translateY(-14px) rotate(7deg) scale(.95,1.06)}85%{transform:translateY(0) rotate(0) scale(1.04,.96)}}
+@keyframes pimLook{0%{transform:translateX(-6px)}25%{transform:translateX(6px) scaleY(.6)}50%{transform:translateX(6px)}75%{transform:translateX(-6px) scaleY(.6)}}
 @media (prefers-reduced-motion:reduce){.rec.on{animation:none}}
 /* lists */
 .list{display:flex;flex-direction:column;gap:10px}
@@ -132,6 +134,8 @@ a.btn{text-decoration:none;display:inline-block}
 .pim.listen .pe{animation:pimListen .5s ease-in-out infinite alternate}
 .pim.scan .pe{animation:pimScan 1.1s ease-in-out infinite alternate}
 .pim.scan .pb{animation:pimBob 1.1s ease-in-out infinite}
+.pim.edit .pb{animation:pimEdit 1.4s cubic-bezier(.5,0,.5,1) infinite}
+.pim.edit .pe{animation:pimLook 1.4s steps(1,end) infinite}
 .pim.done .pe{animation:pimWink 1.6s ease-in-out}
 .pim.done .pb{animation:pimHop 1.6s ease-in-out}
 .pim.error .pe{transform:translateY(5px) scaleY(.35);transition:transform .3s}
@@ -139,11 +143,11 @@ a.btn{text-decoration:none;display:inline-block}
 @keyframes pimBlink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.08)}}
 @keyframes pimListen{from{transform:scale(.85)}to{transform:scale(1.15)}}
 @keyframes pimScan{from{transform:translateX(-5px)}to{transform:translateX(5px)}}
-@keyframes pimBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes pimBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
 @keyframes pimWink{0%,20%,60%,100%{transform:scaleY(1)}30%,50%{transform:scaleY(.1)}}
 @keyframes pimHop{0%,15%,45%,100%{transform:translateY(0)}28%{transform:translateY(-8px)}}
 @media (prefers-reduced-motion:reduce){.pim *{animation:none!important}}
-.pimbox{display:flex;flex-direction:column;align-items:center;text-align:center;padding:22px 14px 16px;--eyebg:var(--card)}
-.pimbox .pim{width:76px;height:76px}
+.pimbox{display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 14px 22px;margin:0 0 10px;--eyebg:var(--bg)}
+.pimbox .pim{width:88px;height:88px}
 .pimbox p{margin:12px 0 0;color:var(--ink)}
 .empty .pim{width:44px;height:44px;display:block;margin:0 auto 12px;--eyebg:var(--bg)}
