@@ -135,7 +135,7 @@ async function refreshOpen(force) {
   $('#sTitle').textContent = it.title || 'Item';
   $('#sStatus').className = 'pill ' + (BUSY.includes(it.status) ? 'busy' : it.status); $('#sStatus').textContent = ST[it.status] || it.status;
   if (!force && was === sig && !BUSY.includes(it.status)) return;
-  if (!force && BUSY.includes(it.status) && was === sig) { const lg = $('#sLog'); if (lg) lg.textContent = (it.log || []).join('\n'); return; }
+  if (!force && BUSY.includes(it.status) && was === sig) return;
   const wasBusy = was && BUSY.some(s => was.startsWith(s));
   if (wasBusy && it.status === 'ready') { it._justDone = true; pim('done'); toast('Staat klaar'); setTimeout(() => $('#pimDone')?.remove(), 4000); }
   $('#sheet').dataset.sig = sig; renderItem(it);
@@ -143,17 +143,15 @@ async function refreshOpen(force) {
 }
 function renderItem(it) {
   const b = $('#sBody'); let h = '';
-  if (BUSY.includes(it.status)) h += `<div class="box pimbox">${PIM('scan')}<p>${it.status === 'rendering' ? 'Ik ben aan het knippen. Een reel duurt een paar minuten.' : it.status === 'queued' ? 'Even wachten, ik kom eraan.' : 'Ik kijk het voorbeeld en je footage door.'}</p></div><div class="log" id="sLog">${esc((it.log || []).join('\n'))}</div>`;
+  if (BUSY.includes(it.status)) h += `<div class="box pimbox">${PIM('scan')}<p>${it.status === 'rendering' ? 'Ik ben aan het knippen. Een reel duurt een paar minuten.' : it.status === 'queued' ? 'Even wachten, ik kom eraan.' : 'Ik kijk het voorbeeld en je footage door.'}</p></div>`;
   if (it.status === 'error') h += `<div class="box pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
   if (it._justDone) h += `<div class="box pimbox" id="pimDone">${PIM('done')}<p>Staat klaar. Check hem even.</p></div>`;
-  if (it.ref) h += `<div class="box"><p class="kv">Voorbeeld: <a class="lime" href="${esc(it.ref.url)}" target="_blank" rel="noopener">@${esc(it.ref.owner)}</a>${it.ref.plays ? ` · ${Number(it.ref.plays).toLocaleString('nl-NL')} views` : ''}</p>${it.ref.summary ? `<p class="kv">${esc(it.ref.summary)}</p>` : ''}</div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   if (it.kind === 'reel' && it.media?.video) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="hint" style="text-align:center">Voorbeeld met het originele geluid. Je upload is stil.</p>' : ''}`;
   if (it.kind === 'carousel' && it.media?.slides?.length) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
   if (it.plan && it.kind !== 'concept') h += editorView(it);
   if (it.kind !== 'concept') h += captionView(it);
   if (it.outputs) h += publishView(it);
-  h += `<details><summary>Log</summary><div class="log">${esc((it.log || []).join('\n'))}</div></details>`;
   h += `<button class="btn ghost danger small" id="delItem" style="margin-top:18px">Verwijderen</button>`;
   b.innerHTML = h; bindItem(it);
 }
