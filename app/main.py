@@ -132,6 +132,49 @@ async def upload_chunk(uid: str = Form(...), offset: int = Form(...), last: int 
     db.put('library', lid, {'name': name, 'upload': p, 'note': note, 'status': 'queued'}); jobs.enqueue('ingest', lid)
     return {'id': lid, 'have': size}
 
+def _got(uid):
+    """Byte ranges of a parallel upload that arrived so far (sidecar file, so it survives a restart)."""
+    g = {}
+    try:
+        for ln in open(os.path.join(config.UP, uid + '.got')):
+            o, n = ln.split(); g[int(o)] = int(n)
+    except (OSError, ValueError): pass
+    return g
+
+def _covered(g, total):
+    end = 0
+    for o in sorted(g):
+        if o > end: break
+        end = max(end, o + g[o])
+    return end >= total
+
+@app.post('/api/library/part')
+async def upload_part(uid: str = Form(...), offset: int = Form(...), data: UploadFile = File(...)):
+    """Parallel chunked upload: slices arrive in any order and are written at their own offset."""
+    if not _UID.match(uid) or offset < 0: raise HTTPException(400, 'Ongeldige upload')
+    part = os.path.join(config.UP, uid + '.part')
+    buf = await data.read()
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT, 0o644)
+    try: os.pwrite(fd, buf, offset)
+    finally: os.close(fd)
+    with open(os.path.join(config.UP, uid + '.got'), 'a') as fh: fh.write(f'{offset} {len(buf)}\n')
+    return {'ok': 1, 'n': len(buf)}
+
+@app.post('/api/library/done')
+def upload_done(uid: str = Form(...), total: int = Form(...), name: str = Form(''), note: str = Form('')):
+    if not _UID.match(uid): raise HTTPException(400, 'Ongeldige upload')
+    part = os.path.join(config.UP, uid + '.part')
+    g = _got(uid)
+    if not os.path.exists(part) or not _covered(g, total):
+        return JSONResponse({'error': 'missing', 'got': sorted(g)}, status_code=409)
+    os.truncate(part, total)
+    lid = db.new_id(); ext = os.path.splitext(name)[1].lower() or '.mp4'
+    p = os.path.join(config.UP, lid + ext); os.replace(part, p)
+    try: os.remove(os.path.join(config.UP, uid + '.got'))
+    except OSError: pass
+    db.put('library', lid, {'name': name, 'upload': p, 'note': note, 'status': 'queued'}); jobs.enqueue('ingest', lid)
+    return {'id': lid}
+
 @app.get('/api/library/{lid}')
 def lib_item(lid: str):
     c = db.get('library', lid)
@@ -324,6 +367,11 @@ def mark_posted(iid: str):
 # ---------- app ----------
 @app.on_event('startup')
 def _start():
+    for f in os.listdir(config.UP):   # half-finished uploads older than 2 days
+        fp = os.path.join(config.UP, f)
+        if f.endswith(('.part', '.got')) and time.time() - os.path.getmtime(fp) > 2 * 86400:
+            try: os.remove(fp)
+            except OSError: pass
     jobs.brand(); jobs.start()
 
 app.mount('/static', StaticFiles(directory=STATIC), name='static')
