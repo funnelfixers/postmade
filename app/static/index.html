@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=6">
+<link rel="stylesheet" href="/static/app.css?v=7">
 <link rel="stylesheet" href="/static/editor.css?v=2">
 </head>
 <body>
@@ -50,8 +50,9 @@
   <!-- CONTENT -->
   <section id="tab-content" class="tab hidden">
     <header class="top"><h1>Content</h1></header>
-    <div class="chips" id="flt"><button data-v="all" class="on">Alles</button><button data-v="concept">Concepten</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button></div>
+    <div class="chips" id="flt"><button data-v="all" class="on">Alles</button><button data-v="concept">Concepten</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button><button data-v="archived">Archief</button></div>
     <div id="list" class="list"></div>
+    <p class="hint swipehint" id="swipeHint">Swipe een item naar links om te archiveren of verwijderen.</p>
   </section>
 
   <!-- PLANNING -->
@@ -128,7 +129,7 @@
   <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2>Kies een clip</h2></header>
   <div id="edPickBody" class="sheet-body"></div>
 </div>
-<script src="/static/app.js?v=8"></script>
+<script src="/static/app.js?v=9"></script>
 <script src="/static/editor.js?v=3"></script>
 </body>
 </html>

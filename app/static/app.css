@@ -222,3 +222,17 @@ details.more>.hint:first-of-type{margin-top:0}
 .grid button i.dur{left:auto;right:6px}
 .grid button i.st{background:rgba(0,0,0,.75);color:var(--warm)}
 #tab-lib .hint{margin-top:4px}
+
+/* swipe actions on content rows */
+.swipe{position:relative;border-radius:16px;overflow:hidden}
+.swipe .card{position:relative;z-index:1;touch-action:pan-y;will-change:transform;background:var(--card)}
+.swipe-acts{position:absolute;inset:0;display:flex;justify-content:flex-end;background:#3A3A3C;visibility:hidden}
+.swipe.sw .swipe-acts,.swipe.open .swipe-acts{visibility:visible}
+.swipe-acts button{width:86px;font-size:14px;font-weight:600;color:#fff}
+.swipe-acts .sa-arch{background:#3A3A3C}
+.swipe-acts .sa-del{background:var(--red)}
+.swipe.far .swipe-acts .sa-arch{width:100%;transition:width .15s}
+.swipe.far .swipe-acts .sa-del{display:none}
+.swipehint{text-align:center;margin-top:14px}
+.toast.act{pointer-events:auto;display:flex;align-items:center;gap:14px;padding:8px 8px 8px 16px}
+.toast button{background:var(--on);color:var(--text);border-radius:999px;padding:6px 12px;font-weight:600;font-size:13px}
