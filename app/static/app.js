@@ -20,7 +20,11 @@ const MIC = '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx
 function grow(t) { if (!t) return; t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; }
 document.addEventListener('input', e => { if (e.target.matches('textarea.auto')) grow(e.target); });
 const growAll = root => (root || document).querySelectorAll('textarea.auto').forEach(grow);
-function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2600); }
+function toast(t, undo) {
+  const el = $('#toast'); el.textContent = t; el.classList.toggle('act', !!undo);
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Ongedaan'; b.onclick = () => { el.classList.remove('on', 'act'); undo(); }; el.append(b); }
+  el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on', 'act'), undo ? 4500 : 2600);
+}
 async function api(path, opt = {}) {
   const r = await fetch(path, {credentials: 'same-origin', ...opt, headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type': 'application/json', ...(opt.headers || {})} : opt.headers});
   if (r.status === 401) { showLogin(); throw new Error('login'); }
@@ -112,7 +116,7 @@ $('#mkGo').onclick = async () => {
 };
 
 /* ---------- content ---------- */
-seg('flt', () => renderList());
+seg('flt', () => { OPEN_ROW = null; renderList(true); });
 async function loadItems() { try { ITEMS = await api('/api/items'); renderList(); renderPlan(); schedulePoll(); } catch (e) {} }
 function schedulePoll() {
   clearTimeout(poll);
@@ -133,13 +137,63 @@ function card(it) {
   const pill = BUSY.includes(it.status) ? `<span class="pill busy">${ST[it.status]}</span>` : it.status === 'error' ? '<span class="pill error">Mislukt</span>' : '';
   return `<button class="card" data-id="${it.id}">${thumb(it)}<div class="meta"><div class="t">${esc(it.title || 'Zonder titel')}</div><div class="s">${kind}${pub}</div>${pill}</div></button>`;
 }
-function renderList() {
-  const f = segVal('flt'); const xs = ITEMS.filter(i => f === 'all' || i.kind === f);
-  const n = k => ITEMS.filter(i => k === 'all' || i.kind === k).length;
-  $$('#flt button').forEach(b => { const c = n(b.dataset.v); b.innerHTML = b.textContent.replace(/\d+$/, '').trim() + (c && b.dataset.v !== 'all' ? `<i>${c}</i>` : ''); });
-  $('#list').innerHTML = xs.length ? xs.map(card).join('') : pimEmpty(f === 'all' ? 'Nog niks. Begin bij Maak.' : 'Hier staat nog niks van.');
-  $$('#list .card').forEach(c => c.onclick = () => openItem(c.dataset.id));
+const live = () => ITEMS.filter(i => !i.archived);
+let DRAG = false, LIST_PENDING = false;
+function renderList(force) {
+  if (!force && (OPEN_ROW || DRAG)) { LIST_PENDING = true; return; }   // don't yank a row out from under a swipe
+  LIST_PENDING = false;
+  const f = segVal('flt');
+  const pick = k => k === 'archived' ? ITEMS.filter(i => i.archived) : live().filter(i => k === 'all' || i.kind === k);
+  const xs = pick(f);
+  $$('#flt button').forEach(b => { const c = pick(b.dataset.v).length; b.innerHTML = b.textContent.replace(/\d+$/, '').trim() + (c && b.dataset.v !== 'all' ? `<i>${c}</i>` : ''); });
+  $('#flt button[data-v=archived]').classList.toggle('hidden', !ITEMS.some(i => i.archived) && f !== 'archived');
+  const arch = f === 'archived';
+  $('#list').innerHTML = xs.length ? xs.map(it => `<div class="swipe" data-id="${it.id}"><div class="swipe-acts">
+      <button class="sa-arch" data-act="${arch ? 'restore' : 'archive'}">${arch ? 'Terugzetten' : 'Archiveer'}</button><button class="sa-del" data-act="delete">Verwijder</button></div>${card(it)}</div>`).join('')
+    : pimEmpty(arch ? 'Het archief is leeg.' : f === 'all' ? 'Nog niks. Begin bij Maak.' : 'Hier staat nog niks van.');
+  $('#swipeHint').classList.toggle('hidden', !xs.length || localStorage.pmSwiped);
+  $$('#list .swipe').forEach(swipeRow);
   $('#busyBadge').classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+}
+async function setArchived(id, on) {
+  OPEN_ROW = null; DRAG = false; const it = ITEMS.find(i => i.id === id); if (it) it.archived = on; renderList(); renderPlan();
+  try { await put('/api/items/' + id, {archived: on}); } catch (e) { toast(e.message); return loadItems(); }
+  toast(on ? 'Gearchiveerd' : 'Teruggezet', () => setArchived(id, !on));
+}
+async function deleteItem(id) {
+  if (!confirm('Dit item definitief verwijderen?')) return false;
+  OPEN_ROW = null; DRAG = false; ITEMS = ITEMS.filter(i => i.id !== id); renderList(); renderPlan();
+  try { await api('/api/items/' + id, {method: 'DELETE'}); toast('Verwijderd'); } catch (e) { toast(e.message); loadItems(); }
+  return true;
+}
+let OPEN_ROW = null;
+function closeRow(r) {
+  if (r && LIST_PENDING) setTimeout(() => renderList(), 280); if (!r) return; const c = r.querySelector('.card'); c.style.transition = 'transform .25s'; c.style.transform = ''; r.classList.remove('open'); setTimeout(() => r.classList.contains('open') || r.classList.remove('sw'), 260); if (OPEN_ROW === r) OPEN_ROW = null; }
+function swipeRow(row) {
+  const c = row.querySelector('.card'), W = 172; let x0, y0, dx = 0, base = 0, axis = null, moved = false;
+  c.addEventListener('pointerdown', e => { if (OPEN_ROW && OPEN_ROW !== row) closeRow(OPEN_ROW); DRAG = true; x0 = e.clientX; y0 = e.clientY; base = row.classList.contains('open') ? -W : 0; axis = null; moved = false; dx = base; c.style.transition = 'none'; });
+  c.addEventListener('pointermove', e => {
+    if (x0 == null) return; const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!axis && Math.hypot(mx, my) > 8) axis = Math.abs(mx) > Math.abs(my) ? 'x' : 'y';
+    if (axis !== 'x') return; moved = true; row.classList.add('sw'); c.setPointerCapture?.(e.pointerId);
+    dx = Math.min(0, base + mx); if (dx < -W) dx = -W + (dx + W) * .35;
+    c.style.transform = `translateX(${dx}px)`; row.classList.toggle('far', dx < -row.offsetWidth * .6);
+  });
+  const end = () => {
+    if (x0 == null) return; x0 = null; DRAG = false; if (!moved) { if (LIST_PENDING && !OPEN_ROW) setTimeout(() => renderList(), 300); return; }
+    c.style.transition = 'transform .25s';
+    if (dx < -row.offsetWidth * .6) { c.style.transform = 'translateX(-110%)'; localStorage.pmSwiped = 1; setTimeout(() => row.querySelector('[data-act=archive],[data-act=restore]').click(), 180); return; }
+    if (dx < -W / 2) { c.style.transform = `translateX(${-W}px)`; row.classList.add('open'); OPEN_ROW = row; localStorage.pmSwiped = 1; }
+    else closeRow(row);
+    row.classList.remove('far');
+  };
+  c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+  c.addEventListener('click', e => { if (moved) { e.preventDefault(); return; } if (row.classList.contains('open')) return closeRow(row); closeRow(OPEN_ROW); openItem(row.dataset.id); });
+  row.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
+    const id = row.dataset.id, a = b.dataset.act;
+    if (a === 'delete') { if (!(await deleteItem(id))) closeRow(row); }
+    else setArchived(id, a === 'archive');
+  });
 }
 function dayLabel(ts) {
   const d = new Date(ts * 1000), t = new Date(); t.setHours(0, 0, 0, 0);
@@ -148,7 +202,7 @@ function dayLabel(ts) {
   return d.toLocaleDateString('nl-NL', {weekday: 'long', day: 'numeric', month: 'long'});
 }
 function renderPlan() {
-  const xs = ITEMS.filter(i => i.publish && i.publish.at), now = Date.now() / 1000;
+  const xs = live().filter(i => i.publish && i.publish.at), now = Date.now() / 1000;
   const late = xs.filter(i => i.publish.status !== 'posted' && i.publish.at < now).sort((a, b) => a.publish.at - b.publish.at);
   const up = xs.filter(i => i.publish.status !== 'posted' && i.publish.at >= now).sort((a, b) => a.publish.at - b.publish.at);
   const done = xs.filter(i => i.publish.status === 'posted').sort((a, b) => (b.publish.at_done || b.publish.at) - (a.publish.at_done || a.publish.at)).slice(0, 10);
@@ -196,7 +250,7 @@ function renderItem(it) {
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
   if (has) h += publishView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
-  h += `<div class="linkrow">${has ? `<a href="${reel ? it.media.video : it.media.zip}" download>Download</a>` : ''}<button class="danger" id="delItem">Verwijderen</button></div>`;
+  h += `<div class="linkrow">${has ? `<a href="${reel ? it.media.video : it.media.zip}" download>Download</a>` : ''}<button id="archItem">${it.archived ? 'Terugzetten' : 'Archiveren'}</button><button class="danger" id="delItem">Verwijderen</button></div>`;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Maak reel</button><button class="btn" data-make="carousel">Maak carousel</button></div>`;
   b.innerHTML = h; bindItem(it); growAll(b);
 }
@@ -244,7 +298,8 @@ function bindItem(it) {
     else openCarousel(it);
   });
   on('#retry', async () => { await post(`/api/items/${it.id}/retry`); refreshOpen(true); });
-  on('#delItem', async () => { if (!confirm('Dit item verwijderen?')) return; await api('/api/items/' + it.id, {method: 'DELETE'}); $('#sheetBack').click(); });
+  on('#delItem', async () => { if (await deleteItem(it.id)) $('#sheetBack').click(); });
+  on('#archItem', async () => { $('#sheetBack').click(); setArchived(it.id, !it.archived); });
   $$('[data-make]').forEach(b => b.onclick = async () => { const r = await post(`/api/items/${it.id}/make`, {format: b.dataset.make}); toast('Gestart'); openItem(r.id); });
   if ($('#tsize')) seg('tsize');
   $$('details.more').forEach(d => d.addEventListener('toggle', () => growAll(d)));
