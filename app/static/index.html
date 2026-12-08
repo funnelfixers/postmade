@@ -12,7 +12,7 @@
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
 <link rel="stylesheet" href="/static/app.css?v=5">
-<link rel="stylesheet" href="/static/editor.css?v=1">
+<link rel="stylesheet" href="/static/editor.css?v=2">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -106,22 +106,29 @@
 
 <div id="toast" class="toast"></div>
 <div id="editor" class="ed hidden">
-  <header class="sheet-top"><button id="edBack" class="back" aria-label="Terug">←</button><h2>Bewerken</h2>
-    <button id="edUndo" class="btn small ghost" aria-label="Ongedaan maken">↶</button><button id="edDone" class="btn small primary">Klaar</button></header>
-  <div class="ed-stage">
-    <div class="ed-frame" id="edFrame"><video id="edA" class="on" muted playsinline preload="auto"></video><video id="edB" muted playsinline preload="auto"></video>
-      <div class="ed-text" id="edText"></div><span class="ed-play" aria-hidden="true"></span></div>
-    <audio id="edAudio" preload="auto"></audio>
-  </div>
-  <div class="ed-bar-top"><span><b id="edT">0,0</b> / <span id="edDur"></span></span><button id="edSound" class="btn small ghost hidden">Geluid</button></div>
-  <div class="ed-tlw"><div class="ed-tl" id="edTl"><div class="ed-track" id="edShots"></div><div class="ed-track txt" id="edBlocks"></div></div><div class="ed-head"></div></div>
-  <div class="ed-insp" id="edInsp"></div>
+  <header class="ed-top"><button id="edBack" class="ed-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><span class="sp"></span>
+    <button id="edUndo" class="ed-ic" aria-label="Ongedaan maken"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
+    <button id="edRedo" class="ed-ic" aria-label="Opnieuw"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
+    <button id="edDone" class="btn small primary">Klaar</button></header>
+  <div class="ed-stage"><div class="ed-frame" id="edFrame"><video id="edA" class="on" muted playsinline preload="auto"></video><video id="edB" muted playsinline preload="auto"></video>
+    <div class="ed-guide"></div><div class="ed-text" id="edText"></div></div><audio id="edAudio" preload="auto"></audio></div>
+  <div class="ed-ctl"><span class="ed-time"><b id="edT">0,0</b> / <span id="edDur"></span></span>
+    <button id="edPlay" class="ed-playbtn" aria-label="Afspelen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></button>
+    <button id="edSound" class="ed-ic small hidden" aria-label="Geluid"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button></div>
+  <div class="ed-tlw"><div class="ed-tl" id="edTl"><div class="ed-ruler" id="edRuler"></div><div class="ed-track" id="edShots"></div><div class="ed-track txt" id="edBlocks"></div></div><div class="ed-head"></div></div>
+  <div class="ed-panel hidden" id="edPanel"></div>
+  <nav class="ed-tools" id="edTools"></nav>
+</div>
+<div id="edTextEd" class="ed-texted hidden">
+  <div class="ed-tx-top"><button id="edTxCancel" class="btn small ghost">Annuleer</button><button id="edTxOk" class="btn small primary">Gereed</button></div>
+  <textarea id="edTx" rows="4" placeholder="Typ je tekst"></textarea>
+  <p class="ed-tx-hint">Zet *sterretjes* om het stuk dat lime moet worden.</p>
 </div>
 <div id="edPick" class="sheet hidden" style="z-index:12">
   <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2>Kies een clip</h2></header>
   <div id="edPickBody" class="sheet-body"></div>
 </div>
 <script src="/static/app.js?v=6"></script>
-<script src="/static/editor.js?v=1"></script>
+<script src="/static/editor.js?v=2"></script>
 </body>
 </html>

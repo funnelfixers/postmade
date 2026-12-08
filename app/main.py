@@ -1,5 +1,5 @@
 """Postmade Studio: Raoul's content app. FastAPI + one background worker."""
-import hashlib, hmac, json, os, shutil, time
+import hashlib, hmac, json, os, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -77,7 +77,25 @@ async def put_brand(req: Request):
 def _lib_view(c):
     c = dict(c); th = os.path.join(config.LIB, f'{c["id"]}.thumb.jpg'); c['thumb'] = media_url(th) if os.path.exists(th) else None
     c['url'] = media_url(c.get('file')) if c.get('file') else None
+    c['strip'] = f'/api/library/{c["id"]}/strip.jpg' if c.get('file') else None
     return c
+
+STRIP_FPS, STRIP_W, STRIP_H = 2, 36, 64   # editor filmstrip: one 36x64 frame per half second of source
+
+@app.get('/api/library/{lid}/strip.jpg')
+def lib_strip(lid: str):
+    """Filmstrip for the video editor timeline, made on first request."""
+    c = db.get('library', lid)
+    if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
+    out = os.path.join(config.LIB, f'{lid}.strip.jpg')
+    if not os.path.exists(out):
+        n = max(1, min(1200, int(-(-float(c.get('dur') or 1) * STRIP_FPS // 1))))
+        tmp = out + f'.{os.getpid()}.tmp.jpg'
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', c['file'], '-vf', f'fps={STRIP_FPS},scale={STRIP_W}:{STRIP_H},tile={n}x1',
+                        '-frames:v', '1', '-q:v', '5', tmp], capture_output=True)
+        if not os.path.exists(tmp): raise HTTPException(500, 'Filmstrip mislukt')
+        os.replace(tmp, out)
+    return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
 
 @app.get('/api/library')
 def library():
@@ -121,8 +139,8 @@ async def patch_lib(lid: str, req: Request):
 @app.delete('/api/library/{lid}')
 def del_lib(lid: str):
     c = db.get('library', lid) or {}
-    for k in ('file', 'sheet'):
-        try: os.remove(c.get(k) or '')
+    for f in [c.get('file'), c.get('sheet'), os.path.join(config.LIB, f'{lid}.strip.jpg')]:
+        try: os.remove(f or '')
         except OSError: pass
     db.delete('library', lid); return {'ok': True}
 
