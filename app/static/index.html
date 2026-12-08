@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=5">
+<link rel="stylesheet" href="/static/app.css?v=6">
 <link rel="stylesheet" href="/static/editor.css?v=2">
 </head>
 <body>
@@ -25,29 +25,26 @@
 </div>
 
 <main id="app" class="hidden">
+  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg></span><b>postmade</b><button class="keywarn hidden" id="keyWarn" type="button">Keys ontbreken</button></div>
+
   <!-- MAAK -->
   <section id="tab-make" class="tab">
-    <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg></span><b>postmade</b><span class="dot" id="statusDot" title=""></span></div>
     <header class="top"><h1>Wat wil je maken?</h1></header>
-    <div class="recorder">
-      <button id="recBtn" class="rec" type="button" aria-label="Inspreken"><span></span></button>
-      <p id="recHint" class="hint">Tik om in te spreken</p>
+    <div class="seg" id="mkMode">
+      <button data-v="make" class="on">Maken</button><button data-v="concept">Concept</button><button data-v="remake">Namaken</button>
     </div>
-    <label class="field"><span>Idee of opdracht</span>
-      <textarea id="mkText" rows="6" placeholder="Bijv. maak een reel zoals deze, maar over mijn ochtendritueel en de school run"></textarea></label>
-    <label class="field"><span>Instagram-links (optioneel, één per regel)</span>
-      <textarea id="mkUrls" rows="3" placeholder="https://www.instagram.com/reel/..."></textarea></label>
-    <div class="field"><span>Wat moet eruit komen?</span>
-      <div class="seg" id="mkMode">
-        <button data-v="concept">Concept</button><button data-v="make" class="on">Maken</button><button data-v="remake">Precies namaken</button>
-      </div>
-      <p class="hint" id="modeHint">Maakt meteen een reel of carousel. Een link gebruik ik als voorbeeld.</p>
+    <p class="hint" id="modeHint">Meteen een reel of carousel. Een link gebruik ik als voorbeeld.</p>
+    <div class="chips small" id="mkFmt"><button data-v="auto" class="on">Laat mij kiezen</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
+    <div class="composer">
+      <textarea id="mkText" class="auto" rows="4" placeholder="Waar gaat het over? Bijv. mijn ochtendritueel en de school run"></textarea>
+      <div class="composer-foot"><span id="recHint" class="hint">Typ, of tik op de microfoon</span>
+        <button id="recBtn" class="mic" type="button" aria-label="Inspreken"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button></div>
     </div>
-    <div class="field" id="fmtWrap"><span>Format</span>
-      <div class="seg" id="mkFmt"><button data-v="auto" class="on">Laat kiezen</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
-    </div>
-    <button id="mkGo" class="btn primary wide">Start</button>
+    <button id="mkAddUrl" class="addlink" type="button"><span>+</span> Voorbeeld van Instagram toevoegen</button>
+    <label class="field hidden" id="urlWrap"><span id="urlLbl">Instagram-links, één per regel</span>
+      <textarea id="mkUrls" class="auto" rows="2" placeholder="https://www.instagram.com/reel/..."></textarea></label>
     <p class="err" id="mkErr"></p>
+    <div class="dock"><button id="mkGo" class="btn primary wide" disabled>Maak het</button></div>
   </section>
 
   <!-- CONTENT -->
@@ -60,35 +57,38 @@
   <!-- PLANNING -->
   <section id="tab-plan" class="tab hidden">
     <header class="top"><h1>Planning</h1></header>
-    <div id="planList" class="list"></div>
+    <div id="planList"></div>
   </section>
 
   <!-- LIBRARY -->
   <section id="tab-lib" class="tab hidden">
     <header class="top"><h1>Library</h1><span class="count" id="libCount"></span></header>
-    <label class="upload">
+    <label class="upload btn primary wide">
       <input type="file" id="libFiles" multiple accept="video/*,image/*">
-      <span id="libBtn">Foto's en video's uploaden</span>
+      <span id="libBtn">+ Foto's en video's uploaden</span>
     </label>
-    <p class="hint">Video staat in iCloud? Dan laadt iOS hem eerst: wacht tot het rondje op de video weg is en tik dan pas op het vinkje.</p>
-    <input id="libNote" class="note" placeholder="Notitie bij deze upload (optioneel), bijv. 'gym maandag'">
+    <details class="more"><summary>Notitie voor deze upload</summary>
+      <input id="libNote" class="note" placeholder="Bijv. gym maandag (helpt bij het kiezen)"></details>
+    <p class="hint">Staat een video in iCloud? Wacht tot iOS hem geladen heeft voor je op het vinkje tikt.</p>
     <div id="libGrid" class="grid"></div>
   </section>
 
   <!-- MERK -->
   <section id="tab-brand" class="tab hidden">
     <header class="top"><h1>Merk</h1></header>
-    <div id="keys" class="keys"></div>
+    <p class="hint lead">Hoe jij klinkt en wat waar is. Dit gebruik ik bij alles wat ik maak.</p>
     <div id="brandForm"></div>
-    <button id="brandSave" class="btn primary wide">Opslaan</button>
+    <h3>Verbindingen</h3>
+    <div id="keys" class="keys"></div>
+    <div class="dock hidden"><button id="brandSave" class="btn primary wide" disabled>Opslaan</button></div>
   </section>
 
   <nav class="nav">
-    <button data-tab="make" class="on">Maak</button>
-    <button data-tab="content">Content</button>
-    <button data-tab="plan">Planning</button>
-    <button data-tab="lib">Library</button>
-    <button data-tab="brand">Merk</button>
+    <button data-tab="make" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Maak</button>
+    <button data-tab="content"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Content<i class="badge hidden" id="busyBadge"></i></button>
+    <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Planning</button>
+    <button data-tab="lib"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 012 2v12"/><path d="M3 16l4-4 4 4 2-2 4 4"/></svg>Library</button>
+    <button data-tab="brand"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Merk</button>
   </nav>
 </main>
 
@@ -128,7 +128,7 @@
   <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2>Kies een clip</h2></header>
   <div id="edPickBody" class="sheet-body"></div>
 </div>
-<script src="/static/app.js?v=6"></script>
+<script src="/static/app.js?v=8"></script>
 <script src="/static/editor.js?v=3"></script>
 </body>
 </html>
