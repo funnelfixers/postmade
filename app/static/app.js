@@ -240,10 +240,12 @@ async function loadLib() { try { LIB = await api('/api/library'); renderLib(); s
 function renderLib() {
   $('#libCount').textContent = LIB.length ? LIB.length + ' clips' : '';
   const lab = {queued: 'wachtrij', working: 'verwerken', analysing: 'analyseren', error: 'fout'};
-  $('#libGrid').innerHTML = LIB.map(c => `<button data-id="${c.id}" style="background-image:url('${c.thumb || ''}')">${lab[c.status] ? `<i>${lab[c.status]}</i>` : c.kind === 'photo' ? '<i>foto</i>' : ''}</button>`).join('') || '';
+  const ups = UPS.map(u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}<i>${u.err ? 'mislukt' : u.pct >= 100 ? 'verwerken' : 'uploaden ' + u.pct + '%'}</i><b style="width:${u.pct}%"></b></button>`).join('');
+  $('#libGrid').innerHTML = ups + LIB.map(c => `<button data-id="${c.id}" style="background-image:url('${c.thumb || ''}')">${lab[c.status] ? `<i>${lab[c.status]}</i>` : c.kind === 'photo' ? '<i>foto</i>' : ''}</button>`).join('') || '';
   $$('#libGrid button').forEach(b => b.onclick = () => openClip(b.dataset.id));
 }
 const CHUNK = 8 * 1024 * 1024;
+let UPS = [];
 async function sendChunk(fd) {
   for (let t = 0; ; t++) {
     try {
@@ -258,7 +260,7 @@ async function sendChunk(fd) {
     }
   }
 }
-async function uploadFile(f, note, label) {
+async function uploadFile(f, note, label, u) {
   const uid = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g, '').slice(0, 32);
   const name = f.name || (f.type.startsWith('image') ? 'foto.jpg' : 'video.mov');
   let off = 0;
@@ -271,22 +273,26 @@ async function uploadFile(f, note, label) {
     fd.append('name', name); fd.append('note', note); fd.append('data', blob, 'chunk');
     const r = await sendChunk(fd);
     off = r.ok ? off + blob.size : r.have;
-    toast(`${label} ${f.size ? Math.min(99, Math.round(off / f.size * 100)) : 100}%`);
+    u.pct = f.size ? Math.min(99, Math.round(off / f.size * 100)) : 99; renderLib();
+    $('#libBtn').textContent = `${label} ${u.pct}%`;
     if (last && r.ok) return r.id;
   } while (off < f.size || f.size === 0);
 }
 $('#libFiles').onchange = async e => {
   const input = e.target, files = [...input.files]; if (!files.length) return;
   const note = $('#libNote').value; let ok = 0, fail = [];
-  pim('scan');
+  UPS = files.map(f => { const url = URL.createObjectURL(f); return f.type.startsWith('video') ? {vid: url, pct: 0} : {img: url, pct: 0}; });
+  $('.upload').classList.add('busy'); renderLib(); pim('scan');
   for (let i = 0; i < files.length; i++) {
-    const label = files.length > 1 ? `${i + 1} van ${files.length}:` : 'Uploaden:';
-    try { await uploadFile(files[i], note, label); ok++; } catch (err) { fail.push(err.message); }
+    const label = files.length > 1 ? `Uploaden ${i + 1} van ${files.length}:` : 'Uploaden:';
+    try { await uploadFile(files[i], note, label, UPS[i]); UPS[i].pct = 100; ok++; } catch (err) { UPS[i].err = 1; fail.push(err.message); }
+    renderLib();
   }
-  input.value = '';
+  input.value = ''; $('.upload').classList.remove('busy'); $('#libBtn').textContent = "Foto's en video's uploaden";
   if (fail.length) { pim('error'); toast(`${ok} gelukt, ${fail.length} mislukt. ${fail[0]}`); }
-  else { pim('done'); toast(ok === 1 ? 'Geüpload' : `${ok} bestanden geüpload`); }
-  loadLib();
+  else { pim('done'); toast(ok === 1 ? 'Geüpload, wordt nu verwerkt' : `${ok} bestanden geüpload, worden nu verwerkt`); }
+  UPS.forEach(u => URL.revokeObjectURL(u.vid || u.img)); UPS = UPS.filter(u => u.err);
+  await loadLib(); setTimeout(() => { UPS = []; renderLib(); }, 4000);
 };
 $('#clipBack').onclick = () => $('#clip').classList.add('hidden');
 function openClip(id) {
