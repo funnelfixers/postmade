@@ -132,6 +132,12 @@ async def upload_chunk(uid: str = Form(...), offset: int = Form(...), last: int 
     db.put('library', lid, {'name': name, 'upload': p, 'note': note, 'status': 'queued'}); jobs.enqueue('ingest', lid)
     return {'id': lid, 'have': size}
 
+@app.get('/api/library/{lid}')
+def lib_item(lid: str):
+    c = db.get('library', lid)
+    if not c: raise HTTPException(404)
+    return _lib_view(c)
+
 @app.patch('/api/library/{lid}')
 async def patch_lib(lid: str, req: Request):
     b = await req.json(); keep = {k: b[k] for k in ('note', 'tags', 'desc') if k in b}
@@ -229,7 +235,7 @@ async def edit_timeline(iid: str, req: Request):
     shots, t = [], 0.0
     for s in b.get('shots') or []:
         c = db.get('library', s.get('clip_id') or '')
-        if not c or c.get('status') != 'ready': raise HTTPException(400, 'Een clip in je tijdlijn bestaat niet meer')
+        if not c or c.get('status') not in jobs.USABLE: raise HTTPException(400, 'Een clip in je tijdlijn bestaat niet meer')
         ln = round(min(30.0, max(0.2, float(s.get('len', 1)))), 3)
         sh = {'t0': round(t, 3), 't1': round(t + ln, 3), 'clip_id': c['id'], 'start': round(max(0.0, float(s.get('start', 0))), 3)}
         sp = s.get('speed')
@@ -251,6 +257,32 @@ async def edit_timeline(iid: str, req: Request):
         if flat: bl['t0'] = max(bl['t0'], flat[-1]['t1'])
         if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
+    if b.get('text_size') in ('small', 'medium', 'large'): p['text_size'] = b['text_size']
+    db.update('items', iid, plan=p, edited=True)
+    if b.get('render'):
+        db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
+    return _item_view(db.get('items', iid))
+
+@app.put('/api/items/{iid}/slides')
+async def edit_slides(iid: str, req: Request):
+    """Carousel editor save: {slides: [{clip_id, t, lines[], y?, size?} | {grid: [{clip_id, t}], lines, y?}], text_size?, render: bool}."""
+    b = await req.json(); it = db.get('items', iid)
+    if not it or it.get('kind') != 'carousel' or not it.get('plan'): raise HTTPException(404)
+    def ok(cid):
+        c = db.get('library', cid or '')
+        if not c or c.get('status') not in jobs.USABLE: raise HTTPException(400, 'Een foto in je carousel bestaat niet meer')
+        return c
+    slides = []
+    for s in (b.get('slides') or [])[:20]:
+        sl = {'lines': [l for l in (s.get('lines') or []) if l.strip()], 'y': s.get('y')}
+        if s.get('size'): sl['size'] = s['size']
+        if s.get('grid'):
+            sl['grid'] = [{'clip_id': ok(g.get('clip_id'))['id'], 't': max(0.0, float(g.get('t', 0)))} for g in s['grid'][:9]]
+        else:
+            c = ok(s.get('clip_id')); sl['clip_id'] = c['id']; sl['t'] = round(max(0.0, min(float(s.get('t', 0)), max(0.0, float(c.get('dur') or 0) - 0.1))), 2)
+        slides.append(sl)
+    if not slides: raise HTTPException(400, 'Een carousel heeft minstens één slide nodig')
+    p = it['plan']; p['slides'] = slides
     if b.get('text_size') in ('small', 'medium', 'large'): p['text_size'] = b['text_size']
     db.update('items', iid, plan=p, edited=True)
     if b.get('render'):

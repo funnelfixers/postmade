@@ -241,7 +241,7 @@ function bindItem(it) {
   const saveCap = async quiet => { if (!$('#cap')) return; await put('/api/items/' + it.id, {caption: $('#cap').value, hashtags: tags()}); if (!quiet) toast('Caption bewaard'); };
   on('#openEd', () => {
     if (it.kind === 'reel') { $('#pv')?.pause(); openEditor(it); }
-    else { const d = $('#txMore'); d.open = true; growAll(d); d.scrollIntoView({behavior: 'smooth', block: 'start'}); }
+    else openCarousel(it);
   });
   on('#retry', async () => { await post(`/api/items/${it.id}/retry`); refreshOpen(true); });
   on('#delItem', async () => { if (!confirm('Dit item verwijderen?')) return; await api('/api/items/' + it.id, {method: 'DELETE'}); $('#sheetBack').click(); });
@@ -303,7 +303,7 @@ async function sendChunk(fd) {
     }
   }
 }
-async function uploadFile(f, note, label, u) {
+async function uploadFile(f, note, onPct) {   // chunked, so big iPhone videos get through; returns the library id
   const uid = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g, '').slice(0, 32);
   const name = f.name || (f.type.startsWith('image') ? 'foto.jpg' : 'video.mov');
   let off = 0;
@@ -316,8 +316,7 @@ async function uploadFile(f, note, label, u) {
     fd.append('name', name); fd.append('note', note); fd.append('data', blob, 'chunk');
     const r = await sendChunk(fd);
     off = r.ok ? off + blob.size : r.have;
-    u.pct = f.size ? Math.min(99, Math.round(off / f.size * 100)) : 99; renderLib();
-    $('#libBtn').textContent = `${label} ${u.pct}%`;
+    onPct && onPct(f.size ? Math.min(99, Math.round(off / f.size * 100)) : 99);
     if (last && r.ok) return r.id;
   } while (off < f.size || f.size === 0);
 }
@@ -328,7 +327,7 @@ $('#libFiles').onchange = async e => {
   $('.upload').classList.add('busy'); renderLib(); pim('scan');
   for (let i = 0; i < files.length; i++) {
     const label = files.length > 1 ? `Uploaden ${i + 1} van ${files.length}:` : 'Uploaden:';
-    try { await uploadFile(files[i], note, label, UPS[i]); UPS[i].pct = 100; ok++; } catch (err) { UPS[i].err = 1; fail.push(err.message); }
+    try { await uploadFile(files[i], note, pct => { UPS[i].pct = pct; renderLib(); $('#libBtn').textContent = `${label} ${pct}%`; }); UPS[i].pct = 100; ok++; } catch (err) { UPS[i].err = 1; fail.push(err.message); }
     renderLib();
   }
   input.value = ''; $('.upload').classList.remove('busy'); $('#libBtn').textContent = "+ Foto's en video's uploaden";
