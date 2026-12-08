@@ -148,7 +148,7 @@ function renderItem(it) {
   if (it._justDone) h += `<div class="pimbox" id="pimDone">${PIM('done')}<p>Staat klaar. Check hem even.</p></div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const busy = BUSY.includes(it.status);
-  if (!busy && it.kind === 'reel' && it.media?.video) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="hint" style="text-align:center">Voorbeeld met het originele geluid. Je upload is stil.</p>' : ''}${it.plan ? '<button class="btn primary wide" id="openEd" style="margin-top:12px">Zelf bewerken</button>' : ''}`;
+  if (!busy && it.kind === 'reel' && it.media?.video) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="hint" style="text-align:center">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="hint" style="text-align:center">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}${it.plan ? '<button class="btn primary wide" id="openEd" style="margin-top:12px">Zelf bewerken</button>' : ''}`;
   if (!busy && it.kind === 'carousel' && it.media?.slides?.length) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
   if (!busy && it.plan && it.kind !== 'concept') h += editorView(it);
   if (!busy && it.kind !== 'concept') h += captionView(it);
