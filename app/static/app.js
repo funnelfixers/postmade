@@ -243,15 +243,50 @@ function renderLib() {
   $('#libGrid').innerHTML = LIB.map(c => `<button data-id="${c.id}" style="background-image:url('${c.thumb || ''}')">${lab[c.status] ? `<i>${lab[c.status]}</i>` : c.kind === 'photo' ? '<i>foto</i>' : ''}</button>`).join('') || '';
   $$('#libGrid button').forEach(b => b.onclick = () => openClip(b.dataset.id));
 }
-$('#libFiles').onchange = async e => {
-  const files = [...e.target.files]; if (!files.length) return;
-  toast(`${files.length} bestand(en) uploaden…`);
-  for (let i = 0; i < files.length; i += 3) {
-    const fd = new FormData(); files.slice(i, i + 3).forEach(f => fd.append('files', f)); fd.append('note', $('#libNote').value);
-    try { await api('/api/library', {method: 'POST', body: fd}); } catch (err) { toast(err.message); }
-    toast(`${Math.min(i + 3, files.length)} van ${files.length} geüpload`);
+const CHUNK = 8 * 1024 * 1024;
+async function sendChunk(fd) {
+  for (let t = 0; ; t++) {
+    try {
+      const r = await fetch('/api/library/chunk', {method: 'POST', body: fd, credentials: 'same-origin'});
+      if (r.status === 401) { showLogin(); throw new Error('login'); }
+      const j = await r.json().catch(() => ({}));
+      if (r.ok || r.status === 409) return {ok: r.ok, ...j};
+      throw new Error(j.detail || j.error || r.statusText);
+    } catch (e) {
+      if (e.message === 'login' || t >= 3) throw e;
+      await new Promise(res => setTimeout(res, 1500 * (t + 1)));
+    }
   }
-  e.target.value = ''; loadLib();
+}
+async function uploadFile(f, note, label) {
+  const uid = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g, '').slice(0, 32);
+  const name = f.name || (f.type.startsWith('image') ? 'foto.jpg' : 'video.mov');
+  let off = 0;
+  do {
+    let blob;
+    try { blob = new Blob([await f.slice(off, off + CHUNK).arrayBuffer()], {type: 'application/octet-stream'}); }
+    catch (e) { throw new Error(`Kon ${name} niet lezen. Staat hij nog in iCloud? Open hem eerst in Foto's.`); }
+    const last = off + blob.size >= f.size ? 1 : 0;
+    const fd = new FormData(); fd.append('uid', uid); fd.append('offset', off); fd.append('last', last);
+    fd.append('name', name); fd.append('note', note); fd.append('data', blob, 'chunk');
+    const r = await sendChunk(fd);
+    off = r.ok ? off + blob.size : r.have;
+    toast(`${label} ${f.size ? Math.min(99, Math.round(off / f.size * 100)) : 100}%`);
+    if (last && r.ok) return r.id;
+  } while (off < f.size || f.size === 0);
+}
+$('#libFiles').onchange = async e => {
+  const input = e.target, files = [...input.files]; if (!files.length) return;
+  const note = $('#libNote').value; let ok = 0, fail = [];
+  pim('scan');
+  for (let i = 0; i < files.length; i++) {
+    const label = files.length > 1 ? `${i + 1} van ${files.length}:` : 'Uploaden:';
+    try { await uploadFile(files[i], note, label); ok++; } catch (err) { fail.push(err.message); }
+  }
+  input.value = '';
+  if (fail.length) { pim('error'); toast(`${ok} gelukt, ${fail.length} mislukt. ${fail[0]}`); }
+  else { pim('done'); toast(ok === 1 ? 'Geüpload' : `${ok} bestanden geüpload`); }
+  loadLib();
 };
 $('#clipBack').onclick = () => $('#clip').classList.add('hidden');
 function openClip(id) {

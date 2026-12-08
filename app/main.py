@@ -93,6 +93,26 @@ async def upload(files: list[UploadFile] = File(...), note: str = Form('')):
         db.put('library', lid, {'name': f.filename, 'upload': p, 'note': note, 'status': 'queued'}); jobs.enqueue('ingest', lid); out.append(lid)
     return {'ids': out}
 
+_UID = __import__('re').compile(r'^[a-z0-9]{8,40}$')
+
+@app.post('/api/library/chunk')
+async def upload_chunk(uid: str = Form(...), offset: int = Form(...), last: int = Form(0), name: str = Form(''),
+                       note: str = Form(''), data: UploadFile = File(...)):
+    """Chunked upload: the iPhone home-screen app chokes on one big multipart request with large videos.
+    The client sends ~8 MB slices in order; on the last one the file becomes a library clip."""
+    if not _UID.match(uid): raise HTTPException(400, 'Ongeldige upload')
+    part = os.path.join(config.UP, uid + '.part')
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    if offset == 0: have = 0
+    if offset != have: return JSONResponse({'error': 'offset', 'have': have}, status_code=409)
+    with open(part, 'wb' if offset == 0 else 'ab') as fh: shutil.copyfileobj(data.file, fh)
+    size = os.path.getsize(part)
+    if not last: return {'have': size}
+    lid = db.new_id(); ext = os.path.splitext(name)[1].lower() or '.mp4'
+    p = os.path.join(config.UP, lid + ext); os.replace(part, p)
+    db.put('library', lid, {'name': name, 'upload': p, 'note': note, 'status': 'queued'}); jobs.enqueue('ingest', lid)
+    return {'id': lid, 'have': size}
+
 @app.patch('/api/library/{lid}')
 async def patch_lib(lid: str, req: Request):
     b = await req.json(); keep = {k: b[k] for k in ('note', 'tags', 'desc') if k in b}
