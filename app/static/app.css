@@ -15,7 +15,7 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--text);outline-of
 :focus-visible{outline:2px solid var(--text);outline-offset:2px}
 main{padding:calc(env(safe-area-inset-top) + 8px) 18px calc(env(safe-area-inset-bottom) + 96px);max-width:640px;margin:0 auto}
 .top{display:flex;align-items:center;justify-content:space-between;margin:18px 0 18px}
-h1{font-weight:700;font-size:30px;letter-spacing:-.04em;margin:0;color:var(--text)}
+h1{font-weight:500;font-size:30px;letter-spacing:-.02em;margin:0;color:var(--text)}
 h2{font-weight:600;font-size:18px;margin:0;letter-spacing:-.01em}
 h3{font-weight:600;font-size:13px;color:var(--mute);margin:26px 0 10px;letter-spacing:.01em}
 .hint{color:var(--mute);font-size:14px;margin:6px 0 0}
