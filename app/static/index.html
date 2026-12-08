@@ -11,12 +11,12 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=4">
+<link rel="stylesheet" href="/static/app.css?v=5">
 </head>
 <body>
 <div id="login" class="login hidden">
   <form id="loginForm">
-    <div class="brand big"><span class="mark"><svg viewBox="14 12 74 76" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M32 12H88V52L70 70H46V88H14V30ZM46 32V50H66V32Z"/></svg></span><div><b>postmade</b><em>your footage, posted.</em></div></div>
+    <div class="brand big"><span class="mark"><svg class="pim idle" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg></span><div><b>postmade</b><em>your footage, posted.</em></div></div>
     <input type="password" name="password" placeholder="Wachtwoord" autocomplete="current-password" required>
     <button class="btn primary" type="submit">Inloggen</button>
     <p class="err" id="loginErr"></p>
@@ -26,7 +26,7 @@
 <main id="app" class="hidden">
   <!-- MAAK -->
   <section id="tab-make" class="tab">
-    <div class="brand"><span class="mark"><svg viewBox="14 12 74 76" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M32 12H88V52L70 70H46V88H14V30ZM46 32V50H66V32Z"/></svg></span><b>postmade</b><span class="dot" id="statusDot" title=""></span></div>
+    <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg></span><b>postmade</b><span class="dot" id="statusDot" title=""></span></div>
     <header class="top"><h1>Wat wil je maken?</h1></header>
     <div class="recorder">
       <button id="recBtn" class="rec" type="button" aria-label="Inspreken"><span></span></button>
@@ -103,6 +103,6 @@
 </div>
 
 <div id="toast" class="toast"></div>
-<script src="/static/app.js?v=2"></script>
+<script src="/static/app.js?v=5"></script>
 </body>
 </html>

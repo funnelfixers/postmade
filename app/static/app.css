@@ -109,10 +109,35 @@ a.btn{text-decoration:none;display:inline-block}
 .brand b{font-weight:700;font-size:19px;letter-spacing:-.04em;color:var(--text);flex:1}
 .brand .dot{margin-left:auto}
 .mark{width:30px;height:30px;display:grid;place-items:center;flex:none;color:var(--text)}
-.mark svg{width:24px;height:24px;display:block}
+.mark svg{width:26px;height:26px;display:block}
 .brand.big{flex-direction:column;align-items:flex-start;gap:20px;margin:0 0 22px}
 .brand.big .mark{width:64px;height:64px;border-radius:16px;background:var(--card);border:1px solid var(--line)}
-.brand.big .mark svg{width:34px;height:34px}
+.brand.big .mark svg{width:38px;height:38px}
+.brand.big .mark{--eyebg:var(--card)}
 .brand.big b{font-size:40px;line-height:.95;display:block}
 .brand.big em{display:block;font-style:normal;font-weight:500;color:var(--mute);margin-top:8px}
 .lime{color:var(--lime)}
+/* pim: the P character. States: idle listen scan done error */
+.pim{overflow:visible;color:var(--text)}
+.pim *{transform-box:fill-box;transform-origin:50% 50%}
+.pim .pb{transform-origin:50% 100%}
+.pim .pe{fill:var(--eyebg,var(--bg))}
+.pim.idle .pe{animation:pimBlink 4.5s infinite}
+.pim.listen .pe{animation:pimListen .5s ease-in-out infinite alternate}
+.pim.scan .pe{animation:pimScan 1.1s ease-in-out infinite alternate}
+.pim.scan .pb{animation:pimBob 1.1s ease-in-out infinite}
+.pim.done .pe{animation:pimWink 1.6s ease-in-out}
+.pim.done .pb{animation:pimHop 1.6s ease-in-out}
+.pim.error .pe{transform:translateY(5px) scaleY(.35);transition:transform .3s}
+.pim.error .pb{transform:rotate(-6deg);transition:transform .3s}
+@keyframes pimBlink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.08)}}
+@keyframes pimListen{from{transform:scale(.85)}to{transform:scale(1.15)}}
+@keyframes pimScan{from{transform:translateX(-5px)}to{transform:translateX(5px)}}
+@keyframes pimBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes pimWink{0%,20%,60%,100%{transform:scaleY(1)}30%,50%{transform:scaleY(.1)}}
+@keyframes pimHop{0%,15%,45%,100%{transform:translateY(0)}28%{transform:translateY(-8px)}}
+@media (prefers-reduced-motion:reduce){.pim *{animation:none!important}}
+.pimbox{display:flex;flex-direction:column;align-items:center;text-align:center;padding:22px 14px 16px;--eyebg:var(--card)}
+.pimbox .pim{width:76px;height:76px}
+.pimbox p{margin:12px 0 0;color:var(--ink)}
+.empty .pim{width:44px;height:44px;display:block;margin:0 auto 12px;--eyebg:var(--bg)}

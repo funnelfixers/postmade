@@ -5,6 +5,17 @@ const BUSY = ['queued', 'working', 'rendering'];
 const ST = {queued: 'In de wachtrij', working: 'Bezig', rendering: 'Renderen', ready: 'Klaar', error: 'Fout'};
 let ITEMS = [], LIB = [], STATUS = {}, OPEN = null, poll = null;
 
+/* ---------- pim, the P character ---------- */
+const PIM = st => `<svg class="pim ${st || 'idle'}" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg>`;
+let PIM_LOCK = 0;
+function pim(st, el) {
+  const s = (el || document.getElementById('pimTop'))?.querySelector('.pim'); if (!s) return;
+  if (!el && Date.now() < PIM_LOCK && st !== 'listen') return;
+  s.setAttribute('class', 'pim ' + st);
+  if (st === 'done' || st === 'error') { if (!el) PIM_LOCK = Date.now() + 1700; setTimeout(() => { if (s.classList.contains(st)) s.setAttribute('class', 'pim idle'); }, st === 'done' ? 1700 : 3000); }
+}
+const pimEmpty = t => `<div class="empty">${PIM()}${t}</div>`;
+
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2600); }
 async function api(path, opt = {}) {
   const r = await fetch(path, {credentials: 'same-origin', ...opt, headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type': 'application/json', ...(opt.headers || {})} : opt.headers});
@@ -50,15 +61,15 @@ function recorder(btn, target, hint) {
       rec = new MediaRecorder(stream, type ? {mimeType: type} : {}); chunks = [];
       rec.ondataavailable = e => e.data.size && chunks.push(e.data);
       rec.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop()); btn.classList.remove('on'); btn.classList.add('busy');
+        stream.getTracks().forEach(t => t.stop()); btn.classList.remove('on'); btn.classList.add('busy'); pim('scan');
         if (hint) hint.textContent = 'Omzetten naar tekst…';
         const ext = (rec.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
         const fd = new FormData(); fd.append('audio', new Blob(chunks, {type: rec.mimeType}), 'voice.' + ext);
-        try { const r = await api('/api/transcribe', {method: 'POST', body: fd}); target.value = (target.value ? target.value.trim() + '\n' : '') + r.text; target.dispatchEvent(new Event('input')); if (hint) hint.textContent = 'Klaar. Tik om verder in te spreken'; }
-        catch (e) { if (hint) hint.textContent = e.message; else toast(e.message); }
+        try { const r = await api('/api/transcribe', {method: 'POST', body: fd}); target.value = (target.value ? target.value.trim() + '\n' : '') + r.text; target.dispatchEvent(new Event('input')); if (hint) hint.textContent = 'Klaar. Tik om verder in te spreken'; pim('done'); }
+        catch (e) { pim('error'); if (hint) hint.textContent = e.message; else toast(e.message); }
         btn.classList.remove('busy');
       };
-      rec.start(); btn.classList.add('on'); if (hint) hint.textContent = 'Aan het opnemen… tik om te stoppen';
+      rec.start(); btn.classList.add('on'); pim('listen'); if (hint) hint.textContent = 'Aan het opnemen… tik om te stoppen';
     } catch (e) { toast('Geen toegang tot de microfoon'); }
   };
 }
@@ -72,13 +83,13 @@ $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
   const urls = $('#mkUrls').value.split(/\s+/).filter(u => u.includes('instagram.com'));
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt')};
-  $('#mkGo').disabled = true;
+  $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
     $('#mkText').value = ''; $('#mkUrls').value = '';
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
     tab('content'); if (r.ids.length === 1) setTimeout(() => openItem(r.ids[0]), 300);
-  } catch (e) { $('#mkErr').textContent = e.message; }
+  } catch (e) { $('#mkErr').textContent = e.message; pim('error'); }
   $('#mkGo').disabled = false;
 };
 
@@ -88,6 +99,7 @@ async function loadItems() { try { ITEMS = await api('/api/items'); renderList()
 function schedulePoll() {
   clearTimeout(poll);
   const busy = ITEMS.some(i => BUSY.includes(i.status)) || LIB.some(c => ['queued', 'working', 'analysing'].includes(c.status));
+  if (!$('#recBtn').classList.contains('on')) pim(busy ? 'scan' : 'idle');
   if (busy) poll = setTimeout(async () => { await loadItems(); if (!$('#tab-lib').classList.contains('hidden')) loadLib(); if (OPEN) refreshOpen(); }, 4000);
 }
 function thumbOf(it) { return it.media?.slides?.[0] || ''; }
@@ -100,7 +112,7 @@ function card(it) {
 }
 function renderList() {
   const f = segVal('flt'); const xs = ITEMS.filter(i => f === 'all' || i.kind === f);
-  $('#list').innerHTML = xs.length ? xs.map(card).join('') : '<p class="empty">Nog niks. Begin bij Maak.</p>';
+  $('#list').innerHTML = xs.length ? xs.map(card).join('') : pimEmpty('Nog niks. Begin bij Maak.');
   $$('#list .card').forEach(c => c.onclick = () => openItem(c.dataset.id));
 }
 function renderPlan() {
@@ -109,13 +121,13 @@ function renderPlan() {
     const p = it.publish; const done = p.status === 'posted', late = !done && p.at && p.at * 1000 < Date.now();
     const th = it.kind === 'reel' && it.media?.video ? `<video class="th" src="${it.media.video}#t=0.5" muted playsinline preload="metadata"></video>` : `<div class="th" style="background-image:url('${thumbOf(it)}')"></div>`;
     return `<button class="card" data-id="${it.id}">${th}<div class="meta"><div class="t">${esc(it.title)}</div><div class="s">${p.at ? fmtTime(p.at) : ''}</div><span class="pill ${done ? 'ready' : late ? 'error' : 'busy'}">${done ? 'Gepost' : late ? 'Nog niet gepost' : 'Gepland'}</span></div></button>`;
-  }).join('') : '<p class="empty">Nog niks ingepland.</p>';
+  }).join('') : pimEmpty('Nog niks ingepland.');
   $$('#planList .card').forEach(c => c.onclick = () => openItem(c.dataset.id));
 }
 
 /* ---------- item sheet ---------- */
 $('#sheetBack').onclick = () => { OPEN = null; $('#sheet').classList.add('hidden'); loadItems(); };
-async function openItem(id) { OPEN = id; $('#sheet').classList.remove('hidden'); $('#sBody').innerHTML = '<p class="empty">Laden…</p>'; await refreshOpen(true); }
+async function openItem(id) { OPEN = id; $('#sheet').classList.remove('hidden'); $('#sBody').innerHTML = pimEmpty('Even kijken…'); await refreshOpen(true); }
 async function refreshOpen(force) {
   if (!OPEN) return;
   const it = await api('/api/items/' + OPEN);
@@ -124,13 +136,16 @@ async function refreshOpen(force) {
   $('#sStatus').className = 'pill ' + (BUSY.includes(it.status) ? 'busy' : it.status); $('#sStatus').textContent = ST[it.status] || it.status;
   if (!force && was === sig && !BUSY.includes(it.status)) return;
   if (!force && BUSY.includes(it.status) && was === sig) { const lg = $('#sLog'); if (lg) lg.textContent = (it.log || []).join('\n'); return; }
+  const wasBusy = was && BUSY.some(s => was.startsWith(s));
+  if (wasBusy && it.status === 'ready') { it._justDone = true; pim('done'); toast('Staat klaar'); setTimeout(() => $('#pimDone')?.remove(), 4000); }
   $('#sheet').dataset.sig = sig; renderItem(it);
   if (BUSY.includes(it.status)) { clearTimeout(poll); poll = setTimeout(() => { loadItems(); refreshOpen(); }, 4000); }
 }
 function renderItem(it) {
   const b = $('#sBody'); let h = '';
-  if (BUSY.includes(it.status)) h += `<div class="box"><p>${it.status === 'rendering' ? 'Bezig met renderen. Een reel duurt een paar minuten.' : 'Bezig: voorbeeld ophalen, analyseren en plannen.'}</p><div class="log" id="sLog">${esc((it.log || []).join('\n'))}</div></div>`;
-  if (it.status === 'error') h += `<div class="box"><p class="err">${esc(it.error)}</p><button class="btn small" id="retry">Opnieuw proberen</button></div>`;
+  if (BUSY.includes(it.status)) h += `<div class="box pimbox">${PIM('scan')}<p>${it.status === 'rendering' ? 'Ik ben aan het knippen. Een reel duurt een paar minuten.' : it.status === 'queued' ? 'Even wachten, ik kom eraan.' : 'Ik kijk het voorbeeld en je footage door.'}</p></div><div class="log" id="sLog">${esc((it.log || []).join('\n'))}</div>`;
+  if (it.status === 'error') h += `<div class="box pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
+  if (it._justDone) h += `<div class="box pimbox" id="pimDone">${PIM('done')}<p>Staat klaar. Check hem even.</p></div>`;
   if (it.ref) h += `<div class="box"><p class="kv">Voorbeeld: <a class="lime" href="${esc(it.ref.url)}" target="_blank" rel="noopener">@${esc(it.ref.owner)}</a>${it.ref.plays ? ` · ${Number(it.ref.plays).toLocaleString('nl-NL')} views` : ''}</p>${it.ref.summary ? `<p class="kv">${esc(it.ref.summary)}</p>` : ''}</div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   if (it.kind === 'reel' && it.media?.video) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="hint" style="text-align:center">Voorbeeld met het originele geluid. Je upload is stil.</p>' : ''}`;
