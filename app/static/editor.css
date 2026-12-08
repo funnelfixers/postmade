@@ -1,0 +1,51 @@
+/* video editor */
+.ed{position:fixed;inset:0;z-index:11;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
+.ed .sheet-top{position:static}
+.ed .sheet-top .btn{padding:7px 14px}
+#edUndo{font-size:18px;padding:4px 12px}
+.ed-stage{flex:none;display:flex;justify-content:center;padding:10px 0 4px}
+.ed-frame{position:relative;height:min(40vh,420px);aspect-ratio:9/16;border-radius:12px;overflow:hidden;background:#000;cursor:pointer;container-type:inline-size}
+.ed-frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;filter:brightness(.92) saturate(.95) sepia(.08)}
+.ed-frame video.on{opacity:1}
+.ed-text{position:absolute;inset:0;pointer-events:none}
+.ed-blk{position:absolute;left:9%;right:9%;transform:translateY(-50%);text-align:center;color:#fff;font-weight:600;line-height:1.28;letter-spacing:-.01em;text-shadow:0 0 .5em rgba(0,0,0,.45)}
+.ed-blk .lime{color:var(--lime)}
+.ed-play{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:rgba(0,0,0,.45);transition:opacity .2s}
+.ed-play::after{content:'';position:absolute;left:21px;top:16px;border-left:17px solid #fff;border-top:11px solid transparent;border-bottom:11px solid transparent}
+.ed-frame.playing .ed-play{opacity:0}
+.ed-bar-top{display:flex;justify-content:space-between;align-items:center;padding:2px 16px;font-size:13px;color:var(--mute);min-height:34px}
+.ed-bar-top b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+#edSound.off{text-decoration:line-through;color:var(--mute)}
+/* timeline: fixed playhead in the middle, scroll to scrub */
+.ed-tlw{position:relative;flex:none;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.ed-tl{overflow-x:auto;overflow-y:hidden;padding:10px 50vw;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.ed-tl::-webkit-scrollbar{display:none}
+.ed-track{position:relative;height:58px}
+.ed-track.txt{height:26px;margin-top:6px}
+.ed-head{position:absolute;left:50%;top:4px;bottom:4px;width:2px;margin-left:-1px;background:#fff;border-radius:2px;pointer-events:none;box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+.ed-shot{position:absolute;top:0;bottom:0;border-radius:8px;background:#222 left center/auto 100% repeat-x;border:2px solid var(--bg);overflow:hidden;padding:0}
+.ed-shot i{position:absolute;left:4px;bottom:3px;font-style:normal;font-size:10px;padding:1px 5px;border-radius:999px;background:rgba(0,0,0,.65);white-space:nowrap}
+.ed-shot.on{border-color:#fff}
+.ed-shot.gone{border-color:var(--red);background:repeating-linear-gradient(45deg,#1a1a1a 0 6px,#222 6px 12px)}
+.ed-bar{position:absolute;top:0;bottom:0;border-radius:6px;background:var(--card2);border:1.5px solid var(--line);font-size:11px;color:var(--soft);padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.ed-bar.on{border-color:var(--lime);color:var(--text)}
+/* inspector */
+.ed-insp{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 16px calc(env(safe-area-inset-bottom) + 24px)}
+.ed-insp>*{max-width:600px;margin-left:auto;margin-right:auto}
+.ed-clip{display:flex;gap:12px;align-items:center;margin-bottom:14px}
+.ed-clip .th{width:42px;height:74px;border-radius:8px;background:#222 center/cover;flex:none}
+.ed-clip .m{flex:1;min-width:0;display:flex;flex-direction:column;font-size:13px;color:var(--mute)}
+.ed-clip .m b{color:var(--text);font-size:15px}
+.ed-clip .m>span{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ed-sl{display:block;margin:0 0 12px}
+.ed-sl span{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-bottom:4px}
+.ed-sl b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.ed-sl input{padding:0;border:0;background:none;accent-color:#fff;height:28px}
+.ed-sl input:focus{outline:none}
+.ed-lbl{font-size:13px;color:var(--mute);margin:4px 0 8px}
+.ed-lbl .hint{margin:0;font-size:13px}
+.ed-acts{margin:12px 0 4px}
+.ed-add{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.ed-insp textarea{margin-bottom:12px}
+#edPickBody .grid button.cur{outline:2px solid #fff;outline-offset:-2px}
+@media (min-height:820px){.ed-frame{height:min(46vh,520px)}}

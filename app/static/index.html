@@ -12,6 +12,7 @@
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
 <link rel="stylesheet" href="/static/app.css?v=5">
+<link rel="stylesheet" href="/static/editor.css?v=1">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -104,6 +105,23 @@
 </div>
 
 <div id="toast" class="toast"></div>
-<script src="/static/app.js?v=5"></script>
+<div id="editor" class="ed hidden">
+  <header class="sheet-top"><button id="edBack" class="back" aria-label="Terug">←</button><h2>Bewerken</h2>
+    <button id="edUndo" class="btn small ghost" aria-label="Ongedaan maken">↶</button><button id="edDone" class="btn small primary">Klaar</button></header>
+  <div class="ed-stage">
+    <div class="ed-frame" id="edFrame"><video id="edA" class="on" muted playsinline preload="auto"></video><video id="edB" muted playsinline preload="auto"></video>
+      <div class="ed-text" id="edText"></div><span class="ed-play" aria-hidden="true"></span></div>
+    <audio id="edAudio" preload="auto"></audio>
+  </div>
+  <div class="ed-bar-top"><span><b id="edT">0,0</b> / <span id="edDur"></span></span><button id="edSound" class="btn small ghost hidden">Geluid</button></div>
+  <div class="ed-tlw"><div class="ed-tl" id="edTl"><div class="ed-track" id="edShots"></div><div class="ed-track txt" id="edBlocks"></div></div><div class="ed-head"></div></div>
+  <div class="ed-insp" id="edInsp"></div>
+</div>
+<div id="edPick" class="sheet hidden" style="z-index:12">
+  <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2>Kies een clip</h2></header>
+  <div id="edPickBody" class="sheet-body"></div>
+</div>
+<script src="/static/app.js?v=6"></script>
+<script src="/static/editor.js?v=1"></script>
 </body>
 </html>
