@@ -246,7 +246,11 @@ async def edit_timeline(iid: str, req: Request):
         bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': x.get('y')}
         if x.get('size'): bl['size'] = x['size']
         blocks.append(bl)
-    p = it['plan']; p.update(shots=shots, blocks=sorted(blocks, key=lambda x: x['t0']), dur=dur)
+    blocks.sort(key=lambda x: x['t0']); flat = []
+    for bl in blocks:   # text never overlaps: a block starts where the previous one ends
+        if flat: bl['t0'] = max(bl['t0'], flat[-1]['t1'])
+        if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
+    p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
     if b.get('text_size') in ('small', 'medium', 'large'): p['text_size'] = b['text_size']
     db.update('items', iid, plan=p, edited=True)
     if b.get('render'):

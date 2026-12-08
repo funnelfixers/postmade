@@ -55,6 +55,8 @@ async function openEditor(it) {
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null}));
   ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null}));
   ED.size = p.text_size || 'medium';
+  ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
+  ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
   const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
   redraw(); edSeek(0);
 }
@@ -220,17 +222,55 @@ function trimShot(e, i, side) {
     el.querySelector('i').textContent = n1(s.len);
   }, moved => { if (!moved) return; fitBlocks(old); drawTimeline(); edSeek(Math.min(ED.T, ED.dur - 0.01)); });
 }
+/* text blocks share one track: they never overlap and snap like magnets to each other, to cuts and to the playhead */
+function freeGaps(skip) {
+  const o = ED.blocks.filter((b, k) => k !== skip).sort((a, b) => a.t0 - b.t0), g = []; let t = 0;
+  for (const b of o) { if (b.t0 > t + 0.001) g.push([t, b.t0]); t = Math.max(t, b.t1); }
+  if (ED.dur > t + 0.001) g.push([t, ED.dur]);
+  return g;
+}
+function snapPts(skip) {
+  const p = [0, ED.dur, ED.T, ...ED.shots.map(s => s.t0)];
+  ED.blocks.forEach((b, k) => { if (k !== skip) p.push(b.t0, b.t1); });
+  return p;
+}
+function snapTo(t, pts) { let best = t, d = 12 / ED.PX; for (const p of pts) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; } return best; }
+function gapOf(i) {   // the free stretch a block sits in (other blocks left and right of it)
+  const b = ED.blocks[i], m = (b.t0 + b.t1) / 2;
+  return freeGaps(i).find(([g0, g1]) => g0 - 0.001 <= m && m <= g1 + 0.001) || [b.t0, b.t1];
+}
 function trimBlock(e, i, side) {
-  const b = ED.blocks[i], a0 = b.t0, a1 = b.t1;
+  const b = ED.blocks[i], a0 = b.t0, a1 = b.t1, [g0, g1] = gapOf(i), pts = snapPts(i);
   drag(e, d => {
-    if (side === 'l') { b.t0 = clamp(a0 + d, 0, b.t1 - 0.2); showAt(b.t0 + 0.01); }
-    else { b.t1 = clamp(a1 + d, b.t0 + 0.2, ED.dur); showAt(b.t1 - 0.05); }
+    if (side === 'l') { b.t0 = clamp(snapTo(a0 + d, pts), g0, b.t1 - 0.2); showAt(b.t0 + 0.01); }
+    else { b.t1 = clamp(snapTo(a1 + d, pts), b.t0 + 0.2, g1); showAt(b.t1 - 0.05); }
     posTimeline();
   }, () => edSeek(ED.T, true));
 }
 function dragBlock(e, i) {
-  const b = ED.blocks[i], a0 = b.t0, len = b.t1 - b.t0;
-  drag(e, d => { b.t0 = clamp(a0 + d, 0, ED.dur - len); b.t1 = b.t0 + len; posTimeline(); showAt(b.t0 + 0.01); }, () => edSeek(ED.T, true));
+  const b = ED.blocks[i], a0 = b.t0, len = b.t1 - b.t0, gaps = freeGaps(i).filter(([g0, g1]) => g1 - g0 >= len - 0.001), pts = snapPts(i);
+  drag(e, d => {
+    let t = a0 + d;
+    const s0 = snapTo(t, pts), s1 = snapTo(t + len, pts) - len;   // snap the start or the end, whichever is closer
+    const d0 = s0 !== t ? Math.abs(s0 - t) : 1e9, d1 = s1 !== t ? Math.abs(s1 - t) : 1e9;
+    if (d0 < 1e9 || d1 < 1e9) t = d0 <= d1 ? s0 : s1;
+    let best = null, bd = 1e9;   // then into the nearest free stretch it fits, pressed against its neighbour
+    for (const [g0, g1] of gaps) { const c = clamp(t, g0, g1 - len), dd = Math.abs(c - t); if (dd < bd) { bd = dd; best = c; } }
+    if (best == null) return;
+    b.t0 = best; b.t1 = best + len; posTimeline(); showAt(b.t0 + 0.01);
+  }, () => { ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(b)}; drawTimeline(); edSeek(ED.T, true); });
+}
+function placeText(T, want = 2) {   // a free spot for new text at the playhead; text already there makes room
+  const at = ED.blocks.find(b => T >= b.t0 && T < b.t1);
+  if (at && T - at.t0 >= 0.3) {
+    const end = at.t1; at.t1 = T; const nx = Math.min(ED.dur, ...ED.blocks.filter(x => x !== at && x.t0 >= end - 0.001).map(x => x.t0));
+    return [T, Math.min(nx, Math.max(T + want, end))];
+  }
+  const gaps = freeGaps(-1).filter(([g0, g1]) => g1 - g0 >= 0.3);
+  const g = gaps.find(([g0, g1]) => T >= g0 && T < g1 - 0.3) || gaps.find(([g0]) => g0 >= T) || gaps[gaps.length - 1];
+  if (!g) return null;
+  const t0 = T >= g[0] && T < g[1] - 0.3 ? T : g[0];
+  return [t0, Math.min(g[1], t0 + want)];
 }
 function holdToMove(e, i, el) {   // hold a clip, then drag it to a new place
   const x0 = e.clientX, y0 = e.clientY; let on = false;
@@ -304,9 +344,10 @@ function tool(k) {
     if (k === 'edit') return openTextEd(i);
     if (k === 'center') { edPush(); b.y = null; return drawText(); }
     if (k === 'dup') {
-      edPush(); const len = b.t1 - b.t0, nb = {...b, lines: [...b.lines]};
-      nb.t0 = Math.max(0, Math.min(b.t1, ED.dur - len)); nb.t1 = Math.min(ED.dur, nb.t0 + len);
-      ED.blocks.push(nb); ED.sel = {type: 'block', i: ED.blocks.length - 1}; redraw(); return edSeek(nb.t0 + 0.01);
+      const len = b.t1 - b.t0, g = freeGaps(-1).find(([g0, g1]) => g0 >= b.t1 - 0.001 && g1 - g0 >= 0.3) || freeGaps(-1).find(([g0, g1]) => g1 - g0 >= 0.3);
+      if (!g) return toast('Geen ruimte meer voor nog een tekst. Maak een andere korter.');
+      edPush(); const nb = {...b, lines: [...b.lines], t0: g[0], t1: Math.min(g[1], g[0] + len)};
+      ED.blocks.push(nb); ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(nb)}; redraw(); return edSeek(nb.t0 + 0.01);
     }
     if (k === 'del') { edPush(); ED.blocks.splice(i, 1); ED.sel = null; return redraw(); }
   }
@@ -364,8 +405,10 @@ $('#edTxOk').onclick = () => {
   $('#edTextEd').classList.add('hidden'); $('#edTx').blur();
   if (TX == null) {
     if (!lines.length) return;
-    edPush(); const t0 = Math.max(0, Math.min(ED.T, ED.dur - 2)), b = {t0, t1: Math.min(ED.dur, t0 + 2), lines, y: null, size: null};
-    ED.blocks.push(b); ED.sel = {type: 'block', i: ED.blocks.length - 1}; redraw(); return edSeek(b.t0 + 0.01);
+    edPush(); const pl = placeText(ED.T);
+    if (!pl) { ED.hist.pop(); undoState(); return toast('Geen ruimte meer voor tekst. Maak een andere korter.'); }
+    const b = {t0: pl[0], t1: pl[1], lines, y: null, size: null};
+    ED.blocks.push(b); ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(b)}; redraw(); return edSeek(b.t0 + 0.01);
   }
   edPush();
   if (!lines.length) { ED.blocks.splice(TX, 1); ED.sel = null; } else ED.blocks[TX].lines = lines;
