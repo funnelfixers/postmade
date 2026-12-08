@@ -30,6 +30,8 @@ def ingest(lib_id, **_):
         db.update('library', lib_id, status='working')
         dst = os.path.join(config.LIB, f'{lib_id}.mp4')
         kind = media.normalize(c['upload'], dst)
+        try: render.grade(dst)   # LUT once now, so every render of this clip skips it
+        except Exception: traceback.print_exc()
         d = media.duration(dst)
         sp = os.path.join(config.LIB, f'{lib_id}.sheet.jpg'); media.sheet(dst, sp, n=8 if kind == 'photo' else 16)
         media.frame_jpg(dst, min(d / 2, 1.0) if kind == 'photo' else d * 0.3, os.path.join(config.LIB, f'{lib_id}.thumb.jpg'))
@@ -178,3 +180,13 @@ def start():
         if it.get('status') in ('queued', 'working'): enqueue('create', it['id'])
         elif it.get('status') == 'rendering': enqueue('render', it['id'])
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=grade_backlog, daemon=True).start()
+
+def grade_backlog():
+    """Clips uploaded before grading at ingest existed (or after a LUT change): grade them in the background.
+    Until a clip is graded, renders apply the LUT on the fly (slower, same look)."""
+    for c in db.all('library'):
+        f = c.get('file')
+        if c.get('status') == 'ready' and f and os.path.exists(f) and not render.graded(f):
+            try: render.grade(f)
+            except Exception: traceback.print_exc()
