@@ -1,0 +1,48 @@
+"""Claude (writing, vision, planning) and Whisper (voice) over plain HTTP."""
+import base64, json, re, httpx
+from . import config
+
+class AIError(Exception):
+    pass
+
+def _img_block(path_or_bytes, media='image/jpeg'):
+    b = path_or_bytes if isinstance(path_or_bytes, bytes) else open(path_or_bytes, 'rb').read()
+    return {'type': 'image', 'source': {'type': 'base64', 'media_type': media, 'data': base64.b64encode(b).decode()}}
+
+def claude(system, parts, max_tokens=6000, temperature=0.6):
+    """parts: list of str or ('image', path). Returns text."""
+    if not config.ANTHROPIC_API_KEY:
+        raise AIError('ANTHROPIC_API_KEY ontbreekt in Railway Variables')
+    content = []
+    for p in parts:
+        if isinstance(p, tuple) and p[0] == 'image': content.append(_img_block(p[1]))
+        else: content.append({'type': 'text', 'text': str(p)})
+    r = httpx.post('https://api.anthropic.com/v1/messages', timeout=300,
+                   headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
+                   json={'model': config.CLAUDE_MODEL, 'max_tokens': max_tokens, 'temperature': temperature, 'system': system,
+                         'messages': [{'role': 'user', 'content': content}]})
+    if r.status_code != 200:
+        raise AIError(f'Claude API {r.status_code}: {r.text[:400]}')
+    return ''.join(b.get('text', '') for b in r.json()['content'])
+
+def claude_json(system, parts, **kw):
+    txt = claude(system + '\n\nAnswer with ONE JSON object only. No markdown fences, no commentary.', parts, **kw)
+    m = re.search(r'\{.*\}', txt, re.S)
+    if not m: raise AIError('Geen JSON in antwoord: ' + txt[:300])
+    s = m.group(0)
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        s2 = re.sub(r',\s*([}\]])', r'\1', s)   # trailing commas
+        return json.loads(s2)
+
+def transcribe(path, filename='voice.webm'):
+    if not config.OPENAI_API_KEY:
+        raise AIError('OPENAI_API_KEY ontbreekt in Railway Variables (nodig voor inspreken)')
+    with open(path, 'rb') as f:
+        r = httpx.post('https://api.openai.com/v1/audio/transcriptions', timeout=300,
+                       headers={'Authorization': f'Bearer {config.OPENAI_API_KEY}'},
+                       files={'file': (filename, f)}, data={'model': config.TRANSCRIBE_MODEL})
+    if r.status_code != 200:
+        raise AIError(f'Whisper {r.status_code}: {r.text[:300]}')
+    return r.json().get('text', '')

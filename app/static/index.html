@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E0F0C">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Postmade Studio</title>
+<link rel="stylesheet" href="/static/app.css?v=1">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="loginForm">
+    <h1>Postmade</h1>
+    <input type="password" name="password" placeholder="Wachtwoord" autocomplete="current-password" required>
+    <button class="btn primary" type="submit">Inloggen</button>
+    <p class="err" id="loginErr"></p>
+  </form>
+</div>
+
+<main id="app" class="hidden">
+  <!-- MAAK -->
+  <section id="tab-make" class="tab">
+    <header class="top"><h1>Wat wil je maken?</h1><span class="dot" id="statusDot" title=""></span></header>
+    <div class="recorder">
+      <button id="recBtn" class="rec" type="button" aria-label="Inspreken"><span></span></button>
+      <p id="recHint" class="hint">Tik om in te spreken</p>
+    </div>
+    <label class="field"><span>Idee of opdracht</span>
+      <textarea id="mkText" rows="6" placeholder="Bijv. maak een reel zoals deze, maar over mijn ochtendritueel en de school run"></textarea></label>
+    <label class="field"><span>Instagram-links (optioneel, één per regel)</span>
+      <textarea id="mkUrls" rows="3" placeholder="https://www.instagram.com/reel/..."></textarea></label>
+    <div class="field"><span>Wat moet eruit komen?</span>
+      <div class="seg" id="mkMode">
+        <button data-v="concept">Concept</button><button data-v="make" class="on">Maken</button><button data-v="remake">Precies namaken</button>
+      </div>
+      <p class="hint" id="modeHint">Maakt meteen een reel of carousel. Een link gebruik ik als voorbeeld.</p>
+    </div>
+    <div class="field" id="fmtWrap"><span>Format</span>
+      <div class="seg" id="mkFmt"><button data-v="auto" class="on">Laat kiezen</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
+    </div>
+    <button id="mkGo" class="btn primary wide">Start</button>
+    <p class="err" id="mkErr"></p>
+  </section>
+
+  <!-- CONTENT -->
+  <section id="tab-content" class="tab hidden">
+    <header class="top"><h1>Content</h1></header>
+    <div class="chips" id="flt"><button data-v="all" class="on">Alles</button><button data-v="concept">Concepten</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button></div>
+    <div id="list" class="list"></div>
+  </section>
+
+  <!-- PLANNING -->
+  <section id="tab-plan" class="tab hidden">
+    <header class="top"><h1>Planning</h1></header>
+    <div id="planList" class="list"></div>
+  </section>
+
+  <!-- LIBRARY -->
+  <section id="tab-lib" class="tab hidden">
+    <header class="top"><h1>Library</h1><span class="count" id="libCount"></span></header>
+    <label class="upload">
+      <input type="file" id="libFiles" multiple accept="video/*,image/*">
+      <span>Foto's en video's uploaden</span>
+    </label>
+    <input id="libNote" class="note" placeholder="Notitie bij deze upload (optioneel), bijv. 'gym maandag'">
+    <div id="libGrid" class="grid"></div>
+  </section>
+
+  <!-- MERK -->
+  <section id="tab-brand" class="tab hidden">
+    <header class="top"><h1>Merk</h1></header>
+    <div id="keys" class="keys"></div>
+    <div id="brandForm"></div>
+    <button id="brandSave" class="btn primary wide">Opslaan</button>
+  </section>
+
+  <nav class="nav">
+    <button data-tab="make" class="on">Maak</button>
+    <button data-tab="content">Content</button>
+    <button data-tab="plan">Planning</button>
+    <button data-tab="lib">Library</button>
+    <button data-tab="brand">Merk</button>
+  </nav>
+</main>
+
+<!-- ITEM DETAIL -->
+<div id="sheet" class="sheet hidden">
+  <header class="sheet-top"><button id="sheetBack" class="back" aria-label="Terug">←</button><h2 id="sTitle"></h2><span id="sStatus" class="pill"></span></header>
+  <div id="sBody" class="sheet-body"></div>
+</div>
+
+<!-- CLIP DETAIL -->
+<div id="clip" class="sheet hidden">
+  <header class="sheet-top"><button id="clipBack" class="back" aria-label="Terug">←</button><h2>Clip</h2></header>
+  <div id="clipBody" class="sheet-body"></div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="/static/app.js?v=1"></script>
+</body>
+</html>

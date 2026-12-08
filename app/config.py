@@ -1,0 +1,22 @@
+import os
+
+DATA = os.environ.get('DATA_DIR', '/data')
+LIB = os.path.join(DATA, 'library')
+REF = os.path.join(DATA, 'refs')
+OUT = os.path.join(DATA, 'renders')
+UP = os.path.join(DATA, 'uploads')
+for d in (DATA, LIB, REF, OUT, UP):
+    os.makedirs(d, exist_ok=True)
+
+APP_PASSWORD = os.environ.get('APP_PASSWORD', '')
+SECRET = os.environ.get('APP_SECRET') or (APP_PASSWORD + '-postmade-secret')
+PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/') or (
+    'https://' + os.environ['RAILWAY_PUBLIC_DOMAIN'] if os.environ.get('RAILWAY_PUBLIC_DOMAIN') else '')
+
+ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY', '')
+CLAUDE_MODEL = os.environ.get('CLAUDE_MODEL', 'claude-sonnet-5-5')
+OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
+TRANSCRIBE_MODEL = os.environ.get('TRANSCRIBE_MODEL', 'whisper-1')
+APIFY_TOKEN = os.environ.get('APIFY_TOKEN', '')
+
+TZ = os.environ.get('TZ_NAME', 'Europe/Amsterdam')

@@ -1,0 +1,180 @@
+"""Background worker: one job at a time (rendering is CPU heavy)."""
+import os, queue, shutil, threading, time, traceback, zipfile
+from . import ai, config, db, instagram, media, planner
+from .engine import render
+
+Q = queue.Queue()
+SIZES = {'reel': {'small': 52, 'medium': 60, 'large': 72}, 'carousel': {'small': 42, 'medium': 48, 'large': 58}}
+
+def brand():
+    b = db.get('settings', 'brand')
+    if not b:
+        import json
+        env = os.environ.get('BRAND_JSON')   # private brand profile lives in a Railway variable, not in the (public) repo
+        b = json.loads(env) if env else json.load(open(os.path.join(os.path.dirname(__file__), 'brand_seed.json')))
+        db.put('settings', 'brand', b)
+    return b
+
+def log(item_id, msg):
+    it = db.get('items', item_id) or {}
+    lg = (it.get('log') or [])[-40:] + [time.strftime('%H:%M:%S ') + msg]
+    db.update('items', item_id, log=lg)
+
+def enqueue(kind, id, **kw):
+    Q.put((kind, id, kw))
+
+# ---------- library ----------
+def ingest(lib_id, **_):
+    c = db.get('library', lib_id)
+    try:
+        db.update('library', lib_id, status='working')
+        dst = os.path.join(config.LIB, f'{lib_id}.mp4')
+        kind = media.normalize(c['upload'], dst)
+        d = media.duration(dst)
+        sp = os.path.join(config.LIB, f'{lib_id}.sheet.jpg'); media.sheet(dst, sp, n=8 if kind == 'photo' else 16)
+        media.frame_jpg(dst, min(d / 2, 1.0) if kind == 'photo' else d * 0.3, os.path.join(config.LIB, f'{lib_id}.thumb.jpg'))
+        try: os.remove(c['upload'])
+        except OSError: pass
+        db.update('library', lib_id, file=dst, kind=kind, dur=d, sheet=sp, status='analysing')
+        try:
+            a = planner.analyze_clip(sp, d, kind, c.get('note', ''))
+        except Exception as e:   # still usable without AI description
+            db.update('library', lib_id, status='ready', desc=c.get('note') or c.get('name', ''), analyse_error=str(e)[:300]); return
+        db.update('library', lib_id, status='ready', analyse_error=None, desc=a.get('desc', ''), tags=a.get('tags', []), people=a.get('people'),
+                  light=a.get('light'), segs=a.get('segs', []), best=a.get('best'))
+    except Exception as e:
+        db.update('library', lib_id, status='error', error=str(e)[:500]); traceback.print_exc()
+
+# ---------- items ----------
+def _fetch_ref(item_id, url):
+    it = instagram.fetch(url)
+    folder = os.path.join(config.REF, it['_code'])
+    ref = instagram.download_post(it, folder)
+    ref.update({'url': it['_url'], 'caption': it.get('caption', ''), 'owner': it.get('ownerUsername', ''), 'plays': it.get('videoPlayCount'), 'likes': it.get('likesCount')})
+    if ref['kind'] == 'reel' and ref['video'] and media.has_audio(ref['video']):
+        ref['audio'] = media.extract_audio(ref['video'], os.path.join(folder, 'audio.m4a'))
+    log(item_id, f'Voorbeeld opgehaald: @{ref["owner"]} ({ref["kind"]})')
+    planner.analyze_reference(ref, folder)
+    log(item_id, 'Voorbeeld geanalyseerd')
+    return ref
+
+def create(item_id, **_):
+    it = db.get('items', item_id); req = it['request']
+    try:
+        db.update('items', item_id, status='working')
+        b = brand()
+        if req['mode'] == 'concept':
+            c = planner.concept(b, req.get('text', '') + ('\nExample links: ' + ' '.join(req.get('urls', [])) if req.get('urls') else ''))
+            db.update('items', item_id, status='ready', kind='concept', concept=c, title=c.get('title', 'Concept'),
+                      caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
+            log(item_id, 'Concept klaar'); return
+        ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
+        kind = req.get('format') or (ref['kind'] if ref and ref['kind'] in ('reel', 'carousel') else None)
+        if kind in (None, 'auto'): kind = 'carousel' if 'carousel' in (req.get('text') or '').lower() else 'reel'
+        if ref and ref['kind'] == 'photo': ref['kind'] = 'carousel'
+        db.update('items', item_id, kind=kind, ref=ref)
+        log(item_id, f'Plan maken ({kind})')
+        p = planner.plan(b, kind, req.get('text', ''), ref, exact=req['mode'] == 'remake')
+        db.update('items', item_id, plan=p, title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
+        do_render(item_id)
+    except Exception as e:
+        db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
+
+def _clip(cid):
+    c = db.get('library', cid)
+    if not c or c.get('status') != 'ready': return None
+    return c
+
+def engine_plan(it):
+    p = it['plan']; kind = it['kind']; size = SIZES[kind].get(p.get('text_size', 'medium'), SIZES[kind]['medium'])
+    if kind == 'reel':
+        dur = float(p['dur']); shots = []
+        raw = sorted(p['shots'], key=lambda s: float(s['t0']))
+        for i, s in enumerate(raw):
+            c = _clip(s.get('clip_id'))
+            if not c: continue
+            t0 = 0.0 if not shots else shots[-1]['t1']; t1 = dur if i == len(raw) - 1 else float(s['t1'])
+            if t1 - t0 < 0.1: continue
+            sp = s.get('speed'); fac = (sum(sp) / 2 if isinstance(sp, list) else (sp or 1))
+            start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac - 0.05)))
+            e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}
+            if sp: e['speed'] = sp
+            if s.get('zoom'): e['zoom'] = s['zoom']
+            shots.append(e)
+        if not shots: raise RuntimeError('Geen bruikbare clips in het plan')
+        shots[-1]['t1'] = dur
+        blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': b.get('y')}
+                  for b in p.get('blocks', []) if b.get('lines')]
+        return {'dur': dur, 'shots': shots, 'blocks': blocks}
+    slides = []
+    for s in p['slides'][:10]:
+        if s.get('grid'):
+            g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0))} for x in s['grid'] if _clip(x.get('clip_id'))]
+            if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y')})
+        else:
+            c = _clip(s.get('clip_id'))
+            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y')})
+    if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
+    return {'slides': slides}
+
+def do_render(item_id, **_):
+    it = db.get('items', item_id)
+    try:
+        db.update('items', item_id, status='rendering')
+        v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
+        ep = engine_plan(it); L = lambda m: log(item_id, m)
+        if it['kind'] == 'reel':
+            L(f'Reel renderen (v{v})')
+            silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), None, log=lambda m: None)
+            out = {'video': silent}
+            ref = it.get('ref') or {}
+            if ref.get('audio') and os.path.exists(ref['audio']):
+                prev = os.path.join(folder, 'reel-preview.mp4')
+                os.system(f"ffmpeg -v error -y -i '{silent}' -i '{ref['audio']}' -map 0:v -map 1:a -c:v copy -c:a aac -shortest '{prev}'")
+                if os.path.exists(prev): out['preview'] = prev
+        else:
+            L(f'Carousel renderen (v{v})')
+            files = render.render_carousel(ep, folder, log=lambda m: None)
+            zp = os.path.join(folder, 'carousel.zip')
+            with zipfile.ZipFile(zp, 'w') as z:
+                for f in files: z.write(f, os.path.basename(f))
+            out = {'slides': files, 'zip': zp}
+        # write back the text positions the engine chose, so the editor shows them
+        db.update('items', item_id, status='ready', version=v, outputs=out, engine=ep, error=None)
+        L('Klaar')
+    except Exception as e:
+        db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout bij renderen: ' + str(e)[:300]); traceback.print_exc()
+
+def do_revise(item_id, feedback='', **_):
+    it = db.get('items', item_id)
+    try:
+        db.update('items', item_id, status='working'); log(item_id, 'Feedback verwerken: ' + feedback[:120])
+        p = planner.revise(brand(), it, feedback)
+        db.update('items', item_id, plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
+                  feedback=(it.get('feedback') or []) + [feedback])
+        do_render(item_id)
+    except Exception as e:
+        db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
+
+# ---------- publishing ----------
+def caption_of(it):
+    tags = ' '.join(t if t.startswith('#') else '#' + t for t in (it.get('hashtags') or []))
+    return (it.get('caption') or '').strip() + ('\n\n' + tags if tags else '')
+
+HANDLERS = {'ingest': ingest, 'create': create, 'render': do_render, 'revise': do_revise}
+
+def worker():
+    while True:
+        kind, id, kw = Q.get()
+        try: HANDLERS[kind](id, **kw)
+        except Exception: traceback.print_exc()
+        finally: Q.task_done()
+
+def start():
+    # resume unfinished work after a restart
+    for c in db.all('library'):
+        if c.get('status') in ('queued', 'working', 'analysing') and c.get('upload') and os.path.exists(c['upload']): enqueue('ingest', c['id'])
+    for it in db.all('items'):
+        if it.get('status') in ('queued', 'working'): enqueue('create', it['id'])
+        elif it.get('status') == 'rendering': enqueue('render', it['id'])
+    threading.Thread(target=worker, daemon=True).start()
