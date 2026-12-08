@@ -48,13 +48,31 @@ def ingest(lib_id, **_):
         db.update('library', lib_id, status='error', error=str(e)[:500]); traceback.print_exc()
 
 # ---------- items ----------
+def _ref_audio(ref, folder):
+    """The example's sound as audio.m4a: from the video itself, or from the separate audio track Instagram serves now."""
+    for src in (ref.get('video'), ref.get('audio_src')):
+        if src and os.path.exists(src) and media.has_audio(src):
+            return media.extract_audio(src, os.path.join(folder, 'audio.m4a'))
+    return None
+
+def _ensure_ref_audio(item_id, it):
+    """Items fetched while only the silent video track was saved: fetch the example's sound once more."""
+    ref = it.get('ref') or {}
+    if ref.get('kind') != 'reel' or not ref.get('url') or (ref.get('audio') and os.path.exists(ref['audio'])): return ref
+    try:
+        post = instagram.fetch(ref['url']); folder = os.path.join(config.REF, post['_code'])
+        ref = dict(ref, audio_src=instagram.download_audio(post, folder))
+        ref['audio'] = _ref_audio(ref, folder)
+        if ref['audio']: db.update('items', item_id, ref=ref); log(item_id, 'Geluid van het voorbeeld opgehaald')
+    except Exception: traceback.print_exc()
+    return ref
+
 def _fetch_ref(item_id, url):
     it = instagram.fetch(url)
     folder = os.path.join(config.REF, it['_code'])
     ref = instagram.download_post(it, folder)
     ref.update({'url': it['_url'], 'caption': it.get('caption', ''), 'owner': it.get('ownerUsername', ''), 'plays': it.get('videoPlayCount'), 'likes': it.get('likesCount')})
-    if ref['kind'] == 'reel' and ref['video'] and media.has_audio(ref['video']):
-        ref['audio'] = media.extract_audio(ref['video'], os.path.join(folder, 'audio.m4a'))
+    if ref['kind'] == 'reel': ref['audio'] = _ref_audio(ref, folder)
     log(item_id, f'Voorbeeld opgehaald: @{ref["owner"]} ({ref["kind"]})')
     planner.analyze_reference(ref, folder)
     log(item_id, 'Voorbeeld geanalyseerd')
@@ -129,7 +147,7 @@ def do_render(item_id, **_):
             L(f'Reel renderen (v{v})')
             silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), None, log=lambda m: None)
             out = {'video': silent}
-            ref = it.get('ref') or {}
+            ref = _ensure_ref_audio(item_id, it)
             if ref.get('audio') and os.path.exists(ref['audio']):
                 prev = os.path.join(folder, 'reel-preview.mp4')
                 os.system(f"ffmpeg -v error -y -i '{silent}' -i '{ref['audio']}' -map 0:v -map 1:a -c:v copy -c:a aac -shortest '{prev}'")
