@@ -21,24 +21,29 @@ def log(item_id, msg):
     lg = (it.get('log') or [])[-40:] + [time.strftime('%H:%M:%S ') + msg]
     db.update('items', item_id, log=lg)
 
+IQ = queue.Queue()   # uploads get their own worker, so a new clip never waits behind a render
+
 def enqueue(kind, id, **kw):
-    Q.put((kind, id, kw))
+    (IQ if kind == 'ingest' else Q).put((kind, id, kw))
 
 # ---------- library ----------
 def ingest(lib_id, **_):
+    """Upload -> usable clip as fast as possible: convert and thumbnail first (then it can be used),
+    grade, contact sheet and AI description after."""
     c = db.get('library', lib_id)
     try:
         db.update('library', lib_id, status='working')
         dst = os.path.join(config.LIB, f'{lib_id}.mp4')
         kind = media.normalize(c['upload'], dst)
-        try: render.grade(dst)   # LUT once now, so every render of this clip skips it
-        except Exception: traceback.print_exc()
         d = media.duration(dst)
-        sp = os.path.join(config.LIB, f'{lib_id}.sheet.jpg'); media.sheet(dst, sp, n=8 if kind == 'photo' else 16)
         media.frame_jpg(dst, min(d / 2, 1.0) if kind == 'photo' else d * 0.3, os.path.join(config.LIB, f'{lib_id}.thumb.jpg'))
         try: os.remove(c['upload'])
         except OSError: pass
-        db.update('library', lib_id, file=dst, kind=kind, dur=d, sheet=sp, status='analysing')
+        db.update('library', lib_id, file=dst, kind=kind, dur=d, status='analysing')
+        try: render.grade(dst)   # LUT once now, so every render of this clip skips it (until then renders grade on the fly)
+        except Exception: traceback.print_exc()
+        sp = os.path.join(config.LIB, f'{lib_id}.sheet.jpg'); media.sheet(dst, sp, n=8 if kind == 'photo' else 16)
+        db.update('library', lib_id, sheet=sp)
         try:
             a = planner.analyze_clip(sp, d, kind, c.get('note', ''))
         except Exception as e:   # still usable without AI description
@@ -184,12 +189,12 @@ def caption_of(it):
 
 HANDLERS = {'ingest': ingest, 'create': create, 'render': do_render, 'revise': do_revise}
 
-def worker():
+def worker(q=Q):
     while True:
-        kind, id, kw = Q.get()
+        kind, id, kw = q.get()
         try: HANDLERS[kind](id, **kw)
         except Exception: traceback.print_exc()
-        finally: Q.task_done()
+        finally: q.task_done()
 
 def start():
     # resume unfinished work after a restart
@@ -199,6 +204,7 @@ def start():
         if it.get('status') in ('queued', 'working'): enqueue('create', it['id'])
         elif it.get('status') == 'rendering': enqueue('render', it['id'])
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=worker, args=(IQ,), daemon=True).start()
     threading.Thread(target=grade_backlog, daemon=True).start()
 
 def grade_backlog():

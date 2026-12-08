@@ -344,36 +344,57 @@ function renderLib() {
 }
 const CHUNK = 8 * 1024 * 1024;
 let UPS = [];
-async function sendChunk(fd) {
+const wait = ms => new Promise(res => setTimeout(res, ms));
+const visible = () => document.hidden ? new Promise(res => { const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); res(); } }; document.addEventListener('visibilitychange', f); }) : null;
+async function postForm(url, fd, tries = 8) {   // retries with backoff; pauses while the app is in the background (iOS kills requests there)
   for (let t = 0; ; t++) {
+    await visible();
     try {
-      const r = await fetch('/api/library/chunk', {method: 'POST', body: fd, credentials: 'same-origin'});
+      const r = await fetch(url, {method: 'POST', body: fd, credentials: 'same-origin'});
       if (r.status === 401) { showLogin(); throw new Error('login'); }
       const j = await r.json().catch(() => ({}));
-      if (r.ok || r.status === 409) return {ok: r.ok, ...j};
+      if (r.ok || r.status === 409) return {ok: r.ok, status: r.status, ...j};
       throw new Error(j.detail || j.error || r.statusText);
     } catch (e) {
-      if (e.message === 'login' || t >= 3) throw e;
-      await new Promise(res => setTimeout(res, 1500 * (t + 1)));
+      if (e.message === 'login' || t >= tries) throw new Error(e.message === 'login' ? 'Log opnieuw in' : 'Geen verbinding met de server. Probeer het zo nog eens.');
+      await wait(Math.min(15000, 1000 * 2 ** t));
     }
   }
 }
-async function uploadFile(f, note, onPct) {   // chunked, so big iPhone videos get through; returns the library id
+let LOCK = null, LOCKS = 0;   // keep the screen on while uploading, so iOS doesn't cut the upload off
+async function keepAwake(on) {
+  LOCKS += on ? 1 : -1;
+  try {
+    if (LOCKS > 0 && !LOCK && navigator.wakeLock) { LOCK = await navigator.wakeLock.request('screen'); LOCK.onrelease = () => { LOCK = null; }; }
+    if (LOCKS <= 0 && LOCK) { LOCKS = 0; await LOCK.release(); LOCK = null; }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && LOCKS > 0 && !LOCK) { LOCKS--; keepAwake(true); } });
+async function uploadFile(f, note, onPct) {   // 8 MB slices, 3 at a time; returns the library id
   const uid = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g, '').slice(0, 32);
   const name = f.name || (f.type.startsWith('image') ? 'foto.jpg' : 'video.mov');
-  let off = 0;
-  do {
-    let blob;
-    try { blob = new Blob([await f.slice(off, off + CHUNK).arrayBuffer()], {type: 'application/octet-stream'}); }
-    catch (e) { throw new Error(`Kon ${name} niet lezen. Staat hij nog in iCloud? Open hem eerst in Foto's.`); }
-    const last = off + blob.size >= f.size ? 1 : 0;
-    const fd = new FormData(); fd.append('uid', uid); fd.append('offset', off); fd.append('last', last);
-    fd.append('name', name); fd.append('note', note); fd.append('data', blob, 'chunk');
-    const r = await sendChunk(fd);
-    off = r.ok ? off + blob.size : r.have;
-    onPct && onPct(f.size ? Math.min(99, Math.round(off / f.size * 100)) : 99);
-    if (last && r.ok) return r.id;
-  } while (off < f.size || f.size === 0);
+  const offs = []; for (let o = 0; o < f.size; o += CHUNK) offs.push(o);
+  if (!f.size) throw new Error(`${name} is leeg. Kies hem opnieuw.`);
+  let sent = 0, next = 0; onPct && onPct(0);
+  const one = async () => {
+    while (next < offs.length) {
+      const off = offs[next++];
+      let blob;
+      try { blob = new Blob([await f.slice(off, off + CHUNK).arrayBuffer()], {type: 'application/octet-stream'}); }
+      catch (e) { throw new Error(`Kon ${name} niet lezen. Staat hij nog in iCloud? Open hem eerst in Foto's.`); }
+      const fd = new FormData(); fd.append('uid', uid); fd.append('offset', off); fd.append('data', blob, 'chunk');
+      await postForm("/api/library/part", fd);
+      sent += blob.size; onPct && onPct(Math.min(99, Math.round(sent / f.size * 100)));
+    }
+  };
+  await keepAwake(true);
+  try {
+    await Promise.all([one(), one(), one()]);
+    const fd = new FormData(); fd.append('uid', uid); fd.append('total', f.size); fd.append('name', name); fd.append('note', note);
+    const r = await postForm("/api/library/done", fd);
+    if (!r.ok || !r.id) throw new Error(`${name} kwam niet compleet aan. Probeer het opnieuw.`);
+    return r.id;
+  } finally { keepAwake(false); }
 }
 $('#libFiles').onchange = async e => {
   const input = e.target, files = [...input.files]; if (!files.length) return;
