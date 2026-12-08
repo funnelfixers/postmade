@@ -147,11 +147,12 @@ function renderItem(it) {
   if (it.status === 'error') h += `<div class="box pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
   if (it._justDone) h += `<div class="box pimbox" id="pimDone">${PIM('done')}<p>Staat klaar. Check hem even.</p></div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
-  if (it.kind === 'reel' && it.media?.video) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="hint" style="text-align:center">Voorbeeld met het originele geluid. Je upload is stil.</p>' : ''}`;
-  if (it.kind === 'carousel' && it.media?.slides?.length) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
-  if (it.plan && it.kind !== 'concept') h += editorView(it);
-  if (it.kind !== 'concept') h += captionView(it);
-  if (it.outputs) h += publishView(it);
+  const busy = BUSY.includes(it.status);
+  if (!busy && it.kind === 'reel' && it.media?.video) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="hint" style="text-align:center">Voorbeeld met het originele geluid. Je upload is stil.</p>' : ''}`;
+  if (!busy && it.kind === 'carousel' && it.media?.slides?.length) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
+  if (!busy && it.plan && it.kind !== 'concept') h += editorView(it);
+  if (!busy && it.kind !== 'concept') h += captionView(it);
+  if (!busy && it.outputs) h += publishView(it);
   h += `<button class="btn ghost danger small" id="delItem" style="margin-top:18px">Verwijderen</button>`;
   b.innerHTML = h; bindItem(it);
 }
