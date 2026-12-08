@@ -74,3 +74,31 @@
 .ed-texted textarea:focus{outline:none}
 .ed-tx-hint{text-align:center;color:var(--mute);font-size:13px}
 #edPickBody .grid button.cur{outline:2px solid #fff;outline-offset:-2px}
+/* clip picker: upload from the phone */
+#edPickBody .pk-add{aspect-ratio:9/16;border-radius:10px;border:1.5px dashed var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--soft);position:relative;text-align:center;padding:4px}
+#edPickBody .pk-add svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+#edPickBody .pk-add input{position:absolute;inset:0;opacity:0;width:100%;height:100%}
+#edPickBody .pk-up{aspect-ratio:9/16;border-radius:10px;background:#111 center/cover;position:relative;overflow:hidden}
+#edPickBody .pk-up video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.5}
+#edPickBody .pk-up i{position:absolute;left:6px;right:6px;bottom:10px;font-style:normal;font-size:11px;text-align:center}
+#edPickBody .pk-up b{position:absolute;left:0;bottom:0;height:3px;background:#fff;transition:width .3s}
+#edPickBody .pk-up.err i{color:var(--red)}
+/* carousel editor */
+.c-frame{aspect-ratio:4/5}
+.c-frame video{opacity:1}
+.c-grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);pointer-events:none}
+.c-grid span{background:#111 center/cover}
+.c-count{text-align:center;font-size:13px;color:var(--mute);padding:6px 0 2px}
+.c-strip{flex:none;display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:8px 16px 12px;background:var(--bg)}
+.c-strip::-webkit-scrollbar{display:none}
+.c-th{flex:none;width:52px;aspect-ratio:4/5;border-radius:7px;background:#222 center/cover;position:relative;border:2px solid transparent}
+.c-th.sel{border-color:#fff}
+.c-th.gone{border-color:var(--red)}
+.c-th i{position:absolute;left:3px;top:3px;font-style:normal;font-size:10px;padding:0 5px;border-radius:999px;background:rgba(0,0,0,.6)}
+.c-plus{background:#fff;color:#000;display:grid;place-items:center}
+.c-plus svg{width:22px;height:22px}
+.c-moment{display:block;padding:0 4px 6px}
+.c-moment span{display:block;font-size:12px;color:var(--mute);margin-bottom:4px}
+.c-moment input{width:100%;padding:0;border:0;background:none;accent-color:#fff}
+.ed-tools button:disabled{opacity:.3}
+body.editing .toast{bottom:auto;top:calc(env(safe-area-inset-top) + 60px)}

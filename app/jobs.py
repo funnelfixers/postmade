@@ -4,6 +4,7 @@ from . import ai, config, db, instagram, media, planner
 from .engine import render
 
 Q = queue.Queue()
+USABLE = ('analysing', 'ready')   # a clip can be used once its file is converted; the AI description may still be coming
 SIZES = {'reel': {'small': 52, 'medium': 60, 'large': 72}, 'carousel': {'small': 42, 'medium': 48, 'large': 58}}
 
 def brand():
@@ -102,7 +103,7 @@ def create(item_id, **_):
 
 def _clip(cid):
     c = db.get('library', cid)
-    if not c or c.get('status') != 'ready': return None
+    if not c or c.get('status') not in USABLE or not c.get('file'): return None
     return c
 
 def engine_plan(it):
@@ -127,7 +128,7 @@ def engine_plan(it):
                   for b in p.get('blocks', []) if b.get('lines')]
         return {'dur': dur, 'shots': shots, 'blocks': blocks}
     slides = []
-    for s in p['slides'][:10]:
+    for s in p['slides'][:20]:
         if s.get('grid'):
             g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0))} for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y')})

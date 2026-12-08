@@ -12,7 +12,7 @@
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
 <link rel="stylesheet" href="/static/app.css?v=7">
-<link rel="stylesheet" href="/static/editor.css?v=2">
+<link rel="stylesheet" href="/static/editor.css?v=4">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -120,16 +120,28 @@
   <div class="ed-panel hidden" id="edPanel"></div>
   <nav class="ed-tools" id="edTools"></nav>
 </div>
+<div id="carEd" class="ed car hidden">
+  <header class="ed-top"><button id="cBack" class="ed-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><span class="sp"></span>
+    <button id="cUndo" class="ed-ic" aria-label="Ongedaan maken"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
+    <button id="cRedo" class="ed-ic" aria-label="Opnieuw"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
+    <button id="cDone" class="btn small primary">Klaar</button></header>
+  <div class="ed-stage"><div class="ed-frame c-frame" id="cFrame"><video id="cV" muted playsinline preload="auto"></video><div class="c-grid" id="cGrid"></div>
+    <div class="ed-guide"></div><div class="ed-text" id="cText"></div></div></div>
+  <div class="c-count" id="cCount"></div>
+  <div class="c-strip" id="cStrip"></div>
+  <div class="ed-panel hidden" id="cPanel"></div>
+  <nav class="ed-tools" id="cTools"></nav>
+</div>
 <div id="edTextEd" class="ed-texted hidden">
   <div class="ed-tx-top"><button id="edTxCancel" class="btn small ghost">Annuleer</button><button id="edTxOk" class="btn small primary">Gereed</button></div>
   <textarea id="edTx" rows="4" placeholder="Typ je tekst"></textarea>
   <p class="ed-tx-hint">Zet *sterretjes* om het stuk dat lime moet worden.</p>
 </div>
 <div id="edPick" class="sheet hidden" style="z-index:12">
-  <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2>Kies een clip</h2></header>
+  <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2 id="edPickTitle">Kies een clip</h2></header>
   <div id="edPickBody" class="sheet-body"></div>
 </div>
-<script src="/static/app.js?v=9"></script>
-<script src="/static/editor.js?v=3"></script>
+<script src="/static/app.js?v=10"></script>
+<script src="/static/editor.js?v=4"></script>
 </body>
 </html>

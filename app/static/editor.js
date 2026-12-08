@@ -333,7 +333,7 @@ function tool(k) {
       ED.shots.splice(i + 1, 0, nb); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(T);
     }
     if (k === 'speed') return speedPanel(i);
-    if (k === 'replace') return pickClip(c => { edPush(); s.clip_id = c.id; s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s))); redraw(); edSeek(s.t0 + 0.01); }, s.clip_id);
+    if (k === 'replace') return pickClip(c => { edPush(); s.clip_id = c.id; s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s))); redraw(); edSeek(s.t0 + 0.01); }, s.clip_id, {multi: false, title: 'Vervang door'});
     if (k === 'dup') { edPush(); const old = ED.dur; ED.shots.splice(i + 1, 0, {...s}); fitBlocks(old); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(ED.shots[i + 1].t0 + 0.01); }
     if (k === 'del') {
       if (ED.shots.length === 1) return toast('Een reel heeft minstens één clip nodig');
@@ -394,35 +394,76 @@ $('#edText').addEventListener('pointerdown', e => {
   };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
-let TX = null;
-function openTextEd(i) {
-  edPause(); TX = i; const b = i == null ? null : ED.blocks[i];
-  $('#edTx').value = b ? b.lines.join('\n') : ''; $('#edTextEd').classList.remove('hidden'); setTimeout(() => $('#edTx').focus(), 50);
+/* full-screen text input, shared by the reel and carousel editors */
+let TXCB = null;
+function askText(val, cb) {
+  TXCB = cb; $('#edTx').value = val || ''; $('#edTextEd').classList.remove('hidden'); setTimeout(() => $('#edTx').focus(), 50);
 }
-$('#edTxCancel').onclick = () => { $('#edTextEd').classList.add('hidden'); $('#edTx').blur(); };
+$('#edTxCancel').onclick = () => { $('#edTextEd').classList.add('hidden'); $('#edTx').blur(); TXCB = null; };
 $('#edTxOk').onclick = () => {
   const lines = $('#edTx').value.split('\n').map(l => l.trimEnd()).filter(l => l.trim());
   $('#edTextEd').classList.add('hidden'); $('#edTx').blur();
-  if (TX == null) {
-    if (!lines.length) return;
-    edPush(); const pl = placeText(ED.T);
-    if (!pl) { ED.hist.pop(); undoState(); return toast('Geen ruimte meer voor tekst. Maak een andere korter.'); }
-    const b = {t0: pl[0], t1: pl[1], lines, y: null, size: null};
-    ED.blocks.push(b); ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(b)}; redraw(); return edSeek(b.t0 + 0.01);
-  }
-  edPush();
-  if (!lines.length) { ED.blocks.splice(TX, 1); ED.sel = null; } else ED.blocks[TX].lines = lines;
-  redraw();
+  const cb = TXCB; TXCB = null; cb && cb(lines);
 };
+function openTextEd(i) {
+  edPause(); const b = i == null ? null : ED.blocks[i];
+  askText(b ? b.lines.join('\n') : '', lines => {
+    if (i == null) {
+      if (!lines.length) return;
+      edPush(); const pl = placeText(ED.T);
+      if (!pl) { ED.hist.pop(); undoState(); return toast('Geen ruimte meer voor tekst. Maak een andere korter.'); }
+      const nb = {t0: pl[0], t1: pl[1], lines, y: null, size: null};
+      ED.blocks.push(nb); ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(nb)}; redraw(); return edSeek(nb.t0 + 0.01);
+    }
+    edPush();
+    if (!lines.length) { ED.blocks.splice(i, 1); ED.sel = null; } else ED.blocks[i].lines = lines;
+    redraw();
+  });
+}
 
-/* ---------- clip picker ---------- */
-function pickClip(cb, cur) {
-  edPause();
-  const xs = Object.values(ED.lib).filter(c => c.status === 'ready' && c.url).sort((a, b) => (b.created || 0) - (a.created || 0));
-  $('#edPickBody').innerHTML = xs.length ? `<div class="grid">${xs.map(c => `<button data-c="${c.id}" class="${c.id === cur ? 'cur' : ''}" style="background-image:url('${c.thumb || ''}')"><i>${n1(c.dur || 0)}s</i></button>`).join('')}</div>`
-    : pimEmpty('Nog geen clips in je library.');
-  $('#edPick').classList.remove('hidden');
-  $$('#edPickBody [data-c]').forEach(b => b.onclick = () => { $('#edPick').classList.add('hidden'); cb(ED.lib[b.dataset.c]); });
+/* ---------- clip picker: library, or straight from the phone ---------- */
+const USABLE = ['analysing', 'ready'];   // jobs.USABLE: usable once converted, the AI description may still be coming
+let PICK = null;
+function pickClip(cb, cur, opts = {}) {
+  edPause(); PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Kies een clip', ups: [], token: {}};
+  $('#edPickTitle').textContent = PICK.title; drawPick(); $('#edPick').classList.remove('hidden');
+}
+function drawPick() {
+  const P = PICK, xs = Object.values(ED.lib).filter(c => USABLE.includes(c.status) && c.url).sort((a, b) => (b.created || 0) - (a.created || 0));
+  const ups = P.ups.map(u => `<div class="pk-up ${u.err ? 'err' : ''}" style="${u.img ? `background-image:url('${u.img}')` : ''}">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}
+    <i>${u.err ? 'Mislukt' : u.pct < 100 ? `Uploaden ${u.pct}%` : 'Verwerken…'}</i><b style="width:${u.err ? 0 : u.pct}%"></b></div>`).join('');
+  $('#edPickBody').innerHTML = `<div class="grid">
+    <label class="pk-add">${svg(IC.plus)}<span>Uit je telefoon</span><input type="file" id="pkFiles" accept="image/*,video/*" ${P.multi ? 'multiple' : ''}></label>
+    ${ups}${xs.map(c => `<button data-c="${c.id}" class="${c.id === P.cur ? 'cur' : ''}" style="background-image:url('${c.thumb || ''}')"><i>${c.kind === 'photo' ? 'foto' : n1(c.dur || 0) + 's'}</i></button>`).join('')}</div>
+    ${P.ups.some(u => u.pct >= 100 && !u.err && !u.done) ? '<p class="hint" style="text-align:center;margin-top:14px">Ik zet hem om naar het juiste formaat. Als er nog iets rendert, duurt dit even.</p>' : ''}`;
+  $$('#edPickBody [data-c]').forEach(b => b.onclick = () => { closePick(); P.cb(ED.lib[b.dataset.c]); });
+  $('#pkFiles').onchange = e => uploadToPick([...e.target.files]);
+}
+function closePick() { $('#edPick').classList.add('hidden'); if (PICK) { PICK.token.cancel = true; PICK.ups.forEach(u => URL.revokeObjectURL(u.vid || u.img)); } }
+async function uploadToPick(files) {
+  const P = PICK, tok = P.token; if (!files.length) return;
+  const ups = files.map(f => { const url = URL.createObjectURL(f); return f.type.startsWith('video') ? {vid: url, pct: 0} : {img: url, pct: 0}; });
+  P.ups.push(...ups); drawPick();
+  const ids = [];
+  for (let i = 0; i < files.length; i++) {   // upload one by one, in the order picked
+    try { ids[i] = await uploadFile(files[i], '', pct => { ups[i].pct = pct; if (!tok.cancel) drawPick(); }); ups[i].pct = 100; }
+    catch (e) { ups[i].err = 1; toast(e.message); }
+    if (!tok.cancel) drawPick();
+  }
+  const got = [];
+  for (let i = 0; i < files.length; i++) {   // then wait until each one is converted
+    if (!ids[i]) continue;
+    for (let n = 0; n < 300; n++) {
+      let c = null; try { c = await api('/api/library/' + ids[i]); } catch (e) {}
+      if (c && USABLE.includes(c.status) && c.url) { ED.lib[c.id] = c; ups[i].done = 1; got.push(c); break; }
+      if (c && c.status === 'error') { ups[i].err = 1; toast('Dit bestand kon ik niet verwerken'); break; }
+      await new Promise(r => setTimeout(r, 2000));
+    }
+    if (!tok.cancel) drawPick();
+  }
+  if (tok.cancel || !got.length) { if (got.length) toast('Staat in je library'); return; }
+  closePick(); (P.multi ? got : got.slice(0, 1)).forEach(c => P.cb(c));
+  toast(got.length > 1 ? `${got.length} toegevoegd` : 'Toegevoegd');
 }
 
 /* ---------- controls ---------- */
@@ -431,6 +472,110 @@ $('#edDone').onclick = saveEditor;
 $('#edUndo').onclick = edUndo;
 $('#edRedo').onclick = edRedo;
 $('#edPlay').onclick = togglePlay;
-$('#edPickBack').onclick = () => $('#edPick').classList.add('hidden');
+$('#edPickBack').onclick = closePick;
 $('#edSound').onclick = () => { const au = $('#edAudio'); au.muted = !au.muted; $('#edSound').classList.toggle('off', au.muted); if (au.muted) au.pause(); else if (ED.playing) { au.currentTime = ED.T; au.play().catch(() => {}); } };
 addEventListener('resize', () => { if (!$('#editor').classList.contains('hidden')) drawText(); });
+
+/* ---------- carousel editor: slides in a row, add from the library or the phone ---------- */
+const C_SIZE = {small: 42, medium: 48, large: 58};   // jobs.SIZES['carousel']
+const CS = {it: null, slides: [], size: 'medium', i: 0, hist: [], fut: [], dirty: false};
+const cSnap = () => JSON.stringify({slides: CS.slides, size: CS.size, i: CS.i});
+function cPush() { CS.hist.push(cSnap()); if (CS.hist.length > 80) CS.hist.shift(); CS.fut = []; CS.dirty = true; cUndoState(); }
+function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); }
+function cUndoState() { $('#cUndo').disabled = !CS.hist.length; $('#cRedo').disabled = !CS.fut.length; }
+$('#cUndo').onclick = () => { const h = CS.hist.pop(); if (!h) return; CS.fut.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
+$('#cRedo').onclick = () => { const h = CS.fut.pop(); if (!h) return; CS.hist.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
+const cClip = s => ED.lib[s.grid ? s.grid[0]?.clip_id : s.clip_id];
+
+async function openCarousel(it) {
+  Object.assign(CS, {it, i: 0, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
+  CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, size: s.size ?? null,
+                                             grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0})) : null}));
+  $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
+  try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
+  cDraw();
+}
+function closeCarousel(force) {
+  if (!force && CS.dirty && !confirm('Je wijzigingen weggooien?')) return;
+  $('#carEd').classList.add('hidden'); document.body.classList.remove('editing');
+  const v = $('#cV'); v.pause(); v.src = ''; v.dataset.url = '';
+}
+function cDraw() { cPreview(); cStripDraw(); cToolsDraw(); }
+function cPreview() {
+  const s = CS.slides[CS.i], v = $('#cV'), g = $('#cGrid');
+  $('#cCount').textContent = CS.slides.length ? `Slide ${CS.i + 1} van ${CS.slides.length}` : '';
+  if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cText').innerHTML = ''; return; }
+  if (s.grid) { v.style.opacity = 0; g.innerHTML = s.grid.map(x => `<span style="background-image:url('${ED.lib[x.clip_id]?.thumb || ''}')"></span>`).join(''); }
+  else {
+    g.innerHTML = ''; v.style.opacity = 1; const c = ED.lib[s.clip_id];
+    if (c && v.dataset.url !== c.url) { v.dataset.url = c.url; v.src = c.url; v.addEventListener('loadedmetadata', () => { v.currentTime = s.t; }, {once: true}); v.load(); }
+    else if (c) v.currentTime = Math.min(s.t, Math.max(0, (c.dur || 0) - 0.05));
+  }
+  const W = $('#cFrame').clientWidth, px = (s.size || C_SIZE[CS.size]) * W / 1080;
+  $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk sel" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${s.lines.map(l => `<div>${lime(l)}</div>`).join('')}</div>` : '';
+}
+function cStripDraw() {
+  $('#cStrip').innerHTML = CS.slides.map((s, i) => { const c = cClip(s);
+    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" style="${c?.thumb ? `background-image:url('${c.thumb}')` : ''}"><i>${i + 1}</i></button>`; }).join('')
+    + (CS.slides.length < 20 ? `<button class="c-th c-plus" id="cPlus" aria-label="Slide toevoegen">${svg(IC.plus)}</button>` : '');
+  $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; $('#cPanel').classList.add('hidden'); cDraw(); });
+  if ($('#cPlus')) $('#cPlus').onclick = cAdd;
+  $('#cStrip .sel')?.scrollIntoView({inline: 'center', block: 'nearest'});
+}
+const C_TOOLS = [['text', 'Tekst', IC.text], ['moment', 'Moment', IC.speed], ['replace', 'Vervang', IC.swap], ['left', 'Eerder', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Grootte', IC.size], ['del', 'Verwijder', IC.del]];
+function cToolsDraw() {
+  const s = CS.slides[CS.i], c = s && !s.grid ? ED.lib[s.clip_id] : null;
+  $('#cTools').innerHTML = C_TOOLS.filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
+    .map(([k, l, ic]) => `<button data-tool="${k}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? {small: 'Klein', medium: 'Normaal', large: 'Groot'}[CS.size] : l}</span></button>`).join('');
+  $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
+}
+function cAdd() {
+  pickClip(c => { cPush(); const at = Math.min(CS.slides.length, CS.i + 1);
+    CS.slides.splice(at, 0, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), lines: [], y: null, size: null, grid: null}); CS.i = at; cDraw(); },
+    null, {title: 'Slide toevoegen'});
+}
+function cTool(k) {
+  const s = CS.slides[CS.i], i = CS.i;
+  if (k !== 'moment') $('#cPanel').classList.add('hidden');
+  if (k === 'size') { cPush(); CS.size = {small: 'medium', medium: 'large', large: 'small'}[CS.size]; return cDraw(); }
+  if (!s) return;
+  if (k === 'text') return askText(s.lines.join('\n'), lines => { cPush(); s.lines = lines; cDraw(); });
+  if (k === 'replace') return pickClip(c => { cPush(); Object.assign(s, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), grid: null}); cDraw(); }, s.clip_id, {multi: false, title: 'Vervang door'});
+  if (k === 'left' || k === 'right') { const j = i + (k === 'left' ? -1 : 1); if (j < 0 || j >= CS.slides.length) return; cPush(); [CS.slides[i], CS.slides[j]] = [CS.slides[j], CS.slides[i]]; CS.i = j; return cDraw(); }
+  if (k === 'del') { if (CS.slides.length === 1) return toast('Een carousel heeft minstens één slide nodig'); cPush(); CS.slides.splice(i, 1); CS.i = Math.min(i, CS.slides.length - 1); return cDraw(); }
+  if (k === 'moment') {
+    if (!$('#cPanel').classList.contains('hidden')) return $('#cPanel').classList.add('hidden');
+    const c = ED.lib[s.clip_id], max = Math.max(0, (c.dur || 0) - 0.1);
+    $('#cPanel').innerHTML = `<label class="c-moment"><span>Kies het beeld</span><input type="range" id="cT" min="0" max="${max.toFixed(2)}" step="0.04" value="${s.t}"></label>`;
+    $('#cPanel').classList.remove('hidden'); let pushed = false;
+    $('#cT').oninput = e => { if (!pushed) { cPush(); pushed = true; } s.t = +e.target.value; cPreview(); };
+    $('#cT').onchange = () => { pushed = false; cStripDraw(); };
+  }
+}
+/* drag the text up or down on the slide, tap it to type */
+$('#cText').addEventListener('pointerdown', e => {
+  const el = e.target.closest('.ed-blk'); if (!el) return;
+  e.preventDefault(); const s = CS.slides[CS.i], fr = $('#cFrame').getBoundingClientRect(), y0 = e.clientY, by0 = s.y ?? 0.5; let moved = false;
+  const mv = ev => {
+    if (!moved && Math.abs(ev.clientY - y0) < 5) return;
+    if (!moved) { moved = true; cPush(); }
+    const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;
+    s.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); cPreview();
+  };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); $('#cFrame').classList.remove('snap'); if (!moved) cTool('text'); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+});
+$('#cFrame').addEventListener('click', e => { if (!e.target.closest('.ed-blk') && CS.slides[CS.i] && !CS.slides[CS.i].lines.length) cTool('text'); });
+$('#cBack').onclick = () => closeCarousel();
+$('#cDone').onclick = async () => {
+  const bad = CS.slides.findIndex(s => !cClip(s));
+  if (bad >= 0) { CS.i = bad; cDraw(); return toast(`Slide ${bad + 1} staat niet meer in je library. Vervang hem.`); }
+  $('#cDone').disabled = true;
+  try {
+    await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
+      slides: CS.slides.map(s => s.grid ? {grid: s.grid, lines: s.lines, y: s.y, size: s.size} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size})});
+    CS.dirty = false; closeCarousel(true); toast('Opslaan en opnieuw maken…'); refreshOpen(true);
+  } catch (e) { toast(e.message); }
+  $('#cDone').disabled = false;
+};
+addEventListener('resize', () => { if (!$('#carEd').classList.contains('hidden')) cPreview(); });
