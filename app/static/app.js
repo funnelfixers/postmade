@@ -49,7 +49,7 @@ function tab(name) {
   $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
   if (name === 'content' || name === 'plan') loadItems();
-  if (name === 'lib') loadLib();
+  if (name === 'lib') loadLib(true);
   if (name === 'brand') loadBrand();
   if (name === 'make') loadInspo();
   scrollTo(0, 0); requestAnimationFrame(() => growAll($('#tab-' + name)));
@@ -369,15 +369,26 @@ async function prepShare(it) {
 }
 
 /* ---------- library ---------- */
-async function loadLib() { try { LIB = await api('/api/library'); renderLib(); schedulePoll(); } catch (e) {} }
-function renderLib() {
-  $('#libCount').textContent = LIB.length ? LIB.length + (LIB.length === 1 ? ' clip' : ' clips') : '';
-  const lab = {queued: 'wachtrij', working: 'verwerken', analysing: 'analyseren', error: 'fout'};
-  const ups = UPS.map(u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}<i>${u.err ? 'mislukt' : u.pct >= 100 ? 'verwerken' : 'uploaden ' + u.pct + '%'}</i><b style="width:${u.pct}%"></b></button>`).join('');
-  if (!LIB.length && !UPS.length) { $('#libGrid').innerHTML = `<div style="grid-column:1/-1">${pimEmpty('Nog geen beelden. Upload je eerste clips, dan kan ik aan de slag.')}</div>`; return; }
-  $('#libGrid').innerHTML = ups + LIB.map(c => `<button data-id="${c.id}" style="background-image:url('${c.thumb || ''}')" aria-label="${esc(c.desc || 'Clip')}">${lab[c.status] ? `<i class="st">${lab[c.status]}</i>` : ''}${c.kind === 'photo' ? '<i class="dur">foto</i>' : c.dur ? `<i class="dur">${Math.round(c.dur)}s</i>` : ''}</button>`).join('') || '';
-  $$('#libGrid button').forEach(b => b.onclick = () => openClip(b.dataset.id));
+async function loadLib(toEnd) { try { LIB = await api('/api/library'); renderLib(toEnd); schedulePoll(); } catch (e) {} }
+let LIBF = 'all';   // Alles / Foto's / Video's
+const libShown = () => LIB.filter(c => LIBF === 'all' || c.kind === LIBF).slice().reverse();   // oldest first, newest at the bottom (like Photos)
+const mmss = s => { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function renderLib(toEnd) {
+  const ph = LIB.filter(c => c.kind === 'photo').length, vi = LIB.filter(c => c.kind === 'video').length;
+  const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+  $('#libCount').textContent = LIB.length ? [ph && n(ph, 'foto', "foto's"), vi && n(vi, 'video', "video's")].filter(Boolean).join(', ') : '';
+  $('#libSeg').classList.toggle('hidden', !LIB.length);
+  const ups = UPS.map(u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}${u.err ? '<i class="st">!</i>' : ''}<b style="width:${u.pct}%"></b></button>`).join('');
+  const list = libShown();
+  if (!list.length && !UPS.length) { $('#libGrid').innerHTML = `<div class="pempty">${pimEmpty(LIB.length ? (LIBF === 'photo' ? "Nog geen foto's." : "Nog geen video's.") : 'Nog geen beelden. Tik op + en upload je eerste clips, dan kan ik aan de slag.')}</div>`; return; }
+  $('#libGrid').innerHTML = list.map(c => `<button data-id="${c.id}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Foto' : 'Video'}">${
+    c.status === 'error' ? '<i class="st">!</i>' : !c.file ? '<i class="spin"></i>' : ''}${c.kind !== 'photo' && c.dur ? `<i class="dur">${mmss(c.dur)}</i>` : ''}</button>`).join('') + ups;
+  $$('#libGrid button[data-id]').forEach(b => b.onclick = () => openViewer(b.dataset.id));
+  if (toEnd) requestAnimationFrame(() => window.scrollTo(0, document.documentElement.scrollHeight));
 }
+$$('#libSeg button').forEach(b => b.onclick = () => {
+  LIBF = b.dataset.f; $$('#libSeg button').forEach(x => x.classList.toggle('on', x === b)); renderLib(true);
+});
 const CHUNK = 8 * 1024 * 1024;
 let UPS = [];
 const wait = ms => new Promise(res => setTimeout(res, ms));
@@ -434,12 +445,12 @@ async function uploadFile(f, note, onPct) {   // 8 MB slices, 3 at a time; retur
 }
 $('#libFiles').onchange = async e => {
   const input = e.target, files = [...input.files]; if (!files.length) return;
-  const note = $('#libNote').value; let ok = 0, fail = [];
+  const note = ''; let ok = 0, fail = [];
   UPS = files.map(f => { const url = URL.createObjectURL(f); return f.type.startsWith('video') ? {vid: url, pct: 0} : {img: url, pct: 0}; });
-  $('.upload').classList.add('busy'); renderLib(); pim('scan');
+  $('.upload').classList.add('busy'); renderLib(true); pim('scan');
   let next = 0, done = 0;
   const status = () => { const pct = Math.round(UPS.reduce((a, u) => a + (u.err ? 100 : u.pct), 0) / UPS.length);
-    $('#libBtn').textContent = files.length > 1 ? `Uploaden ${done} van ${files.length} klaar · ${pct}%` : `Uploaden ${pct}%`; };
+    $('#libBtn').textContent = files.length > 1 ? `${done}/${files.length} · ${pct}%` : `${pct}%`; };
   const worker = async () => {   // two files at a time: a batch from the camera roll lands much sooner
     while (next < files.length) {
       const i = next++;
@@ -448,24 +459,72 @@ $('#libFiles').onchange = async e => {
     }
   };
   status(); await Promise.all([worker(), worker()]);
-  input.value = ''; $('.upload').classList.remove('busy'); $('#libBtn').textContent = "+ Foto's en video's uploaden";
+  input.value = ''; $('.upload').classList.remove('busy'); $('#libBtn').textContent = '';
   if (fail.length) { pim('error'); toast(`${ok} gelukt, ${fail.length} mislukt. ${fail[0]}`); }
   else { pim('done'); toast(ok === 1 ? 'Geüpload, wordt nu verwerkt' : `${ok} bestanden geüpload, worden nu verwerkt`); }
   UPS.forEach(u => URL.revokeObjectURL(u.vid || u.img)); UPS = UPS.filter(u => u.err);
-  await loadLib(); setTimeout(() => { UPS = []; renderLib(); }, 4000);
+  await loadLib(true); setTimeout(() => { UPS = []; renderLib(); }, 4000);
 };
-$('#clipBack').onclick = () => $('#clip').classList.add('hidden');
-function openClip(id) {
-  const c = LIB.find(x => x.id === id); if (!c) return;
-  $('#clip').classList.remove('hidden');
-  $('#clipBody').innerHTML = `${c.url ? `<video class="player" src="${c.url}" controls playsinline muted></video>` : ''}
-  <div class="box" style="margin-top:12px"><p>${esc(c.desc || (c.status === 'error' ? c.error : 'Nog niet geanalyseerd'))}</p><p class="kv">${esc((c.tags || []).join(' · '))}</p>
-  <p class="kv">${c.kind || ''}${c.dur ? ' · ' + c.dur.toFixed(1) + 's' : ''}</p></div>
-  <label class="field"><span>Notitie (helpt mij bij het kiezen)</span><input id="clipNote" value="${esc(c.note || '')}" placeholder="Bijv. gym maandag"></label>
-  <div class="linkrow"><button class="danger" id="clipDel">Verwijderen</button></div>`;
-  $('#clipNote').onchange = async () => { await api('/api/library/' + id, {method: 'PATCH', body: JSON.stringify({note: $('#clipNote').value})}); toast('Notitie bewaard'); loadLib(); };
-  $('#clipDel').onclick = async () => { if (!confirm('Clip verwijderen?')) return; await api('/api/library/' + id, {method: 'DELETE'}); $('#clip').classList.add('hidden'); loadLib(); };
+/* full-screen viewer, like Photos: swipe left/right to the next one, swipe down or X to close, tap to hide the bars */
+const PV = {list: [], i: 0};
+const pvWhen = c => { if (!c.created) return ''; const d = new Date(c.created * 1000), now = new Date();
+  const day = d.toDateString() === now.toDateString() ? 'Vandaag' : d.toLocaleDateString('nl-NL', {day: 'numeric', month: 'long', ...(d.getFullYear() !== now.getFullYear() ? {year: 'numeric'} : {})});
+  return `<b>${day}</b><span>${d.toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'})}</span>`; };
+function pvSlide(c, cur) {
+  if (!c) return '<div class="pv-slide"></div>';
+  if (!c.url) return `<div class="pv-slide"><img src="${c.thumb || ''}" alt=""><p class="pv-msg">${c.status === 'error' ? 'Verwerken mislukt' : 'Wordt nog verwerkt'}</p></div>`;
+  return c.kind === 'photo' ? `<div class="pv-slide"><video src="${c.url}#t=0.1" muted playsinline preload="auto"></video></div>`
+    : `<div class="pv-slide"><video src="${c.url}" poster="${c.thumb || ''}" playsinline ${cur ? 'controls autoplay' : ''} loop preload="${cur ? 'auto' : 'metadata'}"></video></div>`;
 }
+function pvShow() {
+  const L = PV.list, i = PV.i, t = $('#pvTrack');
+  t.innerHTML = pvSlide(L[i - 1]) + pvSlide(L[i], 1) + pvSlide(L[i + 1]);
+  t.style.transition = 'none'; t.style.transform = 'translateX(-100%)';
+  const cur = $$('#pvTrack .pv-slide')[1].querySelector('video[controls]');
+  if (cur) cur.play().catch(() => { cur.muted = true; cur.play().catch(() => {}); });
+  $('#pvWhen').innerHTML = L[i] ? pvWhen(L[i]) : '';
+}
+function openViewer(id) {
+  PV.list = libShown(); PV.i = Math.max(0, PV.list.findIndex(c => c.id === id));
+  const v = $('#viewer'); v.classList.remove('hidden', 'bare'); v.style.background = ''; document.body.style.overflow = 'hidden'; pvShow();
+}
+function closeViewer() { $$('#pvTrack video').forEach(v => v.pause()); $('#pvTrack').innerHTML = ''; $('#viewer').classList.add('hidden'); document.body.style.overflow = ''; }
+$('#pvClose').onclick = closeViewer;
+$('#pvDel').onclick = async () => {
+  const c = PV.list[PV.i]; if (!c || !confirm(c.kind === 'photo' ? 'Foto verwijderen?' : 'Video verwijderen?')) return;
+  await api('/api/library/' + c.id, {method: 'DELETE'});
+  LIB = LIB.filter(x => x.id !== c.id); PV.list.splice(PV.i, 1); renderLib(); loadLib();
+  if (!PV.list.length) return closeViewer();
+  PV.i = Math.min(PV.i, PV.list.length - 1); pvShow();
+};
+(() => {   // gestures on the viewer
+  const v = $('#viewer'), t = $('#pvTrack'); let x0 = null, y0, dx, dy, axis, t0;
+  v.addEventListener('touchstart', e => { if (e.touches.length !== 1 || e.target.closest('.pv-top')) { x0 = null; return; }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = dy = 0; axis = null; t0 = Date.now(); }, {passive: true});
+  v.addEventListener('touchmove', e => {
+    if (x0 == null) return; dx = e.touches[0].clientX - x0; dy = e.touches[0].clientY - y0;
+    if (!axis && Math.hypot(dx, dy) > 10) axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    if (axis === 'x') { const edge = (dx > 0 && PV.i === 0) || (dx < 0 && PV.i === PV.list.length - 1); t.style.transition = 'none'; t.style.transform = `translateX(calc(-100% + ${edge ? dx / 3 : dx}px))`; }
+    if (axis === 'y' && dy > 0) { const k = Math.min(1, dy / 400); t.style.transition = 'none'; t.style.transform = `translateX(-100%) translateY(${dy}px) scale(${1 - k * .25})`; v.style.background = `rgba(0,0,0,${1 - k})`; v.classList.add('bare'); }
+    if (axis) e.preventDefault();
+  }, {passive: false});
+  v.addEventListener('touchend', () => {
+    if (x0 == null || !axis) return; x0 = null;
+    const fast = Date.now() - t0 < 250, w = v.clientWidth;
+    t.style.transition = 'transform .25s ease';
+    if (axis === 'x') {
+      const dir = (dx < -w / 4 || (fast && dx < -40)) ? 1 : (dx > w / 4 || (fast && dx > 40)) ? -1 : 0, ok = dir && PV.list[PV.i + dir];
+      t.style.transform = ok ? `translateX(${dir > 0 ? -200 : 0}%)` : 'translateX(-100%)';
+      if (ok) { $$('#pvTrack video').forEach(x => x.pause()); setTimeout(() => { PV.i += dir; pvShow(); }, 250); }
+    } else if (dy > 120 || (fast && dy > 50)) closeViewer();
+    else { t.style.transform = 'translateX(-100%)'; v.style.background = ''; v.classList.remove('bare'); }
+  });
+  v.addEventListener('click', e => { if (!e.target.closest('.pv-top,video[controls]')) v.classList.toggle('bare'); });
+  document.addEventListener('keydown', e => { if (v.classList.contains('hidden')) return;
+    if (e.key === 'Escape') closeViewer();
+    const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (d && PV.list[PV.i + d]) { PV.i += d; pvShow(); } });
+})();
 
 /* ---------- inspiratie: posts with traction, from accounts you follow and small accounts found via hashtags ---------- */
 let INSP = {posts: [], accounts: [], sounds: [], state: {}, discover: {}}, IN_ACC = null, IN_TAG = null, IN_SOUND = null, inPoll = null, IN_SUGG = [];

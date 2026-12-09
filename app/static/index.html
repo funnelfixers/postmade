@@ -85,15 +85,14 @@
 
   <!-- LIBRARY -->
   <section id="tab-lib" class="tab hidden">
-    <header class="top"><h1>Library</h1><span class="count" id="libCount"></span></header>
-    <label class="upload btn primary wide">
-      <input type="file" id="libFiles" multiple accept="video/*,image/*">
-      <span id="libBtn">+ Foto's en video's uploaden</span>
-    </label>
-    <details class="more"><summary>Notitie voor deze upload</summary>
-      <input id="libNote" class="note" placeholder="Bijv. gym maandag (helpt bij het kiezen)"></details>
-    <p class="hint">Je iPhone bereidt een video eerst voor (cirkeltje op de thumbnail, bij lange of 4K-video even geduld). Daarna uploadt hij in stukjes. Laat de app open tot hij klaar is, gaat hij even naar de achtergrond dan gaat hij daarna verder.</p>
-    <div id="libGrid" class="grid"></div>
+    <header class="top"><h1>Library</h1>
+      <label class="upload addbtn" aria-label="Foto's en video's uploaden">
+        <input type="file" id="libFiles" multiple accept="video/*,image/*">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="libBtn"></span>
+      </label></header>
+    <div id="libGrid" class="pgrid"></div>
+    <p id="libCount" class="pcount"></p>
+    <div class="seg" id="libSeg" role="tablist"><button data-f="all" class="on">Alles</button><button data-f="photo">Foto's</button><button data-f="video">Video's</button></div>
   </section>
 
   <!-- MERK -->
@@ -139,9 +138,10 @@
 </div>
 
 <!-- CLIP DETAIL -->
-<div id="clip" class="sheet hidden">
-  <header class="sheet-top"><button id="clipBack" class="back" aria-label="Terug">←</button><h2>Clip</h2></header>
-  <div id="clipBody" class="sheet-body"></div>
+<div id="viewer" class="pv hidden">
+  <div class="pv-track" id="pvTrack"></div>
+  <header class="pv-top"><button id="pvClose" class="pv-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="pv-when" id="pvWhen"></div><button id="pvDel" class="pv-ic" aria-label="Verwijderen"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg></button></header>
 </div>
 
 <div id="toast" class="toast"></div>
