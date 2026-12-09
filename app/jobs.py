@@ -93,6 +93,11 @@ def _ref_text_form(p, kind, ref):
     for dst, x in zip(p.get('blocks' if kind == 'reel' else 'slides') or [], src):
         try:
             if x.get('line_h'): dst['size'] = int(max(24, min(140, round(float(x['line_h']) * H / 1.28))))
+            hs = [float(h) for h in (x.get('line_hs') or [])]
+            if hs and len(hs) == len(dst.get('lines') or []) and min(hs) > 0 and max(hs) / min(hs) > 1.15:
+                # words in different sizes, like the example: base size = the smallest row, every row its own scale of that
+                dst['size'] = int(max(24, min(140, round(min(hs) * H / 1.28))))
+                dst['ls'] = [round(min(4.0, h / min(hs)), 2) for h in hs]
             if x.get('y') is not None: dst['y'] = round(max(0.08, min(0.92, float(x['y']))), 3)
             elif kind == 'reel' and x.get('position') in ('upper', 'lower'): dst['y'] = 0.3 if x['position'] == 'upper' else 0.7
         except (TypeError, ValueError): pass
@@ -116,7 +121,7 @@ def create(item_id, **_):
             log(item_id, 'Concept klaar'); return
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
-        if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 2:   # analysed before text size/position were measured
+        if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
             try: log(item_id, 'Tekst van het voorbeeld opmeten'); ref = refs.reanalyse(req['urls'][0])
             except Exception: traceback.print_exc()
         if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
@@ -149,6 +154,12 @@ def _clip(cid):
     if not c or c.get('status') not in USABLE or not c.get('file'): return None
     return c
 
+def row_scales(b):
+    """Per-row text scale (words in different sizes, from a remake), only while it still matches the rows."""
+    ls = b.get('ls'); lines = [l for l in (b.get('lines') or []) if l.strip()]
+    try: return [max(0.5, min(4.0, float(x))) for x in ls] if isinstance(ls, list) and len(ls) == len(lines) else None
+    except (TypeError, ValueError): return None
+
 def engine_plan(it):
     p = it['plan']; kind = it['kind']; size = SIZES[kind].get(p.get('text_size', 'medium'), SIZES[kind]['medium'])
     if kind == 'reel':
@@ -159,7 +170,7 @@ def engine_plan(it):
             if not c: continue
             t0 = 0.0 if not shots else shots[-1]['t1']; t1 = dur if i == len(raw) - 1 else float(s['t1'])
             if t1 - t0 < 0.1: continue
-            sp = s.get('speed'); fac = (sum(sp) / 2 if isinstance(sp, list) else (sp or 1))
+            sp = s.get('speed'); fac = ((render._q(sp[0]) + render._q(sp[1])) / 2 if isinstance(sp, list) and len(sp) == 2 else render._q(sp or 1))
             start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac - 0.05)))
             e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}
             if sp: e['speed'] = sp
@@ -170,19 +181,19 @@ def engine_plan(it):
             shots.append(e)
         if not shots: raise RuntimeError('Geen bruikbare clips in het plan')
         shots[-1]['t1'] = dur
-        blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': b.get('y')}
-                  for b in p.get('blocks', []) if b.get('lines')]
+        blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': b.get('y'),
+                   'ls': row_scales(b)} for b in p.get('blocks', []) if b.get('lines')]
         return {'dur': dur, 'shots': shots, 'blocks': blocks}
     slides = []
     for s in p['slides'][:20]:
         if s.get('grid'):
             g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or []}
                  for x in s['grid'] if _clip(x.get('clip_id'))]
-            if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'),
+            if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
                                  'cols': s.get('cols'), 'rows': s.get('rows')})
         else:
             c = _clip(s.get('clip_id'))
-            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'),
+            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
                                  **{k: s[k] for k in FRAMING if s.get(k) is not None}})
     if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
     return {'slides': slides}

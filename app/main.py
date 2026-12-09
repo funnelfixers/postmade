@@ -289,9 +289,23 @@ def del_lib(lid: str):
     db.delete('library', lid); return {'ok': True}
 
 # ---------- items ----------
+@app.get('/api/items/{iid}/thumb.jpg')
+def item_thumb(iid: str):
+    """Still of a reel for the content list, made once per render. The list used to show a <video> per reel: on the iPhone that meant
+    dozens of range requests and busy video decoders while he played a reel in the sheet, which made playback stutter."""
+    it = db.get('items', iid); v = ((it or {}).get('outputs') or {}).get('video')
+    if not v or not os.path.exists(v): raise HTTPException(404)
+    out = os.path.join(os.path.dirname(v), 'thumb.jpg')
+    if not os.path.exists(out):
+        tmp = out + f'.{os.getpid()}.tmp.jpg'
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', v, '-frames:v', '1', '-vf', 'scale=240:-2', '-q:v', '4', tmp], capture_output=True)
+        if not os.path.exists(tmp): raise HTTPException(500, 'Thumbnail mislukt')
+        os.replace(tmp, out)
+    return FileResponse(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+
 def _item_view(it):
     it = dict(it); o = it.get('outputs') or {}
-    it['media'] = {'video': media_url(o.get('video')), 'preview': media_url(o.get('preview')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
+    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])]}
     ra = (it.get('ref') or {}).get('audio')
     it['media']['audio'] = media_url(ra) if ra and os.path.exists(ra) else None
@@ -361,7 +375,9 @@ async def edit_item(iid: str, req: Request):
     if 'texts' in b and it.get('plan'):
         p = it['plan']; arr = p.get('blocks') if it['kind'] == 'reel' else p.get('slides')
         for i, lines in enumerate(b['texts']):
-            if i < len(arr): arr[i]['lines'] = [l for l in lines if l.strip()]
+            if i < len(arr):
+                arr[i]['lines'] = [l for l in lines if l.strip()]
+                if len(arr[i].get('ls') or []) != len(arr[i]['lines']): arr[i].pop('ls', None)   # row sizes only fit the same rows
         for i, y in enumerate(b.get('ys', [])):
             if i < len(arr): arr[i]['y'] = y
         if 'text_size' in b: p['text_size'] = b['text_size']
@@ -402,6 +418,7 @@ async def edit_timeline(iid: str, req: Request):
         if not lines or t1 - t0 < 0.1: continue
         bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': x.get('y')}
         if x.get('size'): bl['size'] = x['size']
+        if isinstance(x.get('ls'), list) and len(x['ls']) == len(lines): bl['ls'] = x['ls']   # words in different sizes (remake)
         blocks.append(bl)
     blocks.sort(key=lambda x: x['t0']); flat = []
     for bl in blocks:   # text never overlaps: a block starts where the previous one ends
@@ -427,6 +444,7 @@ async def edit_slides(iid: str, req: Request):
     for s in (b.get('slides') or [])[:20]:
         sl = {'lines': [l for l in (s.get('lines') or []) if l.strip()], 'y': s.get('y')}
         if s.get('size'): sl['size'] = s['size']
+        if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
         for k in ('sc', 'px', 'py'):   # framing: zoom and which part of the photo shows
             try:
                 if s.get(k) is not None: sl[k] = round(float(s[k]), 4)
