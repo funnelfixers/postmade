@@ -345,7 +345,7 @@ function select(type, i) { ED.sel = type ? {type, i} : null; closePanel(); drawT
 const TOOLS = {
   none: [['add', 'Clip', IC.plus], ['text', 'Tekst', IC.text], ['size', 'Tekstgrootte', IC.size]],
   shot: [['frame', 'Beeld', IC.frame], ['adjust', 'Aanpassen', IC.adjust], ['split', 'Knip', IC.split], ['speed', 'Snelheid', IC.speed], ['replace', 'Vervang', IC.swap], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
-  block: [['edit', 'Bewerk', IC.edit], ['center', 'Midden', IC.center], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]]
+  block: [['edit', 'Bewerk', IC.edit], ['bsmall', 'Kleiner', IC.size], ['bbig', 'Groter', IC.size], ['center', 'Midden', IC.center], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]]
 };
 function drawTools() {
   const kind = ED.sel?.type || 'none';
@@ -363,6 +363,8 @@ function tool(k) {
     edPush(); const was = ED.size; ED.size = SIZE_NEXT[was] || 'medium';
     ED.blocks.forEach(b => { if (b.size) b.size = Math.round(b.size * ED_SIZE[ED.size] / ED_SIZE[was]); });
     drawTools(); return drawText(); }
+  if (b && (k === 'bsmall' || k === 'bbig')) {   // size of this one block (remakes: every block its own size)
+    edPush(); b.size = Math.max(16, Math.min(200, Math.round((b.size || ED_SIZE[ED.size]) * (k === 'bbig' ? 1.15 : 1 / 1.15)))); return drawText(); }
   if (s) {
     if (k === 'split') {
       const T = ED.T; if (T <= s.t0 + 0.15 || T >= s.t1 - 0.15) return toast('Zet de witte lijn op het punt waar je wilt knippen');

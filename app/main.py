@@ -568,6 +568,7 @@ def _start():
             try: os.remove(fp)
             except OSError: pass
     jobs.brand(); jobs.start()
+    from . import diag; diag.start()   # one-off playback measurements in the deploy logs
 
 app.mount('/static', StaticFiles(directory=STATIC), name='static')
 
