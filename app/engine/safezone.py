@@ -5,12 +5,16 @@ API:
   best_y(cost, text_w, text_h, prefer=0.5, lo=0.10, hi=0.88) -> centre y (0-1). Stays at `prefer` (centre) when that is free. lo/hi = Instagram Reels safe zone (top bar, caption + buttons).
   free_band(cost, lo, hi) -> (top, bottom) fractions of the largest free horizontal band (for big text blocks).
 """
-import os, cv2, numpy as np
+import os, threading, cv2, numpy as np
 M = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'models')
 _face = None; _yolo = None
+_net = threading.Lock()   # one DNN net object is not safe to run from two threads at once (renders warm face maps in parallel)
 KEY = {0: 'person', 15: 'cat', 16: 'dog', 8: 'boat', 63: 'laptop', 66: 'keyboard', 67: 'cell phone', 73: 'book', 62: 'tv', 41: 'cup', 32: 'sports ball', 2: 'car', 4: 'airplane'}
 
 def _yolox(img):
+    with _net: return _yolox_(img)
+
+def _yolox_(img):
     global _yolo
     if _yolo is None: _yolo = cv2.dnn.readNet(os.path.join(M, 't_object_detection_yolox_2022nov.onnx'))
     h, w = img.shape[:2]; r = min(640 / h, 640 / w)
@@ -30,6 +34,9 @@ def _yolox(img):
     return [(int(cls[i]), float(conf[i]), boxes[i]) for i in np.array(idx).flatten()] if len(idx) else []
 
 def _faces(img):
+    with _net: return _faces_(img)
+
+def _faces_(img):
     global _face
     h, w = img.shape[:2]
     if _face is None: _face = cv2.FaceDetectorYN.create(os.path.join(M, 'yunet.onnx'), '', (w, h), 0.6)

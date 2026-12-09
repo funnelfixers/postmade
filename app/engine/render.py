@@ -212,46 +212,89 @@ def grade(clip):
     os.replace(tmp, g); return g
 
 # ---------- reel ----------
-def render_reel(plan, out, audio=None, W=1080, H=1920, log=print):
-    shots = plan['shots']; blocks = plan.get('blocks', []); dur = float(plan['dur'])
-    maxw = W * 0.82
-    # exposure guard for people in shot
-    for s in shots:
+# A reel is made in two passes, so changing only the words never re-renders the footage:
+#   base:   the shots (graded, framed, sped up, zoomed) cut together, no text. Cached per item by base_key(shots).
+#   finish: vignette + text + grain over the base. A few seconds.
+# The base can also start while the words are still being written (jobs.create runs both at once).
+_FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging), so a text-only change skips the face detection
+
+def base_key(plan, W=1080, H=1920):
+    import hashlib, json
+    sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], W, H, os.path.getmtime(LUT_VIDEO)], sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+def render_base(plan, out, W=1080, H=1920):
+    """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
+    shots = plan['shots']; dur = float(plan['dur'])
+    for s in shots:   # exposure guard for people in shot
         if 'gamma' in s: continue
         fr = shot_frames(s, 1, W, H, probe=True)[0]
         g = safezone.lift_gamma(safezone.subject_luma(cv2.cvtColor(np.ascontiguousarray(fr), cv2.COLOR_RGB2BGR)))
         if g < 1: s['gamma'] = round(1 / g, 2)
-    # text block positions: centre, dodge faces of every shot under the block
-    laid = []
-    for b in blocks:
-        size = int(b.get('size') or plan.get('text_size') or 60)
-        items, tw, th = layout(b['lines'], size, maxw)
-        frs = []
-        for s in shots:
-            if s['t0'] < b['t1'] and s['t1'] > b['t0']:
-                d = s['t1'] - s['t0']
-                for k in (0.1, 0.5, 0.9): frs.append(frame_at(s['clip'], s.get('start', 0) + d * k, W, H, s))
-        y = b['y'] if b.get('y') is not None else block_y(frs, tw, th)
-        b['y_used'] = y; laid.append((b, items, (W / 2, H * y)))
-        log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y}')
-    # one ffmpeg graph does everything per frame (multi-threaded): decode, LUT, speed/zoom, vignette + text, grain, encode
+    cmd = ['ffmpeg', '-v', 'error', '-y']; chains = []; k = 0
+    for s in shots:
+        n = int(round(s['t1'] * FPS)) - int(round(s['t0'] * FPS))
+        if n <= 0: continue
+        g = graded(s['clip'])
+        cmd += ['-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{_src_need(s, n) / FPS + 0.5:.3f}', '-i', g or s['clip']]
+        chains.append(f'[{k}:v]{_shot_filter(s, n, W, H, lut=not g, tag=k)}[s{k}]'); k += 1
+    if not k: raise RuntimeError('Geen shots om te renderen')
+    N = int(round(dur * FPS))
+    graph = chains + [''.join(f'[s{i}]' for i in range(k)) + f'concat=n={k}:v=1:a=0,trim=end_frame={N}[vout]']
+    tmp = out + '.part.mp4'
+    cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-r', str(FPS), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12',
+            '-pix_fmt', 'yuv420p', '-an', tmp]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('ffmpeg render: ' + r.stderr[-600:])
+    os.replace(tmp, out)
+    return out
+
+def _shot_faces(s, W, H):
+    import json
+    key = json.dumps([s.get(k) for k in ('clip', 'start', 't0', 't1', 'fit', 'sc', 'px', 'py', 'flip')] + [W, H], default=str)
+    if key not in _FACES:
+        d = s['t1'] - s['t0']; face = None
+        for k in (0.1, 0.5, 0.9):
+            c = safezone.cost_map(frame_at(s['clip'], s.get('start', 0) + d * k, W, H, s)); face = c if face is None else np.maximum(face, c)
+        if len(_FACES) > 300: _FACES.pop(next(iter(_FACES)))
+        _FACES[key] = face
+    return _FACES[key]
+
+def warm_faces(plan, W=1080, H=1920):
+    """Face/head maps of every shot, several shots at once (ffmpeg seeks + DNN). Can run while the words are still being written."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as ex: list(ex.map(lambda s: _shot_faces(s, W, H), plan['shots']))
+
+def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
+    """base: a ready render_base() of these shots (else made here first)."""
+    blocks = plan.get('blocks', []); dur = float(plan['dur']); shots = plan['shots']
+    maxw = W * 0.82
     with tempfile.TemporaryDirectory() as tmp:
-        cmd = ['ffmpeg', '-v', 'error', '-y']; chains = []; k = 0
-        for s in shots:
-            n = int(round(s['t1'] * FPS)) - int(round(s['t0'] * FPS))
-            if n <= 0: continue
-            g = graded(s['clip'])
-            cmd += ['-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{_src_need(s, n) / FPS + 0.5:.3f}', '-i', g or s['clip']]
-            chains.append(f'[{k}:v]{_shot_filter(s, n, W, H, lut=not g, tag=k)}[s{k}]'); k += 1
-        if not k: raise RuntimeError('Geen shots om te renderen')
+        if not (base and os.path.exists(base)): base = render_base(plan, os.path.join(tmp, 'base.mp4'), W, H)
+        # text block positions: centre, dodge faces of every shot under the block
+        if any(b.get('y') is None for b in blocks): warm_faces(plan, W, H)
+        laid = []
+        for b in blocks:
+            size = int(b.get('size') or plan.get('text_size') or 60)
+            items, tw, th = layout(b['lines'], size, maxw)
+            if b.get('y') is not None: y = b['y']
+            else:
+                face = None
+                for s in shots:
+                    if s['t0'] < b['t1'] and s['t1'] > b['t0']:
+                        c = _shot_faces(s, W, H); face = c if face is None else np.maximum(face, c)
+                y = 0.5 if face is None else safezone.center_or_dodge(face, tw, th)
+            b['y_used'] = y; laid.append((b, items, (W / 2, H * y)))
+            log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y}')
         N = int(round(dur * FPS))
-        graph = chains + [''.join(f'[s{i}]' for i in range(k)) + f'concat=n={k}:v=1:a=0,trim=end_frame={N}[v0]']
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-i', base]; graph = []; k = 1
         # vignette + text: one overlay stream, each image converted once and repeated for its stretch of frames
         ovs = _overlays(laid, N, W, H, tmp)
         for j, (f0, f1, png) in enumerate(ovs):
             cmd += ['-i', png]
             graph.append(f'[{k}:v]format=yuva420p,loop=loop={f1 - f0 - 1}:size=1:start=0,setpts=N/{FPS}/TB[o{j}]'); k += 1
         graph.append(''.join(f'[o{j}]' for j in range(len(ovs))) + f'concat=n={len(ovs)}:v=1:a=0[ov]')
+        graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS[v0]')
         graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
         graph.append('[w]noise=c0s=4:c0f=t[vout]')

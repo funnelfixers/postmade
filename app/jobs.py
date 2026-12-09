@@ -109,9 +109,14 @@ def create(item_id, **_):
         log(item_id, f'Plan maken ({kind})')
         p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post)
         if post: p['slides'] = (p.get('slides') or [])[:1]
+        pre = None
+        if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
+            try: ep = engine_plan({'plan': p, 'kind': kind}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
+            except Exception: traceback.print_exc()
         if not exact:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
-            if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
+            if voice.has_voice(b): log(item_id, 'In jouw stem zetten' + (' (beelden renderen tegelijk)' if pre else ''))
             p = voice.polish(b, kind, p, req.get('text', ''))
+        if pre: pre.join()
         voice.remember_draft(item_id, kind, p)
         db.update('items', item_id, plan=p, title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
         do_render(item_id)
@@ -160,6 +165,26 @@ def engine_plan(it):
     if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
     return {'slides': slides}
 
+_base_locks = {}
+def ensure_base(item_id, ep):
+    """The item's footage without text for these shots: reused when only words or text positions changed."""
+    key = render.base_key(ep); folder = os.path.join(config.OUT, item_id); path = os.path.join(folder, f'base-{key}.mp4')
+    with _base_locks.setdefault(item_id, threading.Lock()):
+        if not os.path.exists(path):
+            os.makedirs(folder, exist_ok=True)
+            render.render_base(ep, path)
+            for f in os.listdir(folder):   # keep only the newest base per item (they are large)
+                if f.startswith('base-') and f != os.path.basename(path):
+                    try: os.remove(os.path.join(folder, f))
+                    except OSError: pass
+    return path
+
+def _base_quiet(item_id, ep):
+    try:
+        f = threading.Thread(target=render.warm_faces, args=(ep,), daemon=True); f.start()
+        ensure_base(item_id, ep); f.join()
+    except Exception: traceback.print_exc()   # do_render tries again and reports the error
+
 def do_render(item_id, **_):
     it = db.get('items', item_id)
     try:
@@ -167,8 +192,10 @@ def do_render(item_id, **_):
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
         ep = engine_plan(it); L = lambda m: log(item_id, m)
         if it['kind'] == 'reel':
-            L(f'Reel renderen (v{v})')
-            silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), None, log=lambda m: None)
+            key = render.base_key(ep); have = os.path.exists(os.path.join(config.OUT, item_id, f'base-{key}.mp4'))
+            L(f'Tekst over de beelden (v{v})' if have else f'Reel renderen (v{v})')
+            base = ensure_base(item_id, ep)
+            silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), None, log=lambda m: None, base=base)
             out = {'video': silent}
             ref = _ensure_ref_audio(item_id, it)
             if ref.get('audio') and os.path.exists(ref['audio']):
