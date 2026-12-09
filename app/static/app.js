@@ -245,7 +245,7 @@ function renderItem(it) {
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
   if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Deel naar Instagram</button></div>
-    <p class="subtle">Caption gaat mee op je klembord. In Instagram: ${reel ? 'geluid toevoegen, ' : ''}caption plakken en inplannen.</p>
+    <p class="subtle">Kies Instagram in het deelmenu, dan ${reel ? 'Reel' : 'Bericht'}. De caption staat al op je klembord: plakken, ${reel ? 'geluid toevoegen, ' : ''}posten of inplannen.</p>
     <div class="actions">${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Bewerken</button>` : ''}${it.publish?.status !== 'posted' ? `<button class="btn" id="posted">${CHECK_IC}Staat erop</button>` : ''}</div>`;
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
   if (has) h += publishView(it);
@@ -321,15 +321,33 @@ function bindItem(it) {
   });
   on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); });
   on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Gemarkeerd als gepost'); refreshOpen(true); });
-  on('#share', async () => {
-    try {
-      await navigator.clipboard.writeText(capText()).catch(() => {});
-      const urls = it.kind === 'reel' ? [it.media.video] : it.media.slides;
-      const files = await Promise.all(urls.map(async (u, i) => { const bl = await (await fetch(u)).blob(); return new File([bl], it.kind === 'reel' ? 'reel.mp4' : `slide-${i + 1}.jpg`, {type: bl.type}); }));
-      if (navigator.canShare && navigator.canShare({files})) await navigator.share({files});
-      else toast('Delen kan hier niet. Gebruik Download.');
-    } catch (e) { if (e.name !== 'AbortError') toast(e.message); }
+  on('#share', () => {
+    // iOS only opens the share sheet straight from the tap. So no awaits before share():
+    // the files are fetched ahead (prepShare), and the caption copy runs alongside.
+    const ready = SHARE.key === shareKey(it) && SHARE.files;
+    if (!ready) { prepShare(it); return toast('Even klaarzetten, tik zo nog een keer'); }
+    navigator.clipboard?.writeText(capText()).catch(() => {});
+    if (!(navigator.canShare && navigator.canShare({files: SHARE.files}))) return toast('Delen kan hier niet. Gebruik Download.');
+    navigator.share({files: SHARE.files}).then(() => toast('Caption staat op je klembord')).catch(e => { if (e.name !== 'AbortError') toast(e.message); });
   });
+  if ($('#share')) prepShare(it);
+}
+let SHARE = {key: null, files: null};
+const shareKey = it => it.id + ':' + it.version;
+async function prepShare(it) {
+  const key = shareKey(it); if (SHARE.key === key) return;
+  SHARE = {key, files: null};
+  const btn = $('#share'); if (btn) { btn.disabled = true; btn.lastChild.textContent = 'Klaarzetten…'; }
+  try {
+    const reel = it.kind === 'reel', urls = reel ? [it.media.video] : it.media.slides;
+    const files = await Promise.all(urls.map(async (u, i) => {
+      const r = await fetch(u); if (!r.ok) throw new Error('Bestand niet gevonden');
+      const bl = await r.blob();
+      return new File([bl], reel ? 'reel.mp4' : `slide-${String(i + 1).padStart(2, '0')}.jpg`, {type: reel ? 'video/mp4' : 'image/jpeg'});
+    }));
+    if (SHARE.key === key) SHARE.files = files;
+  } catch (e) { if (SHARE.key === key) SHARE.key = null; }
+  const b = $('#share'); if (b && OPEN === it.id) { b.disabled = false; b.lastChild.textContent = 'Deel naar Instagram'; }
 }
 
 /* ---------- library ---------- */
