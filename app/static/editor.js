@@ -615,7 +615,7 @@ const lookUrl = (id, t, w, h) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(
 async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, size: s.size ?? null,
-                                             grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0})) : null}));
+                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0})) : null}));
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
   cDraw();
@@ -638,14 +638,61 @@ function cPreview() {
     else if (c) v.currentTime = Math.min(s.t, Math.max(0, (c.dur || 0) - 0.05));
     v.style.opacity = CS.scrub ? 1 : 0;
     if (!CS.scrub && c) {   // the finished-slide look (photo LUT + film finish), rendered by the server
-      const u = lookUrl(c.id, s.t, 540, 720);
+      const [lw, lh] = cLookSize(c), u = lookUrl(c.id, s.t, lw, lh);
       if (lk.dataset.u !== u) { lk.classList.remove('on'); lk.dataset.u = u; lk.onload = () => { if (lk.dataset.u === u) lk.classList.add('on'); }; lk.src = u; }
       else lk.classList.add('on');
     } else lk.classList.remove('on');
   }
+  if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); }
   const W = $('#cFrame').clientWidth, px = (s.size || C_SIZE[CS.size]) * W / 1080;
   $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk sel" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${s.lines.map(l => `<div>${lime(l)}</div>`).join('')}</div>` : '';
 }
+/* framing: the photo covers the 3:4 slide by default; pinch to zoom (in, or out until the whole photo shows), drag to move.
+   Same maths as render.cover_vf, so the preview is the slide. */
+function cDims(c) { const v = $('#cV'); return [c?.w || v.videoWidth || 1080, c?.h || v.videoHeight || 1440]; }
+function cLookSize(c) { const [w, h] = cDims(c); let lw = 720, lh = Math.round(720 * h / w); if (lh > 1440) { lh = 1440; lw = Math.round(1440 * w / h); } return [lw, lh]; }
+function cGeom(s, c) {
+  const fr = $('#cFrame'), FW = fr.clientWidth, FH = fr.clientHeight, [w, h] = cDims(c);
+  const k0 = Math.max(FW / w, FH / h), kmin = Math.min(FW / w, FH / h) / k0, sc = clamp(s.sc || 1, kmin, 4), sw = w * k0 * sc, sh = h * k0 * sc;
+  const px = s.px ?? 0.5, py = s.py ?? 0.5;
+  return {FW, FH, sw, sh, kmin, x: sw > FW ? -(sw - FW) * px : (FW - sw) * px, y: sh > FH ? -(sh - FH) * py : (FH - sh) * py};
+}
+function cPlace(s, el, c) {
+  const g = cGeom(s, c);
+  Object.assign(el.style, {left: g.x + 'px', top: g.y + 'px', width: g.sw + 'px', height: g.sh + 'px', right: 'auto', bottom: 'auto', objectFit: 'fill'});
+}
+const CP = new Map(); let CF = null;
+$('#cFrame').addEventListener('pointerdown', e => {
+  const s = CS.slides[CS.i]; if (!s || s.grid || e.target.closest('.ed-blk')) return;
+  CP.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  const base = () => { CF.pts = new Map([...CP].map(([k, p]) => [k, {...p}])); CF.px = s.px ?? 0.5; CF.py = s.py ?? 0.5; CF.sc = s.sc || 1; };
+  if (CP.size > 1) { if (CF) base(); return; }   // second finger: pinch from here
+  CF = {pushed: false}; base();
+  const c = ED.lib[s.clip_id], dist = m => { const [a, b] = [...m.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const mv = ev => {
+    if (!CP.has(ev.pointerId)) return;
+    CP.set(ev.pointerId, {x: ev.clientX, y: ev.clientY});
+    const p0 = CF.pts.get(ev.pointerId); if (!p0) return;
+    const dx = ev.clientX - p0.x, dy = ev.clientY - p0.y;
+    if (!CF.pushed) { if (Math.hypot(dx, dy) < 4) return; CF.pushed = true; cPush(); }
+    if (CP.size >= 2 && CF.pts.size >= 2) {
+      const z = clamp(CF.sc * dist(CP) / Math.max(10, dist(CF.pts)), cGeom({}, c).kmin, 4); s.sc = Math.abs(z - 1) < 0.01 ? null : +z.toFixed(3);
+    } else {
+      const g = cGeom({...s, px: CF.px, py: CF.py}, c);
+      if (Math.abs(g.sw - g.FW) > 2) s.px = +clamp(CF.px + (g.sw > g.FW ? -dx : dx) / Math.abs(g.sw - g.FW), 0, 1).toFixed(4);
+      if (Math.abs(g.sh - g.FH) > 2) s.py = +clamp(CF.py + (g.sh > g.FH ? -dy : dy) / Math.abs(g.sh - g.FH), 0, 1).toFixed(4);
+    }
+    cPlace(s, $('#cLook'), c); cPlace(s, $('#cV'), c);
+  };
+  const up = ev => {
+    CP.delete(ev.pointerId);
+    if (CP.size) { base(); return; }   // one finger left: keep moving from where it is
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+    if (CF.pushed) { CS.moved = Date.now(); cToolsDraw(); }
+    CF = null;
+  };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+});
 function cStripDraw() {
   $('#cStrip').innerHTML = CS.slides.map((s, i) => { const c = cClip(s);
     const u = c && (s.grid ? lookUrl(s.grid[0].clip_id, s.grid[0].t, 104, 138) : lookUrl(s.clip_id, s.t, 104, 138));
@@ -655,10 +702,11 @@ function cStripDraw() {
   if ($('#cPlus')) $('#cPlus').onclick = cAdd;
   $('#cStrip .sel')?.scrollIntoView({inline: 'center', block: 'nearest'});
 }
-const C_TOOLS = [['text', 'Tekst', IC.text], ['moment', 'Moment', IC.speed], ['replace', 'Vervang', IC.swap], ['left', 'Eerder', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Grootte', IC.size], ['del', 'Verwijder', IC.del]];
+const C_TOOLS = [['text', 'Tekst', IC.text], ['fill', 'Vullen', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l-2-2M15 8l2-2M9 16l-2 2M15 16l2 2"/>'], ['moment', 'Moment', IC.speed], ['replace', 'Vervang', IC.swap], ['left', 'Eerder', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Grootte', IC.size], ['del', 'Verwijder', IC.del]];
 function cToolsDraw() {
   const s = CS.slides[CS.i], c = s && !s.grid ? ED.lib[s.clip_id] : null;
   $('#cTools').innerHTML = C_TOOLS.filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
+    .filter(([k]) => k !== 'fill' || (c && (s.sc || s.px != null || s.py != null)))
     .map(([k, l, ic]) => `<button data-tool="${k}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? {small: 'Klein', medium: 'Normaal', large: 'Groot'}[CS.size] : l}</span></button>`).join('');
   $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
 }
@@ -672,6 +720,7 @@ function cTool(k) {
   if (k !== 'moment') $('#cPanel').classList.add('hidden');
   if (k === 'size') { cPush(); CS.size = {small: 'medium', medium: 'large', large: 'small'}[CS.size]; return cDraw(); }
   if (!s) return;
+  if (k === 'fill') { cPush(); s.sc = s.px = s.py = null; return cDraw(); }
   if (k === 'text') return askText(s.lines.join('\n'), lines => { cPush(); s.lines = lines; cDraw(); });
   if (k === 'replace') return pickClip(c => { cPush(); Object.assign(s, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), grid: null}); cDraw(); }, s.clip_id, {multi: false, title: 'Vervang door'});
   if (k === 'left' || k === 'right') { const j = i + (k === 'left' ? -1 : 1); if (j < 0 || j >= CS.slides.length) return; cPush(); [CS.slides[i], CS.slides[j]] = [CS.slides[j], CS.slides[i]]; CS.i = j; return cDraw(); }
@@ -698,7 +747,7 @@ $('#cText').addEventListener('pointerdown', e => {
   const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); $('#cFrame').classList.remove('snap'); if (!moved) cTool('text'); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
-$('#cFrame').addEventListener('click', e => { if (!e.target.closest('.ed-blk') && CS.slides[CS.i] && !CS.slides[CS.i].lines.length) cTool('text'); });
+$('#cFrame').addEventListener('click', e => { if (Date.now() - (CS.moved || 0) < 400) return; if (!e.target.closest('.ed-blk') && CS.slides[CS.i] && !CS.slides[CS.i].lines.length) cTool('text'); });
 $('#cBack').onclick = () => closeCarousel();
 $('#cDone').onclick = async () => {
   const bad = CS.slides.findIndex(s => !cClip(s));
@@ -706,7 +755,7 @@ $('#cDone').onclick = async () => {
   $('#cDone').disabled = true;
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => s.grid ? {grid: s.grid, lines: s.lines, y: s.y, size: s.size} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size})});
+      slides: CS.slides.map(s => s.grid ? {grid: s.grid, lines: s.lines, y: s.y, size: s.size} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size, sc: s.sc, px: s.px, py: s.py})});
     CS.dirty = false; closeCarousel(true); toast('Opslaan en opnieuw maken…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   $('#cDone').disabled = false;
