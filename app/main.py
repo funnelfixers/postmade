@@ -20,6 +20,7 @@ def authed(req: Request):
 @app.middleware('http')
 async def guard(req: Request, call_next):
     p = req.url.path
+    if p == '/api/shortcut/upload': return await call_next(req)   # iPhone Shortcut: checks its own key
     if p.startswith(('/api/', '/media/')) and not p.startswith('/api/login') and not authed(req):
         return JSONResponse({'error': 'login'}, status_code=401)
     return await call_next(req)
@@ -202,6 +203,25 @@ def upload_done(uid: str = Form(...), total: int = Form(...), name: str = Form('
     try: os.remove(os.path.join(config.UP, uid + '.got'))
     except OSError: pass
     db.put('library', lid, {'name': name, 'upload': p, 'note': note, 'status': 'queued'}); jobs.enqueue('ingest', lid)
+    return {'id': lid}
+
+# ---------- iPhone Shortcut: Photos > Share > 'Naar Postmade' sends the original files straight here ----------
+def shortcut_key():
+    return 'pm-' + _sign('shortcut')[:24]
+
+@app.get('/api/shortcut')
+def shortcut_info():
+    return {'key': shortcut_key(), 'url': '/api/shortcut/upload'}
+
+@app.post('/api/shortcut/upload')
+async def shortcut_upload(req: Request, file: UploadFile = File(...), note: str = Form('')):
+    if not hmac.compare_digest(req.headers.get('x-postmade-key', ''), shortcut_key()): raise HTTPException(401, 'Verkeerde sleutel')
+    lid = db.new_id(); ext = os.path.splitext(file.filename or '')[1].lower()
+    if not ext: ext = '.jpg' if (file.content_type or '').startswith('image') else '.mov'
+    p = os.path.join(config.UP, lid + ext)
+    with open(p, 'wb') as fh: shutil.copyfileobj(file.file, fh, 1024 * 1024)
+    if not os.path.getsize(p): os.remove(p); raise HTTPException(400, 'Leeg bestand')
+    db.put('library', lid, {'name': file.filename, 'upload': p, 'note': note, 'status': 'queued', 'via': 'shortcut'}); jobs.enqueue('ingest', lid)
     return {'id': lid}
 
 @app.get('/api/library/{lid}')

@@ -458,6 +458,10 @@ async function loadBrand() {
   $('#keys').innerHTML = [['claude', 'Claude', 'schrijven en plannen'], ['whisper', 'Whisper', 'inspreken'], ['apify', 'Apify', 'Instagram-links ophalen']].map(([key, l, w]) => `<div><span><b>${l}</b> <span class="hint" style="margin:0">· ${w}</span></span><span class="${k[key] ? 'ok' : 'no'}">${k[key] ? 'Verbonden' : 'Ontbreekt'}</span></div>`).join('');
   $('#brandForm').innerHTML = BF.map(([key, l, h]) => `<label class="field"><span>${l}${h ? ` <span style="opacity:.7">· ${h}</span>` : ''}</span><textarea class="auto" rows="${key === 'hashtags' ? 1 : 2}" data-b="${key}">${esc(BRAND[key] || '')}</textarea></label>`).join('');
   growAll($('#brandForm')); brandDirty(false);
+  api('/api/shortcut').then(sc => {
+    $('#scUrl').textContent = location.origin + sc.url;
+    $('#scKey').onclick = async () => { try { await navigator.clipboard.writeText(sc.key); toast('Sleutel gekopieerd'); } catch (e) { toast(sc.key); } };
+  }).catch(() => {});
   $$('[data-b]').forEach(t => t.addEventListener('input', () => brandDirty(true)));
 }
 function brandDirty(d) { const b = $('#brandSave'); b.disabled = !d; b.parentElement.classList.toggle('hidden', !d); }
