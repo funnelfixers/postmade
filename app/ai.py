@@ -17,7 +17,10 @@ def claude(system, parts, max_tokens=6000, temperature=None):
     content = []
     for p in parts:
         if isinstance(p, tuple) and p[0] == 'image': content.append(_img_block(p[1]))
-        else: content.append({'type': 'text', 'text': str(p)})
+        elif p is not None and str(p).strip():   # the API rejects empty text blocks
+            content.append({'type': 'text', 'text': str(p)})
+    if not content:
+        raise AIError('Lege prompt: niets om naar Claude te sturen')
     r = httpx.post('https://api.anthropic.com/v1/messages', timeout=300,
                    headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
                    json={'model': config.CLAUDE_MODEL, 'max_tokens': max_tokens, 'system': system,
