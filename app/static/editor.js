@@ -3,8 +3,9 @@
    pinch to zoom), tap a clip or text to select it, drag its white handles to trim, hold and drag a clip
    to move it, and a toolbar at the bottom that changes with what is selected. Text can be dragged up
    and down on the preview and edited by tapping it. Only "Klaar" triggers a real render. */
-const ED_SIZE = {small: 36, medium: 42, large: 54};   // same as jobs.SIZES['reel']
-const ED_SIZE_L = {small: 'Klein', medium: 'Normaal', large: 'Groot'};
+const ED_SIZE = {small: 36, medium: 42, large: 64, xl: 88, xxl: 116};   // same as jobs.SIZES['reel']
+const ED_SIZE_L = {small: 'Klein', medium: 'Normaal', large: 'Groot', xl: 'Extra groot', xxl: 'Enorm'};
+const SIZE_NEXT = {small: 'medium', medium: 'large', large: 'xl', xl: 'xxl', xxl: 'small'};
 const STRIP_FPS = 2;                                   // main.STRIP_FPS
 const ED = {it: null, lib: {}, shots: [], blocks: [], size: 'medium', sel: null, T: 0, dur: 0, PX: 64, playing: false, hist: [], fut: [], dirty: false};
 const n1 = x => (+x).toFixed(1).replace('.', ',');
@@ -355,7 +356,7 @@ function tool(k) {
   if (k === 'add') return addClip();
   if (k === 'text') return openTextEd(null);
   if (k === 'size') {   // blocks with their own size (remakes, a headline) scale along, so the button always changes what you see
-    edPush(); const was = ED.size; ED.size = {small: 'medium', medium: 'large', large: 'small'}[was];
+    edPush(); const was = ED.size; ED.size = SIZE_NEXT[was] || 'medium';
     ED.blocks.forEach(b => { if (b.size) b.size = Math.round(b.size * ED_SIZE[ED.size] / ED_SIZE[was]); });
     drawTools(); return drawText(); }
   if (s) {
@@ -610,7 +611,7 @@ $('#edSound').onclick = () => { const au = $('#edAudio'); au.muted = !au.muted; 
 addEventListener('resize', () => { if (!$('#editor').classList.contains('hidden')) drawText(); });
 
 /* ---------- carousel editor: slides in a row, add from the library or the phone ---------- */
-const C_SIZE = {small: 30, medium: 34, large: 46};   // jobs.SIZES['carousel']
+const C_SIZE = {small: 30, medium: 34, large: 52, xl: 72, xxl: 96};   // jobs.SIZES['carousel']
 const CS = {it: null, slides: [], size: 'medium', i: 0, hist: [], fut: [], dirty: false};
 const cSnap = () => JSON.stringify({slides: CS.slides, size: CS.size, i: CS.i});
 function cPush() { CS.hist.push(cSnap()); if (CS.hist.length > 80) CS.hist.shift(); CS.fut = []; CS.dirty = true; cUndoState(); }
@@ -737,7 +738,7 @@ function cToolsDraw() {
   $('#cTools').innerHTML = C_TOOLS.filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
     .filter(([k]) => k !== 'fill' || (c && (tg.sc || tg.px != null || tg.py != null)))
     .filter(([k]) => !(s?.grid && CS.tile == null && k === 'replace'))
-    .map(([k, l, ic]) => `<button data-tool="${k}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? {small: 'Klein', medium: 'Normaal', large: 'Groot'}[CS.size] : l}</span></button>`).join('');
+    .map(([k, l, ic]) => `<button data-tool="${k}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
   $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
 }
 function cAdd() {
@@ -749,7 +750,7 @@ function cTool(k) {
   const s = CS.slides[CS.i], i = CS.i;
   if (k !== 'moment') $('#cPanel').classList.add('hidden');
   if (k === 'size') {   // slides with their own size (remakes, the cover) scale along: otherwise the button did nothing on them
-    cPush(); const was = CS.size; CS.size = {small: 'medium', medium: 'large', large: 'small'}[was];
+    cPush(); const was = CS.size; CS.size = SIZE_NEXT[was] || 'medium';
     CS.slides.forEach(x => { if (x.size) x.size = Math.round(x.size * C_SIZE[CS.size] / C_SIZE[was]); });
     return cDraw(); }
   if (!s) return;

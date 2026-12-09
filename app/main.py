@@ -408,7 +408,7 @@ async def edit_timeline(iid: str, req: Request):
         if flat: bl['t0'] = max(bl['t0'], flat[-1]['t1'])
         if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
-    if b.get('text_size') in ('small', 'medium', 'large'): p['text_size'] = b['text_size']
+    if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True))
     if b.get('render'):
         db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
@@ -447,7 +447,7 @@ async def edit_slides(iid: str, req: Request):
         slides.append(sl)
     if not slides: raise HTTPException(400, 'Een carousel heeft minstens één slide nodig')
     p = it['plan']; p['slides'] = slides
-    if b.get('text_size') in ('small', 'medium', 'large'): p['text_size'] = b['text_size']
+    if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True))
     if b.get('render'):
         db.update('items', iid, status='queued'); jobs.enqueue('render', iid)

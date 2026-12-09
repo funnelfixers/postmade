@@ -6,7 +6,7 @@ from .engine import render
 Q = queue.Queue()
 USABLE = ('analysing', 'ready')   # a clip can be used once its file is converted; the AI description may still be coming
 # house look: small text like the reference feed (~2% of the frame height); 'large' is for a cover headline
-SIZES = {'reel': {'small': 36, 'medium': 42, 'large': 54}, 'carousel': {'small': 30, 'medium': 34, 'large': 46}}
+SIZES = {'reel': {'small': 36, 'medium': 42, 'large': 64, 'xl': 88, 'xxl': 116}, 'carousel': {'small': 30, 'medium': 34, 'large': 52, 'xl': 72, 'xxl': 96}}
 
 def brand():
     b = db.get('settings', 'brand')
