@@ -15,6 +15,7 @@ PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/') or (
 
 ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY', '')
 CLAUDE_MODEL = os.environ.get('CLAUDE_MODEL', 'claude-sonnet-5-5')
+WRITER_MODEL = os.environ.get('WRITER_MODEL', 'claude-opus-5-5')   # the voice pass: only the words, so the strongest writer is worth it
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 TRANSCRIBE_MODEL = os.environ.get('TRANSCRIBE_MODEL', 'whisper-1')
 APIFY_TOKEN = os.environ.get('APIFY_TOKEN', '')

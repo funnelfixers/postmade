@@ -9,7 +9,7 @@ def _img_block(path_or_bytes, media='image/jpeg'):
     b = path_or_bytes if isinstance(path_or_bytes, bytes) else open(path_or_bytes, 'rb').read()
     return {'type': 'image', 'source': {'type': 'base64', 'media_type': media, 'data': base64.b64encode(b).decode()}}
 
-def claude(system, parts, max_tokens=6000, temperature=None):
+def claude(system, parts, max_tokens=6000, temperature=None, model=None):
     """parts: list of str or ('image', path). Returns text.
     temperature is accepted for old call sites but not sent: newer models reject it."""
     if not config.ANTHROPIC_API_KEY:
@@ -23,7 +23,7 @@ def claude(system, parts, max_tokens=6000, temperature=None):
         raise AIError('Lege prompt: niets om naar Claude te sturen')
     r = httpx.post('https://api.anthropic.com/v1/messages', timeout=300,
                    headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
-                   json={'model': config.CLAUDE_MODEL, 'max_tokens': max_tokens, 'system': system,
+                   json={'model': model or config.CLAUDE_MODEL, 'max_tokens': max_tokens, 'system': system,
                          'messages': [{'role': 'user', 'content': content}]})
     if r.status_code != 200:
         raise AIError(f'Claude API {r.status_code}: {r.text[:400]}')

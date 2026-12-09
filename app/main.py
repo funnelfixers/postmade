@@ -3,7 +3,7 @@ import hashlib, hmac, json, os, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from . import ai, config, db, instagram, jobs
+from . import ai, config, db, instagram, jobs, voice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -85,6 +85,29 @@ def get_brand():
 async def put_brand(req: Request):
     b = await req.json(); b.pop('id', None)
     return db.put('settings', 'brand', b)
+
+@app.get('/api/brand/voice')
+def voice_status():
+    return {'edits': voice.edit_count()}
+
+@app.post('/api/brand/voice')
+def voice_analyze():
+    """Distil a voice card from his real posts and his corrections. Returns it; the app shows it to edit before saving."""
+    try: return {'voice': voice.analyze(jobs.brand())}
+    except ai.AIError as e: raise HTTPException(400, str(e))
+
+@app.post('/api/brand/examples')
+async def voice_examples(req: Request):
+    """Fetch his own latest posts from Instagram as example text."""
+    b = await req.json()
+    try: h, txt = voice.fetch_own_posts(b.get('handle') or '')
+    except ai.AIError as e: raise HTTPException(400, str(e))
+    except Exception as e: raise HTTPException(502, f'Ophalen mislukt: {str(e)[:200]}')
+    return {'handle': h, 'examples': txt}
+
+@app.delete('/api/brand/edits')
+def voice_forget():
+    voice.forget_edits(); return {'ok': True}
 
 # ---------- library ----------
 def _lib_view(c):
@@ -316,7 +339,7 @@ async def edit_item(iid: str, req: Request):
             if i < len(arr): arr[i]['y'] = y
         if 'text_size' in b: p['text_size'] = b['text_size']
         upd['plan'] = p
-    db.update('items', iid, **upd)
+    voice.learn(db.update('items', iid, **upd))
     if b.get('render') and it.get('plan'):
         db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
@@ -359,7 +382,7 @@ async def edit_timeline(iid: str, req: Request):
         if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
     if b.get('text_size') in ('small', 'medium', 'large'): p['text_size'] = b['text_size']
-    db.update('items', iid, plan=p, edited=True)
+    voice.learn(db.update('items', iid, plan=p, edited=True))
     if b.get('render'):
         db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
@@ -385,7 +408,7 @@ async def edit_slides(iid: str, req: Request):
     if not slides: raise HTTPException(400, 'Een carousel heeft minstens één slide nodig')
     p = it['plan']; p['slides'] = slides
     if b.get('text_size') in ('small', 'medium', 'large'): p['text_size'] = b['text_size']
-    db.update('items', iid, plan=p, edited=True)
+    voice.learn(db.update('items', iid, plan=p, edited=True))
     if b.get('render'):
         db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
