@@ -19,21 +19,30 @@ def has_audio(path):
     r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', path], capture_output=True, text=True)
     return bool(r.stdout.strip())
 
+def photo_jpg(src):
+    """A phone photo as a plain upright sRGB JPEG. HEIC goes through pillow-heif: ffmpeg picks the wrong image in an iPhone HEIC
+    (the grey half-size HDR gain map, sideways), which made photos dark and colourless. Orientation and the Display P3 profile are applied."""
+    import io
+    from PIL import ImageCms, ImageOps
+    if os.path.splitext(src)[1].lower() in ('.heic', '.heif'):
+        import pillow_heif; pillow_heif.register_heif_opener()
+    im = Image.open(src); im = ImageOps.exif_transpose(im)
+    icc = im.info.get('icc_profile')
+    if im.mode not in ('RGB', 'L'): im = im.convert('RGB')
+    if icc:
+        try: im = ImageCms.profileToProfile(im, ImageCms.ImageCmsProfile(io.BytesIO(icc)), ImageCms.createProfile('sRGB'), outputMode='RGB')
+        except Exception as e: print('icc convert failed:', e, flush=True)
+    jpg = src + '.jpg'; im.convert('RGB').save(jpg, quality=95)
+    return jpg
+
 def normalize(src, dst):
     """Any phone video/photo -> H.264 mp4 at most 1080 on the short side, in its own aspect ratio (photos become a 4s still clip).
     Nothing is cropped here: the editor and the render decide per shot how a clip fills the 9:16 frame."""
     ext = os.path.splitext(src)[1].lower()
     vf = "scale=w='2*trunc(min(iw,if(gt(iw,ih),1920,1080))/2)':h=-2,fps=30,format=yuv420p"
     if ext in IMG_EXT:
-        if ext in ('.heic', '.heif'):
-            jpg = src + '.jpg'
-            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, jpg]); src = jpg
-            if not os.path.exists(jpg):
-                from PIL import Image as _I
-                try:
-                    import pillow_heif; pillow_heif.register_heif_opener()
-                    _I.open(src.replace('.jpg', '')).convert('RGB').save(jpg, quality=95); src = jpg
-                except Exception: pass
+        try: src = photo_jpg(src)
+        except Exception as e: print('photo_jpg failed, ffmpeg reads it as is:', e, flush=True)
         cmd = ['ffmpeg', '-v', 'error', '-y', '-loop', '1', '-t', '4', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-an', dst]
         kind = 'photo'
     else:
