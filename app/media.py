@@ -76,6 +76,27 @@ def cuts(src, thr=0.22):
     r = subprocess.run(['ffmpeg', '-i', src, '-vf', f"select='gt(scene,{thr})',showinfo", '-f', 'null', '-'], capture_output=True, text=True)
     return [round(float(x), 3) for x in re.findall(r'pts_time:([0-9.]+)', r.stderr)]
 
+def band_changes(src, bands, fps=30, w=144, h=256):
+    """Moments (s) where the picture inside each horizontal band (y0, y1 as fractions) changes abruptly: a cut, or the on-screen text
+    switching. Used to put a remake's text changes on the exact frame of the original instead of the contact sheet's 0.5s guess."""
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-vf', f'fps={fps},scale={w}:{h},format=gray', '-f', 'rawvideo', '-'], capture_output=True)
+    import numpy as np
+    fr = np.frombuffer(r.stdout, np.uint8)
+    if fr.size < w * h * 2: return [[] for _ in bands]
+    fr = fr[:fr.size // (w * h) * w * h].reshape(-1, h, w).astype(np.float32)
+    d = np.abs(np.diff(fr, axis=0))   # frame i+1 vs i
+    out = []
+    for y0, y1 in bands:
+        a, b = int(max(0, min(h - 1, y0 * h))), int(max(1, min(h, y1 * h)))
+        if b <= a: b = a + 1
+        sig = (d[:, a:b, :] > 40).mean(axis=(1, 2)); thr = max(0.015, 4 * float(np.median(sig)))   # share of pixels that jumped (text is high contrast)
+        ts, last = [], -9
+        for i in np.where(sig > thr)[0]:
+            if i - last > 3: ts.append(round(float(i + 1) / fps, 3))
+            last = i
+        out.append(ts)
+    return out
+
 def extract_audio(src, dst):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vn', '-c:a', 'aac', '-b:a', '192k', dst])
     return dst if os.path.exists(dst) else None

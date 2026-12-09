@@ -102,6 +102,41 @@ def _ref_text_form(p, kind, ref):
             elif kind == 'reel' and x.get('position') in ('upper', 'lower'): dst['y'] = 0.3 if x['position'] == 'upper' else 0.7
         except (TypeError, ValueError): pass
 
+def _snap(t, cands, tol):
+    best = min(cands, key=lambda c: abs(c - t), default=None)
+    return best if best is not None and abs(best - t) <= tol else t
+
+def _ref_timing(p, ref):
+    """Exact reel remake: cuts and text changes on the exact frames of the example, so they land on the same beats of its sound.
+    The planner only saw a contact sheet (a frame per ~0.5s), so its shot and text times could be several frames off."""
+    a = ref.get('analysis') or {}; dur = float(p.get('dur') or a.get('duration') or 0); cuts = sorted(float(c) for c in a.get('cuts') or [] if 0.05 < float(c) < dur - 0.05)
+    shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0']))
+    if shots and dur:
+        if len(shots) == len(cuts) + 1: bounds = cuts   # one shot per original shot: take the measured cuts as they are
+        else: bounds = [_snap(float(s['t1']), cuts, 0.4) for s in shots[:-1]]
+        t = 0.0
+        for s, b in zip(shots, bounds + [dur]):
+            s['t0'], s['t1'] = round(t, 3), round(max(t + 0.1, b), 3); t = s['t1']
+        p['shots'] = shots
+    blocks = p.get('blocks') or []; src = a.get('text_blocks') or []
+    if not blocks or not ref.get('video') or not os.path.exists(ref['video']): return
+    bands = []
+    for i, b in enumerate(blocks):
+        x = src[i] if i < len(src) else {}
+        try: y = float(x.get('y') if x.get('y') is not None else b.get('y') if b.get('y') is not None else 0.5); lh = float(x.get('line_h') or 0.04)
+        except (TypeError, ValueError): y, lh = 0.5, 0.04
+        half = max(0.04, lh * max(1, len(b.get('lines') or [])) * 0.6)
+        bands.append((y - half, y + half))
+    try: ch = media.band_changes(ref['video'], bands)
+    except Exception: traceback.print_exc(); return
+    for b, c in zip(blocks, ch):
+        cand = sorted(set(cuts) | set(c) | {0.0, dur})
+        b['t0'] = round(_snap(float(b['t0']), cand, 0.6), 3); b['t1'] = round(_snap(float(b['t1']), cand, 0.6), 3)
+        if b['t1'] - b['t0'] < 0.2: b['t1'] = round(min(dur, b['t0'] + 0.2), 3)
+    blocks.sort(key=lambda b: b['t0'])
+    for x, y in zip(blocks, blocks[1:]):   # back to back in the original: no gap or overlap of a few frames
+        if abs(y['t0'] - x['t1']) < 0.2: x['t1'] = y['t0']
+
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
@@ -134,6 +169,9 @@ def create(item_id, **_):
         p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post)
         if post: p['slides'] = (p.get('slides') or [])[:1]
         if exact and ref: _ref_text_form(p, kind, ref)
+        if exact and ref and kind == 'reel':
+            try: _ref_timing(p, ref)
+            except Exception: traceback.print_exc()
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
             try: ep = engine_plan({'plan': p, 'kind': kind}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
