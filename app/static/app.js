@@ -619,15 +619,20 @@ function renderInspo() {
   const by = {vf: p => -(p.vf || 0), trend: p => -p.score, new: p => p.age_h, reach: p => -(reach(p) || 0), er: p => -(p.er || 0)}[sort];
   xs = xs.slice().sort((a, b) => by(a) - by(b));
   const none = disc ? !(INSP.discover?.terms || []).length : !(INSP.accounts || []).length;
-  if (none) { $('#inGrid').innerHTML = ''; return; }
+  if (none) { $('#inGrid').innerHTML = ''; $('#inNote') && ($('#inNote').innerHTML = ''); return; }
   const badge = p => p.small ? `<i class="xb">${xf(p.vf)} volgers</i>` : p.hot ? `<i class="xb">${xf(p.x)}</i>` : '';
-  $('#inGrid').innerHTML = (IN_SOUND ? `<button class="filterpill" id="inClrSnd">Alleen dit geluid ✕</button>` : '') + (xs.length ? xs.map(p => `<button class="ipost" data-c="${esc(p.code)}">
+  const grid = $('#inGrid');
+  let note = $('#inNote');
+  if (!note) { note = document.createElement('div'); note.id = 'inNote'; grid.before(note); }
+  note.innerHTML = IN_SOUND ? `<button class="filterpill" id="inClrSnd">Alleen dit geluid ✕</button>` : '';
+  grid.classList.toggle('none', !xs.length); grid.scrollLeft = 0;
+  grid.innerHTML = (xs.length ? xs.map(p => `<button class="ipost" data-c="${esc(p.code)}">
       <span class="ith" ${p.thumb ? `style="background-image:url('${p.thumb}')"` : ''}>
         ${badge(p)}<i class="kd">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Foto'}</i>
         <i class="rc">${p.kind === 'reel' && p.views ? PLAY_IC + nf(p.views) : HEART_IC + nf(p.likes)}</i></span>
       <span class="im"><b>@${esc(p.owner)}</b> · ${disc && p.followers ? nf(p.followers) + ' volgers · ' : ''}${ago(p.age_h)}${p.pinned ? ' · vast' : ''}</span>
       ${p.music && p.kind === 'reel' ? `<span class="isnd ${p.sound_hot ? 'hot' : ''}">${NOTE_IC}${esc(soundName(p.music))}</span>` : ''}</button>`).join('')
-    : `<div style="grid-column:1/-1">${pimEmpty(working ? 'Even zoeken…' : disc ? 'Nog geen kleine accounts gevonden die boven hun gewicht scoren. Probeer een specifiekere hashtag.' : 'Hier staat nog niks.')}</div>`);
+    : `<div>${pimEmpty(working ? 'Even zoeken…' : disc ? 'Nog geen kleine accounts gevonden die boven hun gewicht scoren. Probeer een specifiekere hashtag.' : 'Hier staat nog niks.')}</div>`);
   $('#inClrSnd') && ($('#inClrSnd').onclick = () => { IN_SOUND = null; renderInspo(); });
   $$('#inGrid .ipost').forEach(b => b.onclick = () => openInspo(b.dataset.c));
 }
