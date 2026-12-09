@@ -1,7 +1,7 @@
 """Inspiration feed: recent reels and carousels of Instagram accounts Raoul follows for ideas, with traction data,
 so he can spot what (and which sound) is taking off and use it as an example on the Maak page.
 Fetching goes through Apify (instagram-scraper), same as the example links."""
-import os, re, statistics, threading, time, traceback
+import json, os, re, statistics, threading, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import httpx
@@ -16,11 +16,15 @@ MAX_ACCOUNTS = 30
 # discover: small accounts whose reel got far more views than they have followers, found via hashtags
 MAX_FOLLOWERS = 10000     # "small" account
 MIN_RATIO = 2.0           # views at least this many times the follower count
-DISCOVER_PER_TAG = 40     # newest reels per hashtag per run
-DISCOVER_DAYS = 30
+DISCOVER_PER_TAG = 100    # reels per hashtag per run (Instagram often gives fewer, and a third come without a view count)
+DISCOVER_DAYS = 60        # a reel that outperformed in the last two months is still worth remaking
+DEEP_ACCOUNTS = 25        # small accounts per run whose own latest reels we also check (their views are reliable)
+DEEP_PER_ACCOUNT = 12
+DEEP_TTL = 3 * 86400
+MIN_FIT = 5               # Claude's 0-10 relevance to the brand; below this a discovery stays hidden
 DISCOVER_STALE_H = 24
 MAX_TERMS = 12
-MAX_PROFILES = 120        # follower lookups per run (the costly part)
+MAX_PROFILES = 150        # follower lookups per run (the costly part)
 PROFILE_TTL = 7 * 86400
 ACTOR = 'https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items'
 _lock = threading.Lock()
@@ -217,41 +221,85 @@ def _profiles(users):
                                          'private': bool(d.get('private')), 'fetched': now})
     return {u: db.get('profiles', u) or {} for u in users}
 
+def _judge(posts):
+    """Claude scores how relevant each discovered reel is for Raoul (caption + account + hashtag vs his brand), 0-10."""
+    if not posts: return {}
+    from . import ai, jobs, planner
+    rows = [{'code': p['code'], 'account': p['owner'], 'hashtag': (p.get('tags') or [''])[0], 'caption': (p.get('caption') or '')[:300]} for p in posts]
+    out = {}
+    for i in range(0, len(rows), 40):
+        r = ai.claude_json('You pick Instagram reels a creator could remake for his own account.', [
+            planner.brand_text(jobs.brand()),
+            'Score each reel 0-10 for how well its topic and format fit this creator\'s niche and audience, so he could remake it with his own '
+            'story and footage. 0 = unrelated (other niche, product ad, meme from another world), 10 = right in his niche. Also give a few words '
+            'on why, in the brand language. Reels:\n' + json.dumps(rows[i:i + 40], ensure_ascii=False) +
+            '\nReturn {"scores": [{"code", "fit": 0-10, "why"}]}'], max_tokens=4000)
+        for x in r.get('scores') or []:
+            if x.get('code'): out[x['code']] = (int(x.get('fit') or 0), str(x.get('why') or '')[:140])
+    return out
+
 def discover(only=None):
-    """Newest reels per hashtag -> keep the ones from small accounts with views >= MIN_RATIO x followers."""
+    """Find reels from small accounts (<= MAX_FOLLOWERS) with views >= MIN_RATIO x followers, in Raoul's niche:
+    1. newest reels per hashtag, 2. follower counts of their makers, 3. the latest reels of the small makers themselves
+    (hashtag results are thin: many lack a view count or are old), 4. Claude drops what doesn't fit his niche."""
     if not config.APIFY_TOKEN: raise InspoError('APIFY_TOKEN ontbreekt in Railway Variables')
     got = _dlock.acquire(timeout=900) if only else _dlock.acquire(blocking=False)
     if not got: return False
     try:
         tags = [t for t in terms() if not only or t in only]
         if not tags: return True
-        _set_dstate(status='working', error=None)
+        _set_dstate(status='working', error=None, step='Hashtags doorzoeken')
         items = _apify([f'https://www.instagram.com/explore/tags/{t}/' for t in tags], 'reels', DISCOVER_PER_TAG)
-        now = time.time(); cand = []
+        now = time.time(); cand = {}; owner_tag = {}; n_items = 0
+        def consider(it, tag):
+            views = it.get('videoPlayCount') or it.get('igPlayCount'); ts = _ts(it.get('timestamp'))
+            if not it.get('shortCode') or not views or not ts or now - ts > DISCOVER_DAYS * 86400: return
+            if it.get('type') not in (None, 'Video') and it.get('productType') != 'clips': return
+            cand.setdefault(it['shortCode'], (tag, it, views))
         for it in items:
             if it.get('error') or not it.get('ownerUsername'): continue
+            n_items += 1
             m = re.search(r'explore/tags/([^/?#]+)', it.get('inputUrl') or ''); tag = m.group(1).lower() if m else tags[0]
-            views = it.get('videoPlayCount') or it.get('igPlayCount'); ts = _ts(it.get('timestamp'))
-            if not views or not ts or now - ts > DISCOVER_DAYS * 86400: continue
-            cand.append((tag, it, views))
-        cand.sort(key=lambda c: -c[2])   # biggest first, so the follower lookups go to the likeliest hits
-        owners = list(dict.fromkeys(c[1]['ownerUsername'].lower() for c in cand))
-        prof = _profiles(owners)
-        hits = 0
-        for tag, it, views in cand:
+            o = it['ownerUsername'].lower(); owner_tag.setdefault(o, tag)
+            consider(it, tag)
+        _set_dstate(step='Volgers checken')
+        prof = _profiles(list(owner_tag))
+        small = [o for o in owner_tag if (prof.get(o) or {}).get('followers') and not prof[o].get('private') and prof[o]['followers'] <= MAX_FOLLOWERS]
+        deep = [o for o in small if (db.get('profiles', o) or {}).get('deep_at', 0) < now - DEEP_TTL][:DEEP_ACCOUNTS]
+        if deep:
+            _set_dstate(step=f'Reels van {len(deep)} kleine accounts bekijken')
+            for it in _apify([f'https://www.instagram.com/{o}/' for o in deep], 'posts', DEEP_PER_ACCOUNT):
+                if it.get('error'): continue
+                o = _input_user(it)
+                if o in owner_tag and (it.get('ownerUsername') or '').lower() == o: consider(it, owner_tag[o])
+            for o in deep: db.update('profiles', o, deep_at=now)
+        hits = []
+        for tag, it, views in cand.values():
             pr = prof.get(it['ownerUsername'].lower()) or {}; f = pr.get('followers')
             if not f or pr.get('private') or f > MAX_FOLLOWERS or views < MIN_RATIO * f: continue
             old = db.get('inspo', it['shortCode']) or {}
             p = _post(it, old.get('account'), now)
             if not p: continue
             p['tags'] = sorted(set((old.get('tags') or []) + [tag])); p['followers'] = f
-            db.put('inspo', p['code'], p); hits += 1
+            for k in ('fit', 'why'):
+                if k in old: p[k] = old[k]
+            db.put('inspo', p['code'], p); hits.append(p)
+        todo = [p for p in db.all('inspo') if p.get('tags') and 'fit' not in p]
+        if todo:
+            _set_dstate(step='Kijken wat bij jou past')
+            try:
+                for code, (fit, why) in _judge(todo).items():
+                    if db.get('inspo', code): db.update('inspo', code, fit=fit, why=why)
+            except Exception: traceback.print_exc()   # unjudged discoveries just stay visible
         for p in db.all('inspo'):   # discoveries age out after DISCOVER_DAYS
             if p.get('tags') and not p.get('account') and now - p.get('ts', 0) > DISCOVER_DAYS * 86400: _drop(p)
-        _set_dstate(status='idle', at=now if not only else dstate().get('at') or now, error=None, last_hits=hits, last_seen=len(cand))
+        fits = sum(1 for p in hits if (db.get('inspo', p['code']) or {}).get('fit', MIN_FIT) >= MIN_FIT)
+        _set_dstate(status='idle', at=now if not only else dstate().get('at') or now, error=None, step=None,
+                    funnel={'reels': n_items, 'scored': len(cand), 'small': len(small), 'deep': len(deep), 'hits': len(hits), 'fit': fits},
+                    last_hits=len(hits), last_seen=len(cand))
         return True
     except Exception as e:
-        traceback.print_exc(); _set_dstate(status='error', error=str(e)[:300]); return False
+        traceback.print_exc(); _set_dstate(status='error', error=str(e)[:300], step=None); return False
     finally:
         _dlock.release()
 
@@ -278,7 +326,7 @@ def _per_day(p, now):
 def feed():
     now = time.time()
     accs = {a['username']: a for a in accounts()}
-    posts = [p for p in db.all('inspo') if p.get('account') in accs or p.get('tags')]
+    posts = [p for p in db.all('inspo') if p.get('account') in accs or (p.get('tags') and p.get('fit', MIN_FIT) >= MIN_FIT)]
     # baseline per account: median reach of its reels and of its other posts
     base = {}
     for p in posts:
@@ -298,7 +346,7 @@ def feed():
                       'x': x, 'er': er, 'per_day': _per_day(p, now), 'age_h': round((now - p['ts']) / 3600, 1), 'score': round(score, 3),
                       'hot': bool(x and x >= 2 and age_d <= 14), 'followers': a.get('followers'), 'vf': vf, 'tags': p.get('tags') or [],
                       'small': bool(vf and vf >= MIN_RATIO and a.get('followers') and a['followers'] <= MAX_FOLLOWERS),
-                      'followed': p.get('account') in accs})
+                      'followed': p.get('account') in accs, 'fit': p.get('fit'), 'why': p.get('why')})
     snd = sounds(out, now)
     hot_ids = {s['id'] for s in snd if s['uses'] >= 2}
     for p in out: p['sound_hot'] = bool(p.get('music') and p['music'].get('id') in hot_ids)
@@ -306,7 +354,7 @@ def feed():
     s = state(); d = dstate()
     return {'state': {'status': 'working' if busy() else s.get('status', 'idle'), 'at': s.get('at'), 'error': s.get('error')},
             'discover': {'status': 'working' if _dlock.locked() else d.get('status', 'idle'), 'at': d.get('at'), 'error': d.get('error'),
-                         'hits': d.get('last_hits'), 'seen': d.get('last_seen'), 'terms': terms(), 'max_followers': MAX_FOLLOWERS, 'min_ratio': MIN_RATIO},
+                         'hits': d.get('last_hits'), 'seen': d.get('last_seen'), 'funnel': d.get('funnel'), 'step': d.get('step'), 'terms': terms(), 'max_followers': MAX_FOLLOWERS, 'min_ratio': MIN_RATIO},
             'accounts': [{k: a.get(k) for k in ('username', 'full_name', 'followers', 'error', 'fetched')} for a in accs.values()],
             'posts': out, 'sounds': snd}
 

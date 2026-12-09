@@ -479,9 +479,11 @@ function renderDisc() {
   const d = INSP.discover || {}, ts = d.terms || [];
   const rule = `Kleine accounts (onder ${nf(d.max_followers || 10000)} volgers) met een reel die minstens ${xf(d.min_ratio || 2)} zoveel views heeft als ze volgers hebben.`;
   $('#inState').textContent = !ts.length ? rule + ' Ik zoek ze via hashtags uit jouw niche. Voeg er een paar toe, of laat mij er een paar voorstellen.'
-    : d.status === 'working' ? 'Reels doorzoeken en volgers checken… (duurt een paar minuten)'
+    : d.status === 'working' ? `${d.step || 'Zoeken'}… (duurt een paar minuten)`
     : d.status === 'error' ? 'Zoeken mislukt: ' + (d.error || '')
-    : rule + (d.at ? ` Bijgewerkt ${sinceTxt(d.at)}${d.seen != null ? `: ${d.seen} recente reels bekeken` : ''}. Elke dag opnieuw.` : '');
+    : rule + (d.at ? ` Bijgewerkt ${sinceTxt(d.at)}. Elke dag opnieuw.` : '');
+  const fu = d.funnel;
+  $('#inFunnel').innerHTML = fu && d.status !== 'working' ? `Laatste ronde: ${fu.reels} reels onder je hashtags, ${fu.small} kleine accounts gevonden, ${fu.deep ? `van ${fu.deep} hun eigen reels bekeken, ` : ''}${fu.scored} reels met views uit de laatste 2 maanden. <b>${fu.hits} scoorden 2x hun volgers</b>, ${fu.fit} daarvan passen bij jou.` : '';
   if (IN_TAG && !ts.includes(IN_TAG)) IN_TAG = null;
   $('#inTerms').innerHTML = (ts.length ? `<button data-t="" class="${IN_TAG ? '' : 'on'}">Alle</button>` : '') +
     ts.map(t => `<button data-t="${esc(t)}" class="${IN_TAG === t ? 'on' : ''}">#${esc(t)}</button>`).join('') +
@@ -583,6 +585,7 @@ function openInspo(code) {
     <a class="ihero" href="${esc(p.url)}" target="_blank" rel="noopener" ${p.thumb ? `style="background-image:url('${p.thumb}')"` : ''}><i>${p.kind === 'reel' ? PLAY_IC + 'Bekijk op Instagram' : 'Bekijk op Instagram'}</i></a>
     <p class="kv" style="text-align:center;margin:10px 0 14px">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Foto'}${p.dur ? ' · ' + Math.round(p.dur) + 's' : ''} · ${agoLong(p.age_h)}${p.pinned ? ' · vastgezet' : ''}${p.tags.length ? ' · ' + p.tags.map(t => '#' + esc(t)).join(' ') : ''}</p>
     ${why ? `<p class="why ${p.hot || p.small ? 'hot' : ''}">${why}</p>` : ''}
+    ${p.why && !p.followed ? `<p class="kv" style="text-align:center;margin:-8px 0 14px">${esc(p.why)}</p>` : ''}
     <div class="stats">${p.kind === 'reel' ? stat(nf(p.views), 'views') : ''}${stat(nf(p.likes), 'likes')}${stat(nf(p.comments), 'reacties')}
       ${stat(p.followers ? nf(p.followers) : '–', 'volgers')}${stat(p.vf != null ? xf(p.vf) : '–', 'views/volgers')}${stat(p.er != null ? String(p.er).replace('.', ',') + '%' : '–', 'engagement')}
       ${p.followed ? stat(p.per_day != null ? '+' + nf(p.per_day) : '–', what + ' per dag') : ''}</div>
