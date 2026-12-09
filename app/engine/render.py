@@ -9,14 +9,14 @@ House style (Raoul, Dec 2026):
 Reel plan:
   {"dur": 13.7,
    "shots":  [{"t0":0,"t1":0.86,"clip":"/data/library/x.mp4","start":1.0,"speed":[2.2,0.85]?,"zoom":1.1?}],
-   "blocks": [{"t0":0,"t1":3.4,"lines":["Building my ideal life.","*Not there yet.*"],"size":60?}]}
+   "blocks": [{"t0":0,"t1":3.4,"lines":["Building my ideal life. *Not there yet.*"],"size":42?}]}
 Carousel plan:
-  {"slides": [{"clip":"/data/library/x.mp4","t":2.0,"lines":["He's *building* again."],"size":46?}]}
+  {"slides": [{"clip":"/data/library/x.mp4","t":2.0,"lines":["He's *building* again."],"size":34?}]}
 """
 import os, re, subprocess, tempfile
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from . import safezone, light
+from . import safezone, light, look
 
 E = os.path.dirname(os.path.abspath(__file__))
 LUT_VIDEO = os.path.join(E, 'luts', 'Raoul-Kodak-Portra-Cine.cube')
@@ -96,7 +96,7 @@ def draw_text(a, items, anchor):
             d = ImageDraw.Draw(m)
             for ch, ad in zip(txt, adv): d.text((x, y), ch, font=f, fill=255); x += ad
         M = np.asarray(m, np.float32)[..., None] / 255
-        Sh = np.asarray(m.filter(ImageFilter.GaussianBlur(14)), np.float32)[..., None] / 255 * 0.45
+        Sh = np.asarray(m.filter(ImageFilter.GaussianBlur(10)), np.float32)[..., None] / 255 * 0.35
         C = np.array([int(col[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
         a = a * (1 - Sh); a = a * (1 - M) + C * M
     return a
@@ -168,7 +168,7 @@ def adjust_vf(s):
 
 # ---------- video frames ----------
 def shot_frames(s, n, W, H, lut=LUT_VIDEO, probe=False):
-    vf = f"fps={FPS},{frame_vf(s, W, H)},{light.vf(s['clip'])}lut3d='{lut}',{adjust_vf(s)}"
+    vf = f"fps={FPS},{frame_vf(s, W, H)},{look.vf(s['clip'], lut)},{adjust_vf(s)}"
     sp = s.get('speed')
     if sp and not probe and n > 1:
         v0, v1 = (sp, sp) if isinstance(sp, (int, float)) else sp
@@ -212,17 +212,23 @@ def graded_name(clip):
 def graded(clip):
     """The clip with light correction + video LUT already applied (made once per clip), or None when there is none yet or either changed."""
     g = graded_name(clip)
-    ok, _ = light.current(clip)
-    if light.ON and not ok: return None
+    if look.ON:
+        cube = look.current(clip, LUT_VIDEO)
+        if not cube: return None
+        deps = [cube]
+    else:
+        ok, _ = light.current(clip)
+        if light.ON and not ok: return None
+        deps = [LUT_VIDEO] + ([light.json_name(clip)] if light.ON else [])
     try:
-        need = max(os.path.getmtime(clip), os.path.getmtime(LUT_VIDEO), os.path.getmtime(light.json_name(clip)) if light.ON else 0)
+        need = max([os.path.getmtime(clip)] + [os.path.getmtime(x) for x in deps])
         return g if os.path.getmtime(g) >= need else None
     except OSError: return None
 
 def grade(clip):
     """Apply light correction + the video LUT to a whole library clip once, so renders skip the (slow) grading step."""
     g = graded_name(clip); tmp = g + '.part.mp4'
-    r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', clip, '-vf', f"{light.vf(clip)}lut3d='{LUT_VIDEO}',format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast',
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', clip, '-vf', f"{look.vf(clip, LUT_VIDEO)},format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast',
                         '-crf', '16', '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
     if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('ffmpeg grade: ' + r.stderr[-400:])
     os.replace(tmp, g)
@@ -240,7 +246,7 @@ _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging)
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
-    return hashlib.sha1(json.dumps([sh, plan['dur'], W, H, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], W, H, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
@@ -294,7 +300,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         if any(b.get('y') is None for b in blocks): warm_faces(plan, W, H)
         laid = []
         for b in blocks:
-            size = int(b.get('size') or plan.get('text_size') or 60)
+            size = int(b.get('size') or plan.get('text_size') or 42)
             items, tw, th = layout(b['lines'], size, maxw)
             if b.get('y') is not None: y = b['y']
             else:
@@ -347,7 +353,7 @@ def _shot_filter(s, n, W, H, lut=True, tag=''):
         else: f.append(f'setpts=((sqrt({b * b:.8f}+{2 * a:.8f}*T*{FPS})-({b:.8f}))/({a:.8f})/{FPS})/TB')
         f.append(f'fps={FPS}')
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
-    if lut: f.append(f"{light.vf(s['clip'])}lut3d='{LUT_VIDEO}'")
+    if lut: f.append(look.vf(s['clip'], LUT_VIDEO))
     f += [adjust_vf(s)]
     z = s.get('zoom')
     if z:
@@ -398,13 +404,25 @@ def film_finish(a, seed=1, target=0.28, warm=1.4, sat=1.12, grain=0.008):
     lum = a.mean(-1, keepdims=True); a = a + g * grain * (0.5 + np.clip(1 - np.abs(lum - 0.4) * 2, 0, 1))
     return np.clip(a, 0, 1)
 
+def photo_grade_vf(clip):
+    """Carousel photos get the same per-clip look LUT as reels (one look for the whole feed); without it the old photo LUT."""
+    return look.vf(clip, LUT_VIDEO) if look.ON else light.vf(clip) + f"lut3d='{LUT_PHOTO}'"
+
+def finish(a, seed=1, vig=0.25, grain=0.008):
+    """Photos with the house look: the grade is already in the clip's look LUT (same as reels), so only vignette + fine grain."""
+    h, w, _ = a.shape
+    yy, xx = np.mgrid[0:h, 0:w]; v = 1 - vig * (((xx - w / 2) / (w / 1.2)) ** 2 + ((yy - h / 2) / (h / 1.2)) ** 2); a = a * v[..., None]
+    g = np.random.default_rng(seed).normal(0, 1, (h, w, 1)).astype(np.float32)
+    lum = a.mean(-1, keepdims=True); a = a + g * grain * (0.5 + np.clip(1 - np.abs(lum - 0.4) * 2, 0, 1))
+    return np.clip(a, 0, 1)
+
 def photo(clip, t, W, H, s=None):
     """One frame with the photo look. s carries the framing: cover=True for carousel slides (cover_vf), else fill/fit like a reel shot."""
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
-                          f"{slide_vf(s, clip, W, H)},{light.vf(clip)}lut3d='{LUT_PHOTO}'", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                          f"{slide_vf(s, clip, W, H)},{photo_grade_vf(clip)}", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                          capture_output=True).stdout
     a = np.frombuffer(raw, np.uint8).reshape(H, W, 3).astype(np.float32) / 255 if raw else np.zeros((H, W, 3), np.float32)
-    return film_finish(a, seed=int(t * 100) % 997)
+    return finish(a, seed=int(t * 100) % 997) if look.ON else film_finish(a, seed=int(t * 100) % 997)
 
 def grid_shape(s):
     """Collage columns x rows: as planned, else 3x3 (the old default), else the smallest grid that fits the tiles."""
@@ -426,11 +444,12 @@ def render_carousel(plan, out_dir, W=1080, H=1440, log=print, clean=None):   # 3
 
 def _slide(s, i, plan, out_dir, W, H, clean=None):
     if s.get('grid'):
-        cols, rows = grid_shape(s)
+        cols, rows = grid_shape(s); tile_text = []
         a = np.zeros((H, W, 3), np.float32); xs = [round(W * c / cols) for c in range(cols + 1)]; ys = [round(H * r / rows) for r in range(rows + 1)]
         for k, g in enumerate(s['grid'][:cols * rows]):
             r, c = divmod(k, cols); cw, ch = (xs[c + 1] - xs[c]) // 2 * 2, (ys[r + 1] - ys[r]) // 2 * 2
             a[ys[r]:ys[r] + ch, xs[c]:xs[c] + cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'cover': True, 'sc': g.get('sc'), 'px': g.get('px'), 'py': g.get('py')})
+            if g.get('lines'): tile_text.append((g['lines'], (xs[c] + cw / 2, ys[r] + ch / 2), cw))
     else:
         s = {**s, 'cover': True}
         a = photo(s['clip'], s.get('t', 0), W, H, s)
@@ -438,7 +457,9 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     if clean:
         os.makedirs(clean, exist_ok=True)
         Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(os.path.join(clean, f'slide-{i:02d}.jpg'), quality=93)
-    size = int(s.get('size') or plan.get('text_size') or 46)
+    size = int(s.get('size') or plan.get('text_size') or 34)
+    for lines, anchor, cw in (tile_text if s.get('grid') else []):   # tweeluik: a sentence in the middle of each tile
+        it_, _, _ = layout(lines, size, cw * 0.85); a = draw_text(a, it_, anchor)
     items, tw, th = layout(s.get('lines', []), size, W * 0.8)
     if items:
         y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))

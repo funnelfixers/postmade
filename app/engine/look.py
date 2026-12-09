@@ -13,7 +13,7 @@ Our target is a touch brighter (faces must stay readable on a phone in daylight)
 Everything is a per-pixel colour transform, so per clip it is baked into one 3D LUT (.cube) together with the
 light correction and the film LUT: rendering costs the same single lut3d as before.
 """
-import os
+import json, os, threading
 import numpy as np
 
 LOOK_V = 1           # bump when the grade changes: every clip is measured and graded again
@@ -55,9 +55,10 @@ def identity(n=33):
     b, g, r = np.meshgrid(v, v, v, indexing='ij')
     return np.stack([r, g, b], -1)   # [b][g][r] -> rgb
 
-def write_cube(path, cube, title='Postmade house look'):
-    n = cube.shape[0]; tmp = path + f'.{os.getpid()}.tmp'
+def write_cube(path, cube, title='Postmade house look', head=''):
+    n = cube.shape[0]; tmp = path + f'.{os.getpid()}.{threading.get_ident()}.tmp'
     with open(tmp, 'w') as fh:
+        if head: fh.write(head + '\n')
         fh.write(f'TITLE "{title}"\nLUT_3D_SIZE {n}\n')
         np.savetxt(fh, np.clip(cube.reshape(-1, 3), 0, 1), fmt='%.5f')
     os.replace(tmp, path)
@@ -100,7 +101,7 @@ def measure(a):
     # 3. saturation: scale so the median lands on the target (never boosts much, mutes loud clips a lot)
     b = tone(a, curve)
     s = float(np.median(_sat(b)[(b @ Y) > 0.04])) if ((b @ Y) > 0.04).any() else T_SAT
-    sat = float(np.clip(T_SAT / max(s, 1e-3), 0.5, 1.1))
+    sat = float(np.clip(T_SAT / max(s, 1e-3), 0.42, 1.1))
     return {'gains': [round(float(x), 4) for x in gains], 'curve': curve, 'sat': round(sat, 3)}
 
 def _shoulder(v, knee=0.5, top=0.84):
@@ -144,7 +145,7 @@ def grade(a, p):
     hsv_h = _hue(a)
     loud = np.exp(-((hsv_h - 0.74 + 0.5) % 1 - 0.5) ** 2 / 0.02) + 0.6 * np.exp(-((hsv_h - 0.33 + 0.5) % 1 - 0.5) ** 2 / 0.006)
     skin = np.exp(-((hsv_h - 0.07 + 0.5) % 1 - 0.5) ** 2 / 0.006)   # skin, wood, lamp light, sunsets
-    k = p['sat'] * (1 - 0.45 * np.clip(loud, 0, 1)) * (1 + 0.25 * skin)
+    k = p['sat'] * (1 - 0.55 * np.clip(loud, 0, 1)) * (1 + 0.25 * skin)
     s = _sat(a)
     k = k / (1 + 1.2 * np.maximum(s - 0.55, 0))   # very saturated pixels are pulled harder (no neon)
     a = l + (a - l) * k[..., None]
@@ -157,3 +158,52 @@ def _hue(a):
     r, g, b = a[..., 0], a[..., 1], a[..., 2]; mx = a.max(-1); mn = a.min(-1); d = np.maximum(mx - mn, 1e-5)
     h = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) / 6
     return h.astype(np.float32)
+
+# ---------- per clip ----------
+_FILM = {}
+def _film(path):
+    if path not in _FILM: _FILM[path] = load_cube(path)
+    return _FILM[path]
+
+def cube_name(clip):
+    return os.path.splitext(clip)[0] + '.look.cube'
+
+def _stamp(clip, film):
+    from . import light
+    return {'v': LOOK_V, 'light': light.LIGHT_V if light.ON else 0, 'film': os.path.basename(film), 'film_n': os.path.getsize(film)}
+
+def current(clip, film):
+    """Path of the clip's look cube when it is up to date, else None."""
+    p = cube_name(clip)
+    try:
+        with open(p) as fh: head = fh.readline()
+        ok = head.startswith('# ') and json.loads(head[2:]) == _stamp(clip, film) and os.path.getmtime(p) >= os.path.getmtime(clip)
+        return p if ok else None
+    except (OSError, ValueError): return None
+
+_locks = {}
+def cube_for(clip, film):
+    """One 3D LUT with everything a clip needs: light correction -> film LUT -> house look, measured on first use."""
+    p = current(clip, film)
+    if p: return p
+    from . import light
+    with _locks.setdefault(clip, threading.Lock()):
+        p = current(clip, film)
+        if p: return p
+        lp = light.params(clip); F = _film(film)
+        frames = light._frames(clip)
+        try:
+            a = np.concatenate([f.reshape(-1, 3) for f in frames]).astype(np.float32) / 255
+            prm = measure(apply_cube(light.apply_np(a, lp), F))
+        except Exception as e:
+            print('look measure failed:', e, flush=True); prm = None
+        cube = apply_cube(light.apply_np(identity(), lp), F)
+        cube = grade(cube, prm)
+        write_cube(cube_name(clip), cube, head='# ' + json.dumps(_stamp(clip, film)))
+        return cube_name(clip)
+
+def vf(clip, film):
+    """ffmpeg filter that grades a clip (no trailing comma)."""
+    if ON: return f"lut3d='{cube_for(clip, film)}'"
+    from . import light
+    return f"{light.vf(clip)}lut3d='{film}'"

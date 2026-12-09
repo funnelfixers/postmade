@@ -8,9 +8,20 @@ RULES = """WRITING RULES (strict):
 - He is halfway: building towards his ideal life, not living it yet. Never write as if he already has it all.
 - No hustle or guru tone. Light, honest, a bit self-mocking. Plain words.
 - No AI tells: no 'X beats Y', no 'No X. No Y.', no rule of three lists for rhythm, no clever metaphors, no colon reveals, no em dashes, no engagement bait questions.
-- On-screen text is short. Mark exactly one short span per block in lime with *asterisks* (e.g. 'Walking *without my phone*.'). Sentence case unless the example uses all lowercase.
+- On-screen text is short: one sentence per block or slide, max ~7 words, ending with a period (e.g. 'he's focused again.'). Lowercase is fine and suits series.
+- Lime: at most one short span per block, marked with *asterisks* (e.g. 'Walking *without my phone*.'), and only where one word carries the point (the hook, a cover). Most blocks have none.
 - Never copy another creator's wording, except when the request explicitly says to keep the original text.
 - Caption: line 1 is its own hook, then 2-5 short lines in his voice. Max 3 hashtags (prefer the brand's own)."""
+
+HOUSE = """HOUSE STYLE (one look for the whole feed, so every post looks like the same person made it):
+- Footage: prefer wide, static shots where he is small in the room or landscape (framing "wide"/"medium", camera "static"), quiet moody light.
+  Close handheld selfies only when the moment needs them (talking, a reaction).
+- Text: one short sentence, small, centred. Same rhythm across a post.
+- Carousels are a series: every slide uses the SAME sentence template with one word changed
+  (e.g. 'he's focused again.' / 'he's training again.' / 'he's eating clean again.'), one sentence per slide.
+  The cover (slide 1) may be a bigger two-line headline with the key words in lime ("text_size" stays as is; give that slide "size": 46).
+- For a contrast (some vs others, before vs after) use a tweeluik slide: {"grid": [{"clip_id", "t", "lines": ["Some get in shape in 6 months."]},
+  {"clip_id", "t", "lines": ["Others take years."]}], "cols": 1, "rows": 2, "lines": []}: one photo on top, one below, each its own sentence."""
 
 def brand_text(b):
     keys = ['concept', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
@@ -31,6 +42,7 @@ def analyze_clip(sheet_path, dur, kind, note=''):
         ('image', sheet_path),
         'Return {"desc": one plain sentence of what happens, "tags": [5-10 short tags: place, action, mood, people, time of day], '
         '"people": "me|kids|family|others|none", "light": "dark|normal|bright", '
+        '"framing": "wide|medium|close" (wide = the person small in the room/landscape), "camera": "static|handheld|selfie", '
         '"segs": [{"s": start_s, "e": end_s, "use": true/false, "why": "short reason"}] covering the clip (bad = shaky, blurry, black, accidental), '
         '"best": {"s": start_s, "e": end_s}}'], max_tokens=1500, temperature=0.2)
 
@@ -75,7 +87,7 @@ def catalog():
         if _duplicate(c, kept): continue
         kept.append(c)
         out.append({'id': c['id'], 'type': c.get('kind'), 'used': used.get(c['id'], 0), 'dur': round(c.get('dur', 0), 1), 'desc': c.get('desc', ''),
-                    'tags': c.get('tags', []), 'people': c.get('people'), 'light': c.get('light'),
+                    'tags': c.get('tags', []), 'people': c.get('people'), 'light': c.get('light'), 'framing': c.get('framing'), 'camera': c.get('camera'),
                     'good': [[s['s'], s['e']] for s in c.get('segs', []) if s.get('use')], 'note': c.get('note', '')})
     return out
 
@@ -137,7 +149,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
             'unless the request asks for other text: then write that text in Raoul\'s voice, same length and line breaks. '
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
-           ('Use the example (if any) as inspiration for format and pacing, then follow the request.')
+           ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + HOUSE)
     sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand)
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})
