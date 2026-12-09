@@ -89,10 +89,36 @@ def draw_text(a, items, anchor):
         a = a * (1 - Sh); a = a * (1 - M) + C * M
     return a
 
+# ---------- framing (same maths as the editor preview) ----------
+def _f(x, d, lo, hi):
+    try: return max(lo, min(hi, float(x)))
+    except (TypeError, ValueError): return d
+
+def frame_vf(s, W, H, tag=''):
+    """Put a clip in the WxH frame like the editor: 'fill' covers the frame (crops), 'fit' shows the whole clip on a blurred copy of itself.
+    sc zooms in, px/py (0..1) choose which part shows, flip mirrors."""
+    z = _f(s.get('sc'), 1, 1, 4); px = _f(s.get('px'), .5, 0, 1); py = _f(s.get('py'), .5, 0, 1)
+    fl = 'hflip,' if s.get('flip') else ''
+    if s.get('fit') == 'fit':
+        bw, bh = W // 10, H // 10
+        return (f"{fl}split[fa{tag}][fb{tag}];"
+                f"[fa{tag}]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},gblur=sigma=4,scale={W}:{H},eq=brightness=-0.1[fg{tag}];"
+                f"[fb{tag}]scale=w='2*trunc(min({W}/iw,{H}/ih)*iw*{z}/2)':h='2*trunc(min({W}/iw,{H}/ih)*ih*{z}/2)'[ff{tag}];"
+                f"[fg{tag}][ff{tag}]overlay=x='(W-w)*{px}':y='(H-h)*{py}'")
+    return (f"{fl}scale=w='2*ceil(max({W}/iw,{H}/ih)*iw*{z}/2)':h='2*ceil(max({W}/iw,{H}/ih)*ih*{z}/2)',"
+            f"crop={W}:{H}:x='(iw-{W})*{px}':y='(ih-{H})*{py}'")
+
+def adjust_vf(s):
+    """Per-shot colour tweaks from the editor (adj: b, c, s, w in -1..1) on top of the house look."""
+    a = s.get('adj') or {}
+    b = _f(a.get('b'), 0, -1, 1); c = _f(a.get('c'), 0, -1, 1); sa = _f(a.get('s'), 0, -1, 1); w = _f(a.get('w'), 0, -1, 1)
+    f = f"eq=brightness={s.get('bright', -0.02) + b * 0.12:.4f}:contrast={1 + c * 0.35:.4f}:saturation={s.get('sat', 0.95) * (1 + sa * 0.7):.4f}:gamma={s.get('gamma', 1.0)}"
+    if abs(w) > 0.01: f += f",colorchannelmixer=rr={1 + w * 0.1:.4f}:bb={1 - w * 0.1:.4f}"
+    return f
+
 # ---------- video frames ----------
 def shot_frames(s, n, W, H, lut=LUT_VIDEO, probe=False):
-    vf = (f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},lut3d='{lut}',"
-          f"eq=brightness={s.get('bright', -0.02)}:saturation={s.get('sat', 0.95)}:gamma={s.get('gamma', 1.0)}")
+    vf = f"fps={FPS},{frame_vf(s, W, H)},lut3d='{lut}',{adjust_vf(s)}"
     sp = s.get('speed')
     if sp and not probe and n > 1:
         v0, v1 = (sp, sp) if isinstance(sp, (int, float)) else sp
@@ -178,7 +204,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print):
             if n <= 0: continue
             g = graded(s['clip'])
             cmd += ['-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{_src_need(s, n) / FPS + 0.5:.3f}', '-i', g or s['clip']]
-            chains.append(f'[{k}:v]{_shot_filter(s, n, W, H, lut=not g)}[s{k}]'); k += 1
+            chains.append(f'[{k}:v]{_shot_filter(s, n, W, H, lut=not g, tag=k)}[s{k}]'); k += 1
         if not k: raise RuntimeError('Geen shots om te renderen')
         N = int(round(dur * FPS))
         graph = chains + [''.join(f'[s{i}]' for i in range(k)) + f'concat=n={k}:v=1:a=0,trim=end_frame={N}[v0]']
@@ -207,9 +233,9 @@ def _src_need(s, n):
     v0, v1 = (sp, sp) if isinstance(sp, (int, float)) else sp
     return int(np.ceil(v0 * (n - 1) + (v1 - v0) * (n - 1) / 2)) + 2
 
-def _shot_filter(s, n, W, H, lut=True):
+def _shot_filter(s, n, W, H, lut=True, tag=''):
     """Filter chain for one shot: n output frames at FPS, graded, sped up/down and zoomed like the old per-frame code."""
-    f = [f'fps={FPS}', f'scale={W}:{H}:force_original_aspect_ratio=increase', f'crop={W}:{H}', 'setpts=PTS-STARTPTS']
+    f = [f'fps={FPS}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
     sp = s.get('speed')
     if sp and n > 1:
         # velocity ramps linearly v0 -> v1 over the output frames: source frame P(i) = v0*i + a*i*(i-1)/2, solved for i
@@ -220,7 +246,7 @@ def _shot_filter(s, n, W, H, lut=True):
         f.append(f'fps={FPS}')
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
     if lut: f.append(f"lut3d='{LUT_VIDEO}'")
-    f += [f"eq=brightness={s.get('bright', -0.02)}:saturation={s.get('sat', 0.95)}:gamma={s.get('gamma', 1.0)}"]
+    f += [adjust_vf(s)]
     z = s.get('zoom')
     if z:
         z0, z1 = (z, z) if isinstance(z, (int, float)) else z

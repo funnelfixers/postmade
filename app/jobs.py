@@ -23,6 +23,15 @@ def log(item_id, msg):
 
 IQ = queue.Queue()   # uploads get their own worker, so a new clip never waits behind a render
 
+FRAMING = ('fit', 'sc', 'px', 'py', 'flip', 'adj')   # per-shot editor settings the render understands
+
+def auto_fit(c):
+    """Default framing: portrait clips fill the 9:16 frame, wider ones (landscape, square) show whole on a blurred copy."""
+    w, h = c.get('w'), c.get('h')
+    if not w and c.get('file') and os.path.exists(c['file']):
+        w, h = media.dims(c['file']); db.update('library', c['id'], w=w, h=h)
+    return 'fit' if w and h and w / h > 0.8 else 'fill'
+
 def enqueue(kind, id, **kw):
     (IQ if kind == 'ingest' else Q).put((kind, id, kw))
 
@@ -35,11 +44,11 @@ def ingest(lib_id, **_):
         db.update('library', lib_id, status='working')
         dst = os.path.join(config.LIB, f'{lib_id}.mp4')
         kind = media.normalize(c['upload'], dst)
-        d = media.duration(dst)
+        d = media.duration(dst); w, h = media.dims(dst)
         media.frame_jpg(dst, min(d / 2, 1.0) if kind == 'photo' else d * 0.3, os.path.join(config.LIB, f'{lib_id}.thumb.jpg'))
         try: os.remove(c['upload'])
         except OSError: pass
-        db.update('library', lib_id, file=dst, kind=kind, dur=d, status='analysing')
+        db.update('library', lib_id, file=dst, kind=kind, dur=d, w=w, h=h, status='analysing')
         try: render.grade(dst)   # LUT once now, so every render of this clip skips it (until then renders grade on the fly)
         except Exception: traceback.print_exc()
         sp = os.path.join(config.LIB, f'{lib_id}.sheet.jpg'); media.sheet(dst, sp, n=8 if kind == 'photo' else 16)
@@ -126,6 +135,9 @@ def engine_plan(it):
             e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}
             if sp: e['speed'] = sp
             if s.get('zoom'): e['zoom'] = s['zoom']
+            for k in FRAMING:
+                if s.get(k) is not None: e[k] = s[k]
+            if not e.get('fit'): e['fit'] = auto_fit(c)
             shots.append(e)
         if not shots: raise RuntimeError('Geen bruikbare clips in het plan')
         shots[-1]['t1'] = dur
