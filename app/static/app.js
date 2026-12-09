@@ -268,7 +268,7 @@ function renderItem(it) {
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
   if (has) h += publishView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
-  h += `<div class="linkrow">${has ? `<a href="${reel ? it.media.video : it.media.zip}" download>Download</a>` : ''}<button id="archItem">${it.archived ? 'Terugzetten' : 'Archiveren'}</button><button class="danger" id="delItem">Verwijderen</button></div>`;
+  h += `<div class="linkrow">${has ? `<a href="${reel ? it.media.video : it.media.zip}" download>Download</a>` : ''}${has && it.media.clean ? `<a href="${it.media.clean}" download>Zonder tekst</a>` : ''}<button id="archItem">${it.archived ? 'Terugzetten' : 'Archiveren'}</button><button class="danger" id="delItem">Verwijderen</button></div>`;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Maak reel</button><button class="btn" data-make="carousel">Maak carousel</button></div>`;
   b.innerHTML = h; bindItem(it); growAll(b);
 }
@@ -553,7 +553,7 @@ async function loadInspo() {
 function setSrc(v) {
   IN_SRC = v; localStorage.pmInSrc = v; IN_SOUND = null;
   $$('#inSrc button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  $$('#inSort button').forEach(b => b.classList.toggle('on', b.dataset.v === (v === 'disc' ? 'vf' : 'trend')));
+  $$('#inSort button').forEach(b => b.classList.toggle('on', b.dataset.v === 'trend'));
   renderInspo();
 }
 function renderDisc() {
@@ -638,7 +638,6 @@ function renderInspo() {
 }
 $$('#inSrc button').forEach(b => b.onclick = () => setSrc(b.dataset.v));
 seg('inSort', () => renderInspo()); seg('inKind', () => renderInspo());
-if (IN_SRC !== 'disc') $$('#inSort button').forEach(b => b.classList.toggle('on', b.dataset.v === 'trend'));
 $('#inRefresh').onclick = async () => { try { await post(IN_SRC === 'disc' ? '/api/inspo/discover' : '/api/inspo/refresh'); toast(IN_SRC === 'disc' ? 'Zoeken…' : 'Ophalen…'); loadInspo(); } catch (e) { toast(e.message); } };
 async function addTerms(list) {
   try {
@@ -672,6 +671,8 @@ function openInspo(code) {
     <p class="kv" style="text-align:center;margin:10px 0 14px">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Foto'}${p.dur ? ' · ' + Math.round(p.dur) + 's' : ''} · ${agoLong(p.age_h)}${p.pinned ? ' · vastgezet' : ''}${p.tags.length ? ' · ' + p.tags.map(t => '#' + esc(t)).join(' ') : ''}</p>
     ${why ? `<p class="why ${p.hot || p.small ? 'hot' : ''}">${why}</p>` : ''}
     ${p.why && !p.followed ? `<p class="kv" style="text-align:center;margin:-8px 0 14px">${esc(p.why)}</p>` : ''}
+    ${p.works ? `<div class="sec"><h3>Waarom dit werkt</h3><div class="box"><p>${esc(p.works)}</p></div></div>` : ''}
+    ${p.stale ? `<p class="hint" style="text-align:center">Al ${Math.round(p.age_h / 24 / 7)} weken oud. Formats raken snel vol, dus kijk of dit nog niet overal voorbijkomt.</p>` : ''}
     <div class="stats">${p.kind === 'reel' ? stat(nf(p.views), 'views') : ''}${stat(nf(p.likes), 'likes')}${stat(nf(p.comments), 'reacties')}
       ${stat(p.followers ? nf(p.followers) : '–', 'volgers')}${stat(p.vf != null ? xf(p.vf) : '–', 'views/volgers')}${stat(p.er != null ? String(p.er).replace('.', ',') + '%' : '–', 'engagement')}
       ${p.followed ? stat(p.per_day != null ? '+' + nf(p.per_day) : '–', what + ' per dag') : ''}</div>

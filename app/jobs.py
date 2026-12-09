@@ -225,14 +225,25 @@ def do_render(item_id, **_):
                 if os.path.exists(prev): out['preview'] = prev
         else:
             L(f'Carousel renderen (v{v})')
-            files = render.render_carousel(ep, folder, log=lambda m: None)
+            cdir = os.path.join(folder, 'zonder-tekst')
+            files = render.render_carousel(ep, folder, log=lambda m: None, clean=cdir)
             zp = os.path.join(folder, 'carousel.zip')
             with zipfile.ZipFile(zp, 'w') as z:
                 for f in files: z.write(f, os.path.basename(f))
             out = {'slides': files, 'zip': zp}
+            cz = os.path.join(folder, 'carousel-zonder-tekst.zip')
+            with zipfile.ZipFile(cz, 'w') as z:
+                for f in sorted(os.listdir(cdir)): z.write(os.path.join(cdir, f), f)
+            out['clean'] = cz
         # write back the text positions the engine chose, so the editor shows them
         db.update('items', item_id, status='ready', version=v, outputs=out, engine=ep, error=None)
         L('Klaar')
+        if it['kind'] == 'reel':   # same reel without text (vignette and grain stay), for your own or Instagram's captions
+            try:
+                clean = render.render_reel({**ep, 'blocks': []}, os.path.join(folder, 'reel-zonder-tekst.mp4'), None, log=lambda m: None, base=base)
+                cur = db.get('items', item_id)
+                if cur and cur.get('version') == v: db.update('items', item_id, outputs={**(cur.get('outputs') or {}), 'clean': clean})
+            except Exception: traceback.print_exc()
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout bij renderen: ' + str(e)[:300]); traceback.print_exc()
 

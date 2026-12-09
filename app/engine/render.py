@@ -414,16 +414,17 @@ def grid_shape(s):
         cols = 3 if n > 4 else 2 if n > 1 else 1; rows = max(1, -(-n // cols))
     return cols, rows
 
-def render_carousel(plan, out_dir, W=1080, H=1440, log=print):   # 3:4, the iPhone photo shape (Instagram shows 3:4 in feed)
-    """Slides are independent: render them side by side (ffmpeg seeks and numpy run in parallel; face detection takes turns)."""
+def render_carousel(plan, out_dir, W=1080, H=1440, log=print, clean=None):   # 3:4, the iPhone photo shape (Instagram shows 3:4 in feed)
+    """clean: a folder that also gets every slide without its text (same look), for posting with your own text.
+    Slides are independent: render them side by side (ffmpeg seeks and numpy run in parallel; face detection takes turns)."""
     os.makedirs(out_dir, exist_ok=True)
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(4) as ex:
-        files = list(ex.map(lambda a: _slide(a[1], a[0], plan, out_dir, W, H), enumerate(plan['slides'], 1)))
+        files = list(ex.map(lambda a: _slide(a[1], a[0], plan, out_dir, W, H, clean=clean), enumerate(plan['slides'], 1)))
     log(f'{len(files)} slides done')
     return files
 
-def _slide(s, i, plan, out_dir, W, H):
+def _slide(s, i, plan, out_dir, W, H, clean=None):
     if s.get('grid'):
         cols, rows = grid_shape(s)
         a = np.zeros((H, W, 3), np.float32); xs = [round(W * c / cols) for c in range(cols + 1)]; ys = [round(H * r / rows) for r in range(rows + 1)]
@@ -434,6 +435,9 @@ def _slide(s, i, plan, out_dir, W, H):
         s = {**s, 'cover': True}
         a = photo(s['clip'], s.get('t', 0), W, H, s)
     a = a * 255
+    if clean:
+        os.makedirs(clean, exist_ok=True)
+        Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(os.path.join(clean, f'slide-{i:02d}.jpg'), quality=93)
     size = int(s.get('size') or plan.get('text_size') or 46)
     items, tw, th = layout(s.get('lines', []), size, W * 0.8)
     if items:
