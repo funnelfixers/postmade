@@ -23,7 +23,12 @@ DEEP_PER_ACCOUNT = 12
 DEEP_TTL = 3 * 86400
 FRESH_DAYS = 5            # trending score halves after this many days (formats expire)
 STALE_DAYS = 21           # older than this: the sheet warns the format may already be crowded
-MIN_FIT = 5               # Claude's 0-10 relevance to the brand; below this a discovery stays hidden
+MIN_FIT = 6               # Claude's 0-10 fit with what Raoul looks for; below this (or not judged yet) a discovery stays hidden
+MIN_TRIAGE = 4            # owners whose captions score below this (text-only, before any lookup) are skipped
+OWN_X = 1.5               # a deep-fetched reel must also beat its maker's own median views by this much (a real outlier)
+STORE_PER_OWNER = 3       # discoveries kept per account per run
+FEED_PER_OWNER = 2        # discoveries shown per account, so one prolific account can't fill the feed
+TASTE_TTL = 7 * 86400
 DISCOVER_STALE_H = 24
 MAX_TERMS = 12
 MAX_PROFILES = 150        # follower lookups per run (the costly part)
@@ -177,7 +182,10 @@ def busy():
 def maybe_refresh():
     if not config.APIFY_TOKEN: return
     if accounts() and not busy() and time.time() - (state().get('at') or 0) > STALE_H * 3600: refresh_bg()
-    if terms() and not _dlock.locked() and time.time() - (dstate().get('at') or 0) > DISCOVER_STALE_H * 3600: discover_bg()
+    if terms() and not _dlock.locked():
+        if time.time() - (dstate().get('at') or 0) > DISCOVER_STALE_H * 3600: discover_bg()
+        elif ((db.get('settings', 'discover') or {}).get('taste') or {}).get('key') != _taste_key() and not busy() \
+                and time.time() - (dstate().get('retune_at') or 0) > 3600: retune_bg()
 
 # ---------- discover via hashtags ----------
 def clean_term(s):
@@ -214,14 +222,90 @@ def dstate():
 def _set_dstate(**kw):
     s = dstate(); s.update(kw); db.put('settings', 'discover_state', s)
 
+def want():
+    return (db.get('settings', 'discover') or {}).get('want') or ''
+
+def set_want(t):
+    d = db.get('settings', 'discover') or {}; d['want'] = re.sub(r'\s+', ' ', t or '').strip()[:400]; db.put('settings', 'discover', d)
+
+def _taste_key():
+    return json.dumps([sorted(a['username'] for a in accounts()), want()])
+
+def taste(force=False):
+    """What Raoul is looking for, as text every discovery is judged against. Built by Claude from the covers and captions
+    of the accounts he follows (his references, e.g. moody creator/discipline content) plus his own words (want).
+    Before this the judge only saw the brand profile, so anything vaguely 'founder/startup' scored as a fit."""
+    d = db.get('settings', 'discover') or {}; t = d.get('taste') or {}; key = _taste_key()
+    if not force and t.get('key') == key and t.get('at', 0) > time.time() - TASTE_TTL: return t
+    accs = {a['username'] for a in accounts()}
+    by = {}
+    for p in db.all('inspo'):
+        if p.get('account') in accs and p.get('thumb') and os.path.exists(p['thumb']): by.setdefault(p['account'], []).append(p)
+    refs = []
+    for u, ps in by.items(): refs += sorted(ps, key=lambda p: -(_metric(p) or 0))[:2]
+    refs = refs[:16]
+    w = want()
+    if not refs and not w:   # nothing to go on: the judge falls back to the brand profile
+        t = {'key': key, 'at': time.time(), 'v': 0}; d['taste'] = t; db.put('settings', 'discover', d); return t
+    from . import ai, jobs, planner
+    parts = [planner.brand_text(jobs.brand())]
+    if w: parts.append(f'In his own words, what he wants to find: {w}')
+    if refs:
+        parts.append('Best recent posts of the accounts he follows for inspiration (his references), each with its cover image:')
+        for p in refs:
+            parts.append(json.dumps({'account': p['account'], 'caption': (p.get('caption') or '')[:300]}, ensure_ascii=False))
+            parts.append(('image', p['thumb']))
+    parts.append('Describe precisely which reels from OTHER, small creators he wants to find and remake. Base it mostly on his references '
+                 'and his own words, the brand profile is background. Cover: topics and themes, format (talking head, voice-over b-roll, text '
+                 'on screen, list...), look (light, colour, framing, text style), tone, who it speaks to. Then what does NOT fit, even if '
+                 'it looks related (e.g. other niches, comedy skits, product ads, app devlogs), as concrete as you can.\n'
+                 'Return {"text": "8-12 lines in English", "short": "max 12 words in Dutch, what he is looking for, no full stop"}')
+    r = ai.claude_json('You help a creator find small Instagram accounts whose reels went viral, in exactly his niche and style.', parts, max_tokens=900)
+    t = {'key': key, 'at': time.time(), 'v': int(time.time()), 'text': str(r.get('text') or '')[:2500], 'short': str(r.get('short') or '')[:120]}
+    d = db.get('settings', 'discover') or {}; d['taste'] = t; db.put('settings', 'discover', d)
+    return t
+
+def _taste_text():
+    try: t = taste()
+    except Exception: traceback.print_exc(); t = (db.get('settings', 'discover') or {}).get('taste') or {}
+    return t, ('WHAT HE IS LOOKING FOR (judge against this first):\n' + t['text']) if t.get('text') else ''
+
+def _triage(owners):
+    """Text-only first pass on hashtag results, before paying for follower lookups and deep fetches:
+    does this account (judged from its captions) make the kind of content he wants? Cached per account."""
+    from . import ai, jobs, planner
+    out = {}; t, tt = _taste_text(); v = t.get('v') or 0
+    todo = []
+    for o, caps in owners.items():
+        pr = db.get('profiles', o) or {}
+        if pr.get('tri_v') == v and 'tri' in pr: out[o] = pr['tri']
+        else: todo.append(o)
+    for i in range(0, len(todo), 60):
+        chunk = todo[i:i + 60]
+        rows = [json.dumps({'u': o, 'captions': [c[:180] for c in owners[o][:3]]}, ensure_ascii=False) for o in chunk]
+        try:
+            r = ai.claude_json('You sort Instagram accounts by how well they fit what a creator is looking for.', [
+                tt or planner.brand_text(jobs.brand()), 'Accounts with captions of their recent reels:\n' + '\n'.join(rows),
+                'Score each account 0-10: how likely its reels are the kind he wants to remake (same topics, same kind of creator). '
+                '0 = other niche or a business/product/app account, 10 = exactly his niche. Return {"scores": {"username": 0-10}}'], max_tokens=2000)
+            sc = r.get('scores') or {}
+        except Exception:
+            traceback.print_exc(); sc = {}
+        for o in chunk:
+            if o not in sc: out[o] = 10; continue   # unknown: let the image judge decide
+            out[o] = int(sc[o] or 0)
+            if db.get('profiles', o): db.update('profiles', o, tri=out[o], tri_v=v)
+            else: db.put('profiles', o, {'tri': out[o], 'tri_v': v, 'fetched': 0})
+    return out
+
 def _profiles(users):
     """Follower counts, cached for a week."""
     now = time.time(); need = [u for u in users if not (db.get('profiles', u) or {}).get('fetched', 0) > now - PROFILE_TTL][:MAX_PROFILES]
     if need:
         for d in _apify([f'https://www.instagram.com/{u}/' for u in need], 'details', 1):
             u = _input_user(d)
-            if u: db.put('profiles', u, {'followers': None if d.get('error') else d.get('followersCount'), 'full_name': d.get('fullName') or '',
-                                         'private': bool(d.get('private')), 'fetched': now})
+            if u: db.put('profiles', u, (db.get('profiles', u) or {}) | {'followers': None if d.get('error') else d.get('followersCount'),
+                                         'full_name': d.get('fullName') or '', 'private': bool(d.get('private')), 'fetched': now})
     return {u: db.get('profiles', u) or {} for u in users}
 
 JUDGE_BATCH = 12          # reels per Claude call (each with its cover image)
@@ -231,17 +315,18 @@ def _judge(posts):
     and why it probably worked: hook, format, topic. That second part is what he copies when he remakes it."""
     if not posts: return {}
     from . import ai, jobs, planner
-    brand = planner.brand_text(jobs.brand()); out = {}
+    brand = planner.brand_text(jobs.brand()); t, tt = _taste_text(); out = {}
     for i in range(0, len(posts), JUDGE_BATCH):
-        parts = [brand, 'Reels, each with its cover image right after its data:']
+        parts = [brand] + ([tt] if tt else []) + ['Reels, each with its cover image right after its data:']
         for p in posts[i:i + JUDGE_BATCH]:
             row = {'code': p['code'], 'account': p['owner'], 'followers': p.get('followers'), 'views': p.get('views'),
                    'seconds': round(p['dur']) if p.get('dur') else None, 'hashtag': (p.get('tags') or [''])[0], 'caption': (p.get('caption') or '')[:400]}
             parts.append(json.dumps(row, ensure_ascii=False))
             if p.get('thumb') and os.path.exists(p['thumb']): parts.append(('image', p['thumb']))
         parts.append('For each reel:\n'
-            '- fit: 0-10, how well its topic and format fit this creator\'s niche and audience, so he could remake it with his own story and '
-            'footage. 0 = unrelated (other niche, product ad, meme from another world), 10 = right in his niche.\n'
+            '- fit: 0-10, how well this reel matches what he is looking for (topic AND format AND feel), so he could remake it with his own '
+            'story and footage. Be strict: a loosely related topic is 3-4 (e.g. startup memes or app devlogs when he wants moody '
+            'discipline/creator content), 6 = he would plausibly remake it, 8+ = right in his niche and style. 0 = unrelated or a product ad.\n'
             '- why: a few words on that fit.\n'
             '- works: why this reel probably got far more views than usual, in one or two short sentences: the hook (first words or '
             'cover text), the format (talking head, list, before/after, POV, tutorial...), the topic or emotion. Concrete, about this reel, '
@@ -250,11 +335,34 @@ def _judge(posts):
         r = ai.claude_json('You pick Instagram reels a creator could remake for his own account, and explain why they went viral.', parts, max_tokens=4000)
         for x in r.get('scores') or []:
             if x.get('code'): out[x['code']] = (int(x.get('fit') or 0), str(x.get('why') or '')[:140], str(x.get('works') or '')[:400])
-    return out
+    return out, t.get('v') or 0
 
 def _apply_judge(todo):
-    for code, (fit, why, works) in _judge(todo).items():
-        if db.get('inspo', code): db.update('inspo', code, fit=fit, why=why, works=works)
+    res, v = _judge(todo)
+    for code, (fit, why, works) in res.items():
+        if db.get('inspo', code): db.update('inspo', code, fit=fit, why=why, works=works, fit_v=v)
+
+def _unjudged():
+    v = ((db.get('settings', 'discover') or {}).get('taste') or {}).get('v') or 0
+    return [p for p in db.all('inspo') if p.get('tags') and ('fit' not in p or 'works' not in p or p.get('fit_v', -1) != v)]
+
+def retune(new_want=None):
+    """His wish or his followed accounts changed: rebuild the taste and re-judge the discoveries we already have."""
+    if not _dlock.acquire(timeout=900): return
+    try:
+        if new_want is not None: set_want(new_want)
+        _set_dstate(status='working', step='Opnieuw kijken wat bij jou past', retune_at=time.time())
+        taste(force=True)
+        todo = _unjudged()
+        if todo: _apply_judge(todo)
+        _set_dstate(status='idle', step=None, error=None)
+    except Exception as e:
+        traceback.print_exc(); _set_dstate(status='error', error=str(e)[:300], step=None)
+    finally:
+        _dlock.release()
+
+def retune_bg(new_want=None):
+    threading.Thread(target=retune, args=(new_want,), daemon=True).start()
 
 def explain_hot():
     """Outliers of followed accounts (2x their usual reach, last two weeks) also get a 'why it works'."""
@@ -267,7 +375,9 @@ def explain_hot():
 def discover(only=None):
     """Find reels from small accounts (<= MAX_FOLLOWERS) with views >= MIN_RATIO x followers, in Raoul's niche:
     1. newest reels per hashtag, 2. follower counts of their makers, 3. the latest reels of the small makers themselves
-    (hashtag results are thin: many lack a view count or are old), 4. Claude drops what doesn't fit his niche."""
+    (hashtag results are thin: many lack a view count or are old), 4. Claude drops what doesn't fit his niche.
+    Makers are first triaged on their captions against his taste (followed accounts + his own words), deep-fetched reels
+    must beat the maker's own median too, and at most a few reels per maker are kept, so one account can't flood the feed."""
     if not config.APIFY_TOKEN: raise InspoError('APIFY_TOKEN ontbreekt in Railway Variables')
     got = _dlock.acquire(timeout=900) if only else _dlock.acquire(blocking=False)
     if not got: return False
@@ -276,7 +386,7 @@ def discover(only=None):
         if not tags: return True
         _set_dstate(status='working', error=None, step='Hashtags doorzoeken')
         items = _apify([f'https://www.instagram.com/explore/tags/{t}/' for t in tags], 'reels', DISCOVER_PER_TAG)
-        now = time.time(); cand = {}; owner_tag = {}; n_items = 0
+        now = time.time(); cand = {}; owner_tag = {}; owner_caps = {}; n_items = 0
         def consider(it, tag):
             views = it.get('videoPlayCount') or it.get('igPlayCount'); ts = _ts(it.get('timestamp'))
             if not it.get('shortCode') or not views or not ts or now - ts > DISCOVER_DAYS * 86400: return
@@ -287,39 +397,55 @@ def discover(only=None):
             n_items += 1
             m = re.search(r'explore/tags/([^/?#]+)', it.get('inputUrl') or ''); tag = m.group(1).lower() if m else tags[0]
             o = it['ownerUsername'].lower(); owner_tag.setdefault(o, tag)
+            owner_caps.setdefault(o, []).append(it.get('caption') or '')
             consider(it, tag)
+        # 1b. which of these makers post the kind of thing he wants? (cheap text pass, before the paid lookups)
+        _set_dstate(step='Accounts uit jouw niche kiezen')
+        tri = _triage(owner_caps)
+        relevant = [o for o in owner_tag if tri.get(o, 10) >= MIN_TRIAGE]
         _set_dstate(step='Volgers checken')
-        prof = _profiles(list(owner_tag))
-        small = [o for o in owner_tag if (prof.get(o) or {}).get('followers') and not prof[o].get('private') and prof[o]['followers'] <= MAX_FOLLOWERS]
+        prof = _profiles(relevant)
+        small = [o for o in relevant if (prof.get(o) or {}).get('followers') and not prof[o].get('private') and prof[o]['followers'] <= MAX_FOLLOWERS]
+        small.sort(key=lambda o: -tri.get(o, 0))   # best-fitting makers get the deep look first
         deep = [o for o in small if (db.get('profiles', o) or {}).get('deep_at', 0) < now - DEEP_TTL][:DEEP_ACCOUNTS]
+        own = {}   # maker -> views of their own latest reels, to tell a real outlier from their normal
         if deep:
             _set_dstate(step=f'Reels van {len(deep)} kleine accounts bekijken')
             for it in _apify([f'https://www.instagram.com/{o}/' for o in deep], 'posts', DEEP_PER_ACCOUNT):
                 if it.get('error'): continue
                 o = _input_user(it)
-                if o in owner_tag and (it.get('ownerUsername') or '').lower() == o: consider(it, owner_tag[o])
-            for o in deep: db.update('profiles', o, deep_at=now)
-        hits = []
+                if o in owner_tag and (it.get('ownerUsername') or '').lower() == o:
+                    v = it.get('videoPlayCount') or it.get('igPlayCount')
+                    if v and not it.get('isPinned'): own.setdefault(o, []).append(v)
+                    consider(it, owner_tag[o])
+            for o in deep: db.update('profiles', o, deep_at=now, med=statistics.median(own[o]) if len(own.get(o) or []) >= 4 else None)
+        by_owner = {}
         for tag, it, views in cand.values():
-            pr = prof.get(it['ownerUsername'].lower()) or {}; f = pr.get('followers')
-            if not f or pr.get('private') or f > MAX_FOLLOWERS or views < MIN_RATIO * f: continue
-            old = db.get('inspo', it['shortCode']) or {}
-            p = _post(it, old.get('account'), now)
-            if not p: continue
-            p['tags'] = sorted(set((old.get('tags') or []) + [tag])); p['followers'] = f
-            for k in ('fit', 'why', 'works'):
-                if k in old: p[k] = old[k]
-            db.put('inspo', p['code'], p); hits.append(p)
-        todo = [p for p in db.all('inspo') if p.get('tags') and ('fit' not in p or 'works' not in p)]
+            o = it['ownerUsername'].lower(); pr = prof.get(o) or db.get('profiles', o) or {}; f = pr.get('followers')
+            if o not in relevant or not f or pr.get('private') or f > MAX_FOLLOWERS or views < MIN_RATIO * f: continue
+            med = (db.get('profiles', o) or {}).get('med')
+            if med and views < OWN_X * med: continue   # this account always does these numbers: not an outlier
+            by_owner.setdefault(o, []).append((views / f, tag, it, f))
+        hits = []
+        for o, xs in by_owner.items():
+            for _, tag, it, f in sorted(xs, key=lambda x: -x[0])[:STORE_PER_OWNER]:
+                old = db.get('inspo', it['shortCode']) or {}
+                p = _post(it, old.get('account'), now)
+                if not p: continue
+                p['tags'] = sorted(set((old.get('tags') or []) + [tag])); p['followers'] = f
+                for k in ('fit', 'why', 'works', 'fit_v'):
+                    if k in old: p[k] = old[k]
+                db.put('inspo', p['code'], p); hits.append(p)
+        todo = _unjudged()
         if todo:
             _set_dstate(step='Kijken wat bij jou past en waarom het werkt')
             try: _apply_judge(todo)
             except Exception: traceback.print_exc()   # unjudged discoveries just stay visible
         for p in db.all('inspo'):   # discoveries age out after DISCOVER_DAYS
             if p.get('tags') and not p.get('account') and now - p.get('ts', 0) > DISCOVER_DAYS * 86400: _drop(p)
-        fits = sum(1 for p in hits if (db.get('inspo', p['code']) or {}).get('fit', MIN_FIT) >= MIN_FIT)
+        fits = sum(1 for p in hits if ((db.get('inspo', p['code']) or {}).get('fit') or 0) >= MIN_FIT)
         _set_dstate(status='idle', at=now if not only else dstate().get('at') or now, error=None, step=None,
-                    funnel={'reels': n_items, 'scored': len(cand), 'small': len(small), 'deep': len(deep), 'hits': len(hits), 'fit': fits},
+                    funnel={'reels': n_items, 'owners': len(owner_tag), 'relevant': len(relevant), 'scored': len(cand), 'small': len(small), 'accounts': len(by_owner), 'deep': len(deep), 'hits': len(hits), 'fit': fits},
                     last_hits=len(hits), last_seen=len(cand))
         return True
     except Exception as e:
@@ -350,7 +476,7 @@ def _per_day(p, now):
 def feed():
     now = time.time()
     accs = {a['username']: a for a in accounts()}
-    posts = [p for p in db.all('inspo') if p.get('account') in accs or (p.get('tags') and p.get('fit', MIN_FIT) >= MIN_FIT)]
+    posts = [p for p in db.all('inspo') if p.get('account') in accs or (p.get('tags') and (p.get('fit') or 0) >= MIN_FIT)]
     # baseline per account: median reach of its reels and of its other posts
     base = {}
     for p in posts:
@@ -378,10 +504,18 @@ def feed():
     hot_ids = {s['id'] for s in snd if s['uses'] >= 2}
     for p in out: p['sound_hot'] = bool(p.get('music') and p['music'].get('id') in hot_ids)
     out.sort(key=lambda p: -p['score'])
-    s = state(); d = dstate()
+    per = {}; keep = []   # discoveries: at most FEED_PER_OWNER per maker (the best ones), so the feed shows many accounts
+    for p in out:
+        if not p['followed']:
+            per[p['owner']] = per.get(p['owner'], 0) + 1
+            if per[p['owner']] > FEED_PER_OWNER: continue
+        keep.append(p)
+    out = keep
+    s = state(); d = dstate(); t = (db.get('settings', 'discover') or {}).get('taste') or {}
     return {'state': {'status': 'working' if busy() else s.get('status', 'idle'), 'at': s.get('at'), 'error': s.get('error')},
             'discover': {'status': 'working' if _dlock.locked() else d.get('status', 'idle'), 'at': d.get('at'), 'error': d.get('error'),
-                         'hits': d.get('last_hits'), 'seen': d.get('last_seen'), 'funnel': d.get('funnel'), 'step': d.get('step'), 'terms': terms(), 'max_followers': MAX_FOLLOWERS, 'min_ratio': MIN_RATIO},
+                         'hits': d.get('last_hits'), 'seen': d.get('last_seen'), 'funnel': d.get('funnel'), 'step': d.get('step'), 'terms': terms(), 'max_followers': MAX_FOLLOWERS, 'min_ratio': MIN_RATIO,
+                         'want': want(), 'taste': t.get('short') or ''},
             'accounts': [{k: a.get(k) for k in ('username', 'full_name', 'followers', 'error', 'fetched')} for a in accs.values()],
             'posts': out, 'sounds': snd}
 
@@ -409,13 +543,14 @@ def sounds(posts, now):
     return out[:12]
 
 def suggest_terms(brand):
-    """Hashtags where small creators in his niche post reels, based on the brand profile."""
+    """Hashtags where small creators in his niche post reels, based on his taste (followed accounts + own words) and brand."""
     from . import ai, planner
+    tt = _taste_text()[1]
     r = ai.claude_json('You know Instagram well and help a creator find small accounts in his niche whose reels went viral.', [
-        planner.brand_text(brand),
+        planner.brand_text(brand)] + ([tt] if tt else []) + [
         f'Already searching: {terms()}. Suggest 8 other Instagram hashtags (without #) where SMALL creators (under 10K followers) in this niche '
         'post reels, in the language(s) of his audience. Mix broad niche tags with specific ones; skip mega tags like #fitness or #love that are '
-        'flooded by big accounts. Return {"terms": ["..."]}'], max_tokens=400)
+        'flooded by big accounts, and tags that mostly bring businesses, apps or memes outside what he is looking for. Return {"terms": ["..."]}'], max_tokens=400)
     out = []
     for t in r.get('terms') or []:
         try: t = clean_term(t)
