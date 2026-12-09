@@ -72,16 +72,19 @@ def _wrap(line, size, maxw):
         res.append(s)
     return res
 
-def layout(lines, size, maxw, lh=1.28):
-    """Text items (dx, dy relative to the block anchor) for a block of lines."""
-    flat = []
-    for ln in lines: flat += wrap(ln, size, maxw)
-    LH = size * lh; tot = len(flat) * LH; items = []; cy = -tot / 2
-    for ln in flat:
-        sg = segments(ln); ws = [text_width(t, size) for t, _ in sg]; x = -sum(ws) / 2; dy = cy + LH / 2; cy += LH
+def layout(lines, size, maxw, lh=1.28, ls=None):
+    """Text items (dx, dy relative to the block anchor) for a block of lines.
+    ls: optional scale per line (a remake whose rows have different sizes, e.g. a small 'he is' above a big 'DISCIPLINED.')."""
+    rows = []
+    for i, ln in enumerate(lines):
+        sz = int(round(size * (ls[i] if ls and i < len(ls) else 1)))
+        rows += [(w, sz) for w in wrap(ln, sz, maxw)]
+    tot = sum(sz * lh for _, sz in rows); items = []; cy = -tot / 2
+    for ln, sz in rows:
+        LH = sz * lh; sg = segments(ln); ws = [text_width(t, sz) for t, _ in sg]; x = -sum(ws) / 2; dy = cy + LH / 2; cy += LH
         for (t, col), w in zip(sg, ws):
-            items.append({'text': t, 'size': size, 'color': col, 'dx': x + w / 2, 'dy': dy}); x += w
-    width = max([sum(text_width(t, size) for t, _ in segments(l)) for l in flat] + [0])
+            items.append({'text': t, 'size': sz, 'color': col, 'dx': x + w / 2, 'dy': dy}); x += w
+    width = max([sum(text_width(t, sz) for t, _ in segments(l)) for l, sz in rows] + [0])
     return items, width, tot
 
 def draw_text(a, items, anchor):
@@ -301,7 +304,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         laid = []
         for b in blocks:
             size = int(b.get('size') or plan.get('text_size') or 42)
-            items, tw, th = layout(b['lines'], size, maxw)
+            items, tw, th = layout(b['lines'], size, maxw, ls=b.get('ls'))
             if b.get('y') is not None: y = b['y']
             else:
                 face = None; wt = None
@@ -334,24 +337,52 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
     log(f'reel done: {out}')
     return out
 
+def _q(v):
+    """Speed rounded to a steady cadence on 30 fps footage: whole steps when faster (1x, 2x, 3x: every frame, every 2nd, every 3rd),
+    whole repeats when slower (1/2x, 1/3x). A speed like 2.2x or 0.85x skips or doubles a frame every few frames, which plays as a stutter."""
+    v = max(0.25, min(4.0, float(v)))
+    return float(max(1, int(v + 0.5))) if v >= 0.75 else 1.0 / max(2, int(1 / v + 0.5))
+
+def _runs(s, n):
+    """Speed of shot s as runs of output frames with one steady cadence: [(out_start, count, q, src_start)], plus source frames read."""
+    sp = s.get('speed')
+    v0, v1 = (sp, sp) if isinstance(sp, (int, float)) else (sp or (1, 1))
+    qs = [_q(v0 + (v1 - v0) * i / max(1, n - 1)) for i in range(n)]
+    runs, i, src = [], 0, 0
+    while i < n:
+        j = i
+        while j < n and qs[j] == qs[i]: j += 1
+        c, q = j - i, qs[i]
+        runs.append((i, c, q, src))
+        src += int(q) * c if q >= 1 else -(-c // int(round(1 / q)))
+        i = j
+    return runs, src
+
 def _src_need(s, n):
     """Source frames a shot reads (speed ramps read more or fewer than they output)."""
-    sp = s.get('speed')
-    if not sp or n <= 1: return n
-    v0, v1 = (sp, sp) if isinstance(sp, (int, float)) else sp
-    return int(np.ceil(v0 * (n - 1) + (v1 - v0) * (n - 1) / 2)) + 2
+    if not s.get('speed') or n <= 1: return n
+    return _runs(s, n)[1] + 2
+
+def _speed_filters(s, n):
+    """Retime a shot with a steady cadence: pick (or repeat) whole source frames, never a mix of skips and doubles.
+    Each run of equal speed maps source frame N linearly onto output frames; frames that are not used are dropped by select,
+    repeats are filled in by fps."""
+    runs, _ = _runs(s, n)
+    if all(q == 1 for _, _, q, _ in runs): return []
+    pts, sel = '1000000', []
+    for o, c, q, a in reversed(runs):
+        if q >= 1:
+            k = int(q); b = a + k * (c - 1)
+            pts = f'if(between(N,{a},{b}),{o}+(N-{a})/{k},{pts})'; sel.append(f'between(n,{a},{b})*not(mod(n-{a},{k}))')
+        else:
+            k = int(round(1 / q)); b = a + -(-c // k) - 1
+            pts = f'if(between(N,{a},{b}),{o}+(N-{a})*{k},{pts})'; sel.append(f'between(n,{a},{b})')
+    return [f"setpts='({pts})/{FPS}/TB'", f"select='{'+'.join(sel)}'", f'fps={FPS}']
 
 def _shot_filter(s, n, W, H, lut=True, tag=''):
     """Filter chain for one shot: n output frames at FPS, graded, sped up/down and zoomed like the old per-frame code."""
     f = [f'fps={FPS}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
-    sp = s.get('speed')
-    if sp and n > 1:
-        # velocity ramps linearly v0 -> v1 over the output frames: source frame P(i) = v0*i + a*i*(i-1)/2, solved for i
-        v0, v1 = (sp, sp) if isinstance(sp, (int, float)) else sp
-        a = (v1 - v0) / (n - 1); b = v0 - a / 2
-        if abs(a) < 1e-6: f.append(f'setpts=PTS/{v0:.6f}')
-        else: f.append(f'setpts=((sqrt({b * b:.8f}+{2 * a:.8f}*T*{FPS})-({b:.8f}))/({a:.8f})/{FPS})/TB')
-        f.append(f'fps={FPS}')
+    if s.get('speed') and n > 1: f += _speed_filters(s, n)
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
     if lut: f.append(look.vf(s['clip'], LUT_VIDEO))
     f += [adjust_vf(s)]
@@ -460,7 +491,7 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     size = int(s.get('size') or plan.get('text_size') or 34)
     for lines, anchor, cw in (tile_text if s.get('grid') else []):   # tweeluik: a sentence in the middle of each tile
         it_, _, _ = layout(lines, size, cw * 0.85); a = draw_text(a, it_, anchor)
-    items, tw, th = layout(s.get('lines', []), size, W * 0.8)
+    items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'))
     if items:
         y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
         a = draw_text(a, items, (W / 2, H * y))

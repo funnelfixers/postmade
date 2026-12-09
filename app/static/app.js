@@ -145,7 +145,7 @@ function schedulePoll() {
 function thumbOf(it) { return it.media?.slides?.[0] || ''; }
 const KIND = {concept: 'Concept', reel: 'Reel', carousel: 'Carousel'};
 function thumb(it) {
-  if (it.kind === 'reel' && it.media?.video) return `<video class="th" src="${it.media.video}#t=0.5" muted playsinline preload="metadata"></video>`;
+  if (it.kind === 'reel' && it.media?.thumb) return `<div class="th" style="background-image:url('${it.media.thumb}')"></div>`;   // a still, not a <video>: dozens of videos in the list made playback stutter
   const t = thumbOf(it);
   return `<div class="th ${it.kind === 'concept' ? 'sq' : ''}" ${t ? `style="background-image:url('${t}')"` : ''}>${t ? '' : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}</div>`;
 }
@@ -260,7 +260,7 @@ function renderItem(it) {
   if (it._justDone) h += `<div class="pimbox" id="pimDone">${PIM('done')}<p>Staat klaar. Check hem even.</p></div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
-  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" controls playsinline loop></video>${it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
+  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
   if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Deel naar Instagram</button></div>
     <p class="subtle">Kies Instagram in het deelmenu, dan ${reel ? 'Reel' : 'Bericht'}. De caption staat al op je klembord: plakken, ${reel ? 'geluid toevoegen, ' : ''}posten of inplannen.</p>

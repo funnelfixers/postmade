@@ -9,7 +9,7 @@ RULES = """WRITING RULES (strict):
 - No hustle or guru tone. Light, honest, a bit self-mocking. Plain words.
 - No AI tells: no 'X beats Y', no 'No X. No Y.', no rule of three lists for rhythm, no clever metaphors, no colon reveals, no em dashes, no engagement bait questions.
 - On-screen text is short: one sentence per block or slide, max ~7 words, ending with a period (e.g. 'he's focused again.'). Lowercase is fine and suits series.
-- Lime: at most one short span per block, marked with *asterisks* (e.g. 'Walking *without my phone*.'), and only where one word carries the point (the hook, a cover). Most blocks have none.
+- Lime is his accent colour: every block or slide gets exactly one short span in lime, marked with *asterisks*, on the word (or two) that carries the point (e.g. 'Walking *without my phone*.'). Never more than one span.
 - Never copy another creator's wording, except when the request explicitly says to keep the original text.
 - Caption: line 1 is its own hook, then 2-5 short lines in his voice. Max 3 hashtags (prefer the brand's own)."""
 
@@ -106,9 +106,10 @@ def analyze_reference(ref, folder):
             f'Reel duration {d:.2f}s. Measured hard cuts at (s): {cuts}. Original caption: {ref.get("caption", "")[:500]}',
             ('image', sp),
             'Read ALL on-screen text exactly. Return {"summary": what the reel is and why it works, "hook": the first-second hook, '
-            '"text_blocks": [{"t0","t1","lines": [exact text lines as shown], "position": "center|upper|lower", "size": "small|medium|large", "case": "lower|sentence|upper", '
+            '"text_blocks": [{"t0","t1","lines": [exact text as shown, one entry per row on screen], "position": "center|upper|lower", "size": "small|medium|large", "case": "lower|sentence|upper", '
             '"y": vertical centre of the text block as a fraction of the frame height (0 top, 1 bottom), '
-            '"line_h": height of one text line as a fraction of the frame height (baseline to baseline; for one line: top of capitals to bottom of descenders, times 1.3)}], '
+            '"line_h": height of one text line as a fraction of the frame height (baseline to baseline; for one line: top of capitals to bottom of descenders, times 1.3), '
+            '"line_hs": [the same height measured for EACH row in lines, one number per row: rows in a bigger font get a bigger number, so a big word stays big]}], '
             '"text_constant": true if one text block stays the whole reel, '
             '"shots": [{"t0","t1","what": short description of the shot}] using the measured cuts, '
             '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}'], max_tokens=3000, temperature=0.1)
@@ -117,12 +118,13 @@ def analyze_reference(ref, folder):
         parts = [f'{"Single image post" if ref["kind"] == "photo" else "Carousel"} with {len(ref["slides"])} slides. Original caption: {ref.get("caption", "")[:600]}']
         for i, s in enumerate(ref['slides'][:10], 1): parts += [f'Slide {i}:', ('image', s)]
         parts.append('Read ALL text exactly. Return {"summary": what it is and why it works, "structure": e.g. repetition/sequence/list/story, '
-                     '"slides": [{"lines": [exact text lines, keep line breaks], "position": "center|upper|lower", "size": "small|medium|large", "image": "what the photo shows", '
+                     '"slides": [{"lines": [exact text, one entry per row on screen], "position": "center|upper|lower", "size": "small|medium|large", "image": "what the photo shows", '
                      '"y": vertical centre of the text as a fraction of the image height (0 top, 1 bottom), '
                      '"line_h": height of one text line as a fraction of the image height (baseline to baseline; for one line: top of capitals to bottom of descenders, times 1.3), '
+                     '"line_hs": [the same height measured for EACH row in lines, one number per row: rows in a bigger font get a bigger number], '
                      '"grid": null or {"cols": n, "rows": n, "tiles": ["what each tile shows, row by row"]} if a photo collage}]}')
         res = ai.claude_json('You reverse-engineer Instagram carousels precisely so they can be remade slide for slide.', parts, max_tokens=3000, temperature=0.1)
-    res['v'] = 2   # 2: text blocks carry measured y and line_h
+    res['v'] = 3   # 2: text blocks carry measured y and line_h; 3: and line_hs, the size of every row (words in different sizes)
     ref['analysis'] = res
     return ref
 
@@ -145,7 +147,8 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
     lib_txt = json.dumps(lib, ensure_ascii=False)
     mode = ('EXACT REMAKE: copy the example exactly in form: same number of blocks/slides, same timing, same layout (a photo collage stays a collage '
             'with the same number of tiles, columns and rows), same text position, size, line breaks and case. '
-            'KEEP THE EXAMPLE\'S ON-SCREEN TEXT WORD FOR WORD (same language, no *lime* span unless the original has a coloured word), '
+            'KEEP THE EXAMPLE\'S ON-SCREEN TEXT WORD FOR WORD (same language) and the same rows: every entry in "lines" is one row of the original, so rows in a different size stay their own row. '
+            'Mark the most important word (or two) of every block/slide with one *lime* span (his accent colour; if the original colours a word, that word), max one span per block. '
             'unless the request asks for other text: then write that text in Raoul\'s voice, same length and line breaks. '
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
@@ -157,7 +160,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
         timing = (f'Duration MUST be {dur}s. Use these measured cut times as shot boundaries: {a.get("cuts")}.' if exact and dur else
                   'Duration 8-16s. Cut on a 120 BPM grid: shot boundaries on multiples of 0.5s, mostly 1.0-2.0s shots, text blocks change on multiples of 2.0s.')
         ask = ('Return {"title", "kind": "reel", "dur": seconds, '
-               '"shots": [{"t0", "t1", "clip_id": id from LIBRARY, "start": second inside that clip (inside a good segment), "speed": optional [2.2, 0.85] ramp for movement}], '
+               '"shots": [{"t0", "t1", "clip_id": id from LIBRARY, "start": second inside that clip (inside a good segment), "speed": optional whole-number speed-up 2 or 3, or a ramp like [3, 1] for movement (whole numbers only and never below 1: 1.5x or 0.85x plays as a stutter)}], '
                '"blocks": [{"t0", "t1", "lines": ["text with one *lime* span"]}], "text_size": "small|medium|large", '
                '"caption", "hashtags": ["#.."], "sound": "type of sound to pick in Instagram (or keep original audio)", "notes": what you changed vs the example}. '
                'Shots must be contiguous from 0 to dur. Mostly moving video; photos (type photo) only as short static inserts, never the first shot (the hook moves and is clearly visible: no near-black clip with light "dark" as the opening shot). '

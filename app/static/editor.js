@@ -24,7 +24,8 @@ const IC = {
 const svg = p => `<svg viewBox="0 0 24 24">${p}</svg>`;
 
 /* ---------- model ---------- */
-const spd = s => s.speed == null ? 1 : s.speed;
+const qz = v => v >= 0.75 ? Math.max(1, Math.round(v)) : 1 / Math.max(2, Math.round(1 / v));   // steady cadence, same as render._q
+const spd = s => s.speed == null ? 1 : Array.isArray(s.speed) ? s.speed : qz(s.speed);
 const avgSpeed = s => Array.isArray(spd(s)) ? (spd(s)[0] + spd(s)[1]) / 2 : spd(s);
 function edLayout() { let t = 0; ED.shots.forEach(s => { s.t0 = t; t += s.len; s.t1 = t; }); ED.dur = t; }
 function shotAt(T) { for (let k = 0; k < ED.shots.length; k++) if (T < ED.shots[k].t1) return k; return ED.shots.length - 1; }
@@ -33,7 +34,7 @@ function srcTime(k, T) {   // position inside the source clip, same maths as the
   if (!Array.isArray(sp)) return s.start + dt * sp;
   return s.start + sp[0] * dt + (sp[1] - sp[0]) * dt * dt / (2 * s.len);
 }
-function rateAt(k, T) { const s = ED.shots[k], sp = spd(s); return Array.isArray(sp) ? sp[0] + (sp[1] - sp[0]) * Math.min(1, (T - s.t0) / s.len) : sp; }
+function rateAt(k, T) { const s = ED.shots[k], sp = spd(s); return Array.isArray(sp) ? qz(sp[0] + (sp[1] - sp[0]) * Math.min(1, (T - s.t0) / s.len)) : sp; }
 const clipOf = s => ED.lib[s.clip_id];
 const isSel = (type, i) => ED.sel && ED.sel.type === type && ED.sel.i === i;
 /* per-clip framing and colour (same maths as render.frame_vf / adjust_vf) */
@@ -81,7 +82,7 @@ async function openEditor(it) {
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: Math.max(0.2, (i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
-  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null}));
+  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null, ls: b.ls ?? null}));
   ED.size = p.text_size || 'medium';
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
@@ -101,7 +102,7 @@ async function saveEditor() {
     await put(`/api/items/${ED.it.id}/timeline`, {render: true, text_size: ED.size,
       shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                   fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size}))});
+      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b)}))});
     ED.dirty = false; closeEditor(true); toast('Opslaan en renderen…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   $('#edDone').disabled = false;
@@ -131,12 +132,15 @@ function showAt(T) {   // show the frame at timeline time T without moving the p
   edLayout(); T = clamp(T, 0, Math.max(0, ED.dur - 0.01));
   const k = shotAt(T), v = front(k, T); loadInto(v, k, srcTime(k, T)); drawText(T);
 }
+/* words in different sizes (a remake): ls = scale per row, only while the rows are still the same */
+const rowSc = b => { const L = b.lines.filter(l => l.trim()); return Array.isArray(b.ls) && b.ls.length === L.length ? b.ls : null; };
+const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()).map((l, k) => `<div${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(l)}</div>`).join(''); };
 function drawText(T = ED.T) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
     if (!(T >= b.t0 && T < b.t1)) return '';
     const px = (b.size || ED_SIZE[ED.size]) * sc;
-    return `<div class="ed-blk ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${px}px">${b.lines.filter(l => l.trim()).map(l => `<div>${lime(l)}</div>`).join('')}</div>`;
+    return `<div class="ed-blk ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${px}px">${rowsHtml(b)}</div>`;
   }).join('');
 }
 function edSeek(T, fromScroll) {
@@ -392,7 +396,7 @@ function closePanel() { $('#edPanel').classList.add('hidden'); ED.panel = null; 
 function speedPanel(i) {
   if (ED.panel === 'speed' && !$('#edPanel').classList.contains('hidden')) return closePanel();
   ED.panel = 'speed';
-  const s = ED.shots[i], opts = [[0.5, '0,5x'], [0.75, '0,75x'], [1, '1x'], [1.5, '1,5x'], [2, '2x'], [3, '3x']];
+  const s = ED.shots[i], opts = [[0.5, '0,5x'], [1, '1x'], [2, '2x'], [3, '3x'], [4, '4x']];   // whole steps only: 1,5x or 0,75x skips/doubles a frame every few frames (stutter)
   $('#edPanel').innerHTML = `<div class="chips">${opts.map(([v, l]) => `<button data-v="${v}" class="${!Array.isArray(spd(s)) && spd(s) === v ? 'on' : ''}">${l}</button>`).join('')}${s.ramp ? `<button data-v="ramp" class="${Array.isArray(spd(s)) ? 'on' : ''}">Ramp</button>` : ''}</div>`;
   $('#edPanel').classList.remove('hidden');
   $$('#edPanel [data-v]').forEach(x => x.onclick = () => {
@@ -624,7 +628,7 @@ const lookUrl = (id, t, w, h) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(
 
 async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, tile: null, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
-  CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, size: s.size ?? null,
+  CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, size: s.size ?? null, ls: s.ls ?? null,
                                              sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null}));
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
@@ -660,7 +664,7 @@ function cPreview() {
   }
   if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); }
   const W = $('#cFrame').clientWidth, px = (s.size || C_SIZE[CS.size]) * W / 1080;
-  $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk sel" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${s.lines.map(l => `<div>${lime(l)}</div>`).join('')}</div>` : '';
+  $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk sel" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${rowsHtml(s)}</div>` : '';
 }
 /* framing: the photo covers the 3:4 slide by default; pinch to zoom (in, or out until the whole photo shows), drag to move.
    Same maths as render.cover_vf, so the preview is the slide. */
@@ -795,7 +799,7 @@ $('#cDone').onclick = async () => {
   $('#cDone').disabled = true;
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, lines: s.lines, y: s.y, size: s.size} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size, sc: s.sc, px: s.px, py: s.py})});
+      slides: CS.slides.map(s => s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})});
     CS.dirty = false; closeCarousel(true); toast('Opslaan en opnieuw maken…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   $('#cDone').disabled = false;
