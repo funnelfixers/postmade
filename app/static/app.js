@@ -419,11 +419,17 @@ $('#libFiles').onchange = async e => {
   const note = $('#libNote').value; let ok = 0, fail = [];
   UPS = files.map(f => { const url = URL.createObjectURL(f); return f.type.startsWith('video') ? {vid: url, pct: 0} : {img: url, pct: 0}; });
   $('.upload').classList.add('busy'); renderLib(); pim('scan');
-  for (let i = 0; i < files.length; i++) {
-    const label = files.length > 1 ? `Uploaden ${i + 1} van ${files.length}:` : 'Uploaden:';
-    try { await uploadFile(files[i], note, pct => { UPS[i].pct = pct; renderLib(); $('#libBtn').textContent = `${label} ${pct}%`; }); UPS[i].pct = 100; ok++; } catch (err) { UPS[i].err = 1; fail.push(err.message); }
-    renderLib();
-  }
+  let next = 0, done = 0;
+  const status = () => { const pct = Math.round(UPS.reduce((a, u) => a + (u.err ? 100 : u.pct), 0) / UPS.length);
+    $('#libBtn').textContent = files.length > 1 ? `Uploaden ${done} van ${files.length} klaar · ${pct}%` : `Uploaden ${pct}%`; };
+  const worker = async () => {   // two files at a time: a batch from the camera roll lands much sooner
+    while (next < files.length) {
+      const i = next++;
+      try { await uploadFile(files[i], note, pct => { UPS[i].pct = pct; renderLib(); status(); }); UPS[i].pct = 100; ok++; } catch (err) { UPS[i].err = 1; fail.push(err.message); }
+      done++; renderLib(); status();
+    }
+  };
+  status(); await Promise.all([worker(), worker()]);
   input.value = ''; $('.upload').classList.remove('busy'); $('#libBtn').textContent = "+ Foto's en video's uploaden";
   if (fail.length) { pim('error'); toast(`${ok} gelukt, ${fail.length} mislukt. ${fail[0]}`); }
   else { pim('done'); toast(ok === 1 ? 'Geüpload, wordt nu verwerkt' : `${ok} bestanden geüpload, worden nu verwerkt`); }
