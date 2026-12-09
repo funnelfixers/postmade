@@ -6,8 +6,8 @@
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-BoldItalic.woff2) format('woff2');font-weight:700;font-style:italic}
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-ExtraBoldItalic.woff2) format('woff2');font-weight:800;font-style:italic}
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-MediumItalic.woff2) format('woff2');font-weight:500;font-style:italic}
-/* huisstijl Papier: licht en warm, inkt-zwart, tomaatrood accent. Editor blijft donker (editor.css) */
-:root{--bg:#F2EDE4;--card:#FBF8F2;--card2:#E8E1D4;--line:#DED5C5;--text:#1A1714;--ink:#2A2520;--mute:#6B6256;--soft:#4A433A;--rec:#1A1714;--live:#E5332A;--acc:#F2542D;--lime:#E8FE84;--warm:#A35F00;--red:#D92D20;--on:#FBF8F2;--hf:BG,IT,system-ui,sans-serif;color-scheme:light}
+/* huisstijl Papier, donker: warm zwart, creme tekst, tomaatrood accent, Bricolage Grotesque koppen */
+:root{--bg:#141210;--card:#1F1C19;--card2:#2A2622;--line:#2E2924;--text:#F4EFE7;--ink:#E9E2D8;--mute:#9A9084;--soft:#C9C0B4;--rec:#F4EFE7;--live:#FF453A;--acc:#F2542D;--lime:#E8FE84;--warm:#F5A524;--red:#FF5A4F;--on:#141210;--hf:BG,IT,system-ui,sans-serif;color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.45 IT,system-ui,sans-serif}
 .hidden{display:none!important}
@@ -82,7 +82,7 @@ h3{font-weight:600;font-size:13px;color:var(--mute);margin:26px 0 10px;letter-sp
 .grid button i{color:#fff;position:absolute;left:6px;bottom:6px;font-style:normal;font-size:11px;padding:2px 7px;border-radius:999px;background:rgba(0,0,0,.6)}
 .count{color:var(--mute)}
 /* nav */
-.nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-around;background:rgba(242,237,228,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:6px 6px calc(env(safe-area-inset-bottom) + 4px);z-index:5}
+.nav{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-around;background:rgba(20,18,16,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:6px 6px calc(env(safe-area-inset-bottom) + 4px);z-index:5}
 .nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:500;color:var(--mute);padding:4px 2px;border-radius:10px;position:relative}
 .nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .nav .badge{position:absolute;top:2px;left:calc(50% + 8px);width:8px;height:8px;border-radius:50%;background:var(--acc)}
@@ -90,7 +90,7 @@ h3{font-weight:600;font-size:13px;color:var(--mute);margin:26px 0 10px;letter-sp
 .nav button.on::before{content:'';position:absolute;top:-7px;left:50%;width:28px;height:3px;margin-left:-14px;border-radius:3px;background:var(--acc)}
 /* sheet */
 .sheet{position:fixed;inset:0;background:var(--bg);z-index:10;overflow-y:auto;-webkit-overflow-scrolling:touch}
-.sheet-top{position:sticky;top:0;display:flex;align-items:center;gap:12px;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;background:rgba(242,237,228,.92);backdrop-filter:blur(12px);z-index:2;border-bottom:1px solid var(--line)}
+.sheet-top{position:sticky;top:0;display:flex;align-items:center;gap:12px;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;background:rgba(20,18,16,.92);backdrop-filter:blur(12px);z-index:2;border-bottom:1px solid var(--line)}
 .sheet-top h2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .back{font-size:22px;width:36px;height:36px;border-radius:50%;border:1px solid var(--line)}
 .sheet-body{padding:16px 18px calc(env(safe-area-inset-bottom) + 40px);max-width:640px;margin:0 auto}
@@ -104,8 +104,7 @@ h3{font-weight:600;font-size:13px;color:var(--mute);margin:26px 0 10px;letter-sp
 .box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:0 0 10px}
 .box p{margin:0 0 8px}
 .kv{font-size:14px;color:var(--mute)}
-/* *lime* stukken: in de lichte app als markeerstift, in de editor gewoon lime */
-.lime{background:var(--lime);color:var(--text);padding:0 .12em;border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.lime{color:var(--lime)}
 .log{font:12px/1.5 ui-monospace,monospace;color:var(--mute);white-space:pre-wrap;max-height:180px;overflow:auto}
 details summary{cursor:pointer;color:var(--mute);font-size:14px;margin:14px 0 6px}
 .keys{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:14px;margin:0 0 18px}
@@ -295,7 +294,7 @@ details.more>.hint:first-of-type{margin-top:0}
 .addbtn span{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;padding-right:3px}
 .addbtn.busy{opacity:1}
 .pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin:0 -18px}
-.pgrid button{aspect-ratio:1;border-radius:0;background:#1a1a1a center/cover;position:relative;overflow:hidden;padding:0}
+.pgrid button{aspect-ratio:1;border-radius:0;background:var(--card2) center/cover;position:relative;overflow:hidden;padding:0}
 .pgrid button:active{opacity:.7}
 .pgrid button i{position:absolute;font-style:normal}
 .pgrid i.dur{right:5px;bottom:3px;font-size:12px;font-weight:600;color:#fff;text-shadow:0 0 4px rgba(0,0,0,.7);font-variant-numeric:tabular-nums}
@@ -307,10 +306,11 @@ details.more>.hint:first-of-type{margin-top:0}
 .pgrid .up b{position:absolute;left:0;bottom:0;height:3px;background:#fff;transition:width .3s}
 .pempty{grid-column:1/-1;padding:0 18px}
 .pcount{text-align:center;color:var(--mute);font-size:13px;font-weight:500;margin:14px 0 70px;min-height:1em}
-.seg{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 74px);z-index:4;display:flex;padding:3px;border-radius:999px;background:rgba(40,40,40,.72);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.08);box-shadow:0 6px 24px rgba(0,0,0,.45)}
-.seg button{font-size:14px;font-weight:600;color:var(--soft);padding:7px 16px;border-radius:999px;transition:background .2s,color .2s}
-.seg button.on{background:rgba(255,255,255,.16);color:var(--text)}
-.pv{position:fixed;inset:0;z-index:20;background:#000;overflow:hidden;touch-action:none;transition:background .2s}
+/* zwevende filter van de library (alleen #libSeg, niet de gewone .seg op Maak/Merk) */
+#libSeg{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 74px);z-index:4;display:flex;padding:3px;border-radius:999px;background:rgba(31,28,25,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,.45)}
+#libSeg button{flex:none;font-size:14px;font-weight:600;color:var(--mute);padding:7px 16px;border-radius:999px;transition:background .2s,color .2s}
+#libSeg button.on{background:var(--text);color:var(--on)}
+.pv{--soft:#C9C0B4;--mute:#9A9084;--text:#F4EFE7;--ink:#F4EFE7;position:fixed;inset:0;z-index:20;background:#000;overflow:hidden;touch-action:none;transition:background .2s}
 .pv-track{position:absolute;inset:0;display:flex;will-change:transform}
 .pv-slide{flex:0 0 100%;height:100%;display:grid;place-items:center;position:relative}
 .pv-slide video,.pv-slide img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;background:transparent}
