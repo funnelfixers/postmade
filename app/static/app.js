@@ -564,7 +564,12 @@ function renderDisc() {
     : d.status === 'error' ? 'Zoeken mislukt: ' + (d.error || '')
     : rule + (d.at ? ` Bijgewerkt ${sinceTxt(d.at)}. Elke dag opnieuw.` : '');
   const fu = d.funnel;
-  $('#inFunnel').innerHTML = fu && d.status !== 'working' ? `Laatste ronde: ${fu.reels} reels onder je hashtags, ${fu.small} kleine accounts gevonden, ${fu.deep ? `van ${fu.deep} hun eigen reels bekeken, ` : ''}${fu.scored} reels met views uit de laatste 2 maanden. <b>${fu.hits} scoorden 2x hun volgers</b>, ${fu.fit} daarvan passen bij jou.` : '';
+  $('#inFunnel').innerHTML = fu && d.status !== 'working' ? (fu.relevant != null
+    ? `Laatste ronde: ${fu.reels} reels van ${fu.owners} accounts onder je hashtags. ${fu.relevant} accounts lijken op wat je zoekt, ${fu.small} daarvan zijn klein${fu.deep ? `, van ${fu.deep} heb ik de eigen reels bekeken` : ''}. <b>${fu.hits} reels van ${fu.accounts} accounts scoorden 2x hun volgers</b> (en boven hun eigen normaal), ${fu.fit} daarvan passen bij jou. Ik toon er max 2 per account.`
+    : `Laatste ronde: ${fu.reels} reels onder je hashtags, ${fu.small} kleine accounts gevonden, ${fu.scored} reels met views. <b>${fu.hits} scoorden 2x hun volgers</b>, ${fu.fit} daarvan passen bij jou.`) : '';
+  const look = d.taste || d.want;
+  $('#inWant').innerHTML = `<div class="accinfo"><span>${look ? 'Ik zoek: <b>' + esc(look) + '</b>' : 'Ik zoek op basis van de accounts die je volgt. Vertel erbij wat je zoekt.'}</span><button id="inWantB" type="button">Aanpassen</button></div>`;
+  $('#inWantB').onclick = () => { const f = $('#inWantF'); f.classList.toggle('hidden'); if (!f.classList.contains('hidden')) { $('#inWantI').value = d.want || ''; $('#inWantI').focus(); } };
   if (IN_TAG && !ts.includes(IN_TAG)) IN_TAG = null;
   $('#inTerms').innerHTML = (ts.length ? `<button data-t="" class="${IN_TAG ? '' : 'on'}">Alle</button>` : '') +
     ts.map(t => `<button data-t="${esc(t)}" class="${IN_TAG === t ? 'on' : ''}">#${esc(t)}</button>`).join('') +
@@ -650,6 +655,11 @@ async function suggestTerms() {
   try { IN_SUGG = (await post('/api/inspo/terms/suggest')).terms; pim('done'); renderInspo(); if (!IN_SUGG.length) toast('Geen nieuwe ideeën'); }
   catch (e) { pim('error'); toast(e.message); }
 }
+$('#inWantF').onsubmit = async e => {
+  e.preventDefault();
+  try { await post('/api/inspo/want', {want: $('#inWantI').value.trim()}); $('#inWantF').classList.add('hidden'); toast('Bewaard. Ik kijk opnieuw wat past'); loadInspo(); }
+  catch (err) { toast(err.message); }
+};
 $('#inTermF').onsubmit = e => { e.preventDefault(); const v = $('#inTerm').value.trim(); if (!v) return; $('#inTerm').value = ''; $('#inTermF').classList.add('hidden'); addTerms(v.split(/[\s,]+/).filter(Boolean)); };
 $('#inAddF').onsubmit = async e => {
   e.preventDefault(); const v = $('#inAdd').value.trim(); if (!v) return;

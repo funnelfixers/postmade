@@ -513,6 +513,12 @@ def inspo_suggest():
     try: return {'terms': inspo.suggest_terms(jobs.brand())}
     except Exception as e: raise HTTPException(400, str(e)[:300])
 
+@app.post('/api/inspo/want')
+async def inspo_want(req: Request):
+    b = await req.json()
+    inspo.set_want(str(b.get('want') or ''))
+    inspo.retune_bg(); return {'ok': True, 'want': inspo.want()}
+
 @app.post('/api/inspo/discover')
 def inspo_discover():
     if not inspo.terms(): raise HTTPException(400, 'Voeg eerst een hashtag toe')
