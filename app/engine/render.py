@@ -208,6 +208,46 @@ def block_y(frames_bgr, width, height):
     if face is None: return 0.5
     return safezone.center_or_dodge(face, width, height)
 
+# ---------- frame rate ----------
+def native_fps(clip):
+    """The frame rate the clip was filmed at. Uploads are stored at 30 fps, so a 24 fps phone clip carries a repeated frame
+    every 5th frame (25 fps: every 6th). Played at 30 fps that repeat is a visible hitch, several times a second.
+    Returns 24, 25 or 30 (0 when it cannot tell: a photo, a static or very dark shot). Cached next to the clip."""
+    cache = os.path.splitext(clip)[0] + '.nfps'
+    try:
+        with open(cache) as f: return int(f.read().strip() or 0)
+    except (OSError, ValueError): pass
+    w, h = 96, 170
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', clip, '-frames:v', '360', '-vf', f'scale={w}:{h},format=gray', '-vsync', 'passthrough', '-f', 'rawvideo', '-'],
+                       capture_output=True)
+    a = np.frombuffer(r.stdout, np.uint8); nf = 0
+    if a.size >= w * h * 40:
+        a = a[:a.size // (w * h) * w * h].reshape(-1, h, w).astype(np.float32)
+        d = np.abs(np.diff(a, axis=0)).mean(axis=(1, 2))
+        med = np.array([np.median(d[max(0, i - 4):i + 5]) for i in range(len(d))])
+        ok = med > 0.3                      # enough motion to see a repeat
+        dup = np.where(ok & (d < 0.25 * med))[0]
+        if ok.sum() >= 30:
+            nf = 30 if len(dup) < 0.05 * ok.sum() else 0
+            for P, fps in ((5, 24), (6, 25)):
+                if len(dup) >= 4 and abs(len(dup) / ok.sum() - 1 / P) < 0.6 / P:
+                    if np.bincount(dup % P, minlength=P).max() >= 0.7 * len(dup): nf = fps
+    try:
+        with open(cache, 'w') as f: f.write(str(nf))
+    except OSError: pass
+    return nf
+
+def reel_fps(shots):
+    """Frame rate of a reel: the rate most of its footage (by screen time) was filmed at, so those clips play every frame once.
+    Instagram plays 24 and 25 fps as they are."""
+    t = {}
+    for s in shots:
+        f = native_fps(s['clip'])
+        if f: t[f] = t.get(f, 0) + float(s['t1']) - float(s['t0'])
+    if not t: return FPS
+    best = max(t, key=t.get)
+    return best if t[best] >= 0.5 * sum(t.values()) else FPS
+
 # ---------- graded library clips ----------
 def graded_name(clip):
     return os.path.splitext(clip)[0] + '.graded.mp4'
@@ -249,11 +289,11 @@ _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging)
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
-    return hashlib.sha1(json.dumps([sh, plan['dur'], W, H, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
-    shots = plan['shots']; dur = float(plan['dur'])
+    shots = plan['shots']; dur = float(plan['dur']); fps = plan.get('fps') or FPS
     for s in shots:   # exposure guard for people in shot
         if 'gamma' in s: continue
         fr = shot_frames(s, 1, W, H, probe=True)[0]
@@ -261,16 +301,16 @@ def render_base(plan, out, W=1080, H=1920):
         if g < 1: s['gamma'] = round(1 / g, 2)
     cmd = ['ffmpeg', '-v', 'error', '-y']; chains = []; k = 0
     for s in shots:
-        n = int(round(s['t1'] * FPS)) - int(round(s['t0'] * FPS))
+        n = int(round(s['t1'] * fps)) - int(round(s['t0'] * fps))
         if n <= 0: continue
         g = graded(s['clip'])
-        cmd += ['-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{_src_need(s, n) / FPS + 0.5:.3f}', '-i', g or s['clip']]
-        chains.append(f'[{k}:v]{_shot_filter(s, n, W, H, lut=not g, tag=k)}[s{k}]'); k += 1
+        cmd += ['-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{_src_need(s, n) / fps + 0.5:.3f}', '-i', g or s['clip']]
+        chains.append(f'[{k}:v]{_shot_filter(s, n, W, H, lut=not g, tag=k, fps=fps)}[s{k}]'); k += 1
     if not k: raise RuntimeError('Geen shots om te renderen')
-    N = int(round(dur * FPS))
+    N = int(round(dur * fps))
     graph = chains + [''.join(f'[s{i}]' for i in range(k)) + f'concat=n={k}:v=1:a=0,trim=end_frame={N}[vout]']
     tmp = out + '.part.mp4'
-    cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-r', str(FPS), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12',
+    cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12',
             '-pix_fmt', 'yuv420p', '-an', tmp]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('ffmpeg render: ' + r.stderr[-600:])
@@ -295,7 +335,7 @@ def warm_faces(plan, W=1080, H=1920):
 
 def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
     """base: a ready render_base() of these shots (else made here first)."""
-    blocks = plan.get('blocks', []); dur = float(plan['dur']); shots = plan['shots']
+    blocks = plan.get('blocks', []); dur = float(plan['dur']); shots = plan['shots']; fps = plan.get('fps') or FPS
     maxw = W * 0.82
     with tempfile.TemporaryDirectory() as tmp:
         if not (base and os.path.exists(base)): base = render_base(plan, os.path.join(tmp, 'base.mp4'), W, H)
@@ -316,20 +356,20 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                 y = 0.5 if face is None else safezone.center_or_dodge(face, tw, th, weight=wt)
             b['y_used'] = y; laid.append((b, items, (W / 2, H * y)))
             log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y}')
-        N = int(round(dur * FPS))
+        N = int(round(dur * fps))
         cmd = ['ffmpeg', '-v', 'error', '-y', '-i', base]; graph = []; k = 1
         # vignette + text: one overlay stream, each image converted once and repeated for its stretch of frames
-        ovs = _overlays(laid, N, W, H, tmp)
+        ovs = _overlays(laid, N, W, H, tmp, fps)
         for j, (f0, f1, png) in enumerate(ovs):
             cmd += ['-i', png]
-            graph.append(f'[{k}:v]format=yuva420p,loop=loop={f1 - f0 - 1}:size=1:start=0,setpts=N/{FPS}/TB[o{j}]'); k += 1
+            graph.append(f'[{k}:v]format=yuva420p,loop=loop={f1 - f0 - 1}:size=1:start=0,setpts=N/{fps}/TB[o{j}]'); k += 1
         graph.append(''.join(f'[o{j}]' for j in range(len(ovs))) + f'concat=n={len(ovs)}:v=1:a=0[ov]')
         graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS[v0]')
         graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
         graph.append('[w]noise=c0s=4:c0f=t[vout]')
         cmd += ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
-        cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(FPS),
+        cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(fps),
                 '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-level', '4.1', '-b:v', '6M', '-maxrate', '7M', '-bufsize', '12M',
                 '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out]
         r = subprocess.run(cmd, capture_output=True, text=True)
@@ -363,7 +403,7 @@ def _src_need(s, n):
     if not s.get('speed') or n <= 1: return n
     return _runs(s, n)[1] + 2
 
-def _speed_filters(s, n):
+def _speed_filters(s, n, fps=FPS):
     """Retime a shot with a steady cadence: pick (or repeat) whole source frames, never a mix of skips and doubles.
     Each run of equal speed maps source frame N linearly onto output frames; frames that are not used are dropped by select,
     repeats are filled in by fps."""
@@ -377,12 +417,14 @@ def _speed_filters(s, n):
         else:
             k = int(round(1 / q)); b = a + -(-c // k) - 1
             pts = f'if(between(N,{a},{b}),{o}+(N-{a})*{k},{pts})'; sel.append(f'between(n,{a},{b})')
-    return [f"setpts='({pts})/{FPS}/TB'", f"select='{'+'.join(sel)}'", f'fps={FPS}']
+    return [f"setpts='({pts})/{fps}/TB'", f"select='{'+'.join(sel)}'", f'fps={fps}']
 
-def _shot_filter(s, n, W, H, lut=True, tag=''):
-    """Filter chain for one shot: n output frames at FPS, graded, sped up/down and zoomed like the old per-frame code."""
-    f = [f'fps={FPS}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
-    if s.get('speed') and n > 1: f += _speed_filters(s, n)
+def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS):
+    """Filter chain for one shot: n output frames at fps, graded, sped up/down and zoomed like the old per-frame code.
+    A clip filmed at the reel's own rate (24/25) first loses the repeated frame the 30 fps upload added (decimate)."""
+    nf = native_fps(s['clip'])
+    f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
+    if s.get('speed') and n > 1: f += _speed_filters(s, n, fps)
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
     if lut: f.append(look.vf(s['clip'], LUT_VIDEO))
     f += [adjust_vf(s)]
@@ -390,16 +432,16 @@ def _shot_filter(s, n, W, H, lut=True, tag=''):
     if z:
         z0, z1 = (z, z) if isinstance(z, (int, float)) else z
         p = f'(on/{max(1, n - 1)})'
-        f.append(f"zoompan=z='{z0}+({z1 - z0})*{p}*{p}*(3-2*{p})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={W}x{H}:fps={FPS}")
+        f.append(f"zoompan=z='{z0}+({z1 - z0})*{p}*{p}*(3-2*{p})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={W}x{H}:fps={fps}")
     f += ['setsar=1', 'format=yuv420p']
     return ','.join(f)
 
-def _overlays(laid, N, W, H, tmp):
+def _overlays(laid, N, W, H, tmp, fps=FPS):
     """Vignette + text as one straight-alpha RGBA image per stretch of frames with the same text.
     Vignette and draw_text are affine per pixel (out = in*K + C), so 'over' with alpha = 1-K and colour = C/alpha is exact."""
     yy, xx = np.mgrid[0:H, 0:W]
     vig = (1 - 0.35 * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2)[..., None].astype(np.float32)
-    span = [(int(round(b['t0'] * FPS)), int(round(b['t1'] * FPS))) for b, _, _ in laid]
+    span = [(int(round(b['t0'] * fps)), int(round(b['t1'] * fps))) for b, _, _ in laid]
     cuts = sorted({0, N} | {max(0, min(N, x)) for sp in span for x in sp})
     segs = []
     for f0, f1 in zip(cuts, cuts[1:]):
