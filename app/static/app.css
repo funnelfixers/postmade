@@ -236,3 +236,6 @@ details.more>.hint:first-of-type{margin-top:0}
 .swipehint{text-align:center;margin-top:14px}
 .toast.act{pointer-events:auto;display:flex;align-items:center;gap:14px;padding:8px 8px 8px 16px}
 .toast button{background:var(--on);color:var(--text);border-radius:999px;padding:6px 12px;font-weight:600;font-size:13px}
+.voicerow{display:flex;align-items:center;gap:12px;margin:-6px 0 8px}
+.voicerow .hint{flex:1}
+.linkbtn{background:none;border:0;padding:0;color:var(--mute);font:inherit;text-decoration:underline}

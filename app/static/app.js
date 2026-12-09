@@ -450,7 +450,7 @@ function openClip(id) {
 }
 
 /* ---------- merk ---------- */
-const BF = [['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie.'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid.'], ['tone', 'Toon', ''], ['pillars', 'Pijlers', 'De onderwerpen waar je over post.'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', ''], ['style', 'Stijl', ''], ['hashtags', 'Vaste hashtags', '']];
+const BF = [['lang', 'Taal', 'Waarin je post, bijv. English of Nederlands.'], ['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie.'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid.'], ['tone', 'Toon', ''], ['pillars', 'Pijlers', 'De onderwerpen waar je over post.'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', ''], ['style', 'Stijl', ''], ['hashtags', 'Vaste hashtags', '']];
 let BRAND = {};
 async function loadBrand() {
   BRAND = await api('/api/brand'); await loadStatus();
@@ -462,10 +462,37 @@ async function loadBrand() {
     $('#scUrl').textContent = location.origin + sc.url;
     $('#scKey').onclick = async () => { try { await navigator.clipboard.writeText(sc.key); toast('Sleutel gekopieerd'); } catch (e) { toast(sc.key); } };
   }).catch(() => {});
-  $$('[data-b]').forEach(t => t.addEventListener('input', () => brandDirty(true)));
+  $$('#tab-brand > label [data-b]').forEach(t => { t.value = BRAND[t.dataset.b] || ''; }); growAll($('#tab-brand'));
+  $$('[data-b]').forEach(t => t.oninput = () => brandDirty(true));
+  $('#igHandle').value = BRAND.ig_handle || '';
+  voiceEdits();
 }
+async function voiceEdits() {
+  const v = await api('/api/brand/voice').catch(() => ({edits: 0}));
+  $('#voiceEdits').innerHTML = v.edits ? `${v.edits} correctie${v.edits === 1 ? '' : 's'} van jou geleerd · <button class="linkbtn" id="voiceForget" type="button">vergeet</button>` : 'Pas je teksten aan in een item, dan leer ik daarvan.';
+  const f = $('#voiceForget'); if (f) f.onclick = async () => { if (!confirm('Geleerde correcties vergeten?')) return; await api('/api/brand/edits', {method: 'DELETE'}); voiceEdits(); };
+}
+function setBrandField(key, val) { const t = $(`[data-b="${key}"]`); t.value = val; grow(t); brandDirty(true); }
+async function saveBrand() { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); BRAND.ig_handle = $('#igHandle').value.trim(); await put('/api/brand', BRAND); brandDirty(false); }
+$('#igFetch').onclick = async () => {
+  const b = $('#igFetch'), h = $('#igHandle').value.trim(); if (!h) return toast('Vul je Instagram-naam in');
+  b.disabled = true; b.textContent = 'Ophalen…';
+  try {
+    const r = await post('/api/brand/examples', {handle: h});
+    const cur = $('[data-b="examples"]').value.trim();
+    setBrandField('examples', cur ? cur + '\n---\n' + r.examples : r.examples);
+    $('#igHandle').value = '@' + r.handle; await saveBrand(); toast('Opgehaald. Haal weg wat niet als jou klinkt.');
+  } catch (e) { toast(e.message); }
+  b.disabled = false; b.textContent = 'Haal posts op';
+};
+$('#voiceGo').onclick = async () => {
+  const b = $('#voiceGo'); b.disabled = true; b.textContent = 'Luisteren…';
+  try { await saveBrand(); const r = await post('/api/brand/voice'); setBrandField('voice', r.voice); await saveBrand(); toast('Stemkaart klaar en bewaard'); }
+  catch (e) { toast(e.message); }
+  b.disabled = false; b.textContent = 'Analyseer mijn stem';
+};
 function brandDirty(d) { const b = $('#brandSave'); b.disabled = !d; b.parentElement.classList.toggle('hidden', !d); }
-$('#brandSave').onclick = async () => { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); await put('/api/brand', BRAND); brandDirty(false); toast('Opgeslagen'); };
+$('#brandSave').onclick = async () => { await saveBrand(); toast('Opgeslagen'); };
 $('#keyWarn').onclick = () => tab('brand');
 
 async function loadStatus() {

@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, shutil, threading, time, traceback, zipfile
-from . import ai, config, db, instagram, media, planner
+from . import ai, config, db, instagram, media, planner, voice
 from .engine import render
 
 Q = queue.Queue()
@@ -100,6 +100,8 @@ def create(item_id, **_):
         b = brand()
         if req['mode'] == 'concept':
             c = planner.concept(b, req.get('text', '') + ('\nExample links: ' + ' '.join(req.get('urls', [])) if req.get('urls') else ''))
+            if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
+            c = voice.polish(b, 'concept', c, req.get('text', ''))
             db.update('items', item_id, status='ready', kind='concept', concept=c, title=c.get('title', 'Concept'),
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
             log(item_id, 'Concept klaar'); return
@@ -110,6 +112,9 @@ def create(item_id, **_):
         db.update('items', item_id, kind=kind, ref=ref)
         log(item_id, f'Plan maken ({kind})')
         p = planner.plan(b, kind, req.get('text', ''), ref, exact=req['mode'] == 'remake')
+        if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
+        p = voice.polish(b, kind, p, req.get('text', ''))
+        voice.remember_draft(item_id, kind, p)
         db.update('items', item_id, plan=p, title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
         do_render(item_id)
     except Exception as e:
@@ -189,6 +194,7 @@ def do_revise(item_id, feedback='', **_):
     try:
         db.update('items', item_id, status='working'); log(item_id, 'Feedback verwerken: ' + feedback[:120])
         p = planner.revise(brand(), it, feedback)
+        voice.remember_draft(item_id, it['kind'], p)   # his feedback shaped this version; only his own typing after it counts as a correction
         db.update('items', item_id, plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
                   feedback=(it.get('feedback') or []) + [feedback])
         do_render(item_id)
