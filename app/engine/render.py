@@ -291,11 +291,13 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
             items, tw, th = layout(b['lines'], size, maxw)
             if b.get('y') is not None: y = b['y']
             else:
-                face = None
+                face = None; wt = None
                 for s in shots:
-                    if s['t0'] < b['t1'] and s['t1'] > b['t0']:
+                    ov = min(s['t1'], b['t1']) - max(s['t0'], b['t0'])
+                    if ov > 0:
                         c = _shot_faces(s, W, H); face = c if face is None else np.maximum(face, c)
-                y = 0.5 if face is None else safezone.center_or_dodge(face, tw, th)
+                        m = (c >= 10).astype(np.float32) * ov; wt = m if wt is None else wt + m
+                y = 0.5 if face is None else safezone.center_or_dodge(face, tw, th, weight=wt)
             b['y_used'] = y; laid.append((b, items, (W / 2, H * y)))
             log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y}')
         N = int(round(dur * FPS))
