@@ -90,8 +90,10 @@
 .c-stage{container-type:size}
 .c-frame{aspect-ratio:3/4;height:auto;width:min(100cqw,75cqh);touch-action:none;background:#111}   /* always exactly 3:4, like the slide */
 .c-frame video{opacity:1}
-.c-grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);pointer-events:none}
-.c-grid span{background:#111 center/cover}
+.c-grid{position:absolute;inset:0;z-index:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);pointer-events:none}
+.c-grid span{background:#111 no-repeat;pointer-events:auto;position:relative;touch-action:none;overflow:hidden}
+.c-grid span.sel{box-shadow:inset 0 0 0 3px #F2542D;z-index:1}
+.c-grid span.gone{background:#2a1512}
 .c-count{text-align:center;font-size:13px;color:var(--mute);padding:6px 0 2px}
 .c-strip{flex:none;display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:8px 16px 12px;background:var(--bg)}
 .c-strip::-webkit-scrollbar{display:none}

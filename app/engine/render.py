@@ -422,7 +422,7 @@ def _slide(s, i, plan, out_dir, W, H):
         a = np.zeros((H, W, 3), np.float32); xs = [round(W * c / cols) for c in range(cols + 1)]; ys = [round(H * r / rows) for r in range(rows + 1)]
         for k, g in enumerate(s['grid'][:cols * rows]):
             r, c = divmod(k, cols); cw, ch = (xs[c + 1] - xs[c]) // 2 * 2, (ys[r + 1] - ys[r]) // 2 * 2
-            a[ys[r]:ys[r] + ch, xs[c]:xs[c] + cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'fit': 'fill'})
+            a[ys[r]:ys[r] + ch, xs[c]:xs[c] + cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'cover': True, 'sc': g.get('sc'), 'px': g.get('px'), 'py': g.get('py')})
     else:
         s = {**s, 'cover': True}
         a = photo(s['clip'], s.get('t', 0), W, H, s)

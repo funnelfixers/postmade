@@ -175,7 +175,8 @@ def engine_plan(it):
     slides = []
     for s in p['slides'][:20]:
         if s.get('grid'):
-            g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0))} for x in s['grid'] if _clip(x.get('clip_id'))]
+            g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py')}
+                 for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'),
                                  'cols': s.get('cols'), 'rows': s.get('rows')})
         else:
