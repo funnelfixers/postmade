@@ -1,5 +1,5 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
-import os, queue, shutil, threading, time, traceback, zipfile
+import os, queue, re, shutil, threading, time, traceback, zipfile
 from . import ai, config, db, instagram, media, planner, refs, voice
 from .engine import render
 
@@ -106,6 +106,30 @@ def _snap(t, cands, tol):
     best = min(cands, key=lambda c: abs(c - t), default=None)
     return best if best is not None and abs(best - t) <= tol else t
 
+def _words(lines):
+    return [w for w in re.findall(r"[\w%']+", ' '.join(lines).replace('*', '').lower())]
+
+def _ref_blocks(p, ref):
+    """Exact reel remake with the example's own words: take its text blocks as they are (every word-by-word reveal, on its own
+    timing), only adding his lime accent on the words the plan marked. The planner tends to merge 8 quick reveals into 4 blocks,
+    and then the words no longer change on the beat."""
+    src = (ref.get('analysis') or {}).get('text_blocks') or []; blocks = p.get('blocks') or []
+    if not src or not blocks or set(_words([l for b in blocks for l in b.get('lines') or []])) != set(_words([l for b in src for l in b.get('lines') or []])):
+        return
+    lime = [w.lower() for b in blocks for l in b.get('lines') or [] for w in re.findall(r'\*([^*]+)\*', l)][::-1]   # newest first: in 'in this / lifetime' the new word wins
+    out = []
+    for x in src:
+        lines, done = list(x.get('lines') or []), False
+        for w in lime:
+            for k, l in enumerate(lines):
+                m = None if done else re.search(r'(?<![\w])' + re.escape(w) + r'(?![\w])', l, re.I)
+                if m: lines[k] = l[:m.start()] + '*' + l[m.start():m.end()] + '*' + l[m.end():]; done = True
+        if not done and lines:   # still his accent on every block: the last word that is in the plan's lime, else the longest word
+            ws = sorted(re.findall(r"[\w%']+", lines[-1]), key=len)
+            if ws: w = ws[-1]; lines[-1] = re.sub(r'(?<![\w])' + re.escape(w) + r'(?![\w])', '*' + w + '*', lines[-1], count=1)
+        out.append({'t0': x.get('t0'), 't1': x.get('t1'), 'lines': lines})
+    p['blocks'] = out
+
 def _ref_timing(p, ref):
     """Exact reel remake: cuts and text changes on the exact frames of the example, so they land on the same beats of its sound.
     The planner only saw a contact sheet (a frame per ~0.5s), so its shot and text times could be several frames off."""
@@ -168,6 +192,9 @@ def create(item_id, **_):
         log(item_id, f'Plan maken ({kind})')
         p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post)
         if post: p['slides'] = (p.get('slides') or [])[:1]
+        if exact and ref and kind == 'reel':
+            try: _ref_blocks(p, ref)
+            except Exception: traceback.print_exc()
         if exact and ref: _ref_text_form(p, kind, ref)
         if exact and ref and kind == 'reel':
             try: _ref_timing(p, ref)
@@ -221,7 +248,7 @@ def engine_plan(it):
         shots[-1]['t1'] = dur
         blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': b.get('y'),
                    'ls': row_scales(b)} for b in p.get('blocks', []) if b.get('lines')]
-        return {'dur': dur, 'shots': shots, 'blocks': blocks}
+        return {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': render.reel_fps(shots)}
     slides = []
     for s in p['slides'][:20]:
         if s.get('grid'):
