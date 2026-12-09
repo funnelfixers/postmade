@@ -25,12 +25,12 @@ IQ = queue.Queue()   # uploads get their own worker, so a new clip never waits b
 
 FRAMING = ('fit', 'sc', 'px', 'py', 'flip', 'adj')   # per-shot editor settings the render understands
 
-def auto_fit(c):
-    """Default framing: portrait clips fill the 9:16 frame, wider ones (landscape, square) show whole on a blurred copy."""
+def auto_fit(c, W=1080, H=1920):
+    """Default framing: fill only clips that already have the frame's shape (9:16 video), show everything else whole on a blurred copy."""
     w, h = c.get('w'), c.get('h')
     if not w and c.get('file') and os.path.exists(c['file']):
         w, h = media.dims(c['file']); db.update('library', c['id'], w=w, h=h)
-    return 'fit' if w and h and w / h > 0.8 else 'fill'
+    return render.auto_fit(w, h, W, H)
 
 def enqueue(kind, id, **kw):
     (IQ if kind == 'ingest' else Q).put((kind, id, kw))
@@ -151,7 +151,8 @@ def engine_plan(it):
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y')})
         else:
             c = _clip(s.get('clip_id'))
-            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y')})
+            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'),
+                                 **{k: s[k] for k in FRAMING if s.get(k) is not None}})
     if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
     return {'slides': slides}
 

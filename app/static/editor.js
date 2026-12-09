@@ -42,7 +42,7 @@ const srcOf = c => c.graded || c.url;
 function fitOf(s, v) {
   if (s.fit) return s.fit;
   const c = clipOf(s), w = c?.w || v?.videoWidth, h = c?.h || v?.videoHeight;
-  return w && h && w / h > 0.8 ? 'fit' : 'fill';   // portrait fills the frame, landscape/square shows whole
+  return w && h && Math.abs((w / h) / (9 / 16) - 1) > 0.08 ? 'fit' : 'fill';   // only clips that already are 9:16 fill the frame; the rest shows whole (same rule as the render)
 }
 function applyLook(v, k) {
   const s = ED.shots[k]; if (!s || !v) return;
@@ -631,14 +631,14 @@ function cPreview() {
   $('#cCount').textContent = CS.slides.length ? `Slide ${CS.i + 1} van ${CS.slides.length}` : '';
   if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cText').innerHTML = ''; return; }
   const lk = $('#cLook');
-  if (s.grid) { v.style.opacity = 0; lk.classList.remove('on'); g.innerHTML = s.grid.map(x => `<span style="background-image:url('${lookUrl(x.clip_id, x.t, 360, 450) || ''}')"></span>`).join(''); }
+  if (s.grid) { v.style.opacity = 0; lk.classList.remove('on'); g.innerHTML = s.grid.map(x => `<span style="background-image:url('${lookUrl(x.clip_id, x.t, 360, 480) || ''}')"></span>`).join(''); }
   else {
     g.innerHTML = ''; const c = ED.lib[s.clip_id];
     if (c && v.dataset.url !== srcOf(c)) { v.dataset.url = srcOf(c); v.src = srcOf(c); v.addEventListener('loadedmetadata', () => { v.currentTime = s.t; }, {once: true}); v.load(); }
     else if (c) v.currentTime = Math.min(s.t, Math.max(0, (c.dur || 0) - 0.05));
     v.style.opacity = CS.scrub ? 1 : 0;
     if (!CS.scrub && c) {   // the finished-slide look (photo LUT + film finish), rendered by the server
-      const u = lookUrl(c.id, s.t, 540, 675);
+      const u = lookUrl(c.id, s.t, 540, 720);
       if (lk.dataset.u !== u) { lk.classList.remove('on'); lk.dataset.u = u; lk.onload = () => { if (lk.dataset.u === u) lk.classList.add('on'); }; lk.src = u; }
       else lk.classList.add('on');
     } else lk.classList.remove('on');
@@ -648,7 +648,7 @@ function cPreview() {
 }
 function cStripDraw() {
   $('#cStrip').innerHTML = CS.slides.map((s, i) => { const c = cClip(s);
-    const u = c && (s.grid ? lookUrl(s.grid[0].clip_id, s.grid[0].t, 104, 130) : lookUrl(s.clip_id, s.t, 104, 130));
+    const u = c && (s.grid ? lookUrl(s.grid[0].clip_id, s.grid[0].t, 104, 138) : lookUrl(s.clip_id, s.t, 104, 138));
     return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" style="${u ? `background-image:url('${u}')` : ''}"><i>${i + 1}</i></button>`; }).join('')
     + (CS.slides.length < 20 ? `<button class="c-th c-plus" id="cPlus" aria-label="Slide toevoegen">${svg(IC.plus)}</button>` : '');
   $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; $('#cPanel').classList.add('hidden'); cDraw(); });

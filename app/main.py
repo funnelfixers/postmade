@@ -113,11 +113,11 @@ def lib_strip(lid: str):
     return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
 
 @app.get('/api/library/{lid}/look.jpg')
-def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 675):
+def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720):
     """One frame with the carousel photo look (LUT + film finish), for the carousel editor preview."""
     c = db.get('library', lid)
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
-    w, h = max(40, min(1080, w)) // 2 * 2, max(40, min(1350, h)) // 2 * 2; t = round(max(0.0, min(t, float(c.get('dur') or 0))), 2)
+    w, h = max(40, min(1080, w)) // 2 * 2, max(40, min(1440, h)) // 2 * 2; t = round(max(0.0, min(t, float(c.get('dur') or 0))), 2)
     d = os.path.join(config.LIB, 'look'); os.makedirs(d, exist_ok=True)
     out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}.jpg')
     if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(render.LUT_PHOTO):

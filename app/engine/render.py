@@ -94,6 +94,28 @@ def _f(x, d, lo, hi):
     try: return max(lo, min(hi, float(x)))
     except (TypeError, ValueError): return d
 
+_DIMS = {}
+def dims(path):
+    """Width/height of a clip (cached)."""
+    if path not in _DIMS:
+        r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', path],
+                           capture_output=True, text=True)
+        try: w, h = (int(x) for x in r.stdout.strip().split(',')[:2])
+        except ValueError: w, h = 0, 0
+        _DIMS[path] = (w, h)
+    return _DIMS[path]
+
+def auto_fit(w, h, W, H, tol=0.08):
+    """'fill' only when the clip already has (almost) the frame's shape, so filling cuts off next to nothing; otherwise 'fit'
+    (whole clip on a blurred copy of itself). Nothing of the clip silently disappears."""
+    if not w or not h: return 'fill'
+    return 'fill' if abs((w / h) / (W / H) - 1) <= tol else 'fit'
+
+def framing(s, clip, W, H):
+    """The shot/slide settings with a default fill/fit chosen for this frame size."""
+    if s.get('fit') in ('fit', 'fill'): return s
+    return {**s, 'fit': auto_fit(*dims(clip), W, H)}
+
 def frame_vf(s, W, H, tag=''):
     """Put a clip in the WxH frame like the editor: 'fill' covers the frame (crops), 'fit' shows the whole clip on a blurred copy of itself.
     sc zooms in, px/py (0..1) choose which part shows, flip mirrors."""
@@ -142,9 +164,9 @@ def shot_frames(s, n, W, H, lut=LUT_VIDEO, probe=False):
         fr = out
     return fr[:n]
 
-def frame_at(clip, t, W, H):
+def frame_at(clip, t, W, H, s=None):
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
-                          f'scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-'], capture_output=True).stdout
+                          frame_vf(framing(s or {}, clip, W, H), W, H), '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-'], capture_output=True).stdout
     if not raw: return np.zeros((H, W, 3), np.uint8)
     return np.frombuffer(raw, np.uint8).reshape(H, W, 3).copy()
 
@@ -192,7 +214,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print):
         for s in shots:
             if s['t0'] < b['t1'] and s['t1'] > b['t0']:
                 d = s['t1'] - s['t0']
-                for k in (0.1, 0.5, 0.9): frs.append(frame_at(s['clip'], s.get('start', 0) + d * k, W, H))
+                for k in (0.1, 0.5, 0.9): frs.append(frame_at(s['clip'], s.get('start', 0) + d * k, W, H, s))
         y = b['y'] if b.get('y') is not None else block_y(frs, tw, th)
         b['y_used'] = y; laid.append((b, items, (W / 2, H * y)))
         log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y}')
@@ -296,27 +318,28 @@ def film_finish(a, seed=1, target=0.28, warm=1.4, sat=1.12, grain=0.008):
     lum = a.mean(-1, keepdims=True); a = a + g * grain * (0.5 + np.clip(1 - np.abs(lum - 0.4) * 2, 0, 1))
     return np.clip(a, 0, 1)
 
-def photo(clip, t, W, H):
+def photo(clip, t, W, H, s=None):
+    """One frame with the photo look. s carries fill/fit like a reel shot; by default the whole photo stays in view."""
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
-                          f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},lut3d='{LUT_PHOTO}'", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                          f"{frame_vf(framing(s or {}, clip, W, H), W, H)},lut3d='{LUT_PHOTO}'", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                          capture_output=True).stdout
     a = np.frombuffer(raw, np.uint8).reshape(H, W, 3).astype(np.float32) / 255 if raw else np.zeros((H, W, 3), np.float32)
     return film_finish(a, seed=int(t * 100) % 997)
 
-def render_carousel(plan, out_dir, W=1080, H=1350, log=print):
+def render_carousel(plan, out_dir, W=1080, H=1440, log=print):   # 3:4, the iPhone photo shape (Instagram shows 3:4 in feed)
     os.makedirs(out_dir, exist_ok=True); files = []
     for i, s in enumerate(plan['slides'], 1):
         if s.get('grid'):
             cw, ch = W // 3, H // 3; a = np.zeros((H, W, 3), np.float32)
             for k, g in enumerate(s['grid'][:9]):
-                a[(k // 3) * ch:(k // 3 + 1) * ch, (k % 3) * cw:(k % 3 + 1) * cw] = photo(g['clip'], g.get('t', 0), cw, ch)
+                a[(k // 3) * ch:(k // 3 + 1) * ch, (k % 3) * cw:(k % 3 + 1) * cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'fit': 'fill'})
         else:
-            a = photo(s['clip'], s.get('t', 0), W, H)
+            a = photo(s['clip'], s.get('t', 0), W, H, s)
         a = a * 255
         size = int(s.get('size') or plan.get('text_size') or 46)
         items, tw, th = layout(s.get('lines', []), size, W * 0.8)
         if items:
-            y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H)], tw, th))
+            y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
             a = draw_text(a, items, (W / 2, H * y))
         p = os.path.join(out_dir, f'slide-{i:02d}.jpg')
         Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(p, quality=93); files.append(p)
