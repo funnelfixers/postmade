@@ -45,7 +45,16 @@ $('#loginForm').onsubmit = async e => {
 };
 
 /* ---------- tabs ---------- */
+/* stop every playing video/audio: on a tab switch, when a screen closes, or when the app goes to the background.
+   On iPhone a video keeps playing (with sound) even when its screen is hidden, so pause it ourselves. */
+function stopMedia() {
+  if (typeof ED !== 'undefined' && ED.playing && typeof edPause === 'function') edPause();   // editor runs its own clock
+  $$('video, audio').forEach(v => { if (!v.paused) v.pause(); });
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopMedia(); });
+addEventListener('pagehide', stopMedia);
 function tab(name) {
+  stopMedia();
   $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
   if (name === 'content' || name === 'plan') loadItems();
@@ -235,8 +244,8 @@ function renderPlan() {
 }
 
 /* ---------- item sheet ---------- */
-$('#sheetBack').onclick = () => { OPEN = null; $('#sheet').classList.add('hidden'); loadItems(); };
-async function openItem(id) { OPEN = id; $('#sheet').dataset.sig = ''; $('#sStatus').className = 'pill hidden'; $('#sTitle').textContent = ''; $('#sheet').classList.remove('hidden'); $('#sheet').scrollTop = 0; $('#sBody').innerHTML = pimEmpty('Even kijken…'); await refreshOpen(true); }
+$('#sheetBack').onclick = () => { stopMedia(); OPEN = null; $('#sheet').classList.add('hidden'); loadItems(); };
+async function openItem(id) { stopMedia(); OPEN = id; $('#sheet').dataset.sig = ''; $('#sStatus').className = 'pill hidden'; $('#sTitle').textContent = ''; $('#sheet').classList.remove('hidden'); $('#sheet').scrollTop = 0; $('#sBody').innerHTML = pimEmpty('Even kijken…'); await refreshOpen(true); }
 async function refreshOpen(force) {
   if (!OPEN) return;
   const it = await api('/api/items/' + OPEN);
