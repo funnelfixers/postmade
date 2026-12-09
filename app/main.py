@@ -455,6 +455,30 @@ async def inspo_add(req: Request):
 def inspo_del(u: str):
     inspo.remove_account(u.lower()); return {'ok': True}
 
+@app.post('/api/inspo/terms')
+async def inspo_add_terms(req: Request):
+    b = await req.json()
+    raw = b['terms'] if isinstance(b.get('terms'), list) else [x for x in __import__('re').split(r'[\s,]+', b.get('term', '')) if x]
+    try: added = inspo.add_terms(raw)
+    except inspo.InspoError as e: raise HTTPException(400, str(e))
+    if added and config.APIFY_TOKEN: inspo.discover_bg(added)
+    return {'added': added}
+
+@app.delete('/api/inspo/terms/{t}')
+def inspo_del_term(t: str):
+    inspo.remove_term(t.lower()); return {'ok': True}
+
+@app.post('/api/inspo/terms/suggest')
+def inspo_suggest():
+    try: return {'terms': inspo.suggest_terms(jobs.brand())}
+    except Exception as e: raise HTTPException(400, str(e)[:300])
+
+@app.post('/api/inspo/discover')
+def inspo_discover():
+    if not inspo.terms(): raise HTTPException(400, 'Voeg eerst een hashtag toe')
+    if not config.APIFY_TOKEN: raise HTTPException(400, 'APIFY_TOKEN ontbreekt in Railway Variables')
+    inspo.discover_bg(); return {'ok': True}
+
 # ---------- planning (own calendar; posting happens in the Instagram app) ----------
 @app.post('/api/items/{iid}/schedule')
 async def schedule(iid: str, req: Request):
