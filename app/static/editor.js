@@ -36,7 +36,9 @@ function rateAt(k, T) { const s = ED.shots[k], sp = spd(s); return Array.isArray
 const clipOf = s => ED.lib[s.clip_id];
 const isSel = (type, i) => ED.sel && ED.sel.type === type && ED.sel.i === i;
 /* per-clip framing and colour (same maths as render.frame_vf / adjust_vf) */
-const BASE_F = 'brightness(.92) saturate(.95) sepia(.08)';
+const BASE_F = 'brightness(.92) saturate(.95) sepia(.08)';   // rough stand-in for the LUT while a clip isn't graded yet
+const GRADED_F = 'brightness(.98) saturate(.95)';             // graded clips already carry the LUT; this is the render's light eq on top
+const srcOf = c => c.graded || c.url;
 function fitOf(s, v) {
   if (s.fit) return s.fit;
   const c = clipOf(s), w = c?.w || v?.videoWidth, h = c?.h || v?.videoHeight;
@@ -50,7 +52,7 @@ function applyLook(v, k) {
   v.style.transformOrigin = '0 0';
   v.style.transform = `translate(${(s.flip ? px + sc * (1 - px) : px * (1 - sc)) * 100}%, ${py * (1 - sc) * 100}%) scale(${s.flip ? -sc : sc}, ${sc})`;
   const w = a.w || 0;
-  v.style.filter = `${BASE_F} brightness(${1 + (a.b || 0) * 0.25}) contrast(${1 + (a.c || 0) * 0.35}) saturate(${1 + (a.s || 0) * 0.7})` +
+  v.style.filter = `${clipOf(s)?.graded ? GRADED_F : BASE_F} brightness(${1 + (a.b || 0) * 0.25}) contrast(${1 + (a.c || 0) * 0.35}) saturate(${1 + (a.s || 0) * 0.7})` +
     (w > 0 ? ` sepia(${w * 0.35})` : w < 0 ? ` hue-rotate(${-w * 12}deg) saturate(${1 + w * 0.2})` : '');
   if (v.classList.contains('on')) {
     const bg = $('#edBg'), c = clipOf(s);
@@ -110,8 +112,8 @@ function loadInto(v, k, t) {
   const c = clipOf(ED.shots[k]); v.dataset.shot = k;
   if (!c) { v.removeAttribute('src'); v.dataset.url = ''; return; }
   const at = clamp(t, 0, Math.max(0, (c.dur || 0) - 0.04));
-  if (v.dataset.url !== c.url) {
-    v.dataset.url = c.url; v.src = c.url;
+  if (v.dataset.url !== srcOf(c)) {
+    v.dataset.url = srcOf(c); v.src = srcOf(c);
     v.addEventListener('loadedmetadata', () => { v.currentTime = at; applyLook(v, +v.dataset.shot); }, {once: true}); v.load();
   } else if (Math.abs(v.currentTime - at) > 0.03) v.currentTime = at;
   applyLook(v, k);
@@ -608,6 +610,7 @@ function cUndoState() { $('#cUndo').disabled = !CS.hist.length; $('#cRedo').disa
 $('#cUndo').onclick = () => { const h = CS.hist.pop(); if (!h) return; CS.fut.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
 $('#cRedo').onclick = () => { const h = CS.fut.pop(); if (!h) return; CS.hist.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
 const cClip = s => ED.lib[s.grid ? s.grid[0]?.clip_id : s.clip_id];
+const lookUrl = (id, t, w, h) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(+t || 0).toFixed(2)}&w=${w}&h=${h}` : null;
 
 async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
@@ -627,18 +630,26 @@ function cPreview() {
   const s = CS.slides[CS.i], v = $('#cV'), g = $('#cGrid');
   $('#cCount').textContent = CS.slides.length ? `Slide ${CS.i + 1} van ${CS.slides.length}` : '';
   if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cText').innerHTML = ''; return; }
-  if (s.grid) { v.style.opacity = 0; g.innerHTML = s.grid.map(x => `<span style="background-image:url('${ED.lib[x.clip_id]?.thumb || ''}')"></span>`).join(''); }
+  const lk = $('#cLook');
+  if (s.grid) { v.style.opacity = 0; lk.classList.remove('on'); g.innerHTML = s.grid.map(x => `<span style="background-image:url('${lookUrl(x.clip_id, x.t, 360, 450) || ''}')"></span>`).join(''); }
   else {
-    g.innerHTML = ''; v.style.opacity = 1; const c = ED.lib[s.clip_id];
-    if (c && v.dataset.url !== c.url) { v.dataset.url = c.url; v.src = c.url; v.addEventListener('loadedmetadata', () => { v.currentTime = s.t; }, {once: true}); v.load(); }
+    g.innerHTML = ''; const c = ED.lib[s.clip_id];
+    if (c && v.dataset.url !== srcOf(c)) { v.dataset.url = srcOf(c); v.src = srcOf(c); v.addEventListener('loadedmetadata', () => { v.currentTime = s.t; }, {once: true}); v.load(); }
     else if (c) v.currentTime = Math.min(s.t, Math.max(0, (c.dur || 0) - 0.05));
+    v.style.opacity = CS.scrub ? 1 : 0;
+    if (!CS.scrub && c) {   // the finished-slide look (photo LUT + film finish), rendered by the server
+      const u = lookUrl(c.id, s.t, 540, 675);
+      if (lk.dataset.u !== u) { lk.classList.remove('on'); lk.dataset.u = u; lk.onload = () => { if (lk.dataset.u === u) lk.classList.add('on'); }; lk.src = u; }
+      else lk.classList.add('on');
+    } else lk.classList.remove('on');
   }
   const W = $('#cFrame').clientWidth, px = (s.size || C_SIZE[CS.size]) * W / 1080;
   $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk sel" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${s.lines.map(l => `<div>${lime(l)}</div>`).join('')}</div>` : '';
 }
 function cStripDraw() {
   $('#cStrip').innerHTML = CS.slides.map((s, i) => { const c = cClip(s);
-    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" style="${c?.thumb ? `background-image:url('${c.thumb}')` : ''}"><i>${i + 1}</i></button>`; }).join('')
+    const u = c && (s.grid ? lookUrl(s.grid[0].clip_id, s.grid[0].t, 104, 130) : lookUrl(s.clip_id, s.t, 104, 130));
+    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" style="${u ? `background-image:url('${u}')` : ''}"><i>${i + 1}</i></button>`; }).join('')
     + (CS.slides.length < 20 ? `<button class="c-th c-plus" id="cPlus" aria-label="Slide toevoegen">${svg(IC.plus)}</button>` : '');
   $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; $('#cPanel').classList.add('hidden'); cDraw(); });
   if ($('#cPlus')) $('#cPlus').onclick = cAdd;
@@ -670,8 +681,8 @@ function cTool(k) {
     const c = ED.lib[s.clip_id], max = Math.max(0, (c.dur || 0) - 0.1);
     $('#cPanel').innerHTML = `<label class="c-moment"><span>Kies het beeld</span><input type="range" id="cT" min="0" max="${max.toFixed(2)}" step="0.04" value="${s.t}"></label>`;
     $('#cPanel').classList.remove('hidden'); let pushed = false;
-    $('#cT').oninput = e => { if (!pushed) { cPush(); pushed = true; } s.t = +e.target.value; cPreview(); };
-    $('#cT').onchange = () => { pushed = false; cStripDraw(); };
+    $('#cT').oninput = e => { if (!pushed) { cPush(); pushed = true; } CS.scrub = true; s.t = +e.target.value; cPreview(); };
+    $('#cT').onchange = () => { pushed = false; CS.scrub = false; cPreview(); cStripDraw(); };
   }
 }
 /* drag the text up or down on the slide, tap it to type */
