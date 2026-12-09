@@ -46,8 +46,9 @@ def ingest(lib_id, **_):
         kind = media.normalize(c['upload'], dst)
         d = media.duration(dst); w, h = media.dims(dst)
         media.frame_jpg(dst, min(d / 2, 1.0) if kind == 'photo' else d * 0.3, os.path.join(config.LIB, f'{lib_id}.thumb.jpg'))
-        try: os.remove(c['upload'])
-        except OSError: pass
+        for f in (c['upload'], c['upload'] + '.jpg'):
+            try: os.remove(f)
+            except OSError: pass
         db.update('library', lib_id, file=dst, kind=kind, dur=d, w=w, h=h, status='analysing')
         try: render.grade(dst)   # LUT once now, so every render of this clip skips it (until then renders grade on the fly)
         except Exception: traceback.print_exc()
