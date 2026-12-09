@@ -412,7 +412,12 @@ async def edit_slides(iid: str, req: Request):
                 if s.get(k) is not None: sl[k] = round(float(s[k]), 4)
             except (TypeError, ValueError): pass
         if s.get('grid'):
-            sl['grid'] = [{'clip_id': ok(g.get('clip_id'))['id'], 't': max(0.0, float(g.get('t', 0)))} for g in s['grid'][:16]]
+            sl['grid'] = []
+            for g in s['grid'][:16]:   # per tile: which clip, which moment, and its own zoom/position (sc, px, py)
+                tile = {'clip_id': ok(g.get('clip_id'))['id'], 't': max(0.0, float(g.get('t', 0)))}
+                for k, lo, hi in (('sc', 0.1, 4), ('px', 0, 1), ('py', 0, 1)):
+                    if g.get(k) is not None: tile[k] = round(max(lo, min(hi, float(g[k]))), 4)
+                sl['grid'].append(tile)
             for k in ('cols', 'rows'):
                 if s.get(k): sl[k] = max(1, min(4, int(s[k])))
         else:
