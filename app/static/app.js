@@ -84,7 +84,7 @@ function recorder(btn, target, hint) {
 }
 
 /* ---------- maak ---------- */
-const MODE_HINT = {concept: 'Een uitgewerkt idee: hook, teksten, shots. Laten maken kan later.', make: 'Meteen een reel of carousel. Een link gebruik ik als voorbeeld.', remake: 'Plak een of meer links. Ik maak ze precies na, met jouw verhaal en beelden.'};
+const MODE_HINT = {concept: 'Een uitgewerkt idee: hook, teksten, shots. Laten maken kan later.', make: 'Meteen een reel of carousel. Een link gebruik ik als voorbeeld.', remake: 'Plak een of meer links. Ik maak ze precies na: zelfde vorm en tekst, met jouw beelden. Wil je andere tekst, zeg het hieronder.'};
 const MODE_GO = {concept: 'Maak concept', make: 'Maak het', remake: 'Maak na'};
 function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
@@ -133,7 +133,7 @@ function thumb(it) {
   return `<div class="th ${it.kind === 'concept' ? 'sq' : ''}" ${t ? `style="background-image:url('${t}')"` : ''}>${t ? '' : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}</div>`;
 }
 function card(it) {
-  const kind = KIND[it.kind] || 'Nieuw';
+  const kind = (it.post ? 'Post' : KIND[it.kind]) || 'Nieuw';
   const pub = it.publish?.status === 'planned' ? ` · gepland ${fmtTime(it.publish.at)}` : it.publish?.status === 'posted' ? ' · gepost' : '';
   const pill = BUSY.includes(it.status) ? `<span class="pill busy">${ST[it.status]}</span>` : it.status === 'error' ? '<span class="pill error">Mislukt</span>' : '';
   return `<button class="card" data-id="${it.id}">${thumb(it)}<div class="meta"><div class="t">${esc(it.title || 'Zonder titel')}</div><div class="s">${kind}${pub}</div>${pill}</div></button>`;
@@ -207,7 +207,7 @@ function renderPlan() {
   const late = xs.filter(i => i.publish.status !== 'posted' && i.publish.at < now).sort((a, b) => a.publish.at - b.publish.at);
   const up = xs.filter(i => i.publish.status !== 'posted' && i.publish.at >= now).sort((a, b) => a.publish.at - b.publish.at);
   const done = xs.filter(i => i.publish.status === 'posted').sort((a, b) => (b.publish.at_done || b.publish.at) - (a.publish.at_done || a.publish.at)).slice(0, 10);
-  const row = (it, dim) => `<button class="card ${dim ? 'dim' : ''}" data-id="${it.id}">${thumb(it)}<div class="meta"><span class="time">${new Date((dim ? it.publish.at_done || it.publish.at : it.publish.at) * 1000).toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'})}</span><div class="t">${esc(it.title)}</div><div class="s">${KIND[it.kind] || ''}</div></div></button>`;
+  const row = (it, dim) => `<button class="card ${dim ? 'dim' : ''}" data-id="${it.id}">${thumb(it)}<div class="meta"><span class="time">${new Date((dim ? it.publish.at_done || it.publish.at : it.publish.at) * 1000).toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'})}</span><div class="t">${esc(it.title)}</div><div class="s">${it.post ? 'Post' : KIND[it.kind] || ''}</div></div></button>`;
   let h = '';
   if (late.length) h += `<div class="day"><h3 class="late">Nog niet gepost</h3><div class="list">${late.map(i => row(i)).join('')}</div></div>`;
   const groups = {}; up.forEach(i => (groups[dayLabel(i.publish.at)] ||= []).push(i));
@@ -608,11 +608,11 @@ $('#inBack').onclick = () => $('#inSheet').classList.add('hidden');
 function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
   $(`#mkMode button[data-v=${mode}]`).click();
-  if (mode === 'make' && (p.kind === 'reel' || p.kind === 'carousel')) $(`#mkFmt button[data-v=${p.kind}]`).click();
+  if (mode === 'make') $(`#mkFmt button[data-v=${p.kind === 'reel' || p.kind === 'carousel' ? p.kind : 'auto'}]`).click();   // a photo post stays a post
   $('#mkUrls').value = p.url; showUrls(true); mkState();
   scrollTo({top: 0, behavior: 'smooth'});
   setTimeout(() => $('#mkText').focus({preventScroll: true}), 350);
-  toast('Voorbeeld staat klaar');
+  toast(mode === 'remake' ? 'Staat klaar. Zelfde vorm en tekst, tenzij je hier iets anders vraagt' : 'Voorbeeld staat klaar');
 }
 
 /* ---------- merk ---------- */

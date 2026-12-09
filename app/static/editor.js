@@ -615,7 +615,7 @@ const lookUrl = (id, t, w, h) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(
 async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, size: s.size ?? null,
-                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0})) : null}));
+                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0})) : null, cols: s.cols || null, rows: s.rows || null}));
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
   cDraw();
@@ -631,7 +631,9 @@ function cPreview() {
   $('#cCount').textContent = CS.slides.length ? `Slide ${CS.i + 1} van ${CS.slides.length}` : '';
   if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cText').innerHTML = ''; return; }
   const lk = $('#cLook');
-  if (s.grid) { v.style.opacity = 0; lk.classList.remove('on'); g.innerHTML = s.grid.map(x => `<span style="background-image:url('${lookUrl(x.clip_id, x.t, 360, 480) || ''}')"></span>`).join(''); }
+  if (s.grid) { const n = s.grid.length, gc = s.cols || (n > 4 ? 3 : n > 1 ? 2 : 1), gr = s.rows || Math.ceil(n / gc);
+    g.style.gridTemplateColumns = `repeat(${gc},1fr)`; g.style.gridTemplateRows = `repeat(${gr},1fr)`;
+    v.style.opacity = 0; lk.classList.remove('on'); g.innerHTML = s.grid.map(x => `<span style="background-image:url('${lookUrl(x.clip_id, x.t, 360, 480) || ''}')"></span>`).join(''); }
   else {
     g.innerHTML = ''; const c = ED.lib[s.clip_id];
     if (c && v.dataset.url !== srcOf(c)) { v.dataset.url = srcOf(c); v.src = srcOf(c); v.addEventListener('loadedmetadata', () => { v.currentTime = s.t; }, {once: true}); v.load(); }
@@ -755,7 +757,7 @@ $('#cDone').onclick = async () => {
   $('#cDone').disabled = true;
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => s.grid ? {grid: s.grid, lines: s.lines, y: s.y, size: s.size} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size, sc: s.sc, px: s.px, py: s.py})});
+      slides: CS.slides.map(s => s.grid ? {grid: s.grid, cols: s.cols, rows: s.rows, lines: s.lines, y: s.y, size: s.size} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size, sc: s.sc, px: s.px, py: s.py})});
     CS.dirty = false; closeCarousel(true); toast('Opslaan en opnieuw maken…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   $('#cDone').disabled = false;

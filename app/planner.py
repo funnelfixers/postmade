@@ -61,10 +61,11 @@ def analyze_reference(ref, folder):
             '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}'], max_tokens=3000, temperature=0.1)
         res['duration'] = round(d, 3); res['cuts'] = cuts
     else:
-        parts = [f'Carousel with {len(ref["slides"])} slides. Original caption: {ref.get("caption", "")[:600]}']
+        parts = [f'{"Single image post" if ref["kind"] == "photo" else "Carousel"} with {len(ref["slides"])} slides. Original caption: {ref.get("caption", "")[:600]}']
         for i, s in enumerate(ref['slides'][:10], 1): parts += [f'Slide {i}:', ('image', s)]
         parts.append('Read ALL text exactly. Return {"summary": what it is and why it works, "structure": e.g. repetition/sequence/list/story, '
-                     '"slides": [{"lines": [exact text lines], "position": "center|upper|lower", "size": "small|medium|large", "image": "what the photo shows", "grid": true if a photo collage}]}')
+                     '"slides": [{"lines": [exact text lines, keep line breaks], "position": "center|upper|lower", "size": "small|medium|large", "image": "what the photo shows", '
+                     '"grid": null or {"cols": n, "rows": n, "tiles": ["what each tile shows, row by row"]} if a photo collage}]}')
         res = ai.claude_json('You reverse-engineer Instagram carousels precisely so they can be remade slide for slide.', parts, max_tokens=3000, temperature=0.1)
     ref['analysis'] = res
     return ref
@@ -82,13 +83,15 @@ def _ref_text(ref):
     a = ref.get('analysis', {})
     return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
 
-def plan(brand, kind, request, ref=None, exact=False):
+def plan(brand, kind, request, ref=None, exact=False, post=False):
     lib = catalog()
     if not lib: raise ai.AIError('Je library is leeg. Upload eerst wat video\'s en foto\'s bij Library.')
     lib_txt = json.dumps(lib, ensure_ascii=False)
-    mode = ('EXACT REMAKE: copy the example\'s structure exactly: same number of blocks/slides, same timing, same text length, layout and case, '
-            'same kind of shot per moment. Replace the wording with Raoul\'s own story, in his own voice, not the example creator\'s (unless the request says to keep the original text). '
-            'Pick the library clip that best matches each original shot.') if exact else \
+    mode = ('EXACT REMAKE: copy the example exactly in form: same number of blocks/slides, same timing, same layout (a photo collage stays a collage '
+            'with the same number of tiles, columns and rows), same text position, size, line breaks and case. '
+            'KEEP THE EXAMPLE\'S ON-SCREEN TEXT WORD FOR WORD (same language, no *lime* span unless the original has a coloured word), '
+            'unless the request asks for other text: then write that text in Raoul\'s voice, same length and line breaks. '
+            'Only the footage changes: pick the library clip that best matches each original shot or photo.') if exact else \
            ('Use the example (if any) as inspiration for format and pacing, then follow the request.')
     sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand)
     if kind == 'reel':
@@ -103,9 +106,11 @@ def plan(brand, kind, request, ref=None, exact=False):
                'Shots must be contiguous from 0 to dur. Mostly moving video; photos (type photo) only as short static inserts. '
                'Do not reuse the same clip moment twice. Keep each block on screen long enough to read (min 1.5s).')
     else:
-        ask = ('Return {"title", "kind": "carousel", "slides": [{"clip_id": id from LIBRARY, "t": second in clip, "lines": ["text with one *lime* span"]} '
-               'or {"grid": [{"clip_id", "t"} x9], "lines": [..]} for a 3x3 collage], "text_size": "small|medium|large", "caption", "hashtags": ["#.."], "notes"}. '
-               'Dark moody frames work best. Max 10 slides.')
+        ask = ('Return {"title", "kind": "carousel", "slides": [{"clip_id": id from LIBRARY, "t": second in clip, "lines": ["text"], "y": 0.1-0.9 or null} '
+               'or {"grid": [{"clip_id", "t"} one per tile, row by row], "cols": 1-4, "rows": 1-4, "lines": [..], "y"} for a photo collage], '
+               '"text_size": "small|medium|large", "caption", "hashtags": ["#.."], "notes"}. '
+               'Use a different clip moment for every tile. Dark moody frames work best. Max 10 slides.' +
+               (' This is a single-image POST like the example: return exactly ONE slide.' if post else ''))
         timing = ''
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
                                  f'LIBRARY (his footage):\n{lib_txt}', ask], max_tokens=8000, temperature=0.5)
