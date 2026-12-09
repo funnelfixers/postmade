@@ -143,13 +143,34 @@ def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720):
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
     w, h = max(40, min(1080, w)) // 2 * 2, max(40, min(1440, h)) // 2 * 2; t = round(max(0.0, min(t, float(c.get('dur') or 0))), 2)
     d = os.path.join(config.LIB, 'look'); os.makedirs(d, exist_ok=True)
-    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}-c.jpg')
+    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}-c{render.light.LIGHT_V if render.light.ON else 0}.jpg')
     if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(render.LUT_PHOTO):
         import numpy as np
         from PIL import Image
         a = render.photo(c['file'], t, w, h, {'fit': 'fill'})   # cover crop; the editor asks the clip's own shape to show it whole
         tmp = out + f'.{os.getpid()}.tmp.jpg'; Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(tmp, quality=86); os.replace(tmp, out)
     return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
+
+@app.get('/api/library/{lid}/light.jpg')
+def lib_light(lid: str, t: float = 1, w: int = 540):
+    """Before/after of the light correction: one frame with only the video LUT (left) and with light correction + LUT (right)."""
+    c = db.get('library', lid)
+    if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
+    w = max(80, min(1080, w)) // 2 * 2; t = max(0.0, min(t, float(c.get('dur') or 0) - 0.1))
+    fix = render.light.vf(c['file'])
+    tiles = []
+    for pre in ('', fix):
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{t:.2f}', '-i', c['file'], '-frames:v', '1', '-vf',
+                            f"scale={w}:-2,{pre}lut3d='{render.LUT_VIDEO}'", '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
+        if not r.stdout: raise HTTPException(500, 'Frame mislukt')
+        tiles.append(r.stdout)
+    import io
+    from PIL import Image
+    a, b = (Image.open(io.BytesIO(x)).convert('RGB') for x in tiles)
+    out = Image.new('RGB', (a.width * 2 + 8, a.height), (20, 18, 16)); out.paste(a, (0, 0)); out.paste(b, (a.width + 8, 0))
+    buf = io.BytesIO(); out.save(buf, 'JPEG', quality=88)
+    from fastapi.responses import Response
+    return Response(buf.getvalue(), media_type='image/jpeg', headers={'Cache-Control': 'no-store'})
 
 @app.get('/api/library')
 def library():
@@ -262,7 +283,7 @@ async def patch_lib(lid: str, req: Request):
 def del_lib(lid: str):
     c = db.get('library', lid) or {}
     for f in [c.get('file'), c.get('sheet'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg'),
-              os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file'])] if c.get('file') else []) + \
+              os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file']), render.light.json_name(c['file'])] if c.get('file') else []) + \
              [os.path.join(config.LIB, 'look', x) for x in (os.listdir(os.path.join(config.LIB, 'look')) if os.path.isdir(os.path.join(config.LIB, 'look')) else []) if x.startswith(lid + '-')]:
         try: os.remove(f or '')
         except OSError: pass
