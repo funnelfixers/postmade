@@ -116,6 +116,22 @@ def framing(s, clip, W, H):
     if s.get('fit') in ('fit', 'fill'): return s
     return {**s, 'fit': auto_fit(*dims(clip), W, H)}
 
+def cover_vf(s, clip, W, H):
+    """Carousel slide framing: by default the photo covers the whole slide (no bars, no blur). sc zooms in (or out, down to the
+    whole photo visible on a dark background), px/py (0..1) say which part shows. Same maths as the carousel editor preview."""
+    w, h = dims(clip)
+    if not w or not h: return frame_vf({'fit': 'fill'}, W, H)
+    k0 = max(W / w, H / h); kmin = min(W / w, H / h) / k0
+    k = k0 * _f(s.get('sc'), 1, kmin, 4); px = _f(s.get('px'), .5, 0, 1); py = _f(s.get('py'), .5, 0, 1)
+    sw, sh = max(2, int(round(w * k / 2)) * 2), max(2, int(round(h * k / 2)) * 2)
+    cw, ch = min(sw, W), min(sh, H)
+    vf = ('hflip,' if s.get('flip') else '') + f"scale={sw}:{sh},crop={cw}:{ch}:{int((sw - cw) * px)}:{int((sh - ch) * py)}"
+    if cw < W or ch < H: vf += f",pad={W}:{H}:{int((W - cw) * px)}:{int((H - ch) * py)}:color=0x111111"
+    return vf
+
+def slide_vf(s, clip, W, H):
+    return cover_vf(s, clip, W, H) if s and s.get('cover') else frame_vf(framing(s or {}, clip, W, H), W, H)
+
 def frame_vf(s, W, H, tag=''):
     """Put a clip in the WxH frame like the editor: 'fill' covers the frame (crops), 'fit' shows the whole clip on a blurred copy of itself.
     sc zooms in, px/py (0..1) choose which part shows, flip mirrors."""
@@ -166,7 +182,7 @@ def shot_frames(s, n, W, H, lut=LUT_VIDEO, probe=False):
 
 def frame_at(clip, t, W, H, s=None):
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
-                          frame_vf(framing(s or {}, clip, W, H), W, H), '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-'], capture_output=True).stdout
+                          slide_vf(s, clip, W, H), '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-'], capture_output=True).stdout
     if not raw: return np.zeros((H, W, 3), np.uint8)
     return np.frombuffer(raw, np.uint8).reshape(H, W, 3).copy()
 
@@ -319,9 +335,9 @@ def film_finish(a, seed=1, target=0.28, warm=1.4, sat=1.12, grain=0.008):
     return np.clip(a, 0, 1)
 
 def photo(clip, t, W, H, s=None):
-    """One frame with the photo look. s carries fill/fit like a reel shot; by default the whole photo stays in view."""
+    """One frame with the photo look. s carries the framing: cover=True for carousel slides (cover_vf), else fill/fit like a reel shot."""
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
-                          f"{frame_vf(framing(s or {}, clip, W, H), W, H)},lut3d='{LUT_PHOTO}'", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                          f"{slide_vf(s, clip, W, H)},lut3d='{LUT_PHOTO}'", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                          capture_output=True).stdout
     a = np.frombuffer(raw, np.uint8).reshape(H, W, 3).astype(np.float32) / 255 if raw else np.zeros((H, W, 3), np.float32)
     return film_finish(a, seed=int(t * 100) % 997)
@@ -334,6 +350,7 @@ def render_carousel(plan, out_dir, W=1080, H=1440, log=print):   # 3:4, the iPho
             for k, g in enumerate(s['grid'][:9]):
                 a[(k // 3) * ch:(k // 3 + 1) * ch, (k % 3) * cw:(k % 3 + 1) * cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'fit': 'fill'})
         else:
+            s = {**s, 'cover': True}
             a = photo(s['clip'], s.get('t', 0), W, H, s)
         a = a * 255
         size = int(s.get('size') or plan.get('text_size') or 46)

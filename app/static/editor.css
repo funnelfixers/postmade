@@ -84,7 +84,8 @@
 #edPickBody .pk-up b{position:absolute;left:0;bottom:0;height:3px;background:#fff;transition:width .3s}
 #edPickBody .pk-up.err i{color:var(--red)}
 /* carousel editor */
-.c-frame{aspect-ratio:3/4}
+.c-stage{container-type:size}
+.c-frame{aspect-ratio:3/4;height:auto;width:min(100cqw,75cqh);touch-action:none;background:#111}   /* always exactly 3:4, like the slide */
 .c-frame video{opacity:1}
 .c-grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);pointer-events:none}
 .c-grid span{background:#111 center/cover}

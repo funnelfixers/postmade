@@ -143,11 +143,11 @@ def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720):
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
     w, h = max(40, min(1080, w)) // 2 * 2, max(40, min(1440, h)) // 2 * 2; t = round(max(0.0, min(t, float(c.get('dur') or 0))), 2)
     d = os.path.join(config.LIB, 'look'); os.makedirs(d, exist_ok=True)
-    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}.jpg')
+    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}-c.jpg')
     if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(render.LUT_PHOTO):
         import numpy as np
         from PIL import Image
-        a = render.photo(c['file'], t, w, h)
+        a = render.photo(c['file'], t, w, h, {'fit': 'fill'})   # cover crop; the editor asks the clip's own shape to show it whole
         tmp = out + f'.{os.getpid()}.tmp.jpg'; Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(tmp, quality=86); os.replace(tmp, out)
     return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
 
@@ -400,6 +400,10 @@ async def edit_slides(iid: str, req: Request):
     for s in (b.get('slides') or [])[:20]:
         sl = {'lines': [l for l in (s.get('lines') or []) if l.strip()], 'y': s.get('y')}
         if s.get('size'): sl['size'] = s['size']
+        for k in ('sc', 'px', 'py'):   # framing: zoom and which part of the photo shows
+            try:
+                if s.get(k) is not None: sl[k] = round(float(s[k]), 4)
+            except (TypeError, ValueError): pass
         if s.get('grid'):
             sl['grid'] = [{'clip_id': ok(g.get('clip_id'))['id'], 't': max(0.0, float(g.get('t', 0)))} for g in s['grid'][:9]]
         else:

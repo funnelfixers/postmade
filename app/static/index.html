@@ -12,7 +12,7 @@
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
 <link rel="stylesheet" href="/static/app.css?v=9">
-<link rel="stylesheet" href="/static/editor.css?v=7">
+<link rel="stylesheet" href="/static/editor.css?v=8">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -154,7 +154,7 @@
     <button id="cUndo" class="ed-ic" aria-label="Ongedaan maken"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
     <button id="cRedo" class="ed-ic" aria-label="Opnieuw"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
     <button id="cDone" class="btn small primary">Klaar</button></header>
-  <div class="ed-stage"><div class="ed-frame c-frame" id="cFrame"><video id="cV" muted playsinline preload="auto"></video><img id="cLook" class="c-look" alt=""><div class="c-grid" id="cGrid"></div>
+  <div class="ed-stage c-stage"><div class="ed-frame c-frame" id="cFrame"><video id="cV" muted playsinline preload="auto"></video><img id="cLook" class="c-look" alt=""><div class="c-grid" id="cGrid"></div>
     <div class="ed-guide"></div><div class="ed-text" id="cText"></div></div></div>
   <div class="c-count" id="cCount"></div>
   <div class="c-strip" id="cStrip"></div>
@@ -171,6 +171,6 @@
   <div id="edPickBody" class="sheet-body"></div>
 </div>
 <script src="/static/app.js?v=15"></script>
-<script src="/static/editor.js?v=8"></script>
+<script src="/static/editor.js?v=9"></script>
 </body>
 </html>
