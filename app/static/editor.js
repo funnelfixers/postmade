@@ -626,7 +626,7 @@ function cUndoState() { $('#cUndo').disabled = !CS.hist.length; $('#cRedo').disa
 $('#cUndo').onclick = () => { const h = CS.hist.pop(); if (!h) return; CS.fut.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
 $('#cRedo').onclick = () => { const h = CS.fut.pop(); if (!h) return; CS.hist.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
 const cClip = s => ED.lib[s.grid ? s.grid[0]?.clip_id : s.clip_id];
-const lookUrl = (id, t, w, h) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(+t || 0).toFixed(2)}&w=${w}&h=${h}` : null;
+const lookUrl = (id, t, w, h) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(+t || 0).toFixed(2)}&w=${w}&h=${h}&v=${ED.lib[id].lv ?? 0}` : null;
 
 async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, tile: null, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
