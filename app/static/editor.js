@@ -550,24 +550,30 @@ const USABLE = ['analysing', 'ready'];   // jobs.USABLE: usable once converted, 
 let PICK = null;
 function pickClip(cb, cur, opts = {}) {
   edPause(); PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Kies een clip', ups: [], token: {}};
-  $('#edPickTitle').textContent = PICK.title; drawPick(); $('#edPick').classList.remove('hidden');
+  $('#edPickTitle').textContent = PICK.title; $('#edPick').classList.remove('hidden'); drawPick(true);
 }
-function drawPick() {
-  const P = PICK, xs = Object.values(ED.lib).filter(c => USABLE.includes(c.status) && c.url).sort((a, b) => (b.created || 0) - (a.created || 0));
-  const ups = P.ups.map(u => `<div class="pk-up ${u.err ? 'err' : ''}" style="${u.img ? `background-image:url('${u.img}')` : ''}">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}
-    <i>${u.err ? 'Mislukt' : u.pct < 100 ? `Uploaden ${u.pct}%` : 'Verwerken…'}</i><b style="width:${u.err ? 0 : u.pct}%"></b></div>`).join('');
-  $('#edPickBody').innerHTML = `<div class="grid">
-    <label class="pk-add">${svg(IC.plus)}<span>Uit je telefoon</span><input type="file" id="pkFiles" accept="image/*,video/*" ${P.multi ? 'multiple' : ''}></label>
-    ${ups}${xs.map(c => `<button data-c="${c.id}" class="${c.id === P.cur ? 'cur' : ''}" style="background-image:url('${c.thumb || ''}')"><i>${c.kind === 'photo' ? 'foto' : n1(c.dur || 0) + 's'}</i></button>`).join('')}</div>
-    ${P.ups.some(u => u.pct >= 100 && !u.err && !u.done) ? '<p class="hint" style="text-align:center;margin-top:14px">Ik zet hem om naar het juiste formaat. Als er nog iets rendert, duurt dit even.</p>' : ''}`;
-  $$('#edPickBody [data-c]').forEach(b => b.onclick = () => { closePick(); P.cb(ED.lib[b.dataset.c]); });
-  $('#pkFiles').onchange = e => uploadToPick([...e.target.files]);
+let PICKF = 'all';
+function drawPick(toEnd) {
+  const P = PICK, body = $('#edPickBody');
+  const all = Object.values(ED.lib).filter(c => USABLE.includes(c.status) && c.url), xs = libFilter(all, PICKF);
+  const ups = P.ups.map(upTile).join('');
+  $('#pkFiles').multiple = P.multi;
+  const busy = P.ups.filter(u => !u.err && !u.done), pct = busy.length ? Math.round(busy.reduce((a, u) => a + u.pct, 0) / busy.length) : 0;
+  $('#pkBtn').textContent = busy.length ? (busy.some(u => u.pct < 100) ? pct + '%' : 'Verwerken') : '';
+  $('#pkSeg').innerHTML = libSeg(PICKF); $('#pkSeg').classList.toggle('hidden', !all.length);
+  body.innerHTML = (xs.length || ups ? `<div class="pgrid">${xs.map(c => libTile(c, c.id === P.cur)).join('')}${ups}</div>`
+    : `<div class="pempty">${pimEmpty(all.length ? (PICKF === 'photo' ? "Nog geen foto's." : "Nog geen video's.") : 'Nog geen beelden. Tik op + om iets uit je telefoon te kiezen.')}</div>`) +
+    `<p class="pcount">${busy.some(u => u.pct >= 100) ? 'Ik zet hem om naar het juiste formaat. Als er nog iets rendert, duurt dit even.' : ''}</p>`;
+  $$('#edPickBody [data-id]').forEach(b => b.onclick = () => { closePick(); P.cb(ED.lib[b.dataset.id]); });
+  $$('#pkSeg button').forEach(b => b.onclick = () => { PICKF = b.dataset.f; drawPick(true); });
+  if (toEnd) requestAnimationFrame(() => { $('#edPick').scrollTop = $('#edPick').scrollHeight; });
 }
+$('#pkFiles').onchange = e => { const f = [...e.target.files]; e.target.value = ''; uploadToPick(f); };
 function closePick() { $('#edPick').classList.add('hidden'); if (PICK) { PICK.token.cancel = true; PICK.ups.forEach(u => URL.revokeObjectURL(u.vid || u.img)); } }
 async function uploadToPick(files) {
   const P = PICK, tok = P.token; if (!files.length) return;
   const ups = files.map(f => { const url = URL.createObjectURL(f); return f.type.startsWith('video') ? {vid: url, pct: 0} : {img: url, pct: 0}; });
-  P.ups.push(...ups); drawPick();
+  P.ups.push(...ups); drawPick(true);
   const ids = [];
   for (let i = 0; i < files.length; i++) {   // upload one by one, in the order picked
     try { ids[i] = await uploadFile(files[i], '', pct => { ups[i].pct = pct; if (!tok.cancel) drawPick(); }); ups[i].pct = 100; }

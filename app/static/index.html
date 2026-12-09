@@ -11,8 +11,8 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=14">
-<link rel="stylesheet" href="/static/editor.css?v=10">
+<link rel="stylesheet" href="/static/app.css?v=15">
+<link rel="stylesheet" href="/static/editor.css?v=11">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -92,7 +92,7 @@
       </label></header>
     <div id="libGrid" class="pgrid"></div>
     <p id="libCount" class="pcount"></p>
-    <div class="seg" id="libSeg" role="tablist"><button data-f="all" class="on">Alles</button><button data-f="photo">Foto's</button><button data-f="video">Video's</button></div>
+    <div class="lseg" id="libSeg" role="tablist"><button data-f="all" class="on">Alles</button><button data-f="photo">Foto's</button><button data-f="video">Video's</button></div>
   </section>
 
   <!-- MERK -->
@@ -177,10 +177,12 @@
   <p class="ed-tx-hint">Zet *sterretjes* om het stuk dat lime moet worden.</p>
 </div>
 <div id="edPick" class="sheet hidden" style="z-index:12">
-  <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2 id="edPickTitle">Kies een clip</h2></header>
+  <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2 id="edPickTitle">Kies een clip</h2>
+    <label class="upload addbtn" aria-label="Uit je telefoon"><input type="file" id="pkFiles" accept="image/*,video/*"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="pkBtn"></span></label></header>
   <div id="edPickBody" class="sheet-body"></div>
+  <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
-<script src="/static/app.js?v=18"></script>
-<script src="/static/editor.js?v=11"></script>
+<script src="/static/app.js?v=19"></script>
+<script src="/static/editor.js?v=12"></script>
 </body>
 </html>

@@ -371,18 +371,23 @@ async function prepShare(it) {
 /* ---------- library ---------- */
 async function loadLib(toEnd) { try { LIB = await api('/api/library'); renderLib(toEnd); schedulePoll(); } catch (e) {} }
 let LIBF = 'all';   // Alles / Foto's / Video's
-const libShown = () => LIB.filter(c => LIBF === 'all' || c.kind === LIBF).slice().reverse();   // oldest first, newest at the bottom (like Photos)
+const libFilter = (xs, f) => xs.filter(c => f === 'all' || c.kind === f).sort((a, b) => (a.created || 0) - (b.created || 0));   // oldest first, newest at the bottom (like Photos)
+const libShown = () => libFilter(LIB, LIBF);
 const mmss = s => { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+/* one square tile, shared by the Library tab and the picker in the editors */
+const libTile = (c, cur) => `<button data-id="${c.id}" class="${cur ? 'cur' : ''}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Foto' : 'Video'}">${
+  c.status === 'error' ? '<i class="st">!</i>' : !c.file && !c.url ? '<i class="spin"></i>' : ''}${c.kind !== 'photo' && c.dur ? `<i class="dur">${mmss(c.dur)}</i>` : ''}${cur ? '<i class="ck"></i>' : ''}</button>`;
+const upTile = u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}${u.err ? '<i class="st">!</i>' : u.pct >= 100 ? '<i class="spin"></i>' : ''}<b style="width:${u.err ? 0 : u.pct}%"></b></button>`;
+const libSeg = f => `<button data-f="all" class="${f === 'all' ? 'on' : ''}">Alles</button><button data-f="photo" class="${f === 'photo' ? 'on' : ''}">Foto's</button><button data-f="video" class="${f === 'video' ? 'on' : ''}">Video's</button>`;
 function renderLib(toEnd) {
   const ph = LIB.filter(c => c.kind === 'photo').length, vi = LIB.filter(c => c.kind === 'video').length;
   const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
   $('#libCount').textContent = LIB.length ? [ph && n(ph, 'foto', "foto's"), vi && n(vi, 'video', "video's")].filter(Boolean).join(', ') : '';
   $('#libSeg').classList.toggle('hidden', !LIB.length);
-  const ups = UPS.map(u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}${u.err ? '<i class="st">!</i>' : ''}<b style="width:${u.pct}%"></b></button>`).join('');
+  const ups = UPS.map(upTile).join('');
   const list = libShown();
   if (!list.length && !UPS.length) { $('#libGrid').innerHTML = `<div class="pempty">${pimEmpty(LIB.length ? (LIBF === 'photo' ? "Nog geen foto's." : "Nog geen video's.") : 'Nog geen beelden. Tik op + en upload je eerste clips, dan kan ik aan de slag.')}</div>`; return; }
-  $('#libGrid').innerHTML = list.map(c => `<button data-id="${c.id}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Foto' : 'Video'}">${
-    c.status === 'error' ? '<i class="st">!</i>' : !c.file ? '<i class="spin"></i>' : ''}${c.kind !== 'photo' && c.dur ? `<i class="dur">${mmss(c.dur)}</i>` : ''}</button>`).join('') + ups;
+  $('#libGrid').innerHTML = list.map(c => libTile(c)).join('') + ups;
   $$('#libGrid button[data-id]').forEach(b => b.onclick = () => openViewer(b.dataset.id));
   if (toEnd) requestAnimationFrame(() => window.scrollTo(0, document.documentElement.scrollHeight));
 }
