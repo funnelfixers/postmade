@@ -58,11 +58,22 @@ async def transcribe(audio: UploadFile = File(...)):
     ext = os.path.splitext(audio.filename or '')[1] or '.webm'
     p = os.path.join(config.UP, f'voice-{int(time.time() * 1000)}{ext}')
     with open(p, 'wb') as f: shutil.copyfileobj(audio.file, f)
-    try: return {'text': ai.transcribe(p, os.path.basename(p))}
-    except Exception as e: raise HTTPException(400, str(e))
+    mp3 = p.rsplit('.', 1)[0] + '.mp3'
+    try:
+        if os.path.getsize(p) < 1000: raise ai.AIError('Opname is leeg. Houd de knop iets langer ingedrukt en probeer opnieuw')
+        # iPhone recordings (Safari webm/mp4) are often rejected by Whisper as-is: re-encode to plain mono mp3
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', p, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', mp3],
+                           capture_output=True, text=True, timeout=120)
+        src = mp3 if r.returncode == 0 and os.path.exists(mp3) and os.path.getsize(mp3) > 0 else p
+        if src == p: print(f'transcribe: ffmpeg failed, sending original: {r.stderr[-300:]}', flush=True)
+        return {'text': ai.transcribe(src, os.path.basename(src))}
+    except Exception as e:
+        print(f'transcribe failed ({audio.filename}, {audio.content_type}, {os.path.getsize(p) if os.path.exists(p) else 0} bytes): {e}', flush=True)
+        raise HTTPException(400, str(e))
     finally:
-        try: os.remove(p)
-        except OSError: pass
+        for f in (p, mp3):
+            try: os.remove(f)
+            except OSError: pass
 
 # ---------- brand ----------
 @app.get('/api/brand')
