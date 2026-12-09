@@ -292,7 +292,7 @@ def del_lib(lid: str):
 # ---------- items ----------
 def _item_view(it):
     it = dict(it); o = it.get('outputs') or {}
-    it['media'] = {'video': media_url(o.get('video')), 'preview': media_url(o.get('preview')), 'zip': media_url(o.get('zip')),
+    it['media'] = {'video': media_url(o.get('video')), 'preview': media_url(o.get('preview')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])]}
     ra = (it.get('ref') or {}).get('audio')
     it['media']['audio'] = media_url(ra) if ra and os.path.exists(ra) else None

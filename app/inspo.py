@@ -21,6 +21,8 @@ DISCOVER_DAYS = 60        # a reel that outperformed in the last two months is s
 DEEP_ACCOUNTS = 25        # small accounts per run whose own latest reels we also check (their views are reliable)
 DEEP_PER_ACCOUNT = 12
 DEEP_TTL = 3 * 86400
+FRESH_DAYS = 5            # trending score halves after this many days (formats expire)
+STALE_DAYS = 21           # older than this: the sheet warns the format may already be crowded
 MIN_FIT = 5               # Claude's 0-10 relevance to the brand; below this a discovery stays hidden
 DISCOVER_STALE_H = 24
 MAX_TERMS = 12
@@ -159,6 +161,7 @@ def refresh(only=None):
         for p in db.all('inspo'):   # prune old posts and posts of removed accounts
             if now - p.get('ts', 0) > KEEP_DAYS * 86400 or (not p.get('tags') and not db.get('accounts', p.get('account') or '')): _drop(p)
         _set_state(status='idle', at=now if not only else state().get('at') or now, error=None)
+        explain_hot()
         return True
     except Exception as e:
         traceback.print_exc(); _set_state(status='error', error=str(e)[:300]); return False
@@ -221,22 +224,45 @@ def _profiles(users):
                                          'private': bool(d.get('private')), 'fetched': now})
     return {u: db.get('profiles', u) or {} for u in users}
 
+JUDGE_BATCH = 12          # reels per Claude call (each with its cover image)
+
 def _judge(posts):
-    """Claude scores how relevant each discovered reel is for Raoul (caption + account + hashtag vs his brand), 0-10."""
+    """Claude looks at each outlier (cover + caption + numbers) and says how well it fits Raoul (0-10, a few words why)
+    and why it probably worked: hook, format, topic. That second part is what he copies when he remakes it."""
     if not posts: return {}
     from . import ai, jobs, planner
-    rows = [{'code': p['code'], 'account': p['owner'], 'hashtag': (p.get('tags') or [''])[0], 'caption': (p.get('caption') or '')[:300]} for p in posts]
-    out = {}
-    for i in range(0, len(rows), 40):
-        r = ai.claude_json('You pick Instagram reels a creator could remake for his own account.', [
-            planner.brand_text(jobs.brand()),
-            'Score each reel 0-10 for how well its topic and format fit this creator\'s niche and audience, so he could remake it with his own '
-            'story and footage. 0 = unrelated (other niche, product ad, meme from another world), 10 = right in his niche. Also give a few words '
-            'on why, in the brand language. Reels:\n' + json.dumps(rows[i:i + 40], ensure_ascii=False) +
-            '\nReturn {"scores": [{"code", "fit": 0-10, "why"}]}'], max_tokens=4000)
+    brand = planner.brand_text(jobs.brand()); out = {}
+    for i in range(0, len(posts), JUDGE_BATCH):
+        parts = [brand, 'Reels, each with its cover image right after its data:']
+        for p in posts[i:i + JUDGE_BATCH]:
+            row = {'code': p['code'], 'account': p['owner'], 'followers': p.get('followers'), 'views': p.get('views'),
+                   'seconds': round(p['dur']) if p.get('dur') else None, 'hashtag': (p.get('tags') or [''])[0], 'caption': (p.get('caption') or '')[:400]}
+            parts.append(json.dumps(row, ensure_ascii=False))
+            if p.get('thumb') and os.path.exists(p['thumb']): parts.append(('image', p['thumb']))
+        parts.append('For each reel:\n'
+            '- fit: 0-10, how well its topic and format fit this creator\'s niche and audience, so he could remake it with his own story and '
+            'footage. 0 = unrelated (other niche, product ad, meme from another world), 10 = right in his niche.\n'
+            '- why: a few words on that fit.\n'
+            '- works: why this reel probably got far more views than usual, in one or two short sentences: the hook (first words or '
+            'cover text), the format (talking head, list, before/after, POV, tutorial...), the topic or emotion. Concrete, about this reel, '
+            'no generic advice.\nWrite why and works in the brand language, plain and factual.\n'
+            'Return {"scores": [{"code", "fit": 0-10, "why", "works"}]}')
+        r = ai.claude_json('You pick Instagram reels a creator could remake for his own account, and explain why they went viral.', parts, max_tokens=4000)
         for x in r.get('scores') or []:
-            if x.get('code'): out[x['code']] = (int(x.get('fit') or 0), str(x.get('why') or '')[:140])
+            if x.get('code'): out[x['code']] = (int(x.get('fit') or 0), str(x.get('why') or '')[:140], str(x.get('works') or '')[:400])
     return out
+
+def _apply_judge(todo):
+    for code, (fit, why, works) in _judge(todo).items():
+        if db.get('inspo', code): db.update('inspo', code, fit=fit, why=why, works=works)
+
+def explain_hot():
+    """Outliers of followed accounts (2x their usual reach, last two weeks) also get a 'why it works'."""
+    hot = {p['code'] for p in feed()['posts'] if p['followed'] and p['hot']}
+    todo = [p for p in db.all('inspo') if p['code'] in hot and 'works' not in p]
+    if todo:
+        try: _apply_judge(todo)
+        except Exception: traceback.print_exc()
 
 def discover(only=None):
     """Find reels from small accounts (<= MAX_FOLLOWERS) with views >= MIN_RATIO x followers, in Raoul's niche:
@@ -281,15 +307,13 @@ def discover(only=None):
             p = _post(it, old.get('account'), now)
             if not p: continue
             p['tags'] = sorted(set((old.get('tags') or []) + [tag])); p['followers'] = f
-            for k in ('fit', 'why'):
+            for k in ('fit', 'why', 'works'):
                 if k in old: p[k] = old[k]
             db.put('inspo', p['code'], p); hits.append(p)
-        todo = [p for p in db.all('inspo') if p.get('tags') and 'fit' not in p]
+        todo = [p for p in db.all('inspo') if p.get('tags') and ('fit' not in p or 'works' not in p)]
         if todo:
-            _set_dstate(step='Kijken wat bij jou past')
-            try:
-                for code, (fit, why) in _judge(todo).items():
-                    if db.get('inspo', code): db.update('inspo', code, fit=fit, why=why)
+            _set_dstate(step='Kijken wat bij jou past en waarom het werkt')
+            try: _apply_judge(todo)
             except Exception: traceback.print_exc()   # unjudged discoveries just stay visible
         for p in db.all('inspo'):   # discoveries age out after DISCOVER_DAYS
             if p.get('tags') and not p.get('account') and now - p.get('ts', 0) > DISCOVER_DAYS * 86400: _drop(p)
@@ -339,14 +363,17 @@ def feed():
         x = round(m / med, 1) if m is not None and med else None
         age_d = max(0.0, (now - p['ts']) / 86400)
         er = round(((p.get('likes') or 0) + (p.get('comments') or 0)) / a['followers'] * 100, 2) if a.get('followers') else None
-        score = (x or 1) / (1 + age_d / 5) * (0.5 if p.get('pinned') else 1)
         vf = round(p['views'] / a['followers'], 1) if p.get('views') and a.get('followers') else None   # views per follower
+        # formats wear out once copycats pile in, so a fresh outlier beats a bigger old one: the score halves after FRESH_DAYS
+        lift = x if p.get('account') in accs else vf
+        score = (lift or 1) / (1 + age_d / FRESH_DAYS) * (0.5 if p.get('pinned') else 1)
         out.append({k: p.get(k) for k in ('code', 'url', 'account', 'owner', 'kind', 'caption', 'ts', 'views', 'likes', 'comments', 'dur', 'pinned', 'music')}
                    | {'thumb': '/media/' + os.path.relpath(p['thumb'], config.DATA) if p.get('thumb') and os.path.exists(p['thumb']) else None,
                       'x': x, 'er': er, 'per_day': _per_day(p, now), 'age_h': round((now - p['ts']) / 3600, 1), 'score': round(score, 3),
                       'hot': bool(x and x >= 2 and age_d <= 14), 'followers': a.get('followers'), 'vf': vf, 'tags': p.get('tags') or [],
                       'small': bool(vf and vf >= MIN_RATIO and a.get('followers') and a['followers'] <= MAX_FOLLOWERS),
-                      'followed': p.get('account') in accs, 'fit': p.get('fit'), 'why': p.get('why')})
+                      'followed': p.get('account') in accs, 'fit': p.get('fit'), 'why': p.get('why'), 'works': p.get('works'),
+                      'stale': age_d > STALE_DAYS})
     snd = sounds(out, now)
     hot_ids = {s['id'] for s in snd if s['uses'] >= 2}
     for p in out: p['sound_hot'] = bool(p.get('music') and p['music'].get('id') in hot_ids)
