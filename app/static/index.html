@@ -12,7 +12,7 @@
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
 <link rel="stylesheet" href="/static/app.css?v=7">
-<link rel="stylesheet" href="/static/editor.css?v=5">
+<link rel="stylesheet" href="/static/editor.css?v=6">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -112,7 +112,7 @@
     <button id="edRedo" class="ed-ic" aria-label="Opnieuw"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
     <button id="edDone" class="btn small primary">Klaar</button></header>
   <div class="ed-stage"><div class="ed-frame" id="edFrame"><div class="ed-bg" id="edBg"></div><video id="edA" class="on" muted playsinline preload="auto"></video><video id="edB" muted playsinline preload="auto"></video>
-    <div class="ed-guide"></div><div class="ed-text" id="edText"></div></div><audio id="edAudio" preload="auto"></audio></div>
+    <div class="ed-vig"></div><div class="ed-guide"></div><div class="ed-text" id="edText"></div></div><audio id="edAudio" preload="auto"></audio></div>
   <div class="ed-ctl"><span class="ed-time"><b id="edT">0,0</b> / <span id="edDur"></span></span>
     <button id="edPlay" class="ed-playbtn" aria-label="Afspelen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></button>
     <button id="edSound" class="ed-ic small hidden" aria-label="Geluid"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button></div>
@@ -125,7 +125,7 @@
     <button id="cUndo" class="ed-ic" aria-label="Ongedaan maken"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
     <button id="cRedo" class="ed-ic" aria-label="Opnieuw"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
     <button id="cDone" class="btn small primary">Klaar</button></header>
-  <div class="ed-stage"><div class="ed-frame c-frame" id="cFrame"><video id="cV" muted playsinline preload="auto"></video><div class="c-grid" id="cGrid"></div>
+  <div class="ed-stage"><div class="ed-frame c-frame" id="cFrame"><video id="cV" muted playsinline preload="auto"></video><img id="cLook" class="c-look" alt=""><div class="c-grid" id="cGrid"></div>
     <div class="ed-guide"></div><div class="ed-text" id="cText"></div></div></div>
   <div class="c-count" id="cCount"></div>
   <div class="c-strip" id="cStrip"></div>
@@ -142,6 +142,6 @@
   <div id="edPickBody" class="sheet-body"></div>
 </div>
 <script src="/static/app.js?v=12"></script>
-<script src="/static/editor.js?v=6"></script>
+<script src="/static/editor.js?v=7"></script>
 </body>
 </html>

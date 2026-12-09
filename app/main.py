@@ -89,7 +89,9 @@ async def put_brand(req: Request):
 def _lib_view(c):
     c = dict(c); th = os.path.join(config.LIB, f'{c["id"]}.thumb.jpg'); c['thumb'] = media_url(th) if os.path.exists(th) else None
     c['url'] = media_url(c.get('file')) if c.get('file') else None
-    c['strip'] = f'/api/library/{c["id"]}/strip.jpg' if c.get('file') else None
+    g = render.graded(c['file']) if c.get('file') else None
+    c['graded'] = media_url(g) if g else None   # same clip with the video LUT, so the editor shows the real look
+    c['strip'] = f'/api/library/{c["id"]}/strip.jpg' + ('?g=1' if g else '') if c.get('file') else None
     return c
 
 STRIP_FPS, STRIP_W, STRIP_H = 2, 36, 64   # editor filmstrip: one 36x64 frame per half second of source
@@ -99,14 +101,30 @@ def lib_strip(lid: str):
     """Filmstrip for the video editor timeline, made on first request."""
     c = db.get('library', lid)
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
-    out = os.path.join(config.LIB, f'{lid}.strip.jpg')
+    src = render.graded(c['file']) or c['file']
+    out = os.path.join(config.LIB, f'{lid}.{"g" if src != c["file"] else ""}strip.jpg')
     if not os.path.exists(out):
         n = max(1, min(1200, int(-(-float(c.get('dur') or 1) * STRIP_FPS // 1))))
         tmp = out + f'.{os.getpid()}.tmp.jpg'
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', c['file'], '-vf', f'fps={STRIP_FPS},scale={STRIP_W}:{STRIP_H},tile={n}x1',
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vf', f'fps={STRIP_FPS},scale={STRIP_W}:{STRIP_H}:force_original_aspect_ratio=increase,crop={STRIP_W}:{STRIP_H},tile={n}x1',
                         '-frames:v', '1', '-q:v', '5', tmp], capture_output=True)
         if not os.path.exists(tmp): raise HTTPException(500, 'Filmstrip mislukt')
         os.replace(tmp, out)
+    return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
+
+@app.get('/api/library/{lid}/look.jpg')
+def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 675):
+    """One frame with the carousel photo look (LUT + film finish), for the carousel editor preview."""
+    c = db.get('library', lid)
+    if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
+    w, h = max(40, min(1080, w)) // 2 * 2, max(40, min(1350, h)) // 2 * 2; t = round(max(0.0, min(t, float(c.get('dur') or 0))), 2)
+    d = os.path.join(config.LIB, 'look'); os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}.jpg')
+    if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(render.LUT_PHOTO):
+        import numpy as np
+        from PIL import Image
+        a = render.photo(c['file'], t, w, h)
+        tmp = out + f'.{os.getpid()}.tmp.jpg'; Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(tmp, quality=86); os.replace(tmp, out)
     return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
 
 @app.get('/api/library')
@@ -200,7 +218,9 @@ async def patch_lib(lid: str, req: Request):
 @app.delete('/api/library/{lid}')
 def del_lib(lid: str):
     c = db.get('library', lid) or {}
-    for f in [c.get('file'), c.get('sheet'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg')] + ([render.graded_name(c['file'])] if c.get('file') else []):
+    for f in [c.get('file'), c.get('sheet'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg'),
+              os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file'])] if c.get('file') else []) + \
+             [os.path.join(config.LIB, 'look', x) for x in (os.listdir(os.path.join(config.LIB, 'look')) if os.path.isdir(os.path.join(config.LIB, 'look')) else []) if x.startswith(lid + '-')]:
         try: os.remove(f or '')
         except OSError: pass
     db.delete('library', lid); return {'ok': True}
