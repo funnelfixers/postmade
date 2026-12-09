@@ -3,7 +3,7 @@ import hashlib, hmac, json, os, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from . import ai, config, db, instagram, jobs, voice
+from . import ai, config, db, inspo, instagram, jobs, voice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -427,6 +427,33 @@ def retry(iid: str):
 @app.delete('/api/items/{iid}')
 def del_item(iid: str):
     shutil.rmtree(os.path.join(config.OUT, iid), ignore_errors=True); db.delete('items', iid); return {'ok': True}
+
+# ---------- inspiratie: recent posts of accounts Raoul follows for ideas, with traction ----------
+@app.get('/api/inspo')
+def inspo_feed():
+    inspo.maybe_refresh()
+    return inspo.feed()
+
+@app.post('/api/inspo/refresh')
+def inspo_refresh():
+    if not inspo.accounts(): raise HTTPException(400, 'Voeg eerst een account toe')
+    if not config.APIFY_TOKEN: raise HTTPException(400, 'APIFY_TOKEN ontbreekt in Railway Variables')
+    if not inspo.busy(): inspo.refresh_bg()
+    return {'ok': True}
+
+@app.post('/api/inspo/accounts')
+async def inspo_add(req: Request):
+    b = await req.json(); added = []
+    for n in [x for x in __import__('re').split(r'[\s,]+', b.get('username', '')) if x]:
+        try: a, new = inspo.add_account(n)
+        except inspo.InspoError as e: raise HTTPException(400, str(e))
+        if new: added.append(a['username'])
+    if added and config.APIFY_TOKEN: inspo.refresh_bg(added)
+    return {'added': added}
+
+@app.delete('/api/inspo/accounts/{u}')
+def inspo_del(u: str):
+    inspo.remove_account(u.lower()); return {'ok': True}
 
 # ---------- planning (own calendar; posting happens in the Instagram app) ----------
 @app.post('/api/items/{iid}/schedule')
