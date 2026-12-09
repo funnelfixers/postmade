@@ -342,13 +342,23 @@ def photo(clip, t, W, H, s=None):
     a = np.frombuffer(raw, np.uint8).reshape(H, W, 3).astype(np.float32) / 255 if raw else np.zeros((H, W, 3), np.float32)
     return film_finish(a, seed=int(t * 100) % 997)
 
+def grid_shape(s):
+    """Collage columns x rows: as planned, else 3x3 (the old default), else the smallest grid that fits the tiles."""
+    n = len(s.get('grid') or [])
+    cols, rows = int(s.get('cols') or 0), int(s.get('rows') or 0)
+    if not (1 <= cols <= 4 and 1 <= rows <= 4):
+        cols = 3 if n > 4 else 2 if n > 1 else 1; rows = max(1, -(-n // cols))
+    return cols, rows
+
 def render_carousel(plan, out_dir, W=1080, H=1440, log=print):   # 3:4, the iPhone photo shape (Instagram shows 3:4 in feed)
     os.makedirs(out_dir, exist_ok=True); files = []
     for i, s in enumerate(plan['slides'], 1):
         if s.get('grid'):
-            cw, ch = W // 3, H // 3; a = np.zeros((H, W, 3), np.float32)
-            for k, g in enumerate(s['grid'][:9]):
-                a[(k // 3) * ch:(k // 3 + 1) * ch, (k % 3) * cw:(k % 3 + 1) * cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'fit': 'fill'})
+            cols, rows = grid_shape(s)
+            a = np.zeros((H, W, 3), np.float32); xs = [round(W * c / cols) for c in range(cols + 1)]; ys = [round(H * r / rows) for r in range(rows + 1)]
+            for k, g in enumerate(s['grid'][:cols * rows]):
+                r, c = divmod(k, cols); cw, ch = (xs[c + 1] - xs[c]) // 2 * 2, (ys[r + 1] - ys[r]) // 2 * 2
+                a[ys[r]:ys[r] + ch, xs[c]:xs[c] + cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'fit': 'fill'})
         else:
             s = {**s, 'cover': True}
             a = photo(s['clip'], s.get('t', 0), W, H, s)

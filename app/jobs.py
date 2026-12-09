@@ -110,14 +110,19 @@ def create(item_id, **_):
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
             log(item_id, 'Concept klaar'); return
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
-        kind = req.get('format') or (ref['kind'] if ref and ref['kind'] in ('reel', 'carousel') else None)
-        if kind in (None, 'auto'): kind = 'carousel' if 'carousel' in (req.get('text') or '').lower() else 'reel'
-        if ref and ref['kind'] == 'photo': ref['kind'] = 'carousel'
-        db.update('items', item_id, kind=kind, ref=ref)
+        exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
+        if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
+        else:
+            kind = req.get('format') or ('reel' if rk == 'reel' else 'carousel' if rk in ('carousel', 'photo') else None)
+            if kind in (None, 'auto'): kind = 'carousel' if 'carousel' in (req.get('text') or '').lower() else 'reel'
+        post = kind == 'carousel' and rk == 'photo'   # one image, like the example: an Instagram post, not a carousel
+        db.update('items', item_id, kind=kind, ref=ref, post=post)
         log(item_id, f'Plan maken ({kind})')
-        p = planner.plan(b, kind, req.get('text', ''), ref, exact=req['mode'] == 'remake')
-        if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
-        p = voice.polish(b, kind, p, req.get('text', ''))
+        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post)
+        if post: p['slides'] = (p.get('slides') or [])[:1]
+        if not exact:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
+            if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
+            p = voice.polish(b, kind, p, req.get('text', ''))
         voice.remember_draft(item_id, kind, p)
         db.update('items', item_id, plan=p, title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
         do_render(item_id)
@@ -157,7 +162,8 @@ def engine_plan(it):
     for s in p['slides'][:20]:
         if s.get('grid'):
             g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0))} for x in s['grid'] if _clip(x.get('clip_id'))]
-            if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y')})
+            if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'),
+                                 'cols': s.get('cols'), 'rows': s.get('rows')})
         else:
             c = _clip(s.get('clip_id'))
             if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'),
