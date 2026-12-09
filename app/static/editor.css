@@ -102,3 +102,12 @@
 .c-moment input{width:100%;padding:0;border:0;background:none;accent-color:#fff}
 .ed-tools button:disabled{opacity:.3}
 body.editing .toast{bottom:auto;top:calc(env(safe-area-inset-top) + 60px)}
+/* per-clip framing + colour */
+.ed-frame{touch-action:none}
+.ed-bg{position:absolute;inset:-10%;background:#111 center/cover;filter:blur(18px) brightness(.62) saturate(.9);opacity:0;pointer-events:none}
+.ed-bg.on{opacity:1}
+.ed-sl{display:grid;grid-template-columns:86px 1fr 38px;align-items:center;gap:10px;font-size:13px;color:var(--soft);padding:4px 2px}
+.ed-sl b{font-weight:600;color:var(--text);text-align:right;font-variant-numeric:tabular-nums}
+.ed-sl input{width:100%;accent-color:#fff}
+.ed-panel .chips+.ed-sl,.ed-panel .ed-sl+.chips{margin-top:6px}
+.ed-tip{font-size:12px;color:var(--mute);margin:4px 2px 6px}

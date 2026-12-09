@@ -10,14 +10,20 @@ def duration(path):
     try: return float(r.stdout.strip())
     except ValueError: return 0.0
 
+def dims(path):
+    r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', path], capture_output=True, text=True)
+    try: w, h = r.stdout.strip().split(',')[:2]; return int(w), int(h)
+    except ValueError: return 1080, 1920
+
 def has_audio(path):
     r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', path], capture_output=True, text=True)
     return bool(r.stdout.strip())
 
 def normalize(src, dst):
-    """Any phone video/photo -> 1080x1920 H.264 mp4 (photos become a 4s still clip)."""
+    """Any phone video/photo -> H.264 mp4 at most 1080 on the short side, in its own aspect ratio (photos become a 4s still clip).
+    Nothing is cropped here: the editor and the render decide per shot how a clip fills the 9:16 frame."""
     ext = os.path.splitext(src)[1].lower()
-    vf = 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p'
+    vf = "scale=w='2*trunc(min(iw,if(gt(iw,ih),1920,1080))/2)':h=-2,fps=30,format=yuv420p"
     if ext in IMG_EXT:
         if ext in ('.heic', '.heif'):
             jpg = src + '.jpg'

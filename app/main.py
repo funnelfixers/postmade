@@ -286,6 +286,12 @@ async def edit_timeline(iid: str, req: Request):
         if isinstance(sp, list) and len(sp) == 2: sh['speed'] = [max(0.25, min(4.0, float(v))) for v in sp]
         elif sp not in (None, 1, 1.0): sh['speed'] = max(0.25, min(4.0, float(sp)))
         if s.get('zoom'): sh['zoom'] = s['zoom']
+        if s.get('fit') in ('fill', 'fit'): sh['fit'] = s['fit']
+        for k, lo, hi in (('sc', 1, 4), ('px', 0, 1), ('py', 0, 1)):
+            if s.get(k) is not None: sh[k] = round(max(lo, min(hi, float(s[k]))), 4)
+        if s.get('flip'): sh['flip'] = True
+        a = {k: round(max(-1.0, min(1.0, float(v))), 3) for k, v in (s.get('adj') or {}).items() if k in ('b', 'c', 's', 'w') and v}
+        if a: sh['adj'] = a
         shots.append(sh); t += ln
     if not shots: raise HTTPException(400, 'Zet minstens één shot in je tijdlijn')
     dur = round(t, 3); blocks = []

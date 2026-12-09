@@ -16,7 +16,9 @@ const IC = {
   speed: '<path d="M4 17a8 8 0 1116 0"/><path d="M12 17l4-5"/>', swap: '<path d="M4 9h13l-3.5-3.5M20 15H7l3.5 3.5"/>',
   dup: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0014.5 4h-9A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16H8"/>',
   del: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', center: '<path d="M4 12h16M12 4v4M12 16v4"/>',
-  back: '<path d="M15 5l-7 7 7 7"/>'
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  frame: '<path d="M7 3v14h14"/><path d="M3 7h14v14"/>',
+  adjust: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
 const svg = p => `<svg viewBox="0 0 24 24">${p}</svg>`;
 
@@ -33,6 +35,28 @@ function srcTime(k, T) {   // position inside the source clip, same maths as the
 function rateAt(k, T) { const s = ED.shots[k], sp = spd(s); return Array.isArray(sp) ? sp[0] + (sp[1] - sp[0]) * Math.min(1, (T - s.t0) / s.len) : sp; }
 const clipOf = s => ED.lib[s.clip_id];
 const isSel = (type, i) => ED.sel && ED.sel.type === type && ED.sel.i === i;
+/* per-clip framing and colour (same maths as render.frame_vf / adjust_vf) */
+const BASE_F = 'brightness(.92) saturate(.95) sepia(.08)';
+function fitOf(s, v) {
+  if (s.fit) return s.fit;
+  const c = clipOf(s), w = c?.w || v?.videoWidth, h = c?.h || v?.videoHeight;
+  return w && h && w / h > 0.8 ? 'fit' : 'fill';   // portrait fills the frame, landscape/square shows whole
+}
+function applyLook(v, k) {
+  const s = ED.shots[k]; if (!s || !v) return;
+  const fit = fitOf(s, v), sc = s.sc || 1, px = s.px ?? 0.5, py = s.py ?? 0.5, a = s.adj || {};
+  v.style.objectFit = fit === 'fit' ? 'contain' : 'cover';
+  v.style.objectPosition = `${(s.flip ? 1 - px : px) * 100}% ${py * 100}%`;
+  v.style.transformOrigin = '0 0';
+  v.style.transform = `translate(${(s.flip ? px + sc * (1 - px) : px * (1 - sc)) * 100}%, ${py * (1 - sc) * 100}%) scale(${s.flip ? -sc : sc}, ${sc})`;
+  const w = a.w || 0;
+  v.style.filter = `${BASE_F} brightness(${1 + (a.b || 0) * 0.25}) contrast(${1 + (a.c || 0) * 0.35}) saturate(${1 + (a.s || 0) * 0.7})` +
+    (w > 0 ? ` sepia(${w * 0.35})` : w < 0 ? ` hue-rotate(${-w * 12}deg) saturate(${1 + w * 0.2})` : '');
+  if (v.classList.contains('on')) {
+    const bg = $('#edBg'), c = clipOf(s);
+    bg.classList.toggle('on', fit === 'fit'); bg.style.backgroundImage = fit === 'fit' && c?.thumb ? `url('${c.thumb}')` : '';
+  }
+}
 const snap = () => JSON.stringify({shots: ED.shots, blocks: ED.blocks, size: ED.size});
 function restore(h) { const o = JSON.parse(h); ED.shots = o.shots; ED.blocks = o.blocks; ED.size = o.size; }
 function edPush() { ED.hist.push(snap()); if (ED.hist.length > 80) ED.hist.shift(); ED.fut = []; ED.dirty = true; undoState(); }
@@ -52,7 +76,8 @@ async function openEditor(it) {
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
   const p = it.plan, raw = [...(p.shots || [])].sort((a, b) => a.t0 - b.t0), dur = +p.dur;
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: Math.max(0.2, (i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)),
-                                 speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null}));
+                                 speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
+                                 fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
   ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null}));
   ED.size = p.text_size || 'medium';
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
@@ -71,7 +96,8 @@ async function saveEditor() {
   edPause(); $('#edDone').disabled = true;
   try {
     await put(`/api/items/${ED.it.id}/timeline`, {render: true, text_size: ED.size,
-      shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom})),
+      shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
+                                  fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
       blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size}))});
     ED.dirty = false; closeEditor(true); toast('Opslaan en renderen…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
@@ -86,13 +112,15 @@ function loadInto(v, k, t) {
   const at = clamp(t, 0, Math.max(0, (c.dur || 0) - 0.04));
   if (v.dataset.url !== c.url) {
     v.dataset.url = c.url; v.src = c.url;
-    v.addEventListener('loadedmetadata', () => { v.currentTime = at; }, {once: true}); v.load();
+    v.addEventListener('loadedmetadata', () => { v.currentTime = at; applyLook(v, +v.dataset.shot); }, {once: true}); v.load();
   } else if (Math.abs(v.currentTime - at) > 0.03) v.currentTime = at;
+  applyLook(v, k);
 }
 function front(k, T) {   // make the element holding shot k visible, loading it if needed
   const [a, b] = VIDS(); let v = +a.dataset.shot === k && a.dataset.url ? a : +b.dataset.shot === k && b.dataset.url ? b : null;
   if (!v) { v = a.classList.contains('on') ? b : a; loadInto(v, k, srcTime(k, T)); }
   VIDS().forEach(x => { x.classList.toggle('on', x === v); if (x !== v) x.pause(); });
+  applyLook(v, k);
   return v;
 }
 function showAt(T) {   // show the frame at timeline time T without moving the playhead
@@ -309,7 +337,7 @@ $('#edTl').addEventListener('click', e => { if (!ED.justDragged && !e.target.clo
 function select(type, i) { ED.sel = type ? {type, i} : null; closePanel(); drawTimeline(); drawTools(); drawText(); }
 const TOOLS = {
   none: [['add', 'Clip', IC.plus], ['text', 'Tekst', IC.text], ['size', 'Tekstgrootte', IC.size]],
-  shot: [['split', 'Knip', IC.split], ['speed', 'Snelheid', IC.speed], ['replace', 'Vervang', IC.swap], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
+  shot: [['frame', 'Beeld', IC.frame], ['adjust', 'Aanpassen', IC.adjust], ['split', 'Knip', IC.split], ['speed', 'Snelheid', IC.speed], ['replace', 'Vervang', IC.swap], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
   block: [['edit', 'Bewerk', IC.edit], ['center', 'Midden', IC.center], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]]
 };
 function drawTools() {
@@ -320,7 +348,7 @@ function drawTools() {
 }
 function tool(k) {
   const sel = ED.sel, i = sel?.i, s = sel?.type === 'shot' ? ED.shots[i] : null, b = sel?.type === 'block' ? ED.blocks[i] : null;
-  if (k !== 'speed') closePanel();
+  if (!['speed', 'frame', 'adjust'].includes(k)) closePanel();
   if (k === 'back') return select(null);
   if (k === 'add') return addClip();
   if (k === 'text') return openTextEd(null);
@@ -333,6 +361,8 @@ function tool(k) {
       ED.shots.splice(i + 1, 0, nb); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(T);
     }
     if (k === 'speed') return speedPanel(i);
+    if (k === 'frame') return framePanel(i);
+    if (k === 'adjust') return adjustPanel(i);
     if (k === 'replace') return pickClip(c => { edPush(); s.clip_id = c.id; s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s))); redraw(); edSeek(s.t0 + 0.01); }, s.clip_id, {multi: false, title: 'Vervang door'});
     if (k === 'dup') { edPush(); const old = ED.dur; ED.shots.splice(i + 1, 0, {...s}); fitBlocks(old); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(ED.shots[i + 1].t0 + 0.01); }
     if (k === 'del') {
@@ -352,9 +382,10 @@ function tool(k) {
     if (k === 'del') { edPush(); ED.blocks.splice(i, 1); ED.sel = null; return redraw(); }
   }
 }
-function closePanel() { $('#edPanel').classList.add('hidden'); }
+function closePanel() { $('#edPanel').classList.add('hidden'); ED.panel = null; }
 function speedPanel(i) {
-  if (!$('#edPanel').classList.contains('hidden')) return closePanel();
+  if (ED.panel === 'speed' && !$('#edPanel').classList.contains('hidden')) return closePanel();
+  ED.panel = 'speed';
   const s = ED.shots[i], opts = [[0.5, '0,5x'], [0.75, '0,75x'], [1, '1x'], [1.5, '1,5x'], [2, '2x'], [3, '3x']];
   $('#edPanel').innerHTML = `<div class="chips">${opts.map(([v, l]) => `<button data-v="${v}" class="${!Array.isArray(spd(s)) && spd(s) === v ? 'on' : ''}">${l}</button>`).join('')}${s.ramp ? `<button data-v="ramp" class="${Array.isArray(spd(s)) ? 'on' : ''}">Ramp</button>` : ''}</div>`;
   $('#edPanel').classList.remove('hidden');
@@ -365,6 +396,97 @@ function speedPanel(i) {
     fitBlocks(old); $$('#edPanel [data-v]').forEach(y => y.classList.toggle('on', y === x)); drawTimeline(); edSeek(Math.min(ED.T, ED.dur - 0.01));
   });
 }
+function showShot(i) {   // put the playhead inside shot i so its changes are visible
+  const s = ED.shots[i]; if (ED.T < s.t0 || ED.T >= s.t1) edSeek(s.t0 + Math.min(0.3, s.len / 2));
+}
+function refreshLook() { const k = shotAt(ED.T); VIDS().forEach(v => { if (+v.dataset.shot === k) applyLook(v, k); }); }
+function framePanel(i) {
+  if (ED.panel === 'frame' && !$('#edPanel').classList.contains('hidden')) return closePanel();
+  const s = ED.shots[i]; showShot(i); ED.panel = 'frame';
+  const draw = () => {
+    const fit = fitOf(s, $('#edFrame video.on'));
+    $('#edPanel').innerHTML = `<div class="chips"><button data-f="fill" class="${fit === 'fill' ? 'on' : ''}">Vullen</button><button data-f="fit" class="${fit === 'fit' ? 'on' : ''}">Passend</button>
+      <button data-f="flip" class="${s.flip ? 'on' : ''}">Spiegelen</button><button data-f="reset">Reset</button></div>
+      <label class="ed-sl"><span>Zoom</span><input type="range" min="1" max="3" step="0.01" value="${s.sc || 1}" id="edZoom"><b>${Math.round((s.sc || 1) * 100)}%</b></label>
+      <p class="ed-tip">Sleep in de video om te verschuiven, knijp om in te zoomen.</p>`;
+    $$('#edPanel [data-f]').forEach(b => b.onclick = () => {
+      edPush(); const f = b.dataset.f;
+      if (f === 'flip') s.flip = !s.flip;
+      else if (f === 'reset') Object.assign(s, {fit: null, sc: null, px: null, py: null, flip: false});
+      else { s.fit = f; s.px = s.py = null; }
+      refreshLook(); draw();
+    });
+    const z = $('#edZoom'); z.onpointerdown = () => edPush();
+    z.oninput = () => { s.sc = +z.value > 1.005 ? +(+z.value).toFixed(3) : null; z.nextElementSibling.textContent = Math.round((s.sc || 1) * 100) + '%'; ED.dirty = true; refreshLook(); };
+  };
+  ED.panelDraw = draw; draw(); $('#edPanel').classList.remove('hidden');
+}
+const ADJ = [['b', 'Helderheid'], ['c', 'Contrast'], ['s', 'Verzadiging'], ['w', 'Warmte']];
+function adjustPanel(i) {
+  if (ED.panel === 'adjust' && !$('#edPanel').classList.contains('hidden')) return closePanel();
+  const s = ED.shots[i]; showShot(i); ED.panel = 'adjust';
+  let cur = ED.adjKey || 'b';
+  const draw = () => {
+    const a = s.adj || {}, v = Math.round((a[cur] || 0) * 100);
+    $('#edPanel').innerHTML = `<div class="chips">${ADJ.map(([k, l]) => `<button data-k="${k}" class="${k === cur ? 'on' : ''}">${l}${a[k] ? ' •' : ''}</button>`).join('')}</div>
+      <label class="ed-sl"><span>${ADJ.find(x => x[0] === cur)[1]}</span><input type="range" min="-100" max="100" step="1" value="${v}" id="edAdj"><b>${v}</b></label>
+      <div class="chips"><button data-x="all">Op alle clips</button><button data-x="reset">Reset</button></div>`;
+    $$('#edPanel [data-k]').forEach(b => b.onclick = () => { cur = ED.adjKey = b.dataset.k; draw(); });
+    const r = $('#edAdj');
+    r.onpointerdown = () => edPush();
+    r.oninput = () => {
+      const v = Math.abs(+r.value) < 4 ? 0 : +r.value / 100;   // a little dead zone around 0, like CapCut
+      s.adj = {...(s.adj || {}), [cur]: v}; if (!Object.values(s.adj).some(x => x)) s.adj = null;
+      r.nextElementSibling.textContent = Math.round(v * 100); ED.dirty = true; refreshLook();
+    };
+    r.onchange = () => draw();
+    $$('#edPanel [data-x]').forEach(b => b.onclick = () => {
+      edPush();
+      if (b.dataset.x === 'reset') s.adj = null;
+      else { ED.shots.forEach(x => x.adj = s.adj ? {...s.adj} : null); toast('Op alle clips toegepast'); }
+      refreshLook(); draw();
+    });
+  };
+  ED.panelDraw = draw; draw(); $('#edPanel').classList.remove('hidden');
+}
+/* drag to move and pinch to zoom the selected clip right on the preview, like CapCut */
+const PTRS = new Map(); let FST = null;
+$('#edFrame').addEventListener('pointerdown', e => {
+  if (ED.sel?.type !== 'shot' || e.target.closest('.ed-blk')) return;
+  const i = ED.sel.i, s = ED.shots[i]; if (!s) return;
+  if (ED.T < s.t0 || ED.T >= s.t1) { showShot(i); afterDrag(); return; }
+  edPause(); PTRS.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  const base = () => { FST.pts = new Map([...PTRS].map(([k, p]) => [k, {...p}])); FST.px = s.px ?? 0.5; FST.py = s.py ?? 0.5; FST.sc = s.sc || 1; };
+  if (PTRS.size > 1) { if (FST) base(); return; }   // second finger: pinch from here
+  const fr = $('#edFrame').getBoundingClientRect(), v = $('#edFrame video.on');
+  const vw = v?.videoWidth || clipOf(s)?.w || 1080, vh = v?.videoHeight || clipOf(s)?.h || 1920;
+  const fitted = () => (fitOf(s, v) === 'fit' ? Math.min : Math.max)(fr.width / vw, fr.height / vh);
+  FST = {pushed: false}; base();
+  const dist = m => { const [a, b] = [...m.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const mv = ev => {
+    if (!PTRS.has(ev.pointerId)) return;
+    PTRS.set(ev.pointerId, {x: ev.clientX, y: ev.clientY});
+    const p0 = FST.pts.get(ev.pointerId); if (!p0) return;
+    const dx = ev.clientX - p0.x, dy = ev.clientY - p0.y;
+    if (!FST.pushed) { if (Math.hypot(dx, dy) < 4) return; FST.pushed = true; edPush(); }
+    if (PTRS.size >= 2 && FST.pts.size >= 2) {
+      const z = clamp(FST.sc * dist(PTRS) / Math.max(10, dist(FST.pts)), 1, 3); s.sc = z < 1.005 ? null : +z.toFixed(3);
+    } else {
+      const sc = s.sc || 1, fw = vw * fitted() * sc, fh = vh * fitted() * sc;
+      if (Math.abs(fr.width - fw) > 2) s.px = +clamp(FST.px + (s.flip ? -1 : 1) * dx / (fr.width - fw), 0, 1).toFixed(4);
+      if (Math.abs(fr.height - fh) > 2) s.py = +clamp(FST.py + dy / (fr.height - fh), 0, 1).toFixed(4);
+    }
+    refreshLook();
+  };
+  const up = ev => {
+    PTRS.delete(ev.pointerId);
+    if (PTRS.size) { base(); return; }   // one finger left: keep panning from where it is
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+    if (FST.pushed) { afterDrag(); if (ED.panel === 'frame' && ED.panelDraw) ED.panelDraw(); }
+    FST = null;
+  };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+});
 function addClip() {
   pickClip(c => {
     edPush(); const i = ED.sel?.type === 'shot' ? ED.sel.i + 1 : ED.shots.length, old = ED.dur;
