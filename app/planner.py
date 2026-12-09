@@ -1,9 +1,9 @@
 """All the thinking: clip analysis, reference analysis, concepts, plans, revisions."""
 import json, os
-from . import ai, db, media
+from . import ai, db, media, voice
 
 RULES = """WRITING RULES (strict):
-- English on screen and in captions (unless the request says otherwise).
+- Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
 - Only use facts from FACTS and from the request. Never invent habits, numbers, results, places or events.
 - He is halfway: building towards his ideal life, not living it yet. Never write as if he already has it all.
 - No hustle or guru tone. Light, honest, a bit self-mocking. Plain words.
@@ -14,7 +14,13 @@ RULES = """WRITING RULES (strict):
 
 def brand_text(b):
     keys = ['concept', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
-    return '\n\n'.join(f'{k.upper()}:\n{b.get(k, "")}' for k in keys if b.get(k))
+    out = [f'BRAND LANGUAGE: {b.get("lang") or "English"}'] + [f'{k.upper()}:\n{b.get(k, "")}' for k in keys if b.get(k)]
+    return '\n\n'.join(out)
+
+def writer(b):
+    """Brand + his voice (real posts, voice card, his corrections) + rules: the shared head of every writing prompt."""
+    v = voice.voice_text(b)
+    return brand_text(b) + ('\n\n' + v if v else '') + '\n\n' + RULES
 
 # ---------- library ----------
 def analyze_clip(sheet_path, dur, kind, note=''):
@@ -65,7 +71,7 @@ def analyze_reference(ref, folder):
 
 # ---------- concepts & plans ----------
 def concept(brand, text):
-    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + brand_text(brand) + '\n\n' + RULES, [
+    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + writer(brand), [
         f'BRAINDUMP:\n{text}',
         'Return {"title": short working title, "format": "reel|carousel", "role": "SHOW|TEACH|TELL", "hook": on-screen hook, '
         '"idea": 2-3 sentences, "texts": [on-screen lines in order, with one *lime* span each], "shots": [what footage to use or shoot], '
@@ -81,10 +87,10 @@ def plan(brand, kind, request, ref=None, exact=False):
     if not lib: raise ai.AIError('Je library is leeg. Upload eerst wat video\'s en foto\'s bij Library.')
     lib_txt = json.dumps(lib, ensure_ascii=False)
     mode = ('EXACT REMAKE: copy the example\'s structure exactly: same number of blocks/slides, same timing, same text length, layout and case, '
-            'same kind of shot per moment. Replace the wording with Raoul\'s own story (unless the request says to keep the original text). '
+            'same kind of shot per moment. Replace the wording with Raoul\'s own story, in his own voice, not the example creator\'s (unless the request says to keep the original text). '
             'Pick the library clip that best matches each original shot.') if exact else \
            ('Use the example (if any) as inspiration for format and pacing, then follow the request.')
-    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + brand_text(brand) + '\n\n' + RULES
+    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand)
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})
         dur = a.get('duration')
@@ -106,7 +112,7 @@ def plan(brand, kind, request, ref=None, exact=False):
 
 def revise(brand, item, feedback):
     lib_txt = json.dumps(catalog(), ensure_ascii=False)
-    sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + brand_text(brand) + '\n\n' + RULES
+    sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + writer(brand)
     return ai.claude_json(sysp, [f'CURRENT PLAN:\n{json.dumps(item["plan"], ensure_ascii=False)}',
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
                                  f'FEEDBACK (may be Dutch):\n{feedback}', f'LIBRARY:\n{lib_txt}',
