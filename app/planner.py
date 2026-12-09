@@ -1,6 +1,6 @@
 """All the thinking: clip analysis, reference analysis, concepts, plans, revisions."""
 import json, os
-from . import ai, db, media, voice
+from . import ai, config, db, media, voice
 
 RULES = """WRITING RULES (strict):
 - Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
@@ -34,11 +34,47 @@ def analyze_clip(sheet_path, dur, kind, note=''):
         '"segs": [{"s": start_s, "e": end_s, "use": true/false, "why": "short reason"}] covering the clip (bad = shaky, blurry, black, accidental), '
         '"best": {"s": start_s, "e": end_s}}'], max_tokens=1500, temperature=0.2)
 
+_HASH = {}
+def _dhash(c):
+    """64-bit difference hash of the clip's thumbnail (cached), to spot the same clip uploaded twice."""
+    p = os.path.join(config.LIB, f'{c["id"]}.thumb.jpg')
+    try: k = (p, os.path.getmtime(p))
+    except OSError: return None
+    if k not in _HASH:
+        import cv2, numpy as np
+        im = cv2.imread(p, cv2.IMREAD_GRAYSCALE)
+        if im is None: return None
+        sm = cv2.resize(im, (9, 8), interpolation=cv2.INTER_AREA).astype(int)
+        _HASH[k] = int(''.join('1' if b else '0' for b in (sm[:, 1:] > sm[:, :-1]).flatten()), 2)
+    return _HASH[k]
+
+def _duplicate(c, kept):
+    h = _dhash(c)
+    if h is None: return False
+    for o in kept:
+        if o.get('kind') != c.get('kind') or abs((o.get('dur') or 0) - (c.get('dur') or 0)) > 0.1: continue
+        oh = _dhash(o)   # photos all last 4s, so they need a closer match than videos of the exact same length
+        if oh is not None and bin(h ^ oh).count('1') <= (6 if c.get('kind') == 'photo' else 12): return True
+    return False
+
+def recent_use(n=8):
+    """How often each clip appears in his last n made posts, so new posts do not all open on the same footage."""
+    cnt = {}
+    made = [i for i in db.all('items') if i.get('plan') and i.get('kind') in ('reel', 'carousel')][:n]
+    for it in made:
+        ids = {x.get('clip_id') for x in (it['plan'].get('shots') or []) + (it['plan'].get('slides') or [])}
+        ids |= {g.get('clip_id') for x in it['plan'].get('slides') or [] for g in (x.get('grid') or [])}
+        for i in ids - {None}: cnt[i] = cnt.get(i, 0) + 1
+    return cnt
+
 def catalog():
-    out = []
+    """The library as the planner sees it. The same clip uploaded twice is shown once, so a plan never uses the same footage twice."""
+    out = []; kept = []; used = recent_use()
     for c in db.all('library'):
         if c.get('status') != 'ready': continue
-        out.append({'id': c['id'], 'type': c.get('kind'), 'dur': round(c.get('dur', 0), 1), 'desc': c.get('desc', ''),
+        if _duplicate(c, kept): continue
+        kept.append(c)
+        out.append({'id': c['id'], 'type': c.get('kind'), 'used': used.get(c['id'], 0), 'dur': round(c.get('dur', 0), 1), 'desc': c.get('desc', ''),
                     'tags': c.get('tags', []), 'people': c.get('people'), 'light': c.get('light'),
                     'good': [[s['s'], s['e']] for s in c.get('segs', []) if s.get('use')], 'note': c.get('note', '')})
     return out
@@ -58,7 +94,9 @@ def analyze_reference(ref, folder):
             f'Reel duration {d:.2f}s. Measured hard cuts at (s): {cuts}. Original caption: {ref.get("caption", "")[:500]}',
             ('image', sp),
             'Read ALL on-screen text exactly. Return {"summary": what the reel is and why it works, "hook": the first-second hook, '
-            '"text_blocks": [{"t0","t1","lines": [exact text lines as shown], "position": "center|upper|lower", "size": "small|medium|large", "case": "lower|sentence|upper"}], '
+            '"text_blocks": [{"t0","t1","lines": [exact text lines as shown], "position": "center|upper|lower", "size": "small|medium|large", "case": "lower|sentence|upper", '
+            '"y": vertical centre of the text block as a fraction of the frame height (0 top, 1 bottom), '
+            '"line_h": height of one text line as a fraction of the frame height (baseline to baseline; for one line: top of capitals to bottom of descenders, times 1.3)}], '
             '"text_constant": true if one text block stays the whole reel, '
             '"shots": [{"t0","t1","what": short description of the shot}] using the measured cuts, '
             '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}'], max_tokens=3000, temperature=0.1)
@@ -68,8 +106,11 @@ def analyze_reference(ref, folder):
         for i, s in enumerate(ref['slides'][:10], 1): parts += [f'Slide {i}:', ('image', s)]
         parts.append('Read ALL text exactly. Return {"summary": what it is and why it works, "structure": e.g. repetition/sequence/list/story, '
                      '"slides": [{"lines": [exact text lines, keep line breaks], "position": "center|upper|lower", "size": "small|medium|large", "image": "what the photo shows", '
+                     '"y": vertical centre of the text as a fraction of the image height (0 top, 1 bottom), '
+                     '"line_h": height of one text line as a fraction of the image height (baseline to baseline; for one line: top of capitals to bottom of descenders, times 1.3), '
                      '"grid": null or {"cols": n, "rows": n, "tiles": ["what each tile shows, row by row"]} if a photo collage}]}')
         res = ai.claude_json('You reverse-engineer Instagram carousels precisely so they can be remade slide for slide.', parts, max_tokens=3000, temperature=0.1)
+    res['v'] = 2   # 2: text blocks carry measured y and line_h
     ref['analysis'] = res
     return ref
 
@@ -94,7 +135,8 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
             'with the same number of tiles, columns and rows), same text position, size, line breaks and case. '
             'KEEP THE EXAMPLE\'S ON-SCREEN TEXT WORD FOR WORD (same language, no *lime* span unless the original has a coloured word), '
             'unless the request asks for other text: then write that text in Raoul\'s voice, same length and line breaks. '
-            'Only the footage changes: pick the library clip that best matches each original shot or photo.') if exact else \
+            'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
+            'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
            ('Use the example (if any) as inspiration for format and pacing, then follow the request.')
     sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand)
     if kind == 'reel':
@@ -106,13 +148,15 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
                '"shots": [{"t0", "t1", "clip_id": id from LIBRARY, "start": second inside that clip (inside a good segment), "speed": optional [2.2, 0.85] ramp for movement}], '
                '"blocks": [{"t0", "t1", "lines": ["text with one *lime* span"]}], "text_size": "small|medium|large", '
                '"caption", "hashtags": ["#.."], "sound": "type of sound to pick in Instagram (or keep original audio)", "notes": what you changed vs the example}. '
-               'Shots must be contiguous from 0 to dur. Mostly moving video; photos (type photo) only as short static inserts. '
+               'Shots must be contiguous from 0 to dur. Mostly moving video; photos (type photo) only as short static inserts, never the first shot (the hook moves). '
+               'Prefer clips with a low "used" count (how many of his last posts already used it) when a fresh clip fits just as well. '
                'Do not reuse the same clip moment twice. Keep each block on screen long enough to read (min 1.5s).')
     else:
         ask = ('Return {"title", "kind": "carousel", "slides": [{"clip_id": id from LIBRARY, "t": second in clip, "lines": ["text"], "y": 0.1-0.9 or null} '
                'or {"grid": [{"clip_id", "t"} one per tile, row by row], "cols": 1-4, "rows": 1-4, "lines": [..], "y"} for a photo collage], '
                '"text_size": "small|medium|large", "caption", "hashtags": ["#.."], "notes"}. '
-               'Use a different clip moment for every tile. Dark moody frames work best. Max 10 slides.' +
+               'Use a different clip moment for every tile. Prefer clips with a low "used" count when a fresh clip fits just as well. Moody frames work best, but the subject must stay clearly visible: '
+               'never a near-black frame (light "dark") unless the slide is about night, and pick t inside a good segment. Max 10 slides.' +
                (' This is a single-image POST like the example: return exactly ONE slide.' if post else ''))
         timing = ''
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,

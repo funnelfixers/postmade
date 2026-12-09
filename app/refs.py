@@ -35,6 +35,13 @@ def _build(url, code):
         db.put('refs', code, ref)
         return ref
 
+def reanalyse(url):
+    """Run the analysis again on the files already saved (an older analysis without measured text size/position)."""
+    _, code = instagram.clean_url(url); r = cached(code)
+    if not r: return get(url)[0]
+    planner.analyze_reference(r, os.path.join(config.REF, code))
+    db.put('refs', code, r); return dict(r)
+
 def _claim(code):
     """Event for this post's fetch, and whether the caller should do the fetch itself."""
     with _lock:

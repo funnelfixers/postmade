@@ -44,7 +44,19 @@ def segments(line):
     return [(p, LIME if i % 2 else WHITE) for i, p in enumerate(line.split('*')) if p]
 
 def wrap(line, size, maxw):
-    """Wrap one line to maxw px. Words keep their *lime* markers; an open lime span is closed/reopened across line breaks."""
+    """Wrap one line to maxw px, balanced: as narrow as possible without adding a line, so no lonely last word.
+    Words keep their *lime* markers; an open lime span is closed/reopened across line breaks."""
+    res = _wrap(line, size, maxw); n = len(res)
+    if n > 1:
+        lo, hi = maxw / n, maxw
+        for _ in range(12):
+            mid = (lo + hi) / 2
+            if len(_wrap(line, size, mid)) <= n: hi = mid
+            else: lo = mid
+        res = _wrap(line, size, hi)
+    return res
+
+def _wrap(line, size, maxw):
     words = line.split(' '); out, cur = [], []
     for w in words:
         if not w: continue
@@ -394,24 +406,30 @@ def grid_shape(s):
     return cols, rows
 
 def render_carousel(plan, out_dir, W=1080, H=1440, log=print):   # 3:4, the iPhone photo shape (Instagram shows 3:4 in feed)
-    os.makedirs(out_dir, exist_ok=True); files = []
-    for i, s in enumerate(plan['slides'], 1):
-        if s.get('grid'):
-            cols, rows = grid_shape(s)
-            a = np.zeros((H, W, 3), np.float32); xs = [round(W * c / cols) for c in range(cols + 1)]; ys = [round(H * r / rows) for r in range(rows + 1)]
-            for k, g in enumerate(s['grid'][:cols * rows]):
-                r, c = divmod(k, cols); cw, ch = (xs[c + 1] - xs[c]) // 2 * 2, (ys[r + 1] - ys[r]) // 2 * 2
-                a[ys[r]:ys[r] + ch, xs[c]:xs[c] + cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'fit': 'fill'})
-        else:
-            s = {**s, 'cover': True}
-            a = photo(s['clip'], s.get('t', 0), W, H, s)
-        a = a * 255
-        size = int(s.get('size') or plan.get('text_size') or 46)
-        items, tw, th = layout(s.get('lines', []), size, W * 0.8)
-        if items:
-            y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
-            a = draw_text(a, items, (W / 2, H * y))
-        p = os.path.join(out_dir, f'slide-{i:02d}.jpg')
-        Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(p, quality=93); files.append(p)
-        log(f'slide {i} done')
+    """Slides are independent: render them side by side (ffmpeg seeks and numpy run in parallel; face detection takes turns)."""
+    os.makedirs(out_dir, exist_ok=True)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as ex:
+        files = list(ex.map(lambda a: _slide(a[1], a[0], plan, out_dir, W, H), enumerate(plan['slides'], 1)))
+    log(f'{len(files)} slides done')
     return files
+
+def _slide(s, i, plan, out_dir, W, H):
+    if s.get('grid'):
+        cols, rows = grid_shape(s)
+        a = np.zeros((H, W, 3), np.float32); xs = [round(W * c / cols) for c in range(cols + 1)]; ys = [round(H * r / rows) for r in range(rows + 1)]
+        for k, g in enumerate(s['grid'][:cols * rows]):
+            r, c = divmod(k, cols); cw, ch = (xs[c + 1] - xs[c]) // 2 * 2, (ys[r + 1] - ys[r]) // 2 * 2
+            a[ys[r]:ys[r] + ch, xs[c]:xs[c] + cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'fit': 'fill'})
+    else:
+        s = {**s, 'cover': True}
+        a = photo(s['clip'], s.get('t', 0), W, H, s)
+    a = a * 255
+    size = int(s.get('size') or plan.get('text_size') or 46)
+    items, tw, th = layout(s.get('lines', []), size, W * 0.8)
+    if items:
+        y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
+        a = draw_text(a, items, (W / 2, H * y))
+    p = os.path.join(out_dir, f'slide-{i:02d}.jpg')
+    Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(p, quality=93)
+    return p

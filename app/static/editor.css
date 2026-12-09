@@ -16,7 +16,7 @@
 .ed-frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;filter:brightness(.92) saturate(.95) sepia(.08);pointer-events:none}
 .ed-frame video.on{opacity:1}
 .ed-text{position:absolute;inset:0;pointer-events:none}
-.ed-blk{position:absolute;left:9%;right:9%;transform:translateY(-50%);text-align:center;color:#fff;font-weight:600;line-height:1.28;letter-spacing:-.01em;text-shadow:0 0 .5em rgba(0,0,0,.45);pointer-events:auto;touch-action:none;padding:4px 0;border-radius:6px;cursor:grab}
+.ed-blk{position:absolute;left:9%;right:9%;transform:translateY(-50%);text-align:center;color:#fff;font-weight:600;line-height:1.28;letter-spacing:-.01em;text-shadow:0 0 .5em rgba(0,0,0,.45);pointer-events:auto;touch-action:none;padding:4px 0;border-radius:6px;cursor:grab;text-wrap:balance}
 .ed-blk.sel{outline:1.5px solid rgba(255,255,255,.9);outline-offset:4px}
 .ed-blk .lime{color:var(--lime);background:none;padding:0}
 .ed-guide{position:absolute;left:0;right:0;top:50%;height:1px;background:var(--acc);opacity:0;pointer-events:none}

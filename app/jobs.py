@@ -82,6 +82,19 @@ def _fetch_ref(item_id, url):
     log(item_id, f'Voorbeeld {"stond al klaar" if ready else "bekeken"}: @{ref.get("owner", "")} ({ref["kind"]})')
     return dict(ref)
 
+def _ref_text_form(p, kind, ref):
+    """Exact remake: text at the example's own height and size, measured in the analysis (else the planner's guess stays).
+    Before this, reel text was always centred and the size came from three steps that could not go as small as most examples."""
+    a = ref.get('analysis') or {}
+    src = a.get('text_blocks' if kind == 'reel' else 'slides') or []
+    H = 1920 if kind == 'reel' else 1440
+    for dst, x in zip(p.get('blocks' if kind == 'reel' else 'slides') or [], src):
+        try:
+            if x.get('line_h'): dst['size'] = int(max(24, min(140, round(float(x['line_h']) * H / 1.28))))
+            if x.get('y') is not None: dst['y'] = round(max(0.08, min(0.92, float(x['y']))), 3)
+            elif kind == 'reel' and x.get('position') in ('upper', 'lower'): dst['y'] = 0.3 if x['position'] == 'upper' else 0.7
+        except (TypeError, ValueError): pass
+
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
@@ -95,11 +108,15 @@ def create(item_id, **_):
             c = planner.concept(b, req.get('text', '') + ex)
             if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
             c = voice.polish(b, 'concept', c, req.get('text', ''))
+            c['caption'], c['hashtags'] = split_tags(c.get('caption'), c.get('hashtags'))
             db.update('items', item_id, status='ready', kind='concept', concept=c, ref=ref, title=c.get('title', 'Concept'),
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
             log(item_id, 'Concept klaar'); return
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
+        if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 2:   # analysed before text size/position were measured
+            try: log(item_id, 'Tekst van het voorbeeld opmeten'); ref = refs.reanalyse(req['urls'][0])
+            except Exception: traceback.print_exc()
         if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
         else:
             kind = req.get('format') or ('reel' if rk == 'reel' else 'carousel' if rk in ('carousel', 'photo') else None)
@@ -109,6 +126,7 @@ def create(item_id, **_):
         log(item_id, f'Plan maken ({kind})')
         p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post)
         if post: p['slides'] = (p.get('slides') or [])[:1]
+        if exact and ref: _ref_text_form(p, kind, ref)
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
             try: ep = engine_plan({'plan': p, 'kind': kind}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
@@ -117,6 +135,7 @@ def create(item_id, **_):
             if voice.has_voice(b): log(item_id, 'In jouw stem zetten' + (' (beelden renderen tegelijk)' if pre else ''))
             p = voice.polish(b, kind, p, req.get('text', ''))
         if pre: pre.join()
+        p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
         voice.remember_draft(item_id, kind, p)
         db.update('items', item_id, plan=p, title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
         do_render(item_id)
@@ -220,6 +239,7 @@ def do_revise(item_id, feedback='', **_):
     try:
         db.update('items', item_id, status='working'); log(item_id, 'Feedback verwerken: ' + feedback[:120])
         p = planner.revise(brand(), it, feedback)
+        if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))
         voice.remember_draft(item_id, it['kind'], p)   # his feedback shaped this version; only his own typing after it counts as a correction
         db.update('items', item_id, plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
                   feedback=(it.get('feedback') or []) + [feedback])
@@ -228,9 +248,20 @@ def do_revise(item_id, feedback='', **_):
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
 
 # ---------- publishing ----------
+def split_tags(caption, hashtags=None):
+    """(caption without trailing hashtag lines, hashtags). The model sometimes ends the caption with the hashtags too:
+    without this they were posted twice."""
+    lines = (caption or '').rstrip().split('\n'); found = []
+    while lines and lines[-1].strip() and all(w.startswith('#') for w in lines[-1].split()):
+        found = lines.pop().split() + found
+    while lines and not lines[-1].strip(): lines.pop()
+    tags = [t if t.startswith('#') else '#' + t for t in (hashtags or []) if t.strip()] or found
+    seen = set(); tags = [t for t in tags if not (t.lower() in seen or seen.add(t.lower()))][:3]
+    return '\n'.join(lines).strip(), tags
+
 def caption_of(it):
-    tags = ' '.join(t if t.startswith('#') else '#' + t for t in (it.get('hashtags') or []))
-    return (it.get('caption') or '').strip() + ('\n\n' + tags if tags else '')
+    cap, tags = split_tags(it.get('caption'), it.get('hashtags'))
+    return cap + ('\n\n' + ' '.join(tags) if tags else '')
 
 HANDLERS = {'ingest': ingest, 'create': create, 'render': do_render, 'revise': do_revise}
 
