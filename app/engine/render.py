@@ -299,23 +299,41 @@ def render_base(plan, out, W=1080, H=1920):
         fr = shot_frames(s, 1, W, H, probe=True)[0]
         g = safezone.lift_gamma(safezone.subject_luma(cv2.cvtColor(np.ascontiguousarray(fr), cv2.COLOR_RGB2BGR)))
         if g < 1: s['gamma'] = round(1 / g, 2)
-    cmd = ['ffmpeg', '-v', 'error', '-y']; chains = []; k = 0
+    # Every shot is its own small ffmpeg run, the pieces are joined without re-encoding. One graph with every shot as an input
+    # held ~130 MB per shot: a remake with 35 quick cuts needed ~4.7 GB and ffmpeg was killed without a word ("ffmpeg render:").
+    jobs = []
     for s in shots:
         n = int(round(s['t1'] * fps)) - int(round(s['t0'] * fps))
-        if n <= 0: continue
-        g = graded(s['clip'])
-        cmd += ['-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{_src_need(s, n) / fps + 0.5:.3f}', '-i', g or s['clip']]
-        chains.append(f'[{k}:v]{_shot_filter(s, n, W, H, lut=not g, tag=k, fps=fps)}[s{k}]'); k += 1
-    if not k: raise RuntimeError('Geen shots om te renderen')
-    N = int(round(dur * fps))
-    graph = chains + [''.join(f'[s{i}]' for i in range(k)) + f'concat=n={k}:v=1:a=0,trim=end_frame={N}[vout]']
-    tmp = out + '.part.mp4'
-    cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12',
-            '-pix_fmt', 'yuv420p', '-an', tmp]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('ffmpeg render: ' + r.stderr[-600:])
+        if n > 0: jobs.append((len(jobs), s, n))
+    if not jobs: raise RuntimeError('Geen shots om te renderen')
+    from concurrent.futures import ThreadPoolExecutor
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as td:
+        with ThreadPoolExecutor(3) as ex: parts = list(ex.map(lambda j: _render_shot(j[1], j[2], W, H, fps, os.path.join(td, f'{j[0]:03d}.mp4')), jobs))
+        lst = os.path.join(td, 'list.txt')
+        with open(lst, 'w') as f: f.write(''.join(f"file '{x}'\n" for x in parts))
+        tmp = out + '.part.mp4'
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', '-an', tmp], capture_output=True, text=True)
+        if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError(_ff_error('ffmpeg samenvoegen', r))
     os.replace(tmp, out)
     return out
+
+def _ff_error(what, r):
+    """An ffmpeg failure with something to go on: its last words, or how it stopped (killed = usually out of memory)."""
+    msg = (r.stderr or '').strip()[-600:]
+    if not msg: msg = f'gestopt met code {r.returncode}' + (' (afgebroken, waarschijnlijk te weinig geheugen)' if r.returncode < 0 else '')
+    return f'{what}: {msg}'
+
+def _render_shot(s, n, W, H, fps, path):
+    """One shot as exactly n frames at fps (graded, framed, retimed), high quality for the finish pass."""
+    g = graded(s['clip'])
+    for dec in (True, False):   # without the repeated-frame removal as a fallback
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{_src_need(s, n) / fps + 0.5:.3f}', '-i', g or s['clip'],
+               '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=not g, tag=0, fps=fps, dec=dec)}[v]', '-map', '[v]', '-frames:v', str(n),
+               '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode == 0 and os.path.exists(path): return path
+        print(_ff_error(f'shot {s.get("t0")}-{s.get("t1")} {os.path.basename(s["clip"])} dec={dec}', r), flush=True)
+    raise RuntimeError(_ff_error(f'ffmpeg render (shot op {float(s["t0"]):.2f}s)', r))
 
 def _shot_faces(s, W, H):
     import json
@@ -373,7 +391,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                 '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-level', '4.1', '-b:v', '6M', '-maxrate', '7M', '-bufsize', '12M',
                 '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out]
         r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode != 0 or not os.path.exists(out): raise RuntimeError('ffmpeg render: ' + r.stderr[-600:])
+        if r.returncode != 0 or not os.path.exists(out): raise RuntimeError(_ff_error('ffmpeg tekst', r))
     log(f'reel done: {out}')
     return out
 
@@ -419,11 +437,11 @@ def _speed_filters(s, n, fps=FPS):
             pts = f'if(between(N,{a},{b}),{o}+(N-{a})*{k},{pts})'; sel.append(f'between(n,{a},{b})')
     return [f"setpts='({pts})/{fps}/TB'", f"select='{'+'.join(sel)}'", f'fps={fps}']
 
-def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS):
+def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True):
     """Filter chain for one shot: n output frames at fps, graded, sped up/down and zoomed like the old per-frame code.
     A clip filmed at the reel's own rate (24/25) first loses the repeated frame the 30 fps upload added (decimate)."""
     nf = native_fps(s['clip'])
-    f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
+    f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if dec and nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
     if s.get('speed') and n > 1: f += _speed_filters(s, n, fps)
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
     if lut: f.append(look.vf(s['clip'], LUT_VIDEO))
