@@ -295,7 +295,7 @@ details.more>.hint:first-of-type{margin-top:0}
 .addbtn span{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;padding-right:3px}
 .addbtn.busy{opacity:1}
 .pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin:0 -18px}
-.pgrid button{aspect-ratio:1;border-radius:0;background:#1a1a1a center/cover;position:relative;overflow:hidden;padding:0}
+.pgrid button{aspect-ratio:1;border-radius:0;background:var(--card2) center/cover;position:relative;overflow:hidden;padding:0}
 .pgrid button:active{opacity:.7}
 .pgrid button i{position:absolute;font-style:normal}
 .pgrid i.dur{right:5px;bottom:3px;font-size:12px;font-weight:600;color:#fff;text-shadow:0 0 4px rgba(0,0,0,.7);font-variant-numeric:tabular-nums}
@@ -307,10 +307,11 @@ details.more>.hint:first-of-type{margin-top:0}
 .pgrid .up b{position:absolute;left:0;bottom:0;height:3px;background:#fff;transition:width .3s}
 .pempty{grid-column:1/-1;padding:0 18px}
 .pcount{text-align:center;color:var(--mute);font-size:13px;font-weight:500;margin:14px 0 70px;min-height:1em}
-.seg{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 74px);z-index:4;display:flex;padding:3px;border-radius:999px;background:rgba(40,40,40,.72);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.08);box-shadow:0 6px 24px rgba(0,0,0,.45)}
-.seg button{font-size:14px;font-weight:600;color:var(--soft);padding:7px 16px;border-radius:999px;transition:background .2s,color .2s}
-.seg button.on{background:rgba(255,255,255,.16);color:var(--text)}
-.pv{position:fixed;inset:0;z-index:20;background:#000;overflow:hidden;touch-action:none;transition:background .2s}
+/* zwevende filter van de library (alleen #libSeg, niet de gewone .seg op Maak/Merk) */
+#libSeg{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 74px);z-index:4;display:flex;padding:3px;border-radius:999px;background:rgba(251,248,242,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);box-shadow:0 6px 24px rgba(26,23,20,.16)}
+#libSeg button{flex:none;font-size:14px;font-weight:600;color:var(--mute);padding:7px 16px;border-radius:999px;transition:background .2s,color .2s}
+#libSeg button.on{background:var(--text);color:var(--on)}
+.pv{--soft:#C9C0B4;--mute:#9A9084;--text:#F4EFE7;--ink:#F4EFE7;position:fixed;inset:0;z-index:20;background:#000;overflow:hidden;touch-action:none;transition:background .2s}
 .pv-track{position:absolute;inset:0;display:flex;will-change:transform}
 .pv-slide{flex:0 0 100%;height:100%;display:grid;place-items:center;position:relative}
 .pv-slide video,.pv-slide img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;background:transparent}
