@@ -101,6 +101,23 @@ seg('mkMode', v => {
 seg('mkFmt');
 $('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
 $('#mkText').addEventListener('input', mkState); $('#mkUrls').addEventListener('input', mkState);
+/* examples are fetched and analysed as soon as a link is pasted, so "Maak" does not wait for it */
+let PF_T = null, PF_POLL = null;
+const PF_LBL = {working: 'Voorbeeld bekijken…', ready: 'Voorbeeld bekeken', error: 'Voorbeeld ophalen lukte niet, ik probeer het opnieuw bij Maak'};
+function prefetchRefs(now) {
+  clearTimeout(PF_T); clearTimeout(PF_POLL);
+  PF_T = setTimeout(async function go(start = true) {
+    const urls = $('#mkUrls').value.split(/\s+/).filter(u => /instagram\.com\/(?:[\w.]+\/)?(reels?|p|tv)\//.test(u));
+    const el = $('#pfHint'); if (!urls.length) { el.textContent = ''; return; }
+    try {
+      const st = Object.values(await post('/api/refs/prefetch', {urls, start}));
+      const k = st.includes('working') ? 'working' : st.includes('error') ? 'error' : st.every(x => x === 'ready') ? 'ready' : '';
+      el.textContent = (PF_LBL[k] || '') + (k === 'ready' && st.length > 1 ? ` (${st.length})` : '');
+      if (k === 'working') PF_POLL = setTimeout(() => go(false), 3000);
+    } catch (e) { el.textContent = ''; }
+  }, now ? 0 : 600);
+}
+$('#mkUrls').addEventListener('input', () => prefetchRefs());
 recorder($('#recBtn'), $('#mkText'), $('#recHint'));
 $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
@@ -109,7 +126,7 @@ $('#mkGo').onclick = async () => {
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = ''; growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    $('#mkText').value = ''; $('#mkUrls').value = ''; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
     tab('content'); if (r.ids.length === 1) setTimeout(() => openItem(r.ids[0]), 300);
   } catch (e) { $('#mkErr').textContent = e.message; pim('error'); }
@@ -609,7 +626,7 @@ function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
   $(`#mkMode button[data-v=${mode}]`).click();
   if (mode === 'make') $(`#mkFmt button[data-v=${p.kind === 'reel' || p.kind === 'carousel' ? p.kind : 'auto'}]`).click();   // a photo post stays a post
-  $('#mkUrls').value = p.url; showUrls(true); mkState();
+  $('#mkUrls').value = p.url; showUrls(true); mkState(); prefetchRefs(true);
   scrollTo({top: 0, behavior: 'smooth'});
   setTimeout(() => $('#mkText').focus({preventScroll: true}), 350);
   toast(mode === 'remake' ? 'Staat klaar. Zelfde vorm en tekst, tenzij je hier iets anders vraagt' : 'Voorbeeld staat klaar');
