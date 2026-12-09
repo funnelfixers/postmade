@@ -236,3 +236,44 @@ details.more>.hint:first-of-type{margin-top:0}
 .swipehint{text-align:center;margin-top:14px}
 .toast.act{pointer-events:auto;display:flex;align-items:center;gap:14px;padding:8px 8px 8px 16px}
 .toast button{background:var(--on);color:var(--text);border-radius:999px;padding:6px 12px;font-weight:600;font-size:13px}
+/* inspiratie */
+.insp{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
+.insp-head{display:flex;align-items:baseline;justify-content:space-between}
+.insp-head h2{font-size:22px;font-weight:500;letter-spacing:-.02em;color:var(--text)}
+.linkbtn{color:var(--soft);font-size:14px;font-weight:500}
+.insp .chips button.add{color:var(--soft);border-style:dashed}
+.insp .chips button.warn{color:var(--warm)}
+.inadd{display:flex;gap:8px;margin:0 0 14px}.inadd input{flex:1;padding:9px 14px;border-radius:999px}
+.accinfo{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin:-4px 0 14px}
+.accinfo span{flex:1;min-width:160px}.accinfo a,.accinfo button{font-size:13px;color:var(--soft)}.accinfo .danger{color:var(--red)}.accinfo .warn{color:var(--warm)}
+.sounds{display:flex;gap:8px;overflow-x:auto;margin:0 -18px 16px;padding:0 18px;scrollbar-width:none}
+.snd{flex:none;width:230px;display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px;text-align:left}
+.snd.on{border-color:var(--text)}
+.sth{width:44px;height:44px;border-radius:10px;background:var(--card2) center/cover;flex:none;display:grid;place-items:center}
+.sth svg,.isnd svg,.ipost svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sth svg{filter:drop-shadow(0 0 3px #000)}
+.sm{min-width:0;display:flex;flex-direction:column;font-size:12px;color:var(--mute)}
+.sm b,.sm>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sm b{font-size:14px;font-weight:600;color:var(--text)}
+.sm .su{color:var(--lime);margin-top:2px}
+.igrid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px 10px}
+.ipost{display:flex;flex-direction:column;gap:6px;text-align:left;min-width:0}
+.ith{position:relative;aspect-ratio:4/5;border-radius:12px;background:var(--card) center/cover;overflow:hidden;width:100%}
+.ith i{position:absolute;font-style:normal;font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;background:rgba(0,0,0,.62);display:flex;align-items:center;gap:4px}
+.ith .xb{left:6px;top:6px;background:var(--lime);color:var(--on)}
+.ith .kd{right:6px;top:6px;font-weight:500}
+.ith .rc{left:6px;bottom:6px;font-size:12px}.ith .rc svg{width:11px;height:11px;fill:currentColor;stroke:none}
+.im{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.im b{color:var(--text);font-weight:600}
+.isnd{font-size:12px;color:var(--mute);display:flex;gap:5px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-3px}
+.isnd.hot{color:var(--lime)}.isnd svg{flex:none;width:12px;height:12px}
+.filterpill{grid-column:1/-1;justify-self:start;font-size:13px;padding:6px 12px;border-radius:999px;border:1px solid var(--text);color:var(--text)}
+.ihero{display:block;width:100%;max-width:340px;margin:0 auto;aspect-ratio:4/5;border-radius:14px;background:var(--card) center/cover;position:relative;text-decoration:none}
+.ihero i{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);font-style:normal;font-size:13px;font-weight:600;padding:7px 13px;border-radius:999px;background:rgba(0,0,0,.65);display:flex;gap:6px;align-items:center;white-space:nowrap}
+.ihero svg{width:12px;height:12px;fill:currentColor}
+.why{text-align:center;font-weight:600;color:var(--text);margin:0 0 14px}.why.hot{color:var(--lime)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stats div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column}
+.stats b{font-size:19px;font-weight:600;color:var(--text);letter-spacing:-.01em}.stats span{font-size:12px;color:var(--mute)}
+.sndbox .row{margin-top:4px}
+.useacts{display:flex;flex-direction:column;gap:8px}
+.useacts .btn{display:flex;flex-direction:column;align-items:flex-start;text-align:left;border-radius:16px;padding:12px 16px}
+.useacts .btn span{font-size:13px;font-weight:400;opacity:.65}

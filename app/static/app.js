@@ -51,6 +51,7 @@ function tab(name) {
   if (name === 'content' || name === 'plan') loadItems();
   if (name === 'lib') loadLib();
   if (name === 'brand') loadBrand();
+  if (name === 'make') loadInspo();
   scrollTo(0, 0); requestAnimationFrame(() => growAll($('#tab-' + name)));
 }
 $$('.nav button').forEach(b => b.onclick = () => tab(b.dataset.tab));
@@ -449,6 +450,110 @@ function openClip(id) {
   $('#clipDel').onclick = async () => { if (!confirm('Clip verwijderen?')) return; await api('/api/library/' + id, {method: 'DELETE'}); $('#clip').classList.add('hidden'); loadLib(); };
 }
 
+/* ---------- inspiratie: posts of accounts you follow for ideas, with traction ---------- */
+let INSP = {posts: [], accounts: [], sounds: [], state: {}}, IN_ACC = null, IN_SOUND = null, inPoll = null;
+const nf = n => n == null ? '–' : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace('.', ',') + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1).replace('.', ',') + 'K' : String(n);
+const ago = h => h < 1 ? 'net' : h < 24 ? Math.round(h) + ' u' : h < 24 * 14 ? Math.round(h / 24) + ' d' : Math.round(h / 168) + ' w';
+const agoLong = h => h < 1 ? 'net geplaatst' : h < 24 ? Math.round(h) + ' uur geleden' : Math.round(h / 24) === 1 ? 'gisteren' : Math.round(h / 24) + ' dagen geleden';
+const xf = x => x == null ? '' : String(x).replace('.', ',') + 'x';
+const reach = p => p.kind === 'reel' && p.views ? p.views : p.likes;
+const soundName = m => !m ? '' : m.original ? `Origineel geluid · ${m.artist}` : `${m.song}${m.artist ? ' · ' + m.artist : ''}`;
+const NOTE_IC = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
+const PLAY_IC = '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg>';
+const HEART_IC = '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z"/></svg>';
+async function loadInspo() {
+  try { INSP = await api('/api/inspo'); } catch (e) { return; }
+  renderInspo();
+  clearTimeout(inPoll); if (INSP.state.status === 'working') inPoll = setTimeout(loadInspo, 6000);
+}
+function renderInspo() {
+  const st = INSP.state || {}, accs = INSP.accounts || [];
+  $('#inState').textContent = !accs.length ? 'Volg hier accounts die jou inspireren. Ik laat zien wat bij hen nu goed loopt, en welk geluid.'
+    : st.status === 'working' ? 'Nieuwste posts ophalen… (duurt een minuut)'
+    : st.status === 'error' ? 'Ophalen mislukt: ' + (st.error || '') : st.at ? 'Bijgewerkt ' + ((Date.now() / 1000 - st.at) < 3600 ? 'zojuist' : agoLong((Date.now() / 1000 - st.at) / 3600)) + '. Ik ververs elke 12 uur vanzelf.' : '';
+  $('#inRefresh').classList.toggle('hidden', !accs.length || st.status === 'working');
+  if (IN_ACC && !accs.some(a => a.username === IN_ACC)) IN_ACC = null;
+  $('#inAccs').innerHTML = (accs.length ? `<button data-a="" class="${IN_ACC ? '' : 'on'}">Alle</button>` : '') +
+    accs.map(a => `<button data-a="${esc(a.username)}" class="${IN_ACC === a.username ? 'on' : ''}${a.error ? ' warn' : ''}">@${esc(a.username)}</button>`).join('') +
+    `<button data-add="1" class="add">+ Account</button>`;
+  $$('#inAccs [data-a]').forEach(b => b.onclick = () => { IN_ACC = b.dataset.a || null; renderInspo(); });
+  $('#inAccs [data-add]').onclick = () => { $('#inAddF').classList.toggle('hidden'); if (!$('#inAddF').classList.contains('hidden')) $('#inAdd').focus(); };
+  const a = accs.find(x => x.username === IN_ACC);
+  $('#inAccInfo').innerHTML = a ? `<div class="accinfo"><span>${a.full_name ? esc(a.full_name) + ' · ' : ''}${a.followers ? nf(a.followers) + ' volgers' : 'nog niet opgehaald'}${a.error ? ` · <span class="warn">${esc(a.error)}</span>` : ''}</span>
+    <a href="https://www.instagram.com/${esc(a.username)}/" target="_blank" rel="noopener">Profiel</a><button id="inDelAcc" class="danger">Niet meer volgen</button></div>` : '';
+  if (a) $('#inDelAcc').onclick = async () => {
+    if (!confirm(`@${a.username} niet meer volgen? De posts verdwijnen uit Inspiratie.`)) return;
+    await api('/api/inspo/accounts/' + encodeURIComponent(a.username), {method: 'DELETE'}); IN_ACC = null; toast('Verwijderd'); loadInspo();
+  };
+  // sounds that are going round
+  const snd = (INSP.sounds || []).filter(s => !IN_ACC || s.accounts.includes(IN_ACC));
+  if (IN_SOUND && !snd.some(s => s.id === IN_SOUND)) IN_SOUND = null;
+  $('#inSounds').innerHTML = snd.length ? `<h3>Geluiden die nu rondgaan</h3><div class="sounds">${snd.map(s => `<button class="snd ${IN_SOUND === s.id ? 'on' : ''}" data-s="${esc(s.id)}">
+      <span class="sth" ${s.thumb ? `style="background-image:url('${s.thumb}')"` : ''}>${NOTE_IC}</span><span class="sm"><b>${esc(s.original ? 'Origineel geluid' : s.song)}</b><span>${esc(s.artist || '')}</span>
+      <span class="su">${s.uses}× gebruikt${s.accounts.length > 1 ? ` · ${s.accounts.length} accounts` : ''} · ${ago((Date.now() / 1000 - s.newest) / 3600)}</span></span></button>`).join('')}</div>` : '';
+  $$('#inSounds [data-s]').forEach(b => b.onclick = () => { IN_SOUND = IN_SOUND === b.dataset.s ? null : b.dataset.s; renderInspo(); });
+  // posts
+  const sort = segVal('inSort'), kind = segVal('inKind');
+  let xs = (INSP.posts || []).filter(p => (!IN_ACC || p.account === IN_ACC) && (kind === 'all' || (kind === 'carousel' ? p.kind !== 'reel' : p.kind === kind))
+    && (!IN_SOUND || (p.music && (p.music.id || (p.music.song + '|' + p.music.artist)) === IN_SOUND)));
+  const by = {trend: p => -p.score, new: p => p.age_h, reach: p => -(reach(p) || 0), er: p => -(p.er || 0)}[sort];
+  xs = xs.slice().sort((a, b) => by(a) - by(b));
+  if (!accs.length) { $('#inGrid').innerHTML = ''; return; }
+  $('#inGrid').innerHTML = (IN_SOUND ? `<button class="filterpill" id="inClrSnd">Alleen dit geluid ✕</button>` : '') + (xs.length ? xs.map(p => `<button class="ipost" data-c="${esc(p.code)}">
+      <span class="ith" ${p.thumb ? `style="background-image:url('${p.thumb}')"` : ''}>
+        ${p.hot ? `<i class="xb">${xf(p.x)}</i>` : ''}<i class="kd">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Foto'}</i>
+        <i class="rc">${p.kind === 'reel' && p.views ? PLAY_IC + nf(p.views) : HEART_IC + nf(p.likes)}</i></span>
+      <span class="im"><b>@${esc(p.owner)}</b> · ${ago(p.age_h)}${p.pinned ? ' · vast' : ''}</span>
+      ${p.music && p.kind === 'reel' ? `<span class="isnd ${p.sound_hot ? 'hot' : ''}">${NOTE_IC}${esc(soundName(p.music))}</span>` : ''}</button>`).join('')
+    : `<div style="grid-column:1/-1">${pimEmpty(INSP.state.status === 'working' ? 'Even ophalen…' : 'Hier staat nog niks.')}</div>`);
+  $('#inClrSnd') && ($('#inClrSnd').onclick = () => { IN_SOUND = null; renderInspo(); });
+  $$('#inGrid .ipost').forEach(b => b.onclick = () => openInspo(b.dataset.c));
+}
+seg('inSort', () => renderInspo()); seg('inKind', () => renderInspo());
+$('#inRefresh').onclick = async () => { try { await post('/api/inspo/refresh'); toast('Ophalen…'); loadInspo(); } catch (e) { toast(e.message); } };
+$('#inAddF').onsubmit = async e => {
+  e.preventDefault(); const v = $('#inAdd').value.trim(); if (!v) return;
+  try {
+    const r = await post('/api/inspo/accounts', {username: v}); $('#inAdd').value = ''; $('#inAddF').classList.add('hidden');
+    toast(r.added.length ? 'Toegevoegd. Ik haal de posts op' : 'Volg je al'); loadInspo();
+  } catch (err) { toast(err.message); }
+};
+function openInspo(code) {
+  const p = (INSP.posts || []).find(x => x.code === code); if (!p) return;
+  const snd = p.music && (INSP.sounds || []).find(s => s.id === (p.music.id || (p.music.song + '|' + p.music.artist)));
+  $('#inTitle').textContent = '@' + p.owner;
+  const stat = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
+  const why = p.x ? `${xf(p.x)} zoveel ${p.kind === 'reel' && p.views ? 'views' : 'likes'} als normaal bij @${esc(p.account)}` : '';
+  $('#inBody').innerHTML = `
+    <a class="ihero" href="${esc(p.url)}" target="_blank" rel="noopener" ${p.thumb ? `style="background-image:url('${p.thumb}')"` : ''}><i>${p.kind === 'reel' ? PLAY_IC + 'Bekijk op Instagram' : 'Bekijk op Instagram'}</i></a>
+    <p class="kv" style="text-align:center;margin:10px 0 14px">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Foto'}${p.dur ? ' · ' + Math.round(p.dur) + 's' : ''} · ${agoLong(p.age_h)}${p.pinned ? ' · vastgezet' : ''}</p>
+    ${why ? `<p class="why ${p.hot ? 'hot' : ''}">${why}</p>` : ''}
+    <div class="stats">${p.kind === 'reel' ? stat(nf(p.views), 'views') : ''}${stat(nf(p.likes), 'likes')}${stat(nf(p.comments), 'reacties')}
+      ${stat(p.er != null ? String(p.er).replace('.', ',') + '%' : '–', 'engagement')}${stat(p.per_day != null ? '+' + nf(p.per_day) : '–', (p.kind === 'reel' && p.views ? 'views' : 'likes') + ' per dag')}${stat(p.followers ? nf(p.followers) : '–', 'volgers')}</div>
+    <p class="hint">Engagement = likes + reacties gedeeld door volgers. Groei per dag zie je vanaf de tweede keer ophalen.</p>
+    ${p.music ? `<div class="sec"><h3>Geluid</h3><div class="box sndbox"><p><b>${esc(p.music.original ? 'Origineel geluid' : p.music.song)}</b><br><span class="kv">${esc(p.music.artist || '')}${snd && snd.uses > 1 ? ` · ${snd.uses}× gebruikt bij ${snd.accounts.length > 1 ? snd.accounts.length + ' accounts' : 'dit account'}` : ''}</span></p>
+      <div class="row"><button class="btn small" id="inCopySnd">Kopieer naam</button>${snd?.link ? `<a class="btn small ghost" href="${snd.link}" target="_blank" rel="noopener">Open geluid</a>` : ''}</div>
+      <p class="hint" style="margin-bottom:0">Postmade maakt je reel zonder muziek. Dit geluid zet je erbij in Instagram.</p></div></div>` : ''}
+    ${p.caption ? `<details class="more"><summary>Caption</summary><div class="box"><p style="white-space:pre-wrap">${esc(p.caption)}</p></div></details>` : ''}
+    <div class="sec"><h3>Gebruik als inspiratie</h3><div class="useacts">
+      <button class="btn primary" data-use="make">Maak mijn versie<span>Zelfde soort post, met jouw verhaal en beelden</span></button>
+      <button class="btn" data-use="concept">Schrijf een concept<span>Eerst het idee, maken kan later</span></button>
+      <button class="btn" data-use="remake">Precies namaken<span>Zelfde cuts, timing en layout</span></button></div></div>`;
+  $('#inSheet').classList.remove('hidden'); $('#inSheet').scrollTop = 0;
+  $('#inCopySnd') && ($('#inCopySnd').onclick = async () => { const t = p.music.original ? `${p.music.artist} original audio` : `${p.music.song} ${p.music.artist}`; try { await navigator.clipboard.writeText(t.trim()); toast('Geluid gekopieerd'); } catch (e) { toast(t); } });
+  $$('#inBody [data-use]').forEach(b => b.onclick = () => useInspo(p, b.dataset.use));
+}
+$('#inBack').onclick = () => $('#inSheet').classList.add('hidden');
+function useInspo(p, mode) {
+  $('#inSheet').classList.add('hidden');
+  $(`#mkMode button[data-v=${mode}]`).click();
+  if (mode === 'make' && (p.kind === 'reel' || p.kind === 'carousel')) $(`#mkFmt button[data-v=${p.kind}]`).click();
+  $('#mkUrls').value = p.url; showUrls(true); mkState();
+  scrollTo({top: 0, behavior: 'smooth'});
+  setTimeout(() => $('#mkText').focus({preventScroll: true}), 350);
+  toast('Voorbeeld staat klaar');
+}
+
 /* ---------- merk ---------- */
 const BF = [['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie.'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid.'], ['tone', 'Toon', ''], ['pillars', 'Pijlers', 'De onderwerpen waar je over post.'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', ''], ['style', 'Stijl', ''], ['hashtags', 'Vaste hashtags', '']];
 let BRAND = {};
@@ -475,6 +580,6 @@ async function loadStatus() {
 async function boot() {
   try { await loadStatus(); } catch (e) { return; }
   if (!STATUS.authed) return showLogin();
-  $('#app').classList.remove('hidden'); loadItems();
+  $('#app').classList.remove('hidden'); loadItems(); loadInspo();
 }
 boot();

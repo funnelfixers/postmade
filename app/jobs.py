@@ -99,8 +99,12 @@ def create(item_id, **_):
         db.update('items', item_id, status='working')
         b = brand()
         if req['mode'] == 'concept':
-            c = planner.concept(b, req.get('text', '') + ('\nExample links: ' + ' '.join(req.get('urls', [])) if req.get('urls') else ''))
-            db.update('items', item_id, status='ready', kind='concept', concept=c, title=c.get('title', 'Concept'),
+            ref, ex = None, ''
+            if req.get('urls'):   # look at the example for real (e.g. picked from Inspiratie), not just its link
+                try: ref = _fetch_ref(item_id, req['urls'][0]); ex = '\n\nUse this example post as inspiration (structure, hook, pacing), told with Raoul\'s own story:\n' + planner._ref_text(ref)
+                except Exception as e: log(item_id, f'Voorbeeld niet bekeken: {str(e)[:200]}'); ex = '\nExample links: ' + ' '.join(req['urls'])
+            c = planner.concept(b, req.get('text', '') + ex)
+            db.update('items', item_id, status='ready', kind='concept', concept=c, ref=ref, title=c.get('title', 'Concept'),
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
             log(item_id, 'Concept klaar'); return
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None

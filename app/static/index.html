@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=8">
+<link rel="stylesheet" href="/static/app.css?v=9">
 <link rel="stylesheet" href="/static/editor.css?v=7">
 </head>
 <body>
@@ -45,6 +45,18 @@
       <textarea id="mkUrls" class="auto" rows="2" placeholder="https://www.instagram.com/reel/..."></textarea></label>
     <p class="err" id="mkErr"></p>
     <div class="dock"><button id="mkGo" class="btn primary wide" disabled>Maak het</button></div>
+
+    <div class="insp" id="insp">
+      <div class="insp-head"><h2>Inspiratie</h2><button id="inRefresh" class="linkbtn" type="button">Ververs</button></div>
+      <p class="hint" id="inState">Wat er nu loopt bij de accounts die jij volgt.</p>
+      <div class="chips small" id="inAccs"></div>
+      <form id="inAddF" class="inadd hidden"><input id="inAdd" placeholder="@account of profiellink" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="btn small primary" type="submit">Voeg toe</button></form>
+      <div id="inAccInfo"></div>
+      <div id="inSounds"></div>
+      <div class="chips" id="inSort"><button data-v="trend" class="on">Trending</button><button data-v="new">Nieuwste</button><button data-v="reach">Meeste views</button><button data-v="er">Engagement</button></div>
+      <div class="chips small" id="inKind"><button data-v="all" class="on">Alles</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button></div>
+      <div id="inGrid" class="igrid"></div>
+    </div>
   </section>
 
   <!-- CONTENT -->
@@ -103,6 +115,12 @@
   <div id="sBody" class="sheet-body"></div>
 </div>
 
+<!-- INSPIRATIE POST -->
+<div id="inSheet" class="sheet hidden">
+  <header class="sheet-top"><button id="inBack" class="back" aria-label="Terug">←</button><h2 id="inTitle"></h2></header>
+  <div id="inBody" class="sheet-body"></div>
+</div>
+
 <!-- CLIP DETAIL -->
 <div id="clip" class="sheet hidden">
   <header class="sheet-top"><button id="clipBack" class="back" aria-label="Terug">←</button><h2>Clip</h2></header>
@@ -145,7 +163,7 @@
   <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2 id="edPickTitle">Kies een clip</h2></header>
   <div id="edPickBody" class="sheet-body"></div>
 </div>
-<script src="/static/app.js?v=14"></script>
+<script src="/static/app.js?v=15"></script>
 <script src="/static/editor.js?v=8"></script>
 </body>
 </html>
