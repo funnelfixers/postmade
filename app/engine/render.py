@@ -16,7 +16,7 @@ Carousel plan:
 import os, re, subprocess, tempfile
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from . import safezone
+from . import safezone, light
 
 E = os.path.dirname(os.path.abspath(__file__))
 LUT_VIDEO = os.path.join(E, 'luts', 'Raoul-Kodak-Portra-Cine.cube')
@@ -168,7 +168,7 @@ def adjust_vf(s):
 
 # ---------- video frames ----------
 def shot_frames(s, n, W, H, lut=LUT_VIDEO, probe=False):
-    vf = f"fps={FPS},{frame_vf(s, W, H)},lut3d='{lut}',{adjust_vf(s)}"
+    vf = f"fps={FPS},{frame_vf(s, W, H)},{light.vf(s['clip'])}lut3d='{lut}',{adjust_vf(s)}"
     sp = s.get('speed')
     if sp and not probe and n > 1:
         v0, v1 = (sp, sp) if isinstance(sp, (int, float)) else sp
@@ -210,18 +210,25 @@ def graded_name(clip):
     return os.path.splitext(clip)[0] + '.graded.mp4'
 
 def graded(clip):
-    """The clip with the video LUT already applied (made once per clip), or None when there is none yet or the LUT changed."""
+    """The clip with light correction + video LUT already applied (made once per clip), or None when there is none yet or either changed."""
     g = graded_name(clip)
-    try: return g if os.path.getmtime(g) >= max(os.path.getmtime(clip), os.path.getmtime(LUT_VIDEO)) else None
+    ok, _ = light.current(clip)
+    if light.ON and not ok: return None
+    try:
+        need = max(os.path.getmtime(clip), os.path.getmtime(LUT_VIDEO), os.path.getmtime(light.json_name(clip)) if light.ON else 0)
+        return g if os.path.getmtime(g) >= need else None
     except OSError: return None
 
 def grade(clip):
-    """Apply the video LUT to a whole library clip once, so renders skip the (slow) LUT step."""
+    """Apply light correction + the video LUT to a whole library clip once, so renders skip the (slow) grading step."""
     g = graded_name(clip); tmp = g + '.part.mp4'
-    r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', clip, '-vf', f"lut3d='{LUT_VIDEO}',format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast',
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', clip, '-vf', f"{light.vf(clip)}lut3d='{LUT_VIDEO}',format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast',
                         '-crf', '16', '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
     if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('ffmpeg grade: ' + r.stderr[-400:])
-    os.replace(tmp, g); return g
+    os.replace(tmp, g)
+    try: os.remove(os.path.splitext(clip)[0] + '.gstrip.jpg')   # editor filmstrip of the old grade
+    except OSError: pass
+    return g
 
 # ---------- reel ----------
 # A reel is made in two passes, so changing only the words never re-renders the footage:
@@ -233,7 +240,7 @@ _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging)
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
-    return hashlib.sha1(json.dumps([sh, plan['dur'], W, H, os.path.getmtime(LUT_VIDEO)], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], W, H, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
@@ -340,7 +347,7 @@ def _shot_filter(s, n, W, H, lut=True, tag=''):
         else: f.append(f'setpts=((sqrt({b * b:.8f}+{2 * a:.8f}*T*{FPS})-({b:.8f}))/({a:.8f})/{FPS})/TB')
         f.append(f'fps={FPS}')
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
-    if lut: f.append(f"lut3d='{LUT_VIDEO}'")
+    if lut: f.append(f"{light.vf(s['clip'])}lut3d='{LUT_VIDEO}'")
     f += [adjust_vf(s)]
     z = s.get('zoom')
     if z:
@@ -394,7 +401,7 @@ def film_finish(a, seed=1, target=0.28, warm=1.4, sat=1.12, grain=0.008):
 def photo(clip, t, W, H, s=None):
     """One frame with the photo look. s carries the framing: cover=True for carousel slides (cover_vf), else fill/fit like a reel shot."""
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
-                          f"{slide_vf(s, clip, W, H)},lut3d='{LUT_PHOTO}'", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                          f"{slide_vf(s, clip, W, H)},{light.vf(clip)}lut3d='{LUT_PHOTO}'", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                          capture_output=True).stdout
     a = np.frombuffer(raw, np.uint8).reshape(H, W, 3).astype(np.float32) / 255 if raw else np.zeros((H, W, 3), np.float32)
     return film_finish(a, seed=int(t * 100) % 997)
