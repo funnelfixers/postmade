@@ -3,7 +3,7 @@ import hashlib, hmac, json, os, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from . import ai, config, db, inspo, instagram, jobs, voice
+from . import ai, config, db, inspo, instagram, jobs, refs, voice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -309,6 +309,13 @@ async def new_items(req: Request):
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt}, 'log': []})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
+
+@app.post('/api/refs/prefetch')
+async def refs_prefetch(req: Request):
+    """{urls: [...]} pasted in Maak: fetch and analyse the examples now, so 'Maak' does not wait for it. Returns {url: none|working|ready|error|invalid}."""
+    b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if 'instagram.com' in u]
+    if not config.APIFY_TOKEN: return {u: 'none' for u in urls}
+    return refs.prefetch(urls) if b.get('start', True) else {u: refs.status(u) for u in urls}
 
 @app.post('/api/items/{iid}/make')
 async def make_from_concept(iid: str, req: Request):

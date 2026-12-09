@@ -49,8 +49,11 @@ def analyze_reference(ref, folder):
     if ref['kind'] == 'reel':
         v = ref['video']; d = media.duration(v); n = min(24, max(8, int(d / 0.5)))
         times = [round(d * (i + 0.5) / n, 2) for i in range(n)]
-        sp = os.path.join(folder, 'sheet.jpg'); media.sheet(v, sp, times=times, cols=6, w=200, h=356)
-        cuts = media.cuts(v)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(2) as ex:   # cut detection decodes the whole reel: do it while the contact sheet is made
+            fc = ex.submit(media.cuts, v)
+            sp = os.path.join(folder, 'sheet.jpg'); media.sheet(v, sp, times=times, cols=6, w=200, h=356)
+            cuts = fc.result()
         res = ai.claude_json('You reverse-engineer Instagram reels precisely so they can be remade shot for shot.', [
             f'Reel duration {d:.2f}s. Measured hard cuts at (s): {cuts}. Original caption: {ref.get("caption", "")[:500]}',
             ('image', sp),

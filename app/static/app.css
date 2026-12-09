@@ -282,3 +282,4 @@ details.more>.hint:first-of-type{margin-top:0}
 .useacts .btn span{font-size:13px;font-weight:400;opacity:.65}
 .insrc{margin:12px 0 2px}
 .funnel:empty{display:none}.funnel b{color:var(--soft);font-weight:600}
+#pfHint{text-align:left;margin:6px 2px 0}#pfHint:empty{display:none}

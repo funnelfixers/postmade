@@ -1,0 +1,94 @@
+"""Example posts: fetched and analysed once per post, and already while Raoul is still talking.
+The analysis only depends on the post itself, so it is kept per shortcode and reused by every item that uses that link."""
+import os, threading, traceback
+from . import config, db, instagram, media, planner
+
+_lock = threading.Lock()
+_running = {}                      # shortcode -> Event, set when that fetch is done (ok or not)
+_slots = threading.Semaphore(3)    # at most 3 example fetches at once (Apify + ffmpeg + Claude)
+
+def ref_audio(ref, folder):
+    """The example's sound as audio.m4a: from the video itself, or from the separate audio track Instagram serves now."""
+    for src in (ref.get('video'), ref.get('audio_src')):
+        if src and os.path.exists(src) and media.has_audio(src):
+            return media.extract_audio(src, os.path.join(folder, 'audio.m4a'))
+    return None
+
+def _complete(r):
+    if not r or not r.get('analysis'): return False
+    files = [r.get('video')] if r.get('kind') == 'reel' else r.get('slides') or []
+    return bool(files) and all(f and os.path.exists(f) for f in files)
+
+def cached(code):
+    r = db.get('refs', code)
+    return r if _complete(r) else None
+
+def _build(url, code):
+    with _slots:
+        it = instagram.fetch(url)
+        folder = os.path.join(config.REF, code)
+        ref = instagram.download_post(it, folder)
+        ref.update({'url': it['_url'], 'caption': it.get('caption', ''), 'owner': it.get('ownerUsername', ''),
+                    'plays': it.get('videoPlayCount'), 'likes': it.get('likesCount')})
+        if ref['kind'] == 'reel': ref['audio'] = ref_audio(ref, folder)
+        planner.analyze_reference(ref, folder)
+        db.put('refs', code, ref)
+        return ref
+
+def _claim(code):
+    """Event for this post's fetch, and whether the caller should do the fetch itself."""
+    with _lock:
+        ev = _running.get(code)
+        if ev: return ev, False
+        ev = _running[code] = threading.Event(); return ev, True
+
+def _run(u, code, ev):
+    try:
+        r = _build(u, code); _failed.discard(code); return r
+    except Exception:
+        _failed.add(code); raise
+    finally:
+        with _lock: _running.pop(code, None)
+        ev.set()
+
+def get(url):
+    """(ref, was_ready). Waits for a fetch that is already running for this post instead of starting a second one."""
+    u, code = instagram.clean_url(url)
+    r = cached(code)
+    if r: return r, True
+    ev, mine = _claim(code)
+    if mine: return _run(u, code, ev), False
+    ev.wait(timeout=420)
+    r = cached(code)
+    if r: return r, True
+    ev, mine = _claim(code)   # the early fetch failed: one more try, so the error reaches the item this time
+    if mine: return _run(u, code, ev), False
+    ev.wait(timeout=420); r = cached(code)
+    if r: return r, True
+    raise instagram.IGError('Voorbeeld ophalen lukte niet')
+
+_failed = set()
+
+def status(url):
+    try: _, code = instagram.clean_url(url)
+    except instagram.IGError: return 'invalid'
+    if cached(code): return 'ready'
+    if code in _running: return 'working'
+    return 'error' if code in _failed else 'none'
+
+def prefetch(urls):
+    """Start fetching and analysing these posts in the background. Returns {url: status}."""
+    out = {}
+    for url in urls[:6]:
+        st = status(url)
+        if st in ('none', 'error'):
+            u, code = instagram.clean_url(url)
+            ev, mine = _claim(code)
+            if mine: threading.Thread(target=_bg, args=(u, code, ev), daemon=True).start()
+            st = 'working'
+        out[url] = st
+    return out
+
+def _bg(u, code, ev):
+    try: _run(u, code, ev)
+    except Exception: traceback.print_exc()
