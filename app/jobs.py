@@ -5,7 +5,8 @@ from .engine import render
 
 Q = queue.Queue()
 USABLE = ('analysing', 'ready')   # a clip can be used once its file is converted; the AI description may still be coming
-SIZES = {'reel': {'small': 52, 'medium': 60, 'large': 72}, 'carousel': {'small': 42, 'medium': 48, 'large': 58}}
+# house look: small text like the reference feed (~2% of the frame height); 'large' is for a cover headline
+SIZES = {'reel': {'small': 36, 'medium': 42, 'large': 54}, 'carousel': {'small': 30, 'medium': 34, 'large': 46}}
 
 def brand():
     b = db.get('settings', 'brand')
@@ -59,7 +60,7 @@ def ingest(lib_id, **_):
         except Exception as e:   # still usable without AI description
             db.update('library', lib_id, status='ready', desc=c.get('note') or c.get('name', ''), analyse_error=str(e)[:300]); return
         db.update('library', lib_id, status='ready', analyse_error=None, desc=a.get('desc', ''), tags=a.get('tags', []), people=a.get('people'),
-                  light=a.get('light'), segs=a.get('segs', []), best=a.get('best'))
+                  light=a.get('light'), framing=a.get('framing'), camera=a.get('camera'), segs=a.get('segs', []), best=a.get('best'))
     except Exception as e:
         db.update('library', lib_id, status='error', error=str(e)[:500]); traceback.print_exc()
 
@@ -175,7 +176,7 @@ def engine_plan(it):
     slides = []
     for s in p['slides'][:20]:
         if s.get('grid'):
-            g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py')}
+            g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or []}
                  for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'),
                                  'cols': s.get('cols'), 'rows': s.get('rows')})

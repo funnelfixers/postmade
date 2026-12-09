@@ -3,7 +3,7 @@
    pinch to zoom), tap a clip or text to select it, drag its white handles to trim, hold and drag a clip
    to move it, and a toolbar at the bottom that changes with what is selected. Text can be dragged up
    and down on the preview and edited by tapping it. Only "Klaar" triggers a real render. */
-const ED_SIZE = {small: 52, medium: 60, large: 72};   // same as jobs.SIZES['reel']
+const ED_SIZE = {small: 36, medium: 42, large: 54};   // same as jobs.SIZES['reel']
 const ED_SIZE_L = {small: 'Klein', medium: 'Normaal', large: 'Groot'};
 const STRIP_FPS = 2;                                   // main.STRIP_FPS
 const ED = {it: null, lib: {}, shots: [], blocks: [], size: 'medium', sel: null, T: 0, dur: 0, PX: 64, playing: false, hist: [], fut: [], dirty: false};
@@ -354,7 +354,10 @@ function tool(k) {
   if (k === 'back') return select(null);
   if (k === 'add') return addClip();
   if (k === 'text') return openTextEd(null);
-  if (k === 'size') { edPush(); ED.size = {small: 'medium', medium: 'large', large: 'small'}[ED.size]; drawTools(); return drawText(); }
+  if (k === 'size') {   // blocks with their own size (remakes, a headline) scale along, so the button always changes what you see
+    edPush(); const was = ED.size; ED.size = {small: 'medium', medium: 'large', large: 'small'}[was];
+    ED.blocks.forEach(b => { if (b.size) b.size = Math.round(b.size * ED_SIZE[ED.size] / ED_SIZE[was]); });
+    drawTools(); return drawText(); }
   if (s) {
     if (k === 'split') {
       const T = ED.T; if (T <= s.t0 + 0.15 || T >= s.t1 - 0.15) return toast('Zet de witte lijn op het punt waar je wilt knippen');
@@ -607,7 +610,7 @@ $('#edSound').onclick = () => { const au = $('#edAudio'); au.muted = !au.muted; 
 addEventListener('resize', () => { if (!$('#editor').classList.contains('hidden')) drawText(); });
 
 /* ---------- carousel editor: slides in a row, add from the library or the phone ---------- */
-const C_SIZE = {small: 42, medium: 48, large: 58};   // jobs.SIZES['carousel']
+const C_SIZE = {small: 30, medium: 34, large: 46};   // jobs.SIZES['carousel']
 const CS = {it: null, slides: [], size: 'medium', i: 0, hist: [], fut: [], dirty: false};
 const cSnap = () => JSON.stringify({slides: CS.slides, size: CS.size, i: CS.i});
 function cPush() { CS.hist.push(cSnap()); if (CS.hist.length > 80) CS.hist.shift(); CS.fut = []; CS.dirty = true; cUndoState(); }
@@ -745,7 +748,10 @@ function cAdd() {
 function cTool(k) {
   const s = CS.slides[CS.i], i = CS.i;
   if (k !== 'moment') $('#cPanel').classList.add('hidden');
-  if (k === 'size') { cPush(); CS.size = {small: 'medium', medium: 'large', large: 'small'}[CS.size]; return cDraw(); }
+  if (k === 'size') {   // slides with their own size (remakes, the cover) scale along: otherwise the button did nothing on them
+    cPush(); const was = CS.size; CS.size = {small: 'medium', medium: 'large', large: 'small'}[was];
+    CS.slides.forEach(x => { if (x.size) x.size = Math.round(x.size * C_SIZE[CS.size] / C_SIZE[was]); });
+    return cDraw(); }
   if (!s) return;
   const tg = cTgt();
   if (k === 'fill') { if (!tg) return; cPush(); tg.sc = tg.px = tg.py = null; return cDraw(); }

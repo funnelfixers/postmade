@@ -143,7 +143,7 @@ def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720):
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
     w, h = max(40, min(1080, w)) // 2 * 2, max(40, min(1440, h)) // 2 * 2; t = round(max(0.0, min(t, float(c.get('dur') or 0))), 2)
     d = os.path.join(config.LIB, 'look'); os.makedirs(d, exist_ok=True)
-    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}-c{render.light.LIGHT_V if render.light.ON else 0}.jpg')
+    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}-c{render.light.LIGHT_V if render.light.ON else 0}-l{render.look.LOOK_V if render.look.ON else 0}.jpg')
     if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(render.LUT_PHOTO):
         import numpy as np
         from PIL import Image
@@ -153,15 +153,14 @@ def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720):
 
 @app.get('/api/library/{lid}/light.jpg')
 def lib_light(lid: str, t: float = 1, w: int = 540):
-    """Before/after of the light correction: one frame with only the video LUT (left) and with light correction + LUT (right)."""
+    """Before/after of the grade: one frame with only the film LUT (left) and with light correction + film LUT + house look (right)."""
     c = db.get('library', lid)
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
     w = max(80, min(1080, w)) // 2 * 2; t = max(0.0, min(t, float(c.get('dur') or 0) - 0.1))
-    fix = render.light.vf(c['file'])
     tiles = []
-    for pre in ('', fix):
+    for g in (f"lut3d='{render.LUT_VIDEO}'", render.look.vf(c['file'], render.LUT_VIDEO)):   # film LUT only | light + film + house look
         r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{t:.2f}', '-i', c['file'], '-frames:v', '1', '-vf',
-                            f"scale={w}:-2,{pre}lut3d='{render.LUT_VIDEO}'", '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
+                            f"scale={w}:-2,{g}", '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
         if not r.stdout: raise HTTPException(500, 'Frame mislukt')
         tiles.append(r.stdout)
     import io
@@ -283,7 +282,7 @@ async def patch_lib(lid: str, req: Request):
 def del_lib(lid: str):
     c = db.get('library', lid) or {}
     for f in [c.get('file'), c.get('sheet'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg'),
-              os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file']), render.light.json_name(c['file'])] if c.get('file') else []) + \
+              os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file']), render.light.json_name(c['file']), render.look.cube_name(c['file'])] if c.get('file') else []) + \
              [os.path.join(config.LIB, 'look', x) for x in (os.listdir(os.path.join(config.LIB, 'look')) if os.path.isdir(os.path.join(config.LIB, 'look')) else []) if x.startswith(lid + '-')]:
         try: os.remove(f or '')
         except OSError: pass
@@ -438,6 +437,8 @@ async def edit_slides(iid: str, req: Request):
                 tile = {'clip_id': ok(g.get('clip_id'))['id'], 't': max(0.0, float(g.get('t', 0)))}
                 for k, lo, hi in (('sc', 0.1, 4), ('px', 0, 1), ('py', 0, 1)):
                     if g.get(k) is not None: tile[k] = round(max(lo, min(hi, float(g[k]))), 4)
+                tl = [l for l in (g.get('lines') or []) if isinstance(l, str) and l.strip()]
+                if tl: tile['lines'] = tl   # tweeluik: each tile its own sentence
                 sl['grid'].append(tile)
             for k in ('cols', 'rows'):
                 if s.get(k): sl[k] = max(1, min(4, int(s[k])))
