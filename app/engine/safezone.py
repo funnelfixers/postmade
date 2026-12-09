@@ -100,8 +100,10 @@ def lift_gamma(luma, target=0.40, lo=0.62):
     if luma is None or luma >= target or luma <= 0.01: return 1.0
     return float(max(lo, np.log(target) / np.log(luma)))
 
-def center_or_dodge(face, text_w, text_h, margin=40, lo=0.25, hi=0.78):
-    """House rule (Dec 2026): text sits dead centre (0.5). Only when a face/head is behind the text, move it the smallest step up or down until it is clear."""
+def center_or_dodge(face, text_w, text_h, margin=40, lo=0.25, hi=0.78, weight=None):
+    """House rule (Dec 2026): text sits dead centre (0.5). Only when a face/head is behind the text, move it the smallest step up or down until it is clear.
+    When no spot is clear (a block over several shots with faces everywhere): the spot that covers the least face, weighted by how long
+    each face is on screen (weight: HxW map, e.g. seconds a head is there), instead of dead centre over someone's face."""
     H, W = face.shape; tw = min(W, int(text_w + 2 * margin)); x0 = (W - tw) // 2
     rows = (face[:, x0:x0 + tw] >= 10).any(1)
     th = int(text_h + 2 * margin)
@@ -112,4 +114,12 @@ def center_or_dodge(face, text_w, text_h, margin=40, lo=0.25, hi=0.78):
     for d in np.arange(0.01, 0.4, 0.01):
         for yc in (0.5 + d, 0.5 - d):
             if lo <= yc <= hi and clear(yc): return round(float(yc), 3)
-    return 0.5
+    w = weight if weight is not None else (face >= 10).astype(np.float32)
+    rc = np.concatenate([[0], np.cumsum(w[:, x0:x0 + tw].max(1))])
+    best, by = None, 0.5
+    for yc in np.arange(lo, hi + 1e-6, 0.01):
+        a = int(yc * H - th / 2); b = a + th
+        if a < 0 or b > H: continue
+        v = (rc[b] - rc[a]) / max(1.0, float(rc[-1])) + 0.05 * abs(yc - 0.5)
+        if best is None or v < best: best, by = v, yc
+    return round(float(by), 3)
