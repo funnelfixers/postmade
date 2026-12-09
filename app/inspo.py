@@ -13,8 +13,18 @@ PER_ACCOUNT = 12          # newest posts per account per refresh
 KEEP_DAYS = 45            # older posts drop out of the feed
 STALE_H = 12              # opening the feed refreshes it when the last fetch is older than this
 MAX_ACCOUNTS = 30
+# discover: small accounts whose reel got far more views than they have followers, found via hashtags
+MAX_FOLLOWERS = 10000     # "small" account
+MIN_RATIO = 2.0           # views at least this many times the follower count
+DISCOVER_PER_TAG = 40     # newest reels per hashtag per run
+DISCOVER_DAYS = 30
+DISCOVER_STALE_H = 24
+MAX_TERMS = 12
+MAX_PROFILES = 120        # follower lookups per run (the costly part)
+PROFILE_TTL = 7 * 86400
 ACTOR = 'https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items'
 _lock = threading.Lock()
+_dlock = threading.Lock()
 
 class InspoError(Exception):
     pass
@@ -40,7 +50,9 @@ def add_account(name):
 def remove_account(u):
     db.delete('accounts', u)
     for p in db.all('inspo'):
-        if p.get('account') == u: _drop(p)
+        if p.get('account') == u:
+            if p.get('tags'): db.update('inspo', p['id'], account=None)   # still a discovery: keep it there
+            else: _drop(p)
 
 def _drop(p):
     try: os.remove(p.get('thumb') or '')
@@ -93,7 +105,7 @@ def _post(it, account, now):
     if mi.get('audio_id') or mi.get('song_name'):
         music = {'id': str(mi.get('audio_id') or ''), 'song': mi.get('song_name') or '', 'artist': mi.get('artist_name') or '',
                  'original': bool(mi.get('uses_original_audio'))}
-    views = it.get('videoPlayCount') or it.get('videoViewCount')
+    views = it.get('videoPlayCount') or it.get('igPlayCount') or it.get('videoViewCount')
     likes = it.get('likesCount'); likes = likes if isinstance(likes, int) and likes >= 0 else None   # -1 = hidden likes
     comments = it.get('commentsCount')
     old = db.get('inspo', code) or {}
@@ -104,7 +116,8 @@ def _post(it, account, now):
             'owner': it.get('ownerUsername') or account, 'kind': kind, 'caption': (it.get('caption') or '')[:1200],
             'ts': ts, 'views': views, 'likes': likes, 'comments': comments, 'dur': it.get('videoDuration'),
             'pinned': bool(it.get('isPinned')), 'music': music, 'hist': hist,
-            'thumb': _thumb(code, it.get('displayUrl')) or old.get('thumb'), 'seen': old.get('seen') or now}
+            'thumb': _thumb(code, it.get('displayUrl')) or old.get('thumb'), 'seen': old.get('seen') or now,
+            'tags': old.get('tags') or [], 'followers': old.get('followers')}
 
 def refresh(only=None):
     """Fetch the newest posts (+ follower counts) of all accounts, or only of the given usernames."""
@@ -140,7 +153,7 @@ def refresh(only=None):
             if a and u not in got and not a.get('error'): db.update('accounts', u, error='Geen recente posts gevonden')
             elif a and u in got: db.update('accounts', u, error=None, fetched=now)
         for p in db.all('inspo'):   # prune old posts and posts of removed accounts
-            if now - p.get('ts', 0) > KEEP_DAYS * 86400 or not db.get('accounts', p.get('account', '')): _drop(p)
+            if now - p.get('ts', 0) > KEEP_DAYS * 86400 or (not p.get('tags') and not db.get('accounts', p.get('account') or '')): _drop(p)
         _set_state(status='idle', at=now if not only else state().get('at') or now, error=None)
         return True
     except Exception as e:
@@ -155,10 +168,95 @@ def busy():
     return _lock.locked()
 
 def maybe_refresh():
-    s = state()
-    if accounts() and config.APIFY_TOKEN and not busy() and time.time() - (s.get('at') or 0) > STALE_H * 3600:
-        refresh_bg(); return True
-    return False
+    if not config.APIFY_TOKEN: return
+    if accounts() and not busy() and time.time() - (state().get('at') or 0) > STALE_H * 3600: refresh_bg()
+    if terms() and not _dlock.locked() and time.time() - (dstate().get('at') or 0) > DISCOVER_STALE_H * 3600: discover_bg()
+
+# ---------- discover via hashtags ----------
+def clean_term(s):
+    t = re.sub(r'[\s#]+', '', (s or '').strip().lower())
+    m = re.search(r'explore/tags/([^/?#]+)', s or '')
+    if m: t = m.group(1).lower()
+    if not re.fullmatch(r'\w{2,60}', t): raise InspoError(f'Geen geldige hashtag: {s}')
+    return t
+
+def terms():
+    return (db.get('settings', 'discover') or {}).get('terms') or []
+
+def add_terms(raw):
+    ts = terms(); added = []
+    for x in raw:
+        t = clean_term(x)
+        if t in ts: continue
+        if len(ts) >= MAX_TERMS: raise InspoError(f'Maximaal {MAX_TERMS} hashtags')
+        ts.append(t); added.append(t)
+    d = db.get('settings', 'discover') or {}; d['terms'] = ts; db.put('settings', 'discover', d)
+    return added
+
+def remove_term(t):
+    d = db.get('settings', 'discover') or {}; d['terms'] = [x for x in d.get('terms') or [] if x != t]; db.put('settings', 'discover', d)
+    for p in db.all('inspo'):
+        if t in (p.get('tags') or []):
+            tags = [x for x in p['tags'] if x != t]
+            if not tags and not db.get('accounts', p.get('account') or ''): _drop(p)
+            else: db.update('inspo', p['id'], tags=tags)
+
+def dstate():
+    return db.get('settings', 'discover_state') or {'status': 'idle', 'at': 0}
+
+def _set_dstate(**kw):
+    s = dstate(); s.update(kw); db.put('settings', 'discover_state', s)
+
+def _profiles(users):
+    """Follower counts, cached for a week."""
+    now = time.time(); need = [u for u in users if not (db.get('profiles', u) or {}).get('fetched', 0) > now - PROFILE_TTL][:MAX_PROFILES]
+    if need:
+        for d in _apify([f'https://www.instagram.com/{u}/' for u in need], 'details', 1):
+            u = _input_user(d)
+            if u: db.put('profiles', u, {'followers': None if d.get('error') else d.get('followersCount'), 'full_name': d.get('fullName') or '',
+                                         'private': bool(d.get('private')), 'fetched': now})
+    return {u: db.get('profiles', u) or {} for u in users}
+
+def discover(only=None):
+    """Newest reels per hashtag -> keep the ones from small accounts with views >= MIN_RATIO x followers."""
+    if not config.APIFY_TOKEN: raise InspoError('APIFY_TOKEN ontbreekt in Railway Variables')
+    got = _dlock.acquire(timeout=900) if only else _dlock.acquire(blocking=False)
+    if not got: return False
+    try:
+        tags = [t for t in terms() if not only or t in only]
+        if not tags: return True
+        _set_dstate(status='working', error=None)
+        items = _apify([f'https://www.instagram.com/explore/tags/{t}/' for t in tags], 'reels', DISCOVER_PER_TAG)
+        now = time.time(); cand = []
+        for it in items:
+            if it.get('error') or not it.get('ownerUsername'): continue
+            m = re.search(r'explore/tags/([^/?#]+)', it.get('inputUrl') or ''); tag = m.group(1).lower() if m else tags[0]
+            views = it.get('videoPlayCount') or it.get('igPlayCount'); ts = _ts(it.get('timestamp'))
+            if not views or not ts or now - ts > DISCOVER_DAYS * 86400: continue
+            cand.append((tag, it, views))
+        cand.sort(key=lambda c: -c[2])   # biggest first, so the follower lookups go to the likeliest hits
+        owners = list(dict.fromkeys(c[1]['ownerUsername'].lower() for c in cand))
+        prof = _profiles(owners)
+        hits = 0
+        for tag, it, views in cand:
+            pr = prof.get(it['ownerUsername'].lower()) or {}; f = pr.get('followers')
+            if not f or pr.get('private') or f > MAX_FOLLOWERS or views < MIN_RATIO * f: continue
+            old = db.get('inspo', it['shortCode']) or {}
+            p = _post(it, old.get('account'), now)
+            if not p: continue
+            p['tags'] = sorted(set((old.get('tags') or []) + [tag])); p['followers'] = f
+            db.put('inspo', p['code'], p); hits += 1
+        for p in db.all('inspo'):   # discoveries age out after DISCOVER_DAYS
+            if p.get('tags') and not p.get('account') and now - p.get('ts', 0) > DISCOVER_DAYS * 86400: _drop(p)
+        _set_dstate(status='idle', at=now if not only else dstate().get('at') or now, error=None, last_hits=hits, last_seen=len(cand))
+        return True
+    except Exception as e:
+        traceback.print_exc(); _set_dstate(status='error', error=str(e)[:300]); return False
+    finally:
+        _dlock.release()
+
+def discover_bg(only=None):
+    threading.Thread(target=discover, args=(only,), daemon=True).start()
 
 # ---------- scoring ----------
 def _metric(p):
@@ -180,30 +278,35 @@ def _per_day(p, now):
 def feed():
     now = time.time()
     accs = {a['username']: a for a in accounts()}
-    posts = [p for p in db.all('inspo') if p.get('account') in accs]
+    posts = [p for p in db.all('inspo') if p.get('account') in accs or p.get('tags')]
     # baseline per account: median reach of its reels and of its other posts
     base = {}
     for p in posts:
         m = _metric(p)
-        if m is not None and not p.get('pinned'): base.setdefault((p['account'], p['kind'] == 'reel'), []).append(m)
+        if m is not None and not p.get('pinned') and p.get('account') in accs: base.setdefault((p['account'], p['kind'] == 'reel'), []).append(m)
     out = []
     for p in posts:
-        a = accs[p['account']]; m = _metric(p); grp = base.get((p['account'], p['kind'] == 'reel')) or []
+        a = accs.get(p.get('account')) or {'followers': p.get('followers')}; m = _metric(p); grp = base.get((p.get('account'), p['kind'] == 'reel')) or []
         med = statistics.median(grp) if len(grp) >= 3 else None
         x = round(m / med, 1) if m is not None and med else None
         age_d = max(0.0, (now - p['ts']) / 86400)
         er = round(((p.get('likes') or 0) + (p.get('comments') or 0)) / a['followers'] * 100, 2) if a.get('followers') else None
         score = (x or 1) / (1 + age_d / 5) * (0.5 if p.get('pinned') else 1)
+        vf = round(p['views'] / a['followers'], 1) if p.get('views') and a.get('followers') else None   # views per follower
         out.append({k: p.get(k) for k in ('code', 'url', 'account', 'owner', 'kind', 'caption', 'ts', 'views', 'likes', 'comments', 'dur', 'pinned', 'music')}
                    | {'thumb': '/media/' + os.path.relpath(p['thumb'], config.DATA) if p.get('thumb') and os.path.exists(p['thumb']) else None,
                       'x': x, 'er': er, 'per_day': _per_day(p, now), 'age_h': round((now - p['ts']) / 3600, 1), 'score': round(score, 3),
-                      'hot': bool(x and x >= 2 and age_d <= 14), 'followers': a.get('followers')})
+                      'hot': bool(x and x >= 2 and age_d <= 14), 'followers': a.get('followers'), 'vf': vf, 'tags': p.get('tags') or [],
+                      'small': bool(vf and vf >= MIN_RATIO and a.get('followers') and a['followers'] <= MAX_FOLLOWERS),
+                      'followed': p.get('account') in accs})
     snd = sounds(out, now)
     hot_ids = {s['id'] for s in snd if s['uses'] >= 2}
     for p in out: p['sound_hot'] = bool(p.get('music') and p['music'].get('id') in hot_ids)
     out.sort(key=lambda p: -p['score'])
-    s = state()
+    s = state(); d = dstate()
     return {'state': {'status': 'working' if busy() else s.get('status', 'idle'), 'at': s.get('at'), 'error': s.get('error')},
+            'discover': {'status': 'working' if _dlock.locked() else d.get('status', 'idle'), 'at': d.get('at'), 'error': d.get('error'),
+                         'hits': d.get('last_hits'), 'seen': d.get('last_seen'), 'terms': terms(), 'max_followers': MAX_FOLLOWERS, 'min_ratio': MIN_RATIO},
             'accounts': [{k: a.get(k) for k in ('username', 'full_name', 'followers', 'error', 'fetched')} for a in accs.values()],
             'posts': out, 'sounds': snd}
 
@@ -217,7 +320,7 @@ def sounds(posts, now):
         k = mu.get('id') or (mu.get('song', '') + '|' + mu.get('artist', ''))
         s = g.setdefault(k, {'id': k, 'song': mu.get('song'), 'artist': mu.get('artist'), 'original': mu.get('original'),
                              'uses': 0, 'accounts': set(), 'newest': 0, 'views': 0, 'best': None, 'best_m': -1, 'thumb': None})
-        s['uses'] += 1; s['accounts'].add(p['account']); s['views'] += p.get('views') or 0
+        s['uses'] += 1; s['accounts'].add(p['owner']); s['views'] += p.get('views') or 0
         s['newest'] = max(s['newest'], p['ts'])
         m = (p.get('x') or 0)
         if m > s['best_m']: s['best_m'], s['best'], s['thumb'] = m, p['code'], p.get('thumb')
@@ -229,3 +332,18 @@ def sounds(posts, now):
         out.append(s)
     out.sort(key=lambda s: (-len(s['accounts']), -s['uses'], -s['newest']))
     return out[:12]
+
+def suggest_terms(brand):
+    """Hashtags where small creators in his niche post reels, based on the brand profile."""
+    from . import ai, planner
+    r = ai.claude_json('You know Instagram well and help a creator find small accounts in his niche whose reels went viral.', [
+        planner.brand_text(brand),
+        f'Already searching: {terms()}. Suggest 8 other Instagram hashtags (without #) where SMALL creators (under 10K followers) in this niche '
+        'post reels, in the language(s) of his audience. Mix broad niche tags with specific ones; skip mega tags like #fitness or #love that are '
+        'flooded by big accounts. Return {"terms": ["..."]}'], max_tokens=400)
+    out = []
+    for t in r.get('terms') or []:
+        try: t = clean_term(t)
+        except InspoError: continue
+        if t not in terms() and t not in out: out.append(t)
+    return out[:8]
