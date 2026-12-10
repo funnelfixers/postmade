@@ -285,7 +285,7 @@ async def patch_lib(lid: str, req: Request):
 def del_lib(lid: str):
     c = db.get('library', lid) or {}
     for f in [c.get('file'), c.get('sheet'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg'),
-              os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file']), render.light.json_name(c['file']), render.look.cube_name(c['file'])] if c.get('file') else []) + \
+              os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file']), render.light.json_name(c['file']), render.look.cube_name(c['file']), os.path.splitext(c['file'])[0] + '.motion.npy', os.path.splitext(c['file'])[0] + '.nfps'] if c.get('file') else []) + \
              [os.path.join(config.LIB, 'look', x) for x in (os.listdir(os.path.join(config.LIB, 'look')) if os.path.isdir(os.path.join(config.LIB, 'look')) else []) if x.startswith(lid + '-')]:
         try: os.remove(f or '')
         except OSError: pass

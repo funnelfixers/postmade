@@ -163,7 +163,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
                '"shots": [{"t0", "t1", "clip_id": id from LIBRARY, "start": second inside that clip (inside a good segment), "speed": optional whole-number speed-up 2 or 3, or a ramp like [3, 1] for movement (whole numbers only and never below 1: 1.5x or 0.85x plays as a stutter)}], '
                '"blocks": [{"t0", "t1", "lines": ["text with one *lime* span"]}], "text_size": "small|medium|large", '
                '"caption", "hashtags": ["#.."], "sound": "type of sound to pick in Instagram (or keep original audio)", "notes": what you changed vs the example}. '
-               'Shots must be contiguous from 0 to dur. Mostly moving video; photos (type photo) only as short static inserts, never the first shot (the hook moves and is clearly visible: no near-black clip with light "dark" as the opening shot). '
+               'Shots must be contiguous from 0 to dur. Every shot shows something moving (him, hands, light, traffic): in a fast edit a still photo or a frame where nothing moves looks like the video froze. Mostly moving video; photos (type photo) only as short static inserts, never the first shot (the hook moves and is clearly visible: no near-black clip with light "dark" as the opening shot). '
                'Prefer clips with a low "used" count (how many of his last posts already used it) when a fresh clip fits just as well. '
                'Do not reuse the same clip moment twice. Keep each block on screen long enough to read (min 1.5s).')
     else:

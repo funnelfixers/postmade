@@ -19,7 +19,9 @@ def _dups(path, limit=900):
     a = a[:a.size // (96 * 170) * 96 * 170].reshape(-1, 170, 96).astype(np.float32)
     d = np.abs(np.diff(a, axis=0)).mean(axis=(1, 2))
     rep = np.where(d < 0.15)[0]
-    return {'frames': int(len(a)), 'repeats': int(len(rep)), 'repeat_at': [int(x) + 1 for x in rep[:60]],
+    from .engine import render
+    hit = np.where(render._dups(np.concatenate([[255.0], d]))[1:])[0]   # repeated frames while the picture around them moves
+    return {'frames': int(len(a)), 'hitches': int(len(hit)), 'hitch_at': [int(x) + 1 for x in hit[:60]], 'repeats': int(len(rep)), 'repeat_at': [int(x) + 1 for x in rep[:60]],
             'diff': [round(float(x), 2) for x in d[:240]]}
 
 def run():
@@ -50,6 +52,17 @@ def run():
                 g = render.graded(c) or c; m = _dups(g, 300)
                 print('DIAG ' + json.dumps({'id': it['id'], 'clip': os.path.basename(c), 'graded': g != c, 'probe': _probe(g).get('streams'),
                                             'repeats': m.get('repeats'), 'frames': m.get('frames'), 'repeat_at': m.get('repeat_at', [])[:30]}), flush=True)
+    except Exception: traceback.print_exc()
+
+def base_report(item_id):
+    """After a reel render: frames and hitches of its base, to the deploy logs ('DIAG base ...')."""
+    try:
+        from . import config
+        d = os.path.join(config.OUT, item_id)
+        bases = sorted((f for f in os.listdir(d) if f.startswith('base-')), key=lambda f: os.path.getmtime(os.path.join(d, f)))
+        if not bases: return
+        m = _dups(os.path.join(d, bases[-1])); m.pop('diff', None); m.pop('repeat_at', None)
+        print('DIAG base ' + json.dumps({'id': item_id, 'file': bases[-1], **m}), flush=True)
     except Exception: traceback.print_exc()
 
 def start():

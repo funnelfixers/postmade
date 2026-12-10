@@ -237,6 +237,48 @@ def native_fps(clip):
     except OSError: pass
     return nf
 
+BASE_V = 2     # bump when the way shots are cut changes, so old bases are not reused
+SRC_FPS = 30   # library clips are stored at 30 fps
+
+def motion(clip):
+    """Per-frame change of a stored clip: mean abs difference of a small grey copy, frame i vs i-1 (0-255; d[0] is large).
+    Cached next to the clip (.motion.npy)."""
+    cache = os.path.splitext(clip)[0] + '.motion.npy'
+    try: return np.load(cache)
+    except (OSError, ValueError): pass
+    w, h = 96, 170
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', clip, '-vf', f'scale={w}:{h},format=gray', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True)
+    a = np.frombuffer(r.stdout, np.uint8)
+    a = a[:a.size // (w * h) * w * h].reshape(-1, h, w).astype(np.float32)
+    d = np.concatenate([[255.0], np.abs(np.diff(a, axis=0)).mean(axis=(1, 2))]) if len(a) else np.zeros(0)
+    try: np.save(cache, d.astype(np.float32))
+    except OSError: pass
+    return d
+
+def _dups(d):
+    """Repeated frames: no change while the frames around it do move. They come from a 24 fps phone clip stored at 30 fps (every
+    5th frame), and from clips filmed in low light, where the iPhone drops to fewer frames per second at irregular moments.
+    Shown at a steady rate they are the hitches. A still or slow shot (little change anywhere) has none."""
+    if not len(d): return np.zeros(0, bool)
+    med = np.array([np.median(d[max(1, i - 4):i + 5]) if i else 0 for i in range(len(d))])
+    return (med > 0.3) & (d < 0.25 * med)
+
+def _keep(clip, start, need):
+    """Source frame numbers (from start) a shot shows: every frame that is a new picture, enough for need output frames."""
+    d = motion(clip); s0 = int(round(max(0, start) * SRC_FPS))
+    if s0 >= len(d): return list(range(need)), 0.0
+    dup = _dups(d); keep = [i - s0 for i in range(s0, len(d)) if i == s0 or not dup[i]]
+    keep = keep[:need]
+    seg = d[s0 + 1:s0 + 1 + max(2, keep[-1] if keep else 2)]
+    return keep, float(np.median(seg)) if len(seg) else 0.0
+
+def _sel(keep):
+    """select expression for these source frame numbers, as runs (between(n,a,b))."""
+    runs, a = [], keep[0]
+    for x, y in zip(keep, keep[1:] + [None]):
+        if y != x + 1: runs.append((a, x)); a = y
+    return '+'.join(f'between(n,{a},{b})' for a, b in runs)
+
 def reel_fps(shots):
     """Frame rate of a reel: the rate most of its footage (by screen time) was filmed at, so those clips play every frame once.
     Instagram plays 24 and 25 fps as they are."""
@@ -289,7 +331,7 @@ _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging)
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
-    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
@@ -350,15 +392,22 @@ def _ff_error(what, r):
     return f'{what}: {msg}'
 
 def _render_shot(s, n, W, H, fps, path):
-    """One shot as exactly n frames at fps (graded, framed, retimed), high quality for the finish pass."""
+    """One shot as exactly n frames at fps (graded, framed, retimed), high quality for the finish pass.
+    Every output frame is a new picture of the clip: repeated frames are left out and the rest play one per frame (a 30 fps clip in a
+    24 fps reel plays at 0.8x, smooth). A shot in which nothing moves gets a slow push-in, so it never looks like the video froze."""
     g = graded(s['clip'])
-    for dec in (True, False):   # without the repeated-frame removal as a fallback
-        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{_src_need(s, n) / fps + 0.5:.3f}', '-i', g or s['clip'],
-               '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=not g, tag=0, fps=fps, dec=dec)}[v]', '-map', '[v]', '-frames:v', str(n),
-               '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
+    try: keep, still = _keep(s['clip'], s.get('start', 0), _src_need(s, n))
+    except Exception as e: print(f'motion {os.path.basename(s["clip"])}: {e}', flush=True); keep, still = None, 1.0
+    if keep is not None and not s.get('zoom') and still < 0.3: s = dict(s, zoom=[1.0, round(1.0 + min(0.12, max(0.03, 3.0 * n / H)), 3)])
+    for mode in ('keep', 'dec', 'plain'):   # fallbacks: the older 24 fps repeat removal, then none
+        if mode == 'keep' and not keep: continue
+        src = (keep[-1] + 3) / SRC_FPS if mode == 'keep' else _src_need(s, n) / fps + 0.5
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{src:.3f}', '-i', g or s['clip'],
+               '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=not g, tag=0, fps=fps, dec=mode == "dec", keep=keep if mode == "keep" else None)}[v]',
+               '-map', '[v]', '-frames:v', str(n), '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode == 0 and os.path.exists(path): return path
-        print(_ff_error(f'shot {s.get("t0")}-{s.get("t1")} {os.path.basename(s["clip"])} dec={dec}', r), flush=True)
+        print(_ff_error(f'shot {s.get("t0")}-{s.get("t1")} {os.path.basename(s["clip"])} {mode}', r), flush=True)
     raise RuntimeError(_ff_error(f'ffmpeg render (shot op {float(s["t0"]):.2f}s)', r))
 
 def _shot_faces(s, W, H):
@@ -463,11 +512,15 @@ def _speed_filters(s, n, fps=FPS):
             pts = f'if(between(N,{a},{b}),{o}+(N-{a})*{k},{pts})'; sel.append(f'between(n,{a},{b})')
     return [f"setpts='({pts})/{fps}/TB'", f"select='{'+'.join(sel)}'", f'fps={fps}']
 
-def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True):
+def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True, keep=None):
     """Filter chain for one shot: n output frames at fps, graded, sped up/down and zoomed like the old per-frame code.
-    A clip filmed at the reel's own rate (24/25) first loses the repeated frame the 30 fps upload added (decimate)."""
-    nf = native_fps(s['clip'])
-    f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if dec and nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
+    keep: source frame numbers to show, one per output frame (see _render_shot). Without it, a clip filmed at the reel's own rate
+    (24/25) first loses the repeated frame the 30 fps upload added (decimate)."""
+    if keep is not None:
+        f = ([f"select='{_sel(keep)}'"] if keep != list(range(keep[0], keep[0] + len(keep))) else []) + [f'setpts=N/{fps}/TB', frame_vf(s, W, H, tag)]
+    else:
+        nf = native_fps(s['clip'])
+        f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if dec and nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
     if s.get('speed') and n > 1: f += _speed_filters(s, n, fps)
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
     if lut: f.append(look.vf(s['clip'], LUT_VIDEO))
@@ -475,8 +528,10 @@ def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True):
     z = s.get('zoom')
     if z:
         z0, z1 = (z, z) if isinstance(z, (int, float)) else z
-        p = f'(on/{max(1, n - 1)})'
-        f.append(f"zoompan=z='{z0}+({z1 - z0})*{p}*{p}*(3-2*{p})':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={W}x{H}:fps={fps}")
+        p = f'(n/{max(1, n - 1)})'
+        Z = f"({z0}+({z1 - z0})*{p})"   # linear: an eased start/end grows by less than a pixel per frame there, and stands still
+        # scale per frame + centre crop: smooth (zoompan moves in whole pixels and shakes)
+        f += [f"scale=w='2*ceil({W}*{Z}/2)':h='2*ceil({H}*{Z}/2)':eval=frame:flags=bicubic", f'crop={W}:{H}']
     f += ['setsar=1', 'format=yuv420p']
     return ','.join(f)
 
