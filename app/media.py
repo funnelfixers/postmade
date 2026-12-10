@@ -100,3 +100,45 @@ def band_changes(src, bands, fps=30, w=144, h=256):
 def extract_audio(src, dst):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vn', '-c:a', 'aac', '-b:a', '192k', dst])
     return dst if os.path.exists(dst) else None
+
+def beats(src, sr=11025, hop=128):
+    """Beat times (s) of a sound: an onset envelope (spectral flux) and a dynamic-programming beat tracker (Ellis 2007) at the
+    tempo the envelope repeats at most (60-180 BPM, leaning to ~115). Returns (beats, seconds per beat, hits); ([], 0, []) without sound."""
+    import numpy as np
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-vn', '-ac', '1', '-ar', str(sr), '-f', 'f32le', '-'], capture_output=True)
+    x = np.frombuffer(r.stdout, np.float32)
+    if x.size < sr * 2 or float(np.abs(x).max(initial=0)) < 1e-4: return [], 0.0, []
+    n = 1024; win = np.hanning(n).astype(np.float32)
+    idx = np.arange(0, x.size - n, hop)
+    S = np.log1p(100 * np.abs(np.fft.rfft(np.stack([x[i:i + n] * win for i in idx]), axis=1)))
+    return track(np.maximum(0, np.diff(S, axis=0)).sum(axis=1), sr / hop, n / 2 / sr + 0.025)   # measured: hits came out ~25 ms early
+
+def track(env, fr, off=0.0):
+    """Beat tracker on an onset envelope with fr frames per second (see beats). Also returns the hits: clear onsets on their own
+    (a drum hit, a riser's ticks), which matter where the tempo is not steady (sped-up/slowed-down 'edit' sounds)."""
+    import numpy as np
+    env = np.asarray(env, np.float64)
+    env = env - np.convolve(env, np.ones(31) / 31, 'same'); env = np.maximum(env, 0)
+    if env.max() <= 0: return [], 0.0, []
+    env = env / env.std()
+    gap = max(1, int(0.06 * fr)); hits = []; thr = max(1.5, 0.35 * float(np.percentile(env, 99)))
+    for i in range(1, env.size - 1):
+        if env[i] > thr and env[i] >= env[max(0, i - gap):i + gap + 1].max(): hits.append(round(float((i + 1) / fr + off), 3))
+    ac = np.correlate(env, env, 'full')[env.size - 1:]
+    lags = np.arange(int(fr * 60 / 180), int(fr * 60 / 60) + 1)
+    lags = lags[lags < ac.size]
+    if not lags.size: return [], 0.0, hits
+    w = np.exp(-0.5 * (np.log2(60 * fr / lags / 115) / 0.9) ** 2)
+    P = float(lags[np.argmax(ac[lags] * w)])
+    score = env.copy(); back = -np.ones(env.size, int)
+    lo, hi = int(round(P / 2)), int(round(P * 2))
+    for t in range(lo, env.size):
+        pr = np.arange(max(0, t - hi), t - lo + 1)
+        if not pr.size: continue
+        c = score[pr] - 100 * np.log((t - pr) / P) ** 2
+        k = int(np.argmax(c)); score[t] = env[t] + c[k]; back[t] = pr[k]
+    tail = np.arange(max(0, env.size - int(P)), env.size)
+    t = int(tail[np.argmax(score[tail])]); out = []
+    while t >= 0: out.append(t); t = back[t]
+    bt = [round(float((t + 1) / fr + off), 3) for t in out[::-1]]   # diff frame t+1, centre of its window
+    return bt, round(float(P / fr), 4), hits
