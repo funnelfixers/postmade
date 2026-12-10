@@ -509,6 +509,11 @@ function addClip() {
 
 /* ---------- text on the preview: drag up/down, tap to edit ---------- */
 $('#edFrame').addEventListener('click', e => { if (!e.target.closest('.ed-blk') && !ED.justDragged) togglePlay(); });
+/* a tap on empty space (stage, around the frame, controls row) clears the selection, like the empty timeline does */
+$('#editor').addEventListener('click', e => {
+  if (!ED.sel || ED.justDragged || e.target.closest('.ed-blk, .ed-shot, .ed-bar, .ed-plus, #edTools, #edPanel, .ed-top, .ed-ctl button, #edTl')) return;
+  select(null);
+});
 $('#edText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
   e.preventDefault(); e.stopPropagation(); edPause();
@@ -666,7 +671,7 @@ function cPreview() {
   }
   if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); }
   const W = $('#cFrame').clientWidth, px = (s.size || C_SIZE[CS.size]) * W / 1080;
-  $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk sel" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${rowsHtml(s)}</div>` : '';
+  $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${rowsHtml(s)}</div>` : '';
 }
 /* framing: the photo covers the 3:4 slide by default; pinch to zoom (in, or out until the whole photo shows), drag to move.
    Same maths as render.cover_vf, so the preview is the slide. */
@@ -784,6 +789,7 @@ function cTool(k) {
 $('#cText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
   e.preventDefault(); const s = CS.slides[CS.i], fr = $('#cFrame').getBoundingClientRect(), y0 = e.clientY, by0 = s.y ?? 0.5; let moved = false;
+  if (!CS.tsel) { CS.tsel = true; cPreview(); }
   const mv = ev => {
     if (!moved && Math.abs(ev.clientY - y0) < 5) return;
     if (!moved) { moved = true; cPush(); }
@@ -794,6 +800,12 @@ $('#cText').addEventListener('pointerdown', e => {
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
 $('#cFrame').addEventListener('click', e => { if (Date.now() - (CS.moved || 0) < 400 || e.target.closest('[data-k]')) return; if (!e.target.closest('.ed-blk') && CS.slides[CS.i] && !CS.slides[CS.i].lines.length) cTool('text'); });
+/* a tap on anything that is not a tile, the text, a tool or a panel clears the selection (red tile frame, white text frame) */
+$('#carEd').addEventListener('click', e => {
+  if (e.target.closest('#cGrid [data-k], .ed-blk, #cTools, #cPanel, .ed-top, #cStrip [data-i]') || Date.now() - (CS.moved || 0) < 400) return;
+  if (CS.tile == null && !CS.tsel) return;
+  CS.tile = null; CS.tsel = false; $('#cPanel').classList.add('hidden'); cPreview(); cToolsDraw();
+});
 $('#cBack').onclick = () => closeCarousel();
 $('#cDone').onclick = async () => {
   const bad = CS.slides.findIndex(s => s.grid ? s.grid.some(g => !ED.lib[g.clip_id]) : !cClip(s));
