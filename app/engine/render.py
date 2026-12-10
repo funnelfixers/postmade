@@ -309,13 +309,39 @@ def render_base(plan, out, W=1080, H=1920):
     from concurrent.futures import ThreadPoolExecutor
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as td:
         with ThreadPoolExecutor(3) as ex: parts = list(ex.map(lambda j: _render_shot(j[1], j[2], W, H, fps, os.path.join(td, f'{j[0]:03d}.mp4')), jobs))
-        lst = os.path.join(td, 'list.txt')
-        with open(lst, 'w') as f: f.write(''.join(f"file '{x}'\n" for x in parts))
         tmp = out + '.part.mp4'
-        r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', '-an', tmp], capture_output=True, text=True)
-        if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError(_ff_error('ffmpeg samenvoegen', r))
+        _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp)
+    print(f'base: {len(jobs)} shots, {sum(j[2] for j in jobs)} frames at {fps} fps ({dur:.2f}s)', flush=True)
     os.replace(tmp, out)
     return out
+
+def _join_exact(parts, counts, W, H, fps, dst):
+    """Join the shot files into one video of exactly sum(counts) frames: every shot decoded and fed as raw frames to one encoder,
+    each cut to (or held to) its own frame count. The concat demuxer joined by timestamps, and on the server's ffmpeg the joined
+    base came out 35-45% short (a 7.3s remake had 4.8s of frames): every cut landed early, off the beat, and the sound was cut off."""
+    fs = W * H * 3 // 2
+    enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{W}x{H}', '-framerate', str(fps), '-i', '-',
+                            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-r', str(fps), '-an', dst],
+                           stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for i, (part, n) in enumerate(zip(parts, counts)):
+            dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', part, '-map', '0:v:0', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'yuv420p',
+                                    '-s', f'{W}x{H}', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            got, last = 0, None
+            while got < n:
+                fr = dec.stdout.read(fs)
+                if len(fr) < fs: break
+                enc.stdin.write(fr); last = fr; got += 1
+            dec.stdout.close(); dec.kill(); dec.wait()
+            if got < n:
+                print(f'base: shot {i} gave {got}/{n} frames, held the last one', flush=True)
+                fill = last or bytes([16]) * (W * H) + bytes([128]) * (W * H // 2)
+                for _ in range(n - got): enc.stdin.write(fill)
+        enc.stdin.close()
+    except BrokenPipeError: pass
+    err = enc.stderr.read().decode(errors='replace'); enc.wait()
+    if enc.returncode != 0 or not os.path.exists(dst):
+        raise RuntimeError(_ff_error('ffmpeg samenvoegen', subprocess.CompletedProcess([], enc.returncode, '', err)))
 
 def _ff_error(what, r):
     """An ffmpeg failure with something to go on: its last words, or how it stopped (killed = usually out of memory)."""

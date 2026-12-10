@@ -161,6 +161,39 @@ def _ref_timing(p, ref):
     for x, y in zip(blocks, blocks[1:]):   # back to back in the original: no gap or overlap of a few frames
         if abs(y['t0'] - x['t1']) < 0.2: x['t1'] = y['t0']
 
+def _beat_timing(p, audio):
+    """Reel made to the example's sound (not an exact remake): put every cut and every text change on the music. The planner
+    picks round times (2s, 3s, 5.5s) that ignore the sound; here each one moves to the nearest beat, half beat or clear hit."""
+    bt, P, hits = media.beats(audio)
+    if not bt and not hits: return
+    dur = float(p.get('dur') or 0)
+    cand = [(c, 0.06) for c in bt] + [(c, 0.03) for c in hits]   # (time, preference): a beat wins over a hit a few frames closer
+    if P and len(bt) >= 4: cand += [((a + b) / 2, 0.0) for a, b in zip(bt, bt[1:])]
+    tol = max(0.15, min(0.4, 0.5 * P)) if P else 0.25
+    def snap(t, lo, hi):
+        ok = [(abs(c - t) - w, c) for c, w in cand if lo <= c <= hi and abs(c - t) <= tol]
+        return round(min(ok)[1], 3) if ok else None
+    shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0']))
+    if len(shots) > 1 and dur:
+        prev = 0.0
+        for i, s in enumerate(shots[:-1]):
+            b = float(s['t1']); room = dur - 0.1 * (len(shots) - 1 - i)
+            c = snap(b, prev + 0.1, room)
+            nb = c if c is not None else round(min(max(b, prev + 0.1), room), 3)
+            s['t0'], s['t1'] = round(prev, 3), nb; prev = nb
+        shots[-1]['t0'], shots[-1]['t1'] = round(prev, 3), dur
+        p['shots'] = shots
+    blocks = sorted(p.get('blocks') or [], key=lambda b: float(b['t0']))
+    for b in blocks:
+        c = snap(float(b['t0']), 0.0, dur - 0.3) if float(b['t0']) > 0.05 else None   # words from the first frame stay there
+        if c is not None: b['t1'] = round(float(b['t1']) + c - float(b['t0']), 3); b['t0'] = c
+        c = snap(float(b['t1']), b['t0'] + 0.3, dur) if float(b['t1']) < dur - 0.05 else None
+        if c is not None: b['t1'] = c
+        b['t1'] = round(min(dur, max(b['t1'], b['t0'] + 0.3)), 3)
+    for x, y in zip(blocks, blocks[1:]):   # back to back: the next words come exactly on the beat the last ones leave
+        if abs(y['t0'] - x['t1']) < 0.25 or x['t1'] > y['t0']: x['t1'] = y['t0']
+    if blocks: p['blocks'] = blocks
+
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
@@ -198,6 +231,9 @@ def create(item_id, **_):
         if exact and ref: _ref_text_form(p, kind, ref)
         if exact and ref and kind == 'reel':
             try: _ref_timing(p, ref)
+            except Exception: traceback.print_exc()
+        elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
+            try: _beat_timing(p, ref['audio'])
             except Exception: traceback.print_exc()
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
