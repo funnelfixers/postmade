@@ -51,6 +51,8 @@ def ingest(lib_id, **_):
             try: os.remove(f)
             except OSError: pass
         db.update('library', lib_id, file=dst, kind=kind, dur=d, w=w, h=h, status='analysing')
+        try: render.motion(dst)
+        except Exception: traceback.print_exc()
         try: render.grade(dst)   # LUT once now, so every render of this clip skips it (until then renders grade on the fly)
         except Exception: traceback.print_exc()
         sp = os.path.join(config.LIB, f'{lib_id}.sheet.jpg'); media.sheet(dst, sp, n=8 if kind == 'photo' else 16)
@@ -351,6 +353,8 @@ def do_render(item_id, **_):
         # write back the text positions the engine chose, so the editor shows them
         db.update('items', item_id, status='ready', version=v, outputs=out, engine=ep, error=None)
         L('Klaar')
+        if it['kind'] == 'reel':
+            from . import diag; threading.Thread(target=diag.base_report, args=(item_id,), daemon=True).start()
         if it['kind'] == 'reel':   # same reel without text (vignette and grain stay), for your own or Instagram's captions
             try:
                 clean = render.render_reel({**ep, 'blocks': []}, os.path.join(folder, 'reel-zonder-tekst.mp4'), None, log=lambda m: None, base=base)
@@ -416,4 +420,9 @@ def grade_backlog():
         f = c.get('file')
         if c.get('status') == 'ready' and f and os.path.exists(f) and not render.graded(f):
             try: render.grade(f)
+            except Exception: traceback.print_exc()
+    for c in db.all('library'):   # frame-change index of every video (repeated frames, still shots), so the first render is not slowed down
+        f = c.get('file')
+        if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f):
+            try: render.motion(f)
             except Exception: traceback.print_exc()
