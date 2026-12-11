@@ -124,12 +124,16 @@ def track(env, fr, off=0.0):
     gap = max(1, int(0.06 * fr)); hits = []; thr = max(1.5, 0.35 * float(np.percentile(env, 99)))
     for i in range(1, env.size - 1):
         if env[i] > thr and env[i] >= env[max(0, i - gap):i + gap + 1].max(): hits.append(round(float((i + 1) / fr + off), 3))
-    ac = np.correlate(env, env, 'full')[env.size - 1:]
-    lags = np.arange(int(fr * 60 / 180), int(fr * 60 / 60) + 1)
-    lags = lags[lags < ac.size]
-    if not lags.size: return [], 0.0, hits
-    w = np.exp(-0.5 * (np.log2(60 * fr / lags / 115) / 0.9) ** 2)
-    P = float(lags[np.argmax(ac[lags] * w)])
+    ac = np.correlate(env, env, 'full')[env.size - 1:] / np.maximum(1, env.size - np.arange(env.size))
+    # The pulse (tatum): the shortest lag the envelope clearly repeats at. The beat is 1, 2 or 4 pulses, never 3: a hi-hat every
+    # 0.17s also repeats every 0.51s, and a tempo guess there put every second cut between two hits (measured 2026-12-11).
+    L = np.arange(max(2, int(0.1 * fr)), min(ac.size - 1, int(1.0 * fr) + 1))
+    if not L.size: return [], 0.0, hits
+    pk = [l for l in L if ac[l] >= ac[l - 1] and ac[l] >= ac[l + 1]]
+    if not pk: return [], 0.0, hits
+    H = max(ac[l] for l in pk); tat = next(l for l in pk if ac[l] >= 0.6 * H)
+    opts = [tat * k for k in (1, 2, 4) if fr * 60 / 180 <= tat * k <= fr * 60 / 60] or [tat]
+    P = float(min(opts, key=lambda l: abs(np.log2(60 * fr / l / 115))))
     score = env.copy(); back = -np.ones(env.size, int)
     lo, hi = int(round(P / 2)), int(round(P * 2))
     for t in range(lo, env.size):
