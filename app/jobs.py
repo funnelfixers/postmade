@@ -235,7 +235,7 @@ def create(item_id, **_):
             try: _ref_timing(p, ref)
             except Exception: traceback.print_exc()
         elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
-            try: _beat_timing(p, ref['audio'])
+            try: _beat_timing(p, ref['audio']); p['beat_v'] = 1
             except Exception: traceback.print_exc()
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
@@ -321,9 +321,21 @@ def _base_quiet(item_id, ep):
         ensure_base(item_id, ep); f.join()
     except Exception: traceback.print_exc()   # do_render tries again and reports the error
 
+def _beat_backfill(item_id, it):
+    """A reel made to the example's sound before cuts were put on the beat (or before that ran at all): put them there now, once.
+    Only when he has not moved shots in the editor himself; an exact remake keeps the example's measured cuts."""
+    p = it.get('plan') or {}; ref = it.get('ref') or {}
+    if it.get('kind') != 'reel' or p.get('beat_v') or it.get('edited') or (it.get('request') or {}).get('mode') == 'remake': return it
+    if not (ref.get('audio') and os.path.exists(ref['audio'])): return it
+    try: _beat_timing(p, ref['audio']); p['beat_v'] = 1
+    except Exception: traceback.print_exc(); return it
+    log(item_id, 'Cuts op de beat gezet')
+    return db.update('items', item_id, plan=p)
+
 def do_render(item_id, **_):
     it = db.get('items', item_id)
     try:
+        it = _beat_backfill(item_id, it)
         db.update('items', item_id, status='rendering')
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
         ep = engine_plan(it); L = lambda m: log(item_id, m)
