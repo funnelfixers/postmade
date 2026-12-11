@@ -165,12 +165,11 @@ def _ref_timing(p, ref):
 
 def _beat_timing(p, audio):
     """Reel made to the example's sound (not an exact remake): put every cut and every text change on the music. The planner
-    picks round times (2s, 3s, 5.5s) that ignore the sound; here each one moves to the nearest beat, half beat or clear hit."""
+    picks round times (2s, 3s, 5.5s) that ignore the sound; here each one moves to the nearest clear hit, else the nearest beat."""
     bt, P, hits = media.beats(audio)
     if not bt and not hits: return
     dur = float(p.get('dur') or 0)
-    cand = [(c, 0.06) for c in bt] + [(c, 0.03) for c in hits]   # (time, preference): a beat wins over a hit a few frames closer
-    if P and len(bt) >= 4: cand += [((a + b) / 2, 0.0) for a, b in zip(bt, bt[1:])]
+    cand = [(c, 0.06) for c in hits] + [(c, 0.03) for c in bt]   # (time, preference): a real hit wins over a tracked beat a few frames closer
     tol = max(0.15, min(0.4, 0.5 * P)) if P else 0.25
     def snap(t, lo, hi):
         ok = [(abs(c - t) - w, c) for c, w in cand if lo <= c <= hi and abs(c - t) <= tol]
@@ -235,7 +234,7 @@ def create(item_id, **_):
             try: _ref_timing(p, ref)
             except Exception: traceback.print_exc()
         elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
-            try: _beat_timing(p, ref['audio']); p['beat_v'] = 1
+            try: _beat_timing(p, ref['audio']); p['beat_v'] = BEAT_V
             except Exception: traceback.print_exc()
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
@@ -321,13 +320,15 @@ def _base_quiet(item_id, ep):
         ensure_base(item_id, ep); f.join()
     except Exception: traceback.print_exc()   # do_render tries again and reports the error
 
+BEAT_V = 2   # bump when the beat timing improves, so reels made to a sound get re-timed once at their next render
+
 def _beat_backfill(item_id, it):
     """A reel made to the example's sound before cuts were put on the beat (or before that ran at all): put them there now, once.
     Only when he has not moved shots in the editor himself; an exact remake keeps the example's measured cuts."""
     p = it.get('plan') or {}; ref = it.get('ref') or {}
-    if it.get('kind') != 'reel' or p.get('beat_v') or it.get('edited') or (it.get('request') or {}).get('mode') == 'remake': return it
+    if it.get('kind') != 'reel' or (p.get('beat_v') or 0) >= BEAT_V or it.get('edited') or (it.get('request') or {}).get('mode') == 'remake': return it
     if not (ref.get('audio') and os.path.exists(ref['audio'])): return it
-    try: _beat_timing(p, ref['audio']); p['beat_v'] = 1
+    try: _beat_timing(p, ref['audio']); p['beat_v'] = BEAT_V
     except Exception: traceback.print_exc(); return it
     log(item_id, 'Cuts op de beat gezet')
     return db.update('items', item_id, plan=p)
