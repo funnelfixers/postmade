@@ -163,13 +163,39 @@ def _ref_timing(p, ref):
     for x, y in zip(blocks, blocks[1:]):   # back to back in the original: no gap or overlap of a few frames
         if abs(y['t0'] - x['t1']) < 0.2: x['t1'] = y['t0']
 
-BEAT_V = 3   # bump when the beat timing improves, so reels made to a sound get re-timed once at their next render
+BEAT_V = 4   # bump when the beat timing improves, so reels made to a sound get re-timed once at their next render
 
 def _ref_cuts(ref):
     """The example's measured hard cuts (s), when it is a reel: its editor already cut them on its own sound."""
     a = (ref or {}).get('analysis') or {}
     try: return sorted(float(c) for c in a.get('cuts') or [] if float(c) > 0.05) if ref.get('kind') == 'reel' else []
     except (TypeError, ValueError): return []
+
+def _split_shots(shots, bounds):
+    """Shots on exactly these boundaries. Each piece takes the planned shot it falls in; a later piece of the same planned shot
+    jumps ahead in that clip (a visible cut, on the beat), or uses the next moving clip of the plan when the clip is a photo or
+    too short to jump in."""
+    movers = [x for x in shots if (_clip(x.get('clip_id')) or {}).get('kind') != 'photo']
+    out, seen = [], {}
+    for a, b in zip(bounds, bounds[1:]):
+        m = (a + b) / 2
+        base = next((x for x in shots if float(x['t0']) <= m < float(x['t1'])), shots[-1])
+        k = seen.get(id(base), 0); seen[id(base)] = k + 1
+        x = dict(base); x['t0'], x['t1'] = round(a, 3), round(b, 3); ln = b - a
+        if k:
+            c = _clip(base.get('clip_id')) or {}; cd = float(c.get('dur') or 0)
+            st = float(base.get('start', 0)) + float(base.get('_used', 0)) + 0.6 * k
+            if c.get('kind') == 'photo' or cd < ln + 0.3:
+                if movers:
+                    alt = movers[(movers.index(base) + k if base in movers else k) % len(movers)]
+                    x = dict(alt); x['t0'], x['t1'] = round(a, 3), round(b, 3); ac = _clip(alt.get('clip_id')) or {}
+                    x['start'] = round((float(alt.get('start', 0)) + 1.1 * k) % max(0.1, float(ac.get('dur') or 1) - ln), 3)
+            else:
+                x['start'] = round(st % max(0.1, cd - ln), 3)
+        base['_used'] = float(base.get('_used', 0)) + ln
+        x.pop('_used', None); out.append(x)
+    for x in shots: x.pop('_used', None)
+    return out
 
 def _beat_timing(p, audio, cuts=None):
     """Reel made to the example's sound (not an exact remake): put every cut and every text change on the music.
@@ -193,6 +219,16 @@ def _beat_timing(p, audio, cuts=None):
             ok = [(abs(c - t) - w, c) for c, w in cand if lo <= c <= hi and abs(c - t) <= tol]
         return round(min(ok)[1], 3) if ok else None
     shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0']))
+    if grid and shots and dur:
+        # The example's pacing, every cut of it: the planner kept skipping cuts (17 shots where the example has 38), so a fast
+        # section came out slow. Each planned shot is cut at every cut of the example inside it (on its hit in the music).
+        pts, last = [], 0.0
+        for g in grid:
+            near = [(abs(h - g), h) for h in hits if abs(h - g) <= 0.12]
+            c = round(min(near)[1] if near else g, 3)
+            if c - last >= 0.1 and dur - c >= 0.1: pts.append(c); last = c
+        p['shots'] = _split_shots(shots, [0.0] + pts + [dur])
+        shots = []
     if len(shots) > 1 and dur:
         prev, out = 0.0, []
         for i, s in enumerate(shots[:-1]):
