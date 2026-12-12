@@ -364,7 +364,7 @@ def engine_plan(it):
             c = _clip(s.get('clip_id'))
             if not c: continue
             t0 = 0.0 if not shots else shots[-1]['t1']; t1 = dur if i == len(raw) - 1 else float(s['t1'])
-            if t1 - t0 < 0.1: continue
+            if t1 - t0 < 0.03: continue   # was < 0.1: a 3-frame shot of the example (0.733 - 0.633 = 0.0999...) was dropped, so fast cuts went missing
             sp = s.get('speed'); fac = ((render._q(sp[0]) + render._q(sp[1])) / 2 if isinstance(sp, list) and len(sp) == 2 else render._q(sp or 1))
             start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac - 0.05)))
             e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}

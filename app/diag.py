@@ -20,7 +20,12 @@ def _dups(path, limit=900):
     d = np.abs(np.diff(a, axis=0)).mean(axis=(1, 2))
     rep = np.where(d < 0.15)[0]
     from .engine import render
-    hit = np.where(render._dups(np.concatenate([[255.0], d]))[1:])[0]   # repeated frames while the picture around them moves
+    # repeated frames while the picture around them moves, judged within each shot (a still 3-frame shot between two cuts is not a hitch)
+    hit = []; cut = [-1] + [i for i in range(len(d)) if d[i] > 25] + [len(d)]
+    for a0, b0 in zip(cut, cut[1:]):
+        seg = d[a0 + 1:b0]
+        if len(seg) >= 6: hit += [a0 + 1 + i for i in np.where(render._dups(np.concatenate([[255.0], seg]))[1:])[0]]
+    hit = np.array(hit, int)
     return {'frames': int(len(a)), 'hitches': int(len(hit)), 'hitch_at': [int(x) + 1 for x in hit[:60]], 'repeats': int(len(rep)), 'repeat_at': [int(x) + 1 for x in rep[:60]],
             'diff': [round(float(x), 2) for x in d[:240]]}
 
