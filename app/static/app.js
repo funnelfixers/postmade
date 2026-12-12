@@ -112,16 +112,17 @@ $('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
 $('#mkText').addEventListener('input', mkState); $('#mkUrls').addEventListener('input', mkState);
 /* examples are fetched and analysed as soon as a link is pasted, so "Maak" does not wait for it */
 let PF_T = null, PF_POLL = null;
+const igLinks = () => $('#mkUrls').value.split(/\s+/).filter(u => /instagram\.com|instagr\.am/.test(u));
 const PF_LBL = {working: 'Voorbeeld bekijken…', ready: 'Voorbeeld bekeken', error: 'Voorbeeld ophalen lukte niet, ik probeer het opnieuw bij Maak'};
 function prefetchRefs(now) {
   clearTimeout(PF_T); clearTimeout(PF_POLL);
   PF_T = setTimeout(async function go(start = true) {
-    const urls = $('#mkUrls').value.split(/\s+/).filter(u => /instagram\.com\/(?:[\w.]+\/)?(reels?|p|tv)\//.test(u));
+    const urls = igLinks();
     const el = $('#pfHint'); if (!urls.length) { el.textContent = ''; return; }
     try {
-      const st = Object.values(await post('/api/refs/prefetch', {urls, start}));
-      const k = st.includes('working') ? 'working' : st.includes('error') ? 'error' : st.every(x => x === 'ready') ? 'ready' : '';
-      el.textContent = (PF_LBL[k] || '') + (k === 'ready' && st.length > 1 ? ` (${st.length})` : '');
+      const r = await post('/api/refs/prefetch', {urls, start}); const st = Object.values(r.status || {});
+      const k = st.includes('working') ? 'working' : st.includes('invalid') ? 'invalid' : st.includes('error') ? 'error' : st.length && st.every(x => x === 'ready') ? 'ready' : '';
+      el.textContent = r.why && (k === 'invalid' || k === 'error') ? r.why : (PF_LBL[k] || '') + (k === 'ready' && st.length > 1 ? ` (${st.length})` : '');
       if (k === 'working') PF_POLL = setTimeout(() => go(false), 3000);
     } catch (e) { el.textContent = ''; }
   }, now ? 0 : 600);
@@ -130,7 +131,7 @@ $('#mkUrls').addEventListener('input', () => prefetchRefs());
 recorder($('#recBtn'), $('#mkText'), $('#recHint'));
 $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
-  const urls = $('#mkUrls').value.split(/\s+/).filter(u => u.includes('instagram.com'));
+  const urls = igLinks();
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt')};
   $('#mkGo').disabled = true; pim('scan');
   try {

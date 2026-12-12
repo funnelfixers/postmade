@@ -5,11 +5,55 @@ from . import config
 class IGError(Exception):
     pass
 
+_POST = re.compile(r'instagram\.com/(?:[\w.]+/)?(reel|reels|p|tv)/([\w-]+)')
+_resolved = {}
+
+def _resolve_share(u):
+    """instagram.com/share/... links (what the iPhone app copies now) redirect to the real /reel/<code>/ address."""
+    if u in _resolved: return _resolved[u]
+    try:
+        r = httpx.get(u, timeout=12, follow_redirects=True, headers={'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'})
+        hops = [str(h.headers.get('location', '')) for h in r.history] + [str(r.url)]
+    except Exception as e:
+        print(f'IG share link not resolved: {u} ({e})', flush=True); hops = []
+    for h in hops:
+        m = _POST.search(h)
+        if m and m.group(2) != 'audio': _resolved[u] = m; return m
+    print(f'IG share link gave no post: {u} -> {hops[-1:]}', flush=True)
+    return None
+
 def clean_url(u):
-    m = re.search(r'instagram\.com/(?:[\w.]+/)?(reel|reels|p|tv)/([\w-]+)', u)
-    if not m: raise IGError(f'Geen geldige Instagram-link: {u}')
+    """(canonical url, shortcode). Accepts every link the Instagram app copies; says plainly what is wrong otherwise."""
+    raw = (u or '').strip()
+    found = re.search(r'(?:https?://)?(?:[\w-]+\.)?(?:instagram\.com|instagr\.am)/\S*', raw)
+    link = found.group(0) if found else raw
+    link = re.sub(r'instagr\.am/', 'instagram.com/', link)
+    if not link.startswith('http'): link = 'https://' + link
+    path = re.sub(r'^https?://[^/]+', '', link).split('?')[0].split('#')[0]
+    m = None
+    if re.match(r'/share/', path): m = _resolve_share(link)
+    elif re.match(r'/(?:[\w.]+/)?(?:reels?/audio|audio)/', path):
+        print(f'IG link rejected (audio): {raw}', flush=True)
+        raise IGError('Dit is een link naar een geluid, niet naar een post. Open de reel zelf en kies Delen > Link kopiëren.')
+    else: m = _POST.search(link)
+    if not m:
+        print(f'IG link rejected: {raw}', flush=True)
+        if not found: raise IGError(f'Dit is geen Instagram-link: {raw[:80]}')
+        if re.match(r'/stories/', path): raise IGError('Stories kan ik niet ophalen. Gebruik de link van een reel of post.')
+        if re.fullmatch(r'/[\w.]+/?', path): raise IGError('Dit is een link naar een profiel, niet naar een post. Open de reel of post en kies Delen > Link kopiëren.')
+        if re.match(r'/share/', path): raise IGError('Deze deel-link kon ik niet openen. Open de reel in Instagram, kies Delen > Link kopiëren en plak hem opnieuw.')
+        raise IGError(f'Deze Instagram-link herken ik niet als reel of post: {raw[:80]}')
     kind = 'reel' if m.group(1) in ('reel', 'reels', 'tv') else 'p'
     return f'https://www.instagram.com/{kind}/{m.group(2)}/', m.group(2)
+
+def apify_error(status, text):
+    """Apify's answer in plain Dutch: an empty monthly budget must not look like a bad link."""
+    t = (text or '').lower()
+    if status == 402 or 'hard limit' in t or 'usage limit' in t or 'platform-feature-disabled' in t or 'not enough' in t:
+        return IGError('Je Apify-tegoed voor deze maand is op, dus ik kan geen nieuwe Instagram-posts ophalen. '
+                       'Verhoog de limiet in Apify (Settings > Usage & billing) of wacht tot de nieuwe maand. Links die ik al eerder bekeek werken nog wel.')
+    if status in (401, 403) and 'token' in t: return IGError('Apify accepteert de sleutel niet meer (APIFY_TOKEN in Railway). ')
+    return IGError(f'Apify gaf een fout ({status}): {text[:200]}')
 
 def fetch(url):
     """Returns the scraped post (caption, type, videoUrl, images, childPosts...)."""
@@ -18,7 +62,8 @@ def fetch(url):
     r = httpx.post('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items',
                    params={'token': config.APIFY_TOKEN, 'timeout': 180}, timeout=240,
                    json={'directUrls': [u], 'resultsType': 'posts', 'resultsLimit': 1, 'addParentData': False})
-    if r.status_code >= 300: raise IGError(f'Apify {r.status_code}: {r.text[:300]}')
+    if r.status_code >= 300:
+        print(f'Apify {r.status_code}: {r.text[:300]}', flush=True); raise apify_error(r.status_code, r.text)
     items = r.json()
     if not items or items[0].get('error'): raise IGError(f'Post niet gevonden of privé: {u}')
     it = items[0]; it['_code'] = code; it['_url'] = u
