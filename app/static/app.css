@@ -334,3 +334,5 @@ details.more>.hint:first-of-type{margin-top:0}
 .pgrid i.ck::after{content:'';position:absolute;left:7px;top:3.5px;width:4px;height:9px;border:solid var(--on);border-width:0 2px 2px 0;transform:rotate(45deg)}
 #edPick .sheet-top .addbtn{flex:none}
 #edPick .pcount{margin-bottom:90px}
+.srcrow{display:flex;align-items:center;gap:12px}
+.srcrow a{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft,#C9C0B4)}
