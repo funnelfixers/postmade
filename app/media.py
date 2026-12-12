@@ -72,9 +72,45 @@ def sheet(src, dst, n=16, cols=4, w=240, h=427, times=None):
     canvas.save(dst, quality=82)
     return times
 
+CUTS_V = 2   # bump when cut detection improves: examples analysed before get their cuts measured again
+
 def cuts(src, thr=0.22):
+    """Every hard cut (s) of a video, also between shots that look alike (dark room to dark room) and 2-3 frame shots.
+    ffmpeg's scene score alone missed those: it compares whole-picture brightness, so a montage of moody clips lost most of its
+    cuts (2026-12-12: 18 found on a reel that cuts far more often). Here every frame is compared with the one before in an 8x6
+    grid: at a cut most cells jump at once and far above what that cell was doing in the frames around it. A text change moves
+    only a few cells, camera or subject motion moves many but keeps doing so, so neither counts."""
+    import numpy as np
     r = subprocess.run(['ffmpeg', '-i', src, '-vf', f"select='gt(scene,{thr})',showinfo", '-f', 'null', '-'], capture_output=True, text=True)
-    return [round(float(x), 3) for x in re.findall(r'pts_time:([0-9.]+)', r.stderr)]
+    out = [float(x) for x in re.findall(r'pts_time:([0-9.]+)', r.stderr)]
+    try:
+        w, h, gx, gy = 96, 168, 6, 8
+        pr = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate', '-of', 'csv=p=0', src], capture_output=True, text=True)
+        a, _, b = pr.stdout.strip().partition('/'); fps = float(a) / float(b or 1) if a else 30.0
+        if not 10 <= fps <= 61: fps = 30.0
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-vf', f'scale={w}:{h},format=gray', '-vsync', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True).stdout
+        fr = np.frombuffer(raw, np.uint8)
+        n = fr.size // (w * h)
+        if n >= 6:
+            fr = fr[:n * w * h].reshape(n, gy, h // gy, gx, w // gx).astype(np.float32)
+            d = np.abs(np.diff(fr, axis=0)).mean(axis=(2, 4)).reshape(n - 1, -1)   # change per cell, frame i+1 vs i
+            m = len(d); share = np.zeros(m); tot = d.mean(axis=1)
+            for i in range(m):
+                lo, hi = max(0, i - 5), min(m, i + 6)
+                around = np.delete(d[lo:hi], i - lo, axis=0)
+                base = np.median(around, axis=0)   # what each cell normally does here (cuts nearby are the minority, so they drop out)
+                share[i] = float((d[i] > np.maximum(2.5, 3.0 * base + 1.0)).mean())
+            for i in range(m):
+                if share[i] < 0.5: continue
+                lo, hi = max(0, i - 1), min(m, i + 2)
+                if tot[i] < tot[lo:hi].max(): continue   # one cut per jump: a blended frame spreads it over two
+                out.append((i + 1) / fps)
+    except Exception:
+        import traceback; traceback.print_exc()
+    res = []
+    for t in sorted(out):
+        if t > 0.03 and (not res or t - res[-1] > 0.05): res.append(round(t, 3))
+    return res
 
 def band_changes(src, bands, fps=30, w=144, h=256):
     """Moments (s) where the picture inside each horizontal band (y0, y1 as fractions) changes abruptly: a cut, or the on-screen text

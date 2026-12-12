@@ -84,7 +84,7 @@ def _fetch_ref(item_id, url):
     if refs.status(url) != 'ready': log(item_id, 'Voorbeeld bekijken')
     ref, ready = refs.get(url)
     log(item_id, f'Voorbeeld {"stond al klaar" if ready else "bekeken"}: @{ref.get("owner", "")} ({ref["kind"]})')
-    return dict(ref)
+    return dict(refs.fresh_cuts(dict(ref)))
 
 def _ref_text_form(p, kind, ref):
     """Exact remake: text at the example's own height and size, measured in the analysis (else the planner's guess stays).
@@ -453,6 +453,13 @@ def _beat_backfill(item_id, it):
 def do_render(item_id, **_):
     it = db.get('items', item_id)
     try:
+        if it.get('kind') == 'reel' and it.get('ref') and not it.get('edited'):   # the example's cuts, measured with today's detector
+            try:
+                r2 = refs.fresh_cuts(it['ref'])
+                if r2 is not it['ref']:
+                    p0 = dict(it.get('plan') or {}); p0['beat_v'] = 0   # a reel on its sound is timed again on the full set of cuts
+                    it = db.update('items', item_id, ref=r2, plan=p0); log(item_id, f'Cuts van het voorbeeld opnieuw gemeten: {len(r2["analysis"]["cuts"])}')
+            except Exception: traceback.print_exc()
         it = _beat_backfill(item_id, it)
         if it.get('kind') == 'reel' and not it.get('edited') and it.get('plan'):   # older plans too: nothing missing, nothing left out
             try:

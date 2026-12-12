@@ -113,7 +113,7 @@ def analyze_reference(ref, folder):
             '"text_constant": true if one text block stays the whole reel, '
             '"shots": [{"t0","t1","what": short description of the shot}] using the measured cuts, '
             '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}'], max_tokens=3000, temperature=0.1)
-        res['duration'] = round(d, 3); res['cuts'] = cuts
+        res['duration'] = round(d, 3); res['cuts'] = cuts; res['cuts_v'] = media.CUTS_V
     else:
         parts = [f'{"Single image post" if ref["kind"] == "photo" else "Carousel"} with {len(ref["slides"])} slides. Original caption: {ref.get("caption", "")[:600]}']
         for i, s in enumerate(ref['slides'][:10], 1): parts += [f'Slide {i}:', ('image', s)]
