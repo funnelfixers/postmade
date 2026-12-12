@@ -62,7 +62,16 @@ def base_report(item_id):
         bases = sorted((f for f in os.listdir(d) if f.startswith('base-')), key=lambda f: os.path.getmtime(os.path.join(d, f)))
         if not bases: return
         m = _dups(os.path.join(d, bases[-1])); m.pop('diff', None); m.pop('repeat_at', None)
-        print('DIAG base ' + json.dumps({'id': item_id, 'file': bases[-1], **m}), flush=True)
+        it = db.get('items', item_id) or {}; ep = it.get('engine') or {}; ref = it.get('ref') or {}
+        cuts = [round(float(x['t1']), 3) for x in (ep.get('shots') or [])[:-1]]; fps = ep.get('fps') or 30
+        beat = {}
+        if ref.get('audio') and os.path.exists(ref['audio']):   # how far each cut (as rendered, on whole frames) is from a hit in the music
+            from . import media
+            bt, P, hits = media.beats(ref['audio'])
+            fr = [round(round(c * fps) / fps, 3) for c in cuts]
+            beat = {'period': P, 'hits': len(hits), 'cut_to_hit_ms': [round(1000 * min((abs(c - h) for h in hits), default=9)) for c in fr]}
+        print('DIAG base ' + json.dumps({'id': item_id, 'file': bases[-1], **m, 'mode': (it.get('request') or {}).get('mode'),
+                                         'beat_v': (it.get('plan') or {}).get('beat_v'), 'cuts': cuts, **beat}), flush=True)
     except Exception: traceback.print_exc()
 
 def start():

@@ -163,27 +163,46 @@ def _ref_timing(p, ref):
     for x, y in zip(blocks, blocks[1:]):   # back to back in the original: no gap or overlap of a few frames
         if abs(y['t0'] - x['t1']) < 0.2: x['t1'] = y['t0']
 
-def _beat_timing(p, audio):
-    """Reel made to the example's sound (not an exact remake): put every cut and every text change on the music. The planner
-    picks round times (2s, 3s, 5.5s) that ignore the sound; here each one moves to the nearest clear hit, else the nearest beat."""
+BEAT_V = 3   # bump when the beat timing improves, so reels made to a sound get re-timed once at their next render
+
+def _ref_cuts(ref):
+    """The example's measured hard cuts (s), when it is a reel: its editor already cut them on its own sound."""
+    a = (ref or {}).get('analysis') or {}
+    try: return sorted(float(c) for c in a.get('cuts') or [] if float(c) > 0.05) if ref.get('kind') == 'reel' else []
+    except (TypeError, ValueError): return []
+
+def _beat_timing(p, audio, cuts=None):
+    """Reel made to the example's sound (not an exact remake): put every cut and every text change on the music.
+    With the example's own cuts (cuts), every shot boundary goes to one of them (the example's pacing on this sound) and from
+    there onto the hit in the music next to it. Without them, each boundary moves to the nearest clear hit, else the nearest beat."""
     bt, P, hits = media.beats(audio)
-    if not bt and not hits: return
     dur = float(p.get('dur') or 0)
+    grid = [c for c in (cuts or []) if 0.1 <= c <= dur - 0.1] if len(cuts or []) >= 3 else []
+    if not grid and not bt and not hits: return
     cand = [(c, 0.06) for c in hits] + [(c, 0.03) for c in bt]   # (time, preference): a real hit wins over a tracked beat a few frames closer
     tol = max(0.15, min(0.4, 0.5 * P)) if P else 0.25
     def snap(t, lo, hi):
-        ok = [(abs(c - t) - w, c) for c, w in cand if lo <= c <= hi and abs(c - t) <= tol]
+        if grid:   # one of the example's cuts (its pacing), then onto the hit in the music it was meant for: template apps cut
+            # on a fixed frame grid (every 5 frames = 0.167s) while the music runs at its own tempo (0.1745s), so the example
+            # itself drifts up to 0.1s off the music by the end (measured on 'Building it around my life', 2026-12-12)
+            ok = [(abs(c - t), c) for c in grid if lo <= c <= hi]
+            if ok:
+                g = min(ok)[1]; near = [(abs(h - g), h) for h in hits if lo <= h <= hi and abs(h - g) <= 0.12]
+                return round(min(near)[1] if near else g, 3)
+        else:
+            ok = [(abs(c - t) - w, c) for c, w in cand if lo <= c <= hi and abs(c - t) <= tol]
         return round(min(ok)[1], 3) if ok else None
     shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0']))
     if len(shots) > 1 and dur:
-        prev = 0.0
+        prev, out = 0.0, []
         for i, s in enumerate(shots[:-1]):
             b = float(s['t1']); room = dur - 0.1 * (len(shots) - 1 - i)
             c = snap(b, prev + 0.1, room)
+            if c is None and grid: continue   # no cut of the example left for it: the shot merges into the next one
             nb = c if c is not None else round(min(max(b, prev + 0.1), room), 3)
-            s['t0'], s['t1'] = round(prev, 3), nb; prev = nb
-        shots[-1]['t0'], shots[-1]['t1'] = round(prev, 3), dur
-        p['shots'] = shots
+            s['t0'], s['t1'] = round(prev, 3), nb; prev = nb; out.append(s)
+        shots[-1]['t0'], shots[-1]['t1'] = round(prev, 3), dur; out.append(shots[-1])
+        p['shots'] = out
     blocks = sorted(p.get('blocks') or [], key=lambda b: float(b['t0']))
     for b in blocks:
         c = snap(float(b['t0']), 0.0, dur - 0.3) if float(b['t0']) > 0.05 else None   # words from the first frame stay there
@@ -194,6 +213,7 @@ def _beat_timing(p, audio):
     for x, y in zip(blocks, blocks[1:]):   # back to back: the next words come exactly on the beat the last ones leave
         if abs(y['t0'] - x['t1']) < 0.25 or x['t1'] > y['t0']: x['t1'] = y['t0']
     if blocks: p['blocks'] = blocks
+    p['beat_v'] = BEAT_V
 
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
@@ -234,7 +254,7 @@ def create(item_id, **_):
             try: _ref_timing(p, ref)
             except Exception: traceback.print_exc()
         elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
-            try: _beat_timing(p, ref['audio']); p['beat_v'] = BEAT_V
+            try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
             except Exception: traceback.print_exc()
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
@@ -320,15 +340,13 @@ def _base_quiet(item_id, ep):
         ensure_base(item_id, ep); f.join()
     except Exception: traceback.print_exc()   # do_render tries again and reports the error
 
-BEAT_V = 2   # bump when the beat timing improves, so reels made to a sound get re-timed once at their next render
-
 def _beat_backfill(item_id, it):
     """A reel made to the example's sound before cuts were put on the beat (or before that ran at all): put them there now, once.
     Only when he has not moved shots in the editor himself; an exact remake keeps the example's measured cuts."""
     p = it.get('plan') or {}; ref = it.get('ref') or {}
     if it.get('kind') != 'reel' or (p.get('beat_v') or 0) >= BEAT_V or it.get('edited') or (it.get('request') or {}).get('mode') == 'remake': return it
     if not (ref.get('audio') and os.path.exists(ref['audio'])): return it
-    try: _beat_timing(p, ref['audio']); p['beat_v'] = BEAT_V
+    try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
     except Exception: traceback.print_exc(); return it
     log(item_id, 'Cuts op de beat gezet')
     return db.update('items', item_id, plan=p)

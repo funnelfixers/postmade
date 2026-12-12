@@ -157,8 +157,14 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})
         dur = a.get('duration')
-        timing = (f'Duration MUST be {dur}s. Use these measured cut times as shot boundaries: {a.get("cuts")}.' if exact and dur else
-                  'Duration 8-16s. Cut on a 120 BPM grid: shot boundaries on multiples of 0.5s, mostly 1.0-2.0s shots, text blocks change on multiples of 2.0s.')
+        cuts = a.get('cuts') or []
+        if exact and dur: timing = f'Duration MUST be {dur}s. Use these measured cut times as shot boundaries: {cuts}.'
+        elif dur and len(cuts) >= 3 and (ref or {}).get('kind') == 'reel':   # his own story on the example's sound: cut where its editor cut
+            timing = (f'The reel uses the example\'s sound, so it must be cut on that sound. Duration: at most {dur}s (8-16s). '
+                      f'The example\'s measured cuts, which sit exactly on the beats of its sound: {cuts}. Every shot boundary and every text '
+                      'change MUST be one of these times, never a time in between. Follow the example\'s pacing: where it cuts fast, cut on '
+                      'each of those cuts; where it holds, hold. You may skip a cut to keep a shot longer.')
+        else: timing = 'Duration 8-16s. Cut on a 120 BPM grid: shot boundaries on multiples of 0.5s, mostly 1.0-2.0s shots, text blocks change on multiples of 2.0s.'
         ask = ('Return {"title", "kind": "reel", "dur": seconds, '
                '"shots": [{"t0", "t1", "clip_id": id from LIBRARY, "start": second inside that clip (inside a good segment), "speed": optional whole-number speed-up 2 or 3, or a ramp like [3, 1] for movement (whole numbers only and never below 1: 1.5x or 0.85x plays as a stutter)}], '
                '"blocks": [{"t0", "t1", "lines": ["text with one *lime* span"]}], "text_size": "small|medium|large", '
