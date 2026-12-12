@@ -35,6 +35,23 @@ def _build(url, code):
         db.put('refs', code, ref)
         return ref
 
+def fresh_cuts(ref):
+    """The example's cuts measured with the current detector (media.CUTS_V). Older analyses missed cuts between look-alike
+    shots; they are measured again once from the saved video and kept, on this ref and in the cache."""
+    a = (ref or {}).get('analysis') or {}
+    if not ref or ref.get('kind') != 'reel' or (a.get('cuts_v') or 1) >= media.CUTS_V: return ref
+    v = ref.get('video')
+    if not v or not os.path.exists(v): return ref
+    try: cuts = media.cuts(v)
+    except Exception: traceback.print_exc(); return ref
+    print(f'ref cuts measured again: {len(a.get("cuts") or [])} -> {len(cuts)} ({ref.get("url")})', flush=True)
+    ref = dict(ref, analysis=dict(a, cuts=cuts, cuts_v=media.CUTS_V))
+    try:
+        _, code = instagram.clean_url(ref.get('url') or ''); r = db.get('refs', code)
+        if r and r.get('analysis'): r['analysis'] = dict(r['analysis'], cuts=cuts, cuts_v=media.CUTS_V); db.put('refs', code, r)
+    except Exception: traceback.print_exc()
+    return ref
+
 def reanalyse(url):
     """Run the analysis again on the files already saved (an older analysis without measured text size/position)."""
     _, code = instagram.clean_url(url); r = cached(code)
