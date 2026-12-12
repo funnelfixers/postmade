@@ -51,7 +51,7 @@ def _claim(code):
 
 def _run(u, code, ev):
     try:
-        r = _build(u, code); _failed.discard(code); return r
+        r = _build(u, code); _failed.pop(code, None); return r
     except Exception as e:
         _failed[code] = str(e) if isinstance(e, instagram.IGError) else 'Voorbeeld ophalen lukte niet'; raise
     finally:
