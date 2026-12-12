@@ -75,6 +75,20 @@ def base_report(item_id):
             bt, P, hits = media.beats(ref['audio'])
             fr = [round(round(c * fps) / fps, 3) for c in cuts]
             beat = {'period': P, 'hits': len(hits), 'cut_to_hit_ms': [round(1000 * min((abs(c - h) for h in hits), default=9)) for c in fr]}
+        # the self-check: every planned shot rendered, and for an exact remake every cut of the example is in the reel
+        plan_n = len((it.get('plan') or {}).get('shots') or []); a = ref.get('analysis') or {}; dur = float(ep.get('dur') or 0)
+        check = {'plan_shots': plan_n, 'engine_shots': len(ep.get('shots') or []), 'frames_want': int(round(dur * fps))}
+        bad = []
+        if check['engine_shots'] != plan_n: bad.append('shots dropped')
+        if abs(m.get('frames', 0) - check['frames_want']) > 1: bad.append('frame count')
+        if (it.get('request') or {}).get('mode') == 'remake' and ref.get('kind') == 'reel':
+            rc = [float(c) for c in a.get('cuts') or [] if 0.03 < float(c) < dur - 0.03]
+            miss = [c for c in rc if min((abs(c - x) for x in cuts), default=9) > 1.5 / fps]
+            check['ref_cuts'] = len(rc); check['missing_cuts'] = miss
+            if miss: bad.append('example cuts missing')
+        check['ok'] = not bad; check['bad'] = bad
+        db.update('items', item_id, check=check)
+        print('DIAG check ' + json.dumps({'id': item_id, **check}), flush=True)
         print('DIAG base ' + json.dumps({'id': item_id, 'file': bases[-1], **m, 'mode': (it.get('request') or {}).get('mode'),
                                          'beat_v': (it.get('plan') or {}).get('beat_v'), 'cuts': cuts, **beat}), flush=True)
     except Exception: traceback.print_exc()
