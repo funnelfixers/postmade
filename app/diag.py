@@ -20,7 +20,12 @@ def _dups(path, limit=900):
     d = np.abs(np.diff(a, axis=0)).mean(axis=(1, 2))
     rep = np.where(d < 0.15)[0]
     from .engine import render
-    hit = np.where(render._dups(np.concatenate([[255.0], d]))[1:])[0]   # repeated frames while the picture around them moves
+    # repeated frames while the picture around them moves, judged within each shot (a still 3-frame shot between two cuts is not a hitch)
+    hit = []; cut = [-1] + [i for i in range(len(d)) if d[i] > 25] + [len(d)]
+    for a0, b0 in zip(cut, cut[1:]):
+        seg = d[a0 + 1:b0]
+        if len(seg) >= 6: hit += [a0 + 1 + i for i in np.where(render._dups(np.concatenate([[255.0], seg]))[1:])[0]]
+    hit = np.array(hit, int)
     return {'frames': int(len(a)), 'hitches': int(len(hit)), 'hitch_at': [int(x) + 1 for x in hit[:60]], 'repeats': int(len(rep)), 'repeat_at': [int(x) + 1 for x in rep[:60]],
             'diff': [round(float(x), 2) for x in d[:240]]}
 
@@ -70,6 +75,20 @@ def base_report(item_id):
             bt, P, hits = media.beats(ref['audio'])
             fr = [round(round(c * fps) / fps, 3) for c in cuts]
             beat = {'period': P, 'hits': len(hits), 'cut_to_hit_ms': [round(1000 * min((abs(c - h) for h in hits), default=9)) for c in fr]}
+        # the self-check: every planned shot rendered, and for an exact remake every cut of the example is in the reel
+        plan_n = len((it.get('plan') or {}).get('shots') or []); a = ref.get('analysis') or {}; dur = float(ep.get('dur') or 0)
+        check = {'plan_shots': plan_n, 'engine_shots': len(ep.get('shots') or []), 'frames_want': int(round(dur * fps))}
+        bad = []
+        if check['engine_shots'] != plan_n: bad.append('shots dropped')
+        if abs(m.get('frames', 0) - check['frames_want']) > 1: bad.append('frame count')
+        if (it.get('request') or {}).get('mode') == 'remake' and ref.get('kind') == 'reel':
+            rc = [float(c) for c in a.get('cuts') or [] if 0.03 < float(c) < dur - 0.03]
+            miss = [c for c in rc if min((abs(c - x) for x in cuts), default=9) > 1.5 / fps]
+            check['ref_cuts'] = len(rc); check['missing_cuts'] = miss
+            if miss: bad.append('example cuts missing')
+        check['ok'] = not bad; check['bad'] = bad
+        db.update('items', item_id, check=check)
+        print('DIAG check ' + json.dumps({'id': item_id, **check}), flush=True)
         print('DIAG base ' + json.dumps({'id': item_id, 'file': bases[-1], **m, 'mode': (it.get('request') or {}).get('mode'),
                                          'beat_v': (it.get('plan') or {}).get('beat_v'), 'cuts': cuts, **beat}), flush=True)
     except Exception: traceback.print_exc()

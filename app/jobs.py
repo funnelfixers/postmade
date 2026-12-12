@@ -197,6 +197,27 @@ def _split_shots(shots, bounds):
     for x in shots: x.pop('_used', None)
     return out
 
+def _whole_plan(p, ref=None, exact=False):
+    """Nothing of a reel plan may get lost on the way to the render. An exact remake has one shot per shot of the example (every
+    measured cut, also the 2-3 frame ones); a shot whose clip is gone or not ready gets another library video instead of being
+    left out (leaving it out stretched the shot before it over the gap); shots run back to back from 0 to the end."""
+    shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0'])); dur = float(p.get('dur') or 0)
+    if not shots or not dur: return
+    if exact and ref:
+        cuts = [c for c in _ref_cuts(ref) if 0.03 < c < dur - 0.03]
+        if cuts and len(shots) != len(cuts) + 1:
+            print(f'plan had {len(shots)} shots, example has {len(cuts) + 1}: split on every example cut', flush=True)
+            shots = _split_shots(shots, [0.0] + cuts + [dur])
+    spare = [c['id'] for c in planner.catalog() if c.get('type') != 'photo' and _clip(c['id'])]
+    for i, s in enumerate(shots):
+        if not _clip(s.get('clip_id')) and spare:
+            print(f'shot {s.get("t0")}: clip {s.get("clip_id")} not usable, replaced', flush=True)
+            s['clip_id'] = spare[i % len(spare)]; s['start'] = 0.0
+    t = 0.0
+    for i, s in enumerate(shots):
+        s['t0'] = round(t, 3); s['t1'] = round(dur if i == len(shots) - 1 else max(float(s['t1']), t + 0.03), 3); t = s['t1']
+    p['shots'] = shots
+
 def _words(*xs):
     return {w for x in xs for w in re.findall(r'[a-z]{4,}', str(x or '').lower())}
 
@@ -327,6 +348,8 @@ def create(item_id, **_):
             try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
             except Exception: traceback.print_exc()
         if kind == 'reel':
+            try: _whole_plan(p, ref, exact)
+            except Exception: traceback.print_exc()
             try: _fresh_clips(p)
             except Exception: traceback.print_exc()
         pre = None
@@ -362,9 +385,12 @@ def engine_plan(it):
         raw = sorted(p['shots'], key=lambda s: float(s['t0']))
         for i, s in enumerate(raw):
             c = _clip(s.get('clip_id'))
-            if not c: continue
+            if not c:   # clip deleted since the plan was made: other footage in its place, never a hole (the shot before it would stretch over the cut)
+                c = next((x for x in (_clip(y.get('clip_id')) for y in raw[i + 1:] + raw[:i][::-1]) if x and x.get('kind') != 'photo'), None)
+                if not c: continue
+                s = dict(s, start=0.0); print(f'engine_plan: clip {s.get("clip_id")} gone, shot {s.get("t0")} uses {c["id"]}', flush=True)
             t0 = 0.0 if not shots else shots[-1]['t1']; t1 = dur if i == len(raw) - 1 else float(s['t1'])
-            if t1 - t0 < 0.1: continue
+            if t1 - t0 < 0.03: continue   # was < 0.1: a 3-frame shot of the example (0.733 - 0.633 = 0.0999...) was dropped, so fast cuts went missing
             sp = s.get('speed'); fac = ((render._q(sp[0]) + render._q(sp[1])) / 2 if isinstance(sp, list) and len(sp) == 2 else render._q(sp or 1))
             start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac - 0.05)))
             e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}
@@ -428,6 +454,14 @@ def do_render(item_id, **_):
     it = db.get('items', item_id)
     try:
         it = _beat_backfill(item_id, it)
+        if it.get('kind') == 'reel' and not it.get('edited') and it.get('plan'):   # older plans too: nothing missing, nothing left out
+            try:
+                p = it['plan']; n0 = len(p.get('shots') or []); ids0 = [x.get('clip_id') for x in p.get('shots') or []]
+                _whole_plan(p, it.get('ref'), (it.get('request') or {}).get('mode') == 'remake')
+                if len(p['shots']) != n0: _fresh_clips(p)
+                if len(p['shots']) != n0 or [x.get('clip_id') for x in p['shots']] != ids0:
+                    log(item_id, f'Plan aangevuld: {n0} -> {len(p["shots"])} shots'); it = db.update('items', item_id, plan=p)
+            except Exception: traceback.print_exc()
         db.update('items', item_id, status='rendering')
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
         ep = engine_plan(it); L = lambda m: log(item_id, m)
