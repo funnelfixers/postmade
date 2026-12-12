@@ -221,6 +221,8 @@ def _whole_plan(p, ref=None, exact=False):
 def _words(*xs):
     return {w for x in xs for w in re.findall(r'[a-z]{4,}', str(x or '').lower())}
 
+START_V = 2   # how _start_for picks the moment of a clip; plans made before it are redone once at their next render
+
 def _start_for(c, ln, shown):
     """Where in library video c a shot of ln seconds starts. Not in the first or last bit of the video (pressing record, lowering
     the phone), with enough video after it (a 24 fps clip uses 1.25x its screen time), in a stretch the analysis called good when
@@ -234,6 +236,8 @@ def _start_for(c, ln, shown):
     good = [(float(a), float(b)) for a, b in (c.get('good') or [])]
     ok = [t for t in opts if any(a <= t and t + ln <= b for a, b in good)]
     if ok: opts = ok
+    new = [t for t in opts if all(abs(t - q) >= ln + 0.3 for q in shown)]   # never a moment that was on screen already, while there is another
+    if new: opts = new
     f = c.get('file') or (_clip(c.get('id')) or {}).get('file')
     def score(t):
         far = min([abs(t - q) for q in shown] or [3.0])
@@ -273,7 +277,7 @@ def _fresh_clips(p):
                         for k in ('sc', 'px', 'py', 'flip', 'adj', 'fit', 'framing'): s.pop(k, None)
                     cid = s['clip_id'] = c['id']; s['start'] = _start_for(c, ln, starts.get(cid, []))
         used.add(cid); starts.setdefault(cid, []).append(float(s.get('start') or 0)); last[cid] = n; prev_id = cid
-    p['shots'] = shots
+    p['shots'] = shots; p['start_v'] = START_V
 
 def _beat_timing(p, audio, cuts=None):
     """Reel made to the example's sound (not an exact remake): put every cut and every text change on the music.
@@ -500,8 +504,12 @@ def do_render(item_id, **_):
             try:
                 p = it['plan']; n0 = len(p.get('shots') or []); ids0 = [x.get('clip_id') for x in p.get('shots') or []]
                 _whole_plan(p, it.get('ref'), (it.get('request') or {}).get('mode') == 'remake')
-                if len(p['shots']) != n0: _fresh_clips(p)
-                if len(p['shots']) != n0 or [x.get('clip_id') for x in p['shots']] != ids0:
+                # also once for every reel planned before START_V: its clips that come back get a new moment (they sat at the
+                # very end of the video), so 'Opnieuw maken' repairs an older reel
+                old_v = p.get('start_v')
+                if len(p['shots']) != n0 or old_v != START_V: _fresh_clips(p)
+                if len(p['shots']) != n0 or [x.get('clip_id') for x in p['shots']] != ids0 or old_v != START_V:
+                    p['start_v'] = START_V
                     log(item_id, f'Plan aangevuld: {n0} -> {len(p["shots"])} shots'); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
         db.update('items', item_id, status='rendering')

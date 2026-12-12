@@ -255,7 +255,7 @@ def motion(clip):
     except OSError: pass
     return d
 
-def _dups(d):
+def _dups(d, floor=0.3):
     """Repeated frames: no change while the frames around it do move. They come from a 24 fps phone clip stored at 30 fps (every
     5th frame), and from clips filmed in low light, where the iPhone drops to fewer frames per second at irregular moments.
     Shown at a steady rate they are the hitches. A still or slow shot (little change anywhere) has none."""
@@ -263,7 +263,7 @@ def _dups(d):
     # against the upper quartile around it, not the median: in low light the phone can repeat more than half of the frames,
     # and then the median itself is a repeated frame and none of them were found (they played as a stutter)
     med = np.array([np.percentile(d[max(1, i - 4):i + 5], 75) if i else 0 for i in range(len(d))])
-    return (med > 0.3) & (d < 0.25 * med)
+    return (med > floor) & (d < 0.25 * med)
 
 def _keep(clip, start, need):
     """Source frame numbers (counted from the returned start) a shot shows: every frame that is a new picture, need of them.

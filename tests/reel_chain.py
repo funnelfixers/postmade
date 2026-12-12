@@ -36,9 +36,11 @@ def main():
         durs = [8.7, 24.5, 30.5, 11.8, 14.1, 13.8, 6.0, 49.5, 10.1, 16.4, 7.1, 61.2, 23.2, 25.8, 7.9, 10.4, 38.6, 6.0, 13.1, 58.6]
         for i in range(n_clips):
             kind = kinds[i % len(kinds)]; cd = durs[i % len(durs)]; f = os.path.join(config.LIB, f'clip{i:02d}.mp4')
-            src = ['testsrc2', 'mandelbrot', 'life=mold=10:ratio=0.3', 'cellauto', 'testsrc2'][i % 5]; sep = ':' if '=' in src else '='
-            look = f'hue=h={i * 47}:s={0.6 + 0.1 * (i % 5)},rotate={0.02 * (i + 1)}*t:fillcolor=black'
-            vf = {'low': look + ',fps=13', 'still': f"select='eq(n\\,0)',loop=loop=-1:size=1,{look.split(',')[0]},noise=c0s=2:c0f=t",
+            src = ['testsrc2', 'testsrc', 'smptehdbars', 'rgbtestsrc', 'pal75bars'][i % 5]; sep = ':' if '=' in src else '='
+            # its own colour and a block at its own place: two of the black-and-white patterns in a row looked like one shot
+            own = f'hue=h={i * 47}:s={0.6 + 0.1 * (i % 5)},drawbox=x={i * 67 % 340}:y={i * 131 % 560}:w=200:h=400:color=0x{(i * 2654435761) % 0xFFFFFF:06x}:t=fill,lutrgb=r=val*{0.35 + 0.65 * (i * 7 % 10) / 9:.2f}:g=val*{0.35 + 0.65 * (i * 3 % 10) / 9:.2f}:b=val*{0.35 + 0.65 * (i * 9 % 10) / 9:.2f}'
+            look = own + f',rotate={0.02 * (i % 7 + 1)}*t:fillcolor=black'   # slow turns: handheld footage, not a whip pan
+            vf = {'low': look + ',fps=13', 'still': f"select='eq(n\\,0)',loop=loop=-1:size=1,{own},noise=c0s=2:c0f=t",
                   'half': look + f',tpad=stop_mode=clone:stop_duration={cd / 2:.2f}'}.get(kind, look)
             subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-t', f'{cd / 2 if kind == "half" else cd}', '-i',
                             f'{src}{sep}size=540x960:rate={24 if kind in ("24", "half") else 30}', '-t', f'{cd}',
@@ -59,6 +61,7 @@ def main():
                 jobs._whole_plan(p, ref, mode == 'remake'); jobs._fresh_clips(p)
                 it = {'plan': p, 'kind': 'reel', 'ref': ref, 'request': {'mode': mode}}
                 ep = jobs.engine_plan(it); out = os.path.join(tmp, f'{code}-{mode}.mp4'); render.render_base(ep, out)
+                json.dump(ep, open(out + '.json', 'w'))   # to look into a failure
                 fps = ep['fps']; frames = int(subprocess.run(['ffprobe', '-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', out],
                                                              capture_output=True, text=True).stdout.strip().strip(',') or 0)
                 planned = [round(float(s['t1']), 3) for s in ep['shots'][:-1]]; seen = media.cuts(out)

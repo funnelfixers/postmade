@@ -23,10 +23,10 @@ def _dups(path, limit=900, cut_frames=None):
     # repeated frames while the picture around them moves, judged within each shot (a still 3-frame shot between two cuts is not a hitch)
     # shot borders: the planned cuts when known (cut_frames = first frame of each next shot), plus every big jump in the picture
     cut = sorted({-1, len(d)} | {i for i in range(len(d)) if d[i] > 25} | {int(f) - 1 for f in (cut_frames or []) if 0 < int(f) <= len(d)})
-    hit = []
+    hit = []   # floor 1.0: where less than that moves a repeat cannot be seen, and sensor noise alone looked like one
     for a0, b0 in zip(cut, cut[1:]):
         seg = d[a0 + 1:b0]
-        if len(seg) >= 6: hit += [a0 + 1 + i for i in np.where(render._dups(np.concatenate([[255.0], seg]))[1:])[0]]
+        if len(seg) >= 6: hit += [a0 + 1 + i for i in np.where(render._dups(np.concatenate([[255.0], seg]), 1.0)[1:])[0]]
     hit = np.array(hit, int)
     return {'frames': int(len(a)), 'hitches': int(len(hit)), 'hitch_at': [int(x) + 1 for x in hit[:60]], 'repeats': int(len(rep)), 'repeat_at': [int(x) + 1 for x in rep[:60]],
             'diff': [round(float(x), 2) for x in d[:240]]}
