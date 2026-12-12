@@ -75,18 +75,28 @@ def base_report(item_id):
             bt, P, hits = media.beats(ref['audio'])
             fr = [round(round(c * fps) / fps, 3) for c in cuts]
             beat = {'period': P, 'hits': len(hits), 'cut_to_hit_ms': [round(1000 * min((abs(c - h) for h in hits), default=9)) for c in fr]}
-        # the self-check: every planned shot rendered, and for an exact remake every cut of the example is in the reel
+        # the self-check, measured on the rendered video itself: every planned shot rendered, the length right, and every cut
+        # that should be there (the example's for a remake, else the plan's) found back as a real cut in the picture
+        from . import media
         plan_n = len((it.get('plan') or {}).get('shots') or []); a = ref.get('analysis') or {}; dur = float(ep.get('dur') or 0)
-        check = {'plan_shots': plan_n, 'engine_shots': len(ep.get('shots') or []), 'frames_want': int(round(dur * fps))}
+        check = {'plan_shots': plan_n, 'engine_shots': len(ep.get('shots') or []), 'frames_want': int(round(dur * fps)), 'frames': m.get('frames', 0), 'fps': fps}
         bad = []
         if check['engine_shots'] != plan_n: bad.append('shots dropped')
         if abs(m.get('frames', 0) - check['frames_want']) > 1: bad.append('frame count')
-        if (it.get('request') or {}).get('mode') == 'remake' and ref.get('kind') == 'reel':
-            rc = [float(c) for c in a.get('cuts') or [] if 0.03 < float(c) < dur - 0.03]
-            miss = [c for c in rc if min((abs(c - x) for x in cuts), default=9) > 1.5 / fps]
-            check['ref_cuts'] = len(rc); check['missing_cuts'] = miss
+        remake = (it.get('request') or {}).get('mode') == 'remake' and ref.get('kind') == 'reel'
+        want = [float(c) for c in a.get('cuts') or [] if 0.03 < float(c) < dur - 0.03] if remake else cuts
+        tol = 1.5 / fps
+        if remake:
+            miss = [c for c in want if min((abs(c - x) for x in cuts), default=9) > tol]
+            check['ref_cuts'] = len(want); check['missing_cuts'] = miss
             if miss: bad.append('example cuts missing')
-        check['ok'] = not bad; check['bad'] = bad
+        try:
+            seen = media.cuts(os.path.join(d, bases[-1]))
+            unseen = [round(c, 3) for c in want if min((abs(c - x) for x in seen), default=9) > tol]
+            check.update(want_cuts=len(want), seen_cuts=len(want) - len(unseen), unseen=unseen[:40], extra_cuts=len([x for x in seen if min((abs(c - x) for c in want), default=9) > tol]))
+            if len(unseen) > max(1, 0.1 * len(want)): bad.append('cuts not visible')   # a few can hide between two look-alike clips
+        except Exception: traceback.print_exc()
+        check['ok'] = not bad; check['bad'] = bad; check['v'] = it.get('version'); check['remake'] = bool(remake)
         db.update('items', item_id, check=check)
         print('DIAG check ' + json.dumps({'id': item_id, **check}), flush=True)
         print('DIAG base ' + json.dumps({'id': item_id, 'file': bases[-1], **m, 'mode': (it.get('request') or {}).get('mode'),

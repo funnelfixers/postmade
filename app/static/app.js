@@ -271,6 +271,7 @@ function renderItem(it) {
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
+  if (has && reel) h += checkView(it);
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
   if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Deel naar Instagram</button></div>
     <p class="subtle">Kies Instagram in het deelmenu, dan ${reel ? 'Reel' : 'Bericht'}. De caption staat al op je klembord: plakken, ${reel ? 'geluid toevoegen, ' : ''}posten of inplannen.</p>
@@ -283,6 +284,14 @@ function renderItem(it) {
   h += `<div class="linkrow">${has ? `<a href="${reel ? it.media.video : it.media.zip}" download>Download</a>` : ''}${has && it.media.clean ? `<a href="${it.media.clean}" download>Zonder tekst</a>` : ''}<button id="archItem">${it.archived ? 'Terugzetten' : 'Archiveren'}</button><button class="danger" id="delItem">Verwijderen</button></div>`;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Maak reel</button><button class="btn" data-make="carousel">Maak carousel</button></div>`;
   b.innerHTML = h; bindItem(it); growAll(b);
+}
+/* the render's own check: are all cuts that should be there really in the video */
+function checkView(it) {
+  const c = it.check; if (!c || c.v !== it.version || c.want_cuts == null) return '';
+  const what = c.remake ? 'cuts van het origineel' : 'geplande cuts';
+  if (c.ok) return `<p class="subtle">Gecontroleerd: ${c.seen_cuts} van ${c.want_cuts} ${what} zitten erin.</p>`;
+  const why = {'shots dropped': 'er zijn shots weggevallen', 'frame count': 'de lengte klopt niet', 'example cuts missing': `${(c.missing_cuts || []).length} cuts van het origineel ontbreken`, 'cuts not visible': `${(c.unseen || []).length} cuts zijn niet zichtbaar in het beeld`};
+  return `<p class="err">Controle: ${(c.bad || []).map(b => why[b] || b).join(', ')} (${c.seen_cuts ?? '?'} van ${c.want_cuts ?? '?'} ${what}). Laat hem opnieuw maken of meld het.</p>`;
 }
 function conceptView(it) {
   const c = it.concept;
