@@ -197,6 +197,40 @@ def _split_shots(shots, bounds):
     for x in shots: x.pop('_used', None)
     return out
 
+def _words(*xs):
+    return {w for x in xs for w in re.findall(r'[a-z]{4,}', str(x or '').lower())}
+
+def _fresh_clips(p):
+    """Every shot of a reel shows other footage: with the example's fast pacing a reel has 20-40 shots, and the plan (or the
+    split at every example cut) kept coming back to the same few clips. A shot whose clip was already on screen gets the
+    unused library video that fits it best (same people/light, words of the planned clip). Only when the library has no
+    unused video left does a clip come back, at a moment far from where it was shown before."""
+    shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0']))
+    if len(shots) < 2: return
+    lib = [c for c in planner.catalog() if c.get('type') != 'photo' and _clip(c['id'])]
+    used, starts = set(), {}
+    for s in shots:
+        cid = s.get('clip_id'); ln = float(s['t1']) - float(s['t0'])
+        if cid in used:
+            was = _clip(cid) or {}
+            want = _words(was.get('desc'), was.get('tags'), s.get('what'))
+            free = [c for c in lib if c['id'] not in used and float(c.get('dur') or 0) >= ln + 0.2]
+            if free:
+                def fit(c):
+                    return (len(want & _words(c.get('desc'), c.get('tags'))) + 2 * (c.get('people') == was.get('people'))
+                            + (c.get('light') == was.get('light')) - 0.5 * min(4, c.get('used') or 0))
+                c = max(free, key=fit); good = c.get('good') or []
+                st = next((a for a, b in good if b - a >= ln), 0.0)
+                for k in ('sc', 'px', 'py', 'flip', 'adj', 'fit', 'framing'): s.pop(k, None)
+                s['clip_id'] = c['id']; s['start'] = round(min(st, max(0.0, float(c['dur']) - ln - 0.05)), 3); cid = c['id']
+            else:   # library exhausted: same clip, but the moment furthest from what was already shown
+                cd = float(was.get('dur') or 0); prev = starts.get(cid, [])
+                if cd > ln + 0.3 and prev:
+                    opts = [i * 0.25 for i in range(int((cd - ln - 0.05) / 0.25) + 1)]
+                    s['start'] = round(max(opts, key=lambda t: min(abs(t - q) for q in prev)), 3)
+        used.add(cid); starts.setdefault(cid, []).append(float(s.get('start') or 0))
+    p['shots'] = shots
+
 def _beat_timing(p, audio, cuts=None):
     """Reel made to the example's sound (not an exact remake): put every cut and every text change on the music.
     With the example's own cuts (cuts), every shot boundary goes to one of them (the example's pacing on this sound) and from
@@ -291,6 +325,9 @@ def create(item_id, **_):
             except Exception: traceback.print_exc()
         elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
             try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
+            except Exception: traceback.print_exc()
+        if kind == 'reel':
+            try: _fresh_clips(p)
             except Exception: traceback.print_exc()
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
