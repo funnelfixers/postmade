@@ -45,10 +45,11 @@ def fresh_cuts(ref):
     try: cuts = media.cuts(v)
     except Exception: traceback.print_exc(); return ref
     print(f'ref cuts measured again: {len(a.get("cuts") or [])} -> {len(cuts)} ({ref.get("url")})', flush=True)
-    ref = dict(ref, analysis=dict(a, cuts=cuts, cuts_v=media.CUTS_V))
+    fps = round(media.video_fps(v), 3)
+    ref = dict(ref, analysis=dict(a, cuts=cuts, cuts_v=media.CUTS_V, fps=fps))
     try:
         _, code = instagram.clean_url(ref.get('url') or ''); r = db.get('refs', code)
-        if r and r.get('analysis'): r['analysis'] = dict(r['analysis'], cuts=cuts, cuts_v=media.CUTS_V); db.put('refs', code, r)
+        if r and r.get('analysis'): r['analysis'] = dict(r['analysis'], cuts=cuts, cuts_v=media.CUTS_V, fps=fps); db.put('refs', code, r)
     except Exception: traceback.print_exc()
     return ref
 

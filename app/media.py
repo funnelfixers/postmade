@@ -72,7 +72,15 @@ def sheet(src, dst, n=16, cols=4, w=240, h=427, times=None):
     canvas.save(dst, quality=82)
     return times
 
-CUTS_V = 2   # bump when cut detection improves: examples analysed before get their cuts measured again
+def video_fps(src):
+    """Frames per second of a video (30.0 when it cannot be read)."""
+    try:
+        pr = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate', '-of', 'csv=p=0', src], capture_output=True, text=True)
+        a, _, b = pr.stdout.strip().strip(',').partition('/'); fps = float(a) / float(b or 1)
+        return fps if 10 <= fps <= 61 else 30.0
+    except Exception: return 30.0
+
+CUTS_V = 3   # bump when cut detection improves: examples analysed before get their cuts measured again
 
 def cuts(src, thr=0.22):
     """Every hard cut (s) of a video, also between shots that look alike (dark room to dark room) and 2-3 frame shots.
@@ -85,9 +93,7 @@ def cuts(src, thr=0.22):
     out = [float(x) for x in re.findall(r'pts_time:([0-9.]+)', r.stderr)]
     try:
         w, h, gx, gy = 96, 168, 6, 8
-        pr = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate', '-of', 'csv=p=0', src], capture_output=True, text=True)
-        a, _, b = pr.stdout.strip().partition('/'); fps = float(a) / float(b or 1) if a else 30.0
-        if not 10 <= fps <= 61: fps = 30.0
+        fps = video_fps(src)
         raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-vf', f'scale={w}:{h},format=gray', '-vsync', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True).stdout
         fr = np.frombuffer(raw, np.uint8)
         n = fr.size // (w * h)
@@ -96,14 +102,15 @@ def cuts(src, thr=0.22):
             d = np.abs(np.diff(fr, axis=0)).mean(axis=(2, 4)).reshape(n - 1, -1)   # change per cell, frame i+1 vs i
             m = len(d); share = np.zeros(m); tot = d.mean(axis=1)
             for i in range(m):
-                lo, hi = max(0, i - 5), min(m, i + 6)
-                around = np.delete(d[lo:hi], i - lo, axis=0)
-                base = np.median(around, axis=0)   # what each cell normally does here (cuts nearby are the minority, so they drop out)
+                # what each cell normally does, on the calmer side of this frame: a cut out of a busy handheld shot into a still
+                # one only stands out against the still side (missed on 'Therapy', frame 92, with one window around the frame)
+                sides = [np.median(x, axis=0) for x in (d[max(0, i - 4):i], d[i + 1:i + 5]) if len(x) >= 2]
+                base = np.minimum.reduce(sides) if sides else np.zeros(d.shape[1])
                 share[i] = float((d[i] > np.maximum(2.5, 3.0 * base + 1.0)).mean())
             for i in range(m):
                 if share[i] < 0.5: continue
-                lo, hi = max(0, i - 1), min(m, i + 2)
-                if tot[i] < tot[lo:hi].max(): continue   # one cut per jump: a blended frame spreads it over two
+                nb = [tot[j] for j in (i - 1, i + 1) if 0 <= j < m]
+                if nb and tot[i] < 1.5 * max(nb): continue   # a jump, not the edge of ongoing motion; a blended cut counts once
                 out.append((i + 1) / fps)
     except Exception:
         import traceback; traceback.print_exc()

@@ -229,8 +229,8 @@ def _fresh_clips(p):
     shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0']))
     if len(shots) < 2: return
     lib = [c for c in planner.catalog() if c.get('type') != 'photo' and _clip(c['id'])]
-    used, starts = set(), {}
-    for s in shots:
+    used, starts, last, prev_id = set(), {}, {}, None
+    for n, s in enumerate(shots):
         cid = s.get('clip_id'); ln = float(s['t1']) - float(s['t0'])
         if cid in used:
             was = _clip(cid) or {}
@@ -244,12 +244,18 @@ def _fresh_clips(p):
                 st = next((a for a, b in good if b - a >= ln), 0.0)
                 for k in ('sc', 'px', 'py', 'flip', 'adj', 'fit', 'framing'): s.pop(k, None)
                 s['clip_id'] = c['id']; s['start'] = round(min(st, max(0.0, float(c['dur']) - ln - 0.05)), 3); cid = c['id']
-            else:   # library exhausted: same clip, but the moment furthest from what was already shown
-                cd = float(was.get('dur') or 0); prev = starts.get(cid, [])
-                if cd > ln + 0.3 and prev:
-                    opts = [i * 0.25 for i in range(int((cd - ln - 0.05) / 0.25) + 1)]
-                    s['start'] = round(max(opts, key=lambda t: min(abs(t - q) for q in prev)), 3)
-        used.add(cid); starts.setdefault(cid, []).append(float(s.get('start') or 0))
+            else:
+                # Every video has been on screen: take the one shown longest ago (never the one of the shot before, or two
+                # shots in a row look like one and the cut between them disappears), at the moment furthest from what was shown.
+                pool = [c for c in lib if float(c.get('dur') or 0) >= ln + 0.3 and c['id'] != prev_id] or [c for c in lib if c['id'] != prev_id]
+                if pool:
+                    c = min(pool, key=lambda c: last.get(c['id'], -1)); cd = float(c.get('dur') or 0); prev = starts.get(c['id'], [])
+                    if c['id'] != cid:
+                        for k in ('sc', 'px', 'py', 'flip', 'adj', 'fit', 'framing'): s.pop(k, None)
+                    cid = s['clip_id'] = c['id']
+                    opts = [i * 0.25 for i in range(int(max(0.0, cd - ln - 0.05) / 0.25) + 1)]
+                    s['start'] = round(max(opts, key=lambda t: min([abs(t - q) for q in prev] or [0])), 3)
+        used.add(cid); starts.setdefault(cid, []).append(float(s.get('start') or 0)); last[cid] = n; prev_id = cid
     p['shots'] = shots
 
 def _beat_timing(p, audio, cuts=None):
@@ -278,10 +284,15 @@ def _beat_timing(p, audio, cuts=None):
         # The example's pacing, every cut of it: the planner kept skipping cuts (17 shots where the example has 38), so a fast
         # section came out slow. Each planned shot is cut at every cut of the example inside it (on its hit in the music).
         pts, last = [], 0.0
-        for g in grid:
-            near = [(abs(h - g), h) for h in hits if abs(h - g) <= 0.12]
+        for k, g in enumerate(grid):
+            # onto the hit next to it, but never further than a third of the way to the next cut: with cuts 0.1s apart two of
+            # them slid onto one hit and one was dropped. Every cut of the example stays.
+            gap = min(g - (grid[k - 1] if k else 0.0), (grid[k + 1] if k + 1 < len(grid) else dur) - g)
+            tol = min(0.12, gap / 3)
+            near = [(abs(h - g), h) for h in hits if abs(h - g) <= tol]
             c = round(min(near)[1] if near else g, 3)
-            if c - last >= 0.1 and dur - c >= 0.1: pts.append(c); last = c
+            if c - last < 0.05: c = round(g, 3)
+            if c - last >= 0.03 and dur - c >= 0.03: pts.append(c); last = c
         p['shots'] = _split_shots(shots, [0.0] + pts + [dur])
         shots = []
     if len(shots) > 1 and dur:
@@ -354,7 +365,7 @@ def create(item_id, **_):
             except Exception: traceback.print_exc()
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
-            try: ep = engine_plan({'plan': p, 'kind': kind}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
+            try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
             except Exception: traceback.print_exc()
         if not exact:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
             if voice.has_voice(b): log(item_id, 'In jouw stem zetten' + (' (beelden renderen tegelijk)' if pre else ''))
@@ -404,7 +415,14 @@ def engine_plan(it):
         shots[-1]['t1'] = dur
         blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': b.get('y'),
                    'ls': row_scales(b)} for b in p.get('blocks', []) if b.get('lines')]
-        return {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': render.reel_fps(shots)}
+        fps = render.reel_fps(shots)
+        # A reel cut on an example's cuts plays at the example's frame rate, so every cut lands on its own frame. At 24 fps the
+        # 3-frame shots of a 30 fps example came out as 2, 3, 2, 3 frames: an uneven rhythm against the music.
+        ref = it.get('ref') or {}; a = ref.get('analysis') or {}
+        if ref.get('kind') == 'reel' and len(a.get('cuts') or []) >= 3 and ((it.get('request') or {}).get('mode') == 'remake' or p.get('beat_v')):
+            rf = int(round(float(a.get('fps') or 30)))
+            if rf in (24, 25, 30): fps = rf
+        return {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
     slides = []
     for s in p['slides'][:20]:
         if s.get('grid'):
