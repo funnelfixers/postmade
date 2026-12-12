@@ -275,6 +275,8 @@ function renderItem(it) {
   if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Deel naar Instagram</button></div>
     <p class="subtle">Kies Instagram in het deelmenu, dan ${reel ? 'Reel' : 'Bericht'}. De caption staat al op je klembord: plakken, ${reel ? 'geluid toevoegen, ' : ''}posten of inplannen.</p>
     <div class="actions">${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Bewerken</button>` : ''}${it.publish?.status !== 'posted' ? `<button class="btn" id="posted">${CHECK_IC}Staat erop</button>` : ''}</div>`;
+  const src = it.ref?.url || it.request?.urls?.[0];
+  if (src) h += `<div class="sec"><h3>Origineel</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Kopieer</button></div></div>`;
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
   if (has) h += publishView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
@@ -341,6 +343,7 @@ function bindItem(it) {
   on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); toast('Feedback verwerken…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('change', () => saveCap().catch(e => toast(e.message))));
   const capText = () => ($('#cap')?.value || '').trim() + (($('#tags')?.value || '').trim() ? '\n\n' + $('#tags').value.trim() : '');
+  on('#copySrc', async () => { const u = it.ref?.url || it.request?.urls?.[0]; try { await navigator.clipboard.writeText(u); toast('Link gekopieerd'); } catch (e) { toast(u); } });
   on('#copyCap', async () => { await navigator.clipboard.writeText(capText()); toast('Caption gekopieerd'); });
   on('#sched', async () => {
     const v = $('#when').value; if (!v) { $('#when').focus(); return toast('Kies een dag en tijd'); }
