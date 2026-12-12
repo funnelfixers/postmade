@@ -52,8 +52,8 @@ def _claim(code):
 def _run(u, code, ev):
     try:
         r = _build(u, code); _failed.discard(code); return r
-    except Exception:
-        _failed.add(code); raise
+    except Exception as e:
+        _failed[code] = str(e) if isinstance(e, instagram.IGError) else 'Voorbeeld ophalen lukte niet'; raise
     finally:
         with _lock: _running.pop(code, None)
         ev.set()
@@ -72,9 +72,9 @@ def get(url):
     if mine: return _run(u, code, ev), False
     ev.wait(timeout=420); r = cached(code)
     if r: return r, True
-    raise instagram.IGError('Voorbeeld ophalen lukte niet')
+    raise instagram.IGError(_failed.get(code) or 'Voorbeeld ophalen lukte niet')
 
-_failed = set()
+_failed = {}     # shortcode -> why the last fetch failed
 
 def status(url):
     try: _, code = instagram.clean_url(url)
@@ -82,6 +82,14 @@ def status(url):
     if cached(code): return 'ready'
     if code in _running: return 'working'
     return 'error' if code in _failed else 'none'
+
+def why(urls):
+    """The reason the first failing link failed, in words Raoul can act on."""
+    for url in urls:
+        try: _, code = instagram.clean_url(url)
+        except instagram.IGError as e: return str(e)
+        if code in _failed and not cached(code) and code not in _running: return _failed[code]
+    return ''
 
 def prefetch(urls):
     """Start fetching and analysing these posts in the background. Returns {url: status}."""

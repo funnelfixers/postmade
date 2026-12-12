@@ -1,5 +1,5 @@
 """Postmade Studio: Raoul's content app. FastAPI + one background worker."""
-import hashlib, hmac, json, os, shutil, subprocess, time
+import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -334,7 +334,7 @@ async def new_items(req: Request):
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
     for u in urls:
-        try: instagram.clean_url(u)
+        try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
     if mode == 'remake' and not urls: raise HTTPException(400, 'Plak minstens één Instagram-link om na te maken')
     if not text.strip() and not urls: raise HTTPException(400, 'Spreek iets in of plak een link')
@@ -349,10 +349,12 @@ async def new_items(req: Request):
 
 @app.post('/api/refs/prefetch')
 async def refs_prefetch(req: Request):
-    """{urls: [...]} pasted in Maak: fetch and analyse the examples now, so 'Maak' does not wait for it. Returns {url: none|working|ready|error|invalid}."""
-    b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if 'instagram.com' in u]
-    if not config.APIFY_TOKEN: return {u: 'none' for u in urls}
-    return refs.prefetch(urls) if b.get('start', True) else {u: refs.status(u) for u in urls}
+    """{urls: [...]} pasted in Maak: fetch and analyse the examples now, so 'Maak' does not wait for it.
+    Returns {status: {url: none|working|ready|error|invalid}, why: reason of the first failure}."""
+    b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if re.search(r'instagram\.com|instagr\.am', u)]
+    if not config.APIFY_TOKEN: return {'status': {u: 'none' for u in urls}, 'why': ''}
+    st = await asyncio.to_thread(lambda: refs.prefetch(urls) if b.get('start', True) else {u: refs.status(u) for u in urls})
+    return {'status': st, 'why': refs.why(urls) if any(v in ('error', 'invalid') for v in st.values()) else ''}
 
 @app.post('/api/items/{iid}/make')
 async def make_from_concept(iid: str, req: Request):
