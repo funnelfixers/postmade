@@ -289,8 +289,8 @@ function renderItem(it) {
 function checkView(it) {
   const c = it.check; if (!c || c.v !== it.version || c.want_cuts == null) return '';
   const what = c.remake ? 'cuts van het origineel' : 'geplande cuts';
-  if (c.ok) return `<p class="subtle">Gecontroleerd: ${c.seen_cuts} van ${c.want_cuts} ${what} zitten erin.</p>`;
-  const why = {'shots dropped': 'er zijn shots weggevallen', 'frame count': 'de lengte klopt niet', 'example cuts missing': `${(c.missing_cuts || []).length} cuts van het origineel ontbreken`, 'cuts not visible': `${(c.unseen || []).length} cuts zijn niet zichtbaar in het beeld`};
+  if (c.ok) return `<p class="subtle">Gecontroleerd: ${c.seen_cuts} van ${c.want_cuts} ${what} zitten erin, geen haperingen.</p>`;
+  const why = {'shots dropped': 'er zijn shots weggevallen', 'frame count': 'de lengte klopt niet', 'example cuts missing': `${(c.missing_cuts || []).length} cuts van het origineel ontbreken`, 'cuts not visible': `${(c.unseen || []).length} cuts zijn niet zichtbaar in het beeld`, 'frozen frames': `het beeld blijft ${c.hitches} keer even hangen (rond ${(c.hitch_at || []).slice(0, 3).map(t => t + 's').join(', ')})`};
   return `<p class="err">Controle: ${(c.bad || []).map(b => why[b] || b).join(', ')} (${c.seen_cuts ?? '?'} van ${c.want_cuts ?? '?'} ${what}). Laat hem opnieuw maken of meld het.</p>`;
 }
 function conceptView(it) {

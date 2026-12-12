@@ -221,6 +221,26 @@ def _whole_plan(p, ref=None, exact=False):
 def _words(*xs):
     return {w for x in xs for w in re.findall(r'[a-z]{4,}', str(x or '').lower())}
 
+def _start_for(c, ln, shown):
+    """Where in library video c a shot of ln seconds starts. Not in the first or last bit of the video (pressing record, lowering
+    the phone), with enough video after it (a 24 fps clip uses 1.25x its screen time), in a stretch the analysis called good when
+    there is one, not where the phone dropped frames, and as far as possible from the moments (shown) already on screen.
+    Before, a clip that came back started at 'the moment furthest from the last use', which was the very end of the video: odd
+    footage, and a longer shot ran out of video and stood still."""
+    cd = float(c.get('dur') or 0); need = ln * 1.3 + 0.3; edge = min(0.7, 0.1 * cd)
+    lo, hi = edge, cd - need - edge
+    if hi < lo: lo = hi = max(0.0, (cd - need) / 2)
+    opts = [round(lo + i * 0.25, 3) for i in range(int((hi - lo) / 0.25) + 1)]
+    good = [(float(a), float(b)) for a, b in (c.get('good') or [])]
+    ok = [t for t in opts if any(a <= t and t + ln <= b for a, b in good)]
+    if ok: opts = ok
+    f = c.get('file') or (_clip(c.get('id')) or {}).get('file')
+    def score(t):
+        far = min([abs(t - q) for q in shown] or [3.0])
+        q = render.steady(f, t, ln) if f and len(opts) <= 240 else None
+        return min(far, 3.0) - (4.0 if q is not None and q < 0.7 else 0.0) - 0.0001 * t
+    return max(opts, key=score)
+
 def _fresh_clips(p):
     """Every shot of a reel shows other footage: with the example's fast pacing a reel has 20-40 shots, and the plan (or the
     split at every example cut) kept coming back to the same few clips. A shot whose clip was already on screen gets the
@@ -240,21 +260,18 @@ def _fresh_clips(p):
                 def fit(c):
                     return (len(want & _words(c.get('desc'), c.get('tags'))) + 2 * (c.get('people') == was.get('people'))
                             + (c.get('light') == was.get('light')) - 0.5 * min(4, c.get('used') or 0))
-                c = max(free, key=fit); good = c.get('good') or []
-                st = next((a for a, b in good if b - a >= ln), 0.0)
+                c = max(free, key=fit)
                 for k in ('sc', 'px', 'py', 'flip', 'adj', 'fit', 'framing'): s.pop(k, None)
-                s['clip_id'] = c['id']; s['start'] = round(min(st, max(0.0, float(c['dur']) - ln - 0.05)), 3); cid = c['id']
+                s['clip_id'] = c['id']; s['start'] = _start_for(c, ln, []); cid = c['id']
             else:
                 # Every video has been on screen: take the one shown longest ago (never the one of the shot before, or two
-                # shots in a row look like one and the cut between them disappears), at the moment furthest from what was shown.
+                # shots in a row look like one and the cut between them disappears), at a moment far from what was shown.
                 pool = [c for c in lib if float(c.get('dur') or 0) >= ln + 0.3 and c['id'] != prev_id] or [c for c in lib if c['id'] != prev_id]
                 if pool:
-                    c = min(pool, key=lambda c: last.get(c['id'], -1)); cd = float(c.get('dur') or 0); prev = starts.get(c['id'], [])
+                    c = min(pool, key=lambda c: last.get(c['id'], -1))
                     if c['id'] != cid:
                         for k in ('sc', 'px', 'py', 'flip', 'adj', 'fit', 'framing'): s.pop(k, None)
-                    cid = s['clip_id'] = c['id']
-                    opts = [i * 0.25 for i in range(int(max(0.0, cd - ln - 0.05) / 0.25) + 1)]
-                    s['start'] = round(max(opts, key=lambda t: min([abs(t - q) for q in prev] or [0])), 3)
+                    cid = s['clip_id'] = c['id']; s['start'] = _start_for(c, ln, starts.get(cid, []))
         used.add(cid); starts.setdefault(cid, []).append(float(s.get('start') or 0)); last[cid] = n; prev_id = cid
     p['shots'] = shots
 
@@ -403,7 +420,7 @@ def engine_plan(it):
             t0 = 0.0 if not shots else shots[-1]['t1']; t1 = dur if i == len(raw) - 1 else float(s['t1'])
             if t1 - t0 < 0.03: continue   # was < 0.1: a 3-frame shot of the example (0.733 - 0.633 = 0.0999...) was dropped, so fast cuts went missing
             sp = s.get('speed'); fac = ((render._q(sp[0]) + render._q(sp[1])) / 2 if isinstance(sp, list) and len(sp) == 2 else render._q(sp or 1))
-            start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac - 0.05)))
+            start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac * 1.3 - 0.2)))   # room for the frames a 24 fps clip skips
             e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}
             if sp: e['speed'] = sp
             if s.get('zoom'): e['zoom'] = s['zoom']
