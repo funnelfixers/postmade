@@ -70,6 +70,7 @@ def base_report(item_id):
         if not bases: return
         it = db.get('items', item_id) or {}; ep = it.get('engine') or {}; ref = it.get('ref') or {}
         cuts = [round(float(x['t1']), 3) for x in (ep.get('shots') or [])[:-1]]; fps = ep.get('fps') or 30
+        if os.path.exists(os.path.join(d, 'cut-' + bases[-1][5:])): bases[-1] = 'cut-' + bases[-1][5:]   # an effect reel: measure the plain cut
         m = _dups(os.path.join(d, bases[-1]), cut_frames=[int(round(c * fps)) for c in cuts]); m.pop('diff', None); m.pop('repeat_at', None)
         beat = {}
         if ref.get('audio') and os.path.exists(ref['audio']):   # how far each cut (as rendered, on whole frames) is from a hit in the music
