@@ -250,6 +250,13 @@ def native_fps(clip):
 BASE_V = 2     # bump when the way shots are cut changes, so old bases are not reused
 # retro camera finish (v2 house look): red and blue a few pixels apart, the colour fringe of a cheap plastic lens. Applied
 # after the text, so the words get the same fringe as the picture (as if filmed through the same lens).
+# The finished reel is what gets downloaded and posted, so it is encoded for quality, not size: constant quality (crf 17) instead of
+# the old fixed 6 Mbps, which the grain alone could eat (grain changes every frame and cannot be compressed away), leaving dark
+# low-key footage blocky and smeared. Capped at 25 Mbps; Instagram takes up to 4 GB and re-encodes anyway, so it should start
+# from the best copy. veryfast at crf 17 measured as sharp as fast/medium (SSIM 0.954) at a third of the encode time.
+FINAL_X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-maxrate', '25M', '-bufsize', '50M', '-profile:v', 'high', '-level', '4.2']
+# Rec.709 tags, so iPhone, Instagram and browsers show the colours as rendered (untagged video is guessed, often a gamma shift).
+BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']
 RETRO_VF = 'rgbashift=rh=-3:bh=3:edge=smear,' if look.ON else ''
 
 SRC_FPS = 30   # library clips are stored at 30 fps
@@ -349,7 +356,7 @@ def grade(clip):
     """Apply light correction + the video LUT to a whole library clip once, so renders skip the (slow) grading step."""
     g = graded_name(clip); tmp = g + '.part.mp4'
     r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', clip, '-vf', f"{look.vf(clip, LUT_VIDEO)},format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast',
-                        '-crf', '16', '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
+                        '-crf', '15', *BT709, '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
     if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('ffmpeg grade: ' + r.stderr[-400:])
     os.replace(tmp, g)
     try: os.remove(os.path.splitext(clip)[0] + '.gstrip.jpg')   # editor filmstrip of the old grade
@@ -510,10 +517,13 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         graph.append(f'[w]{RETRO_VF}noise=c0s=4:c0f=t[vout]')
         cmd += ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
         cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(fps),
-                '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-level', '4.1', '-b:v', '6M', '-maxrate', '7M', '-bufsize', '12M',
-                '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out]
+                *FINAL_X264, '-pix_fmt', 'yuv420p', *BT709, '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0 or not os.path.exists(out): raise RuntimeError(_ff_error('ffmpeg tekst', r))
+    try:
+        kb = os.path.getsize(out) * 8 / 1000 / max(dur, 0.1)
+        print(f'reel encode: {W}x{H} {fps} fps {dur:.2f}s {kb / 1000:.1f} Mbps', flush=True)
+    except OSError: pass
     log(f'reel done: {out}')
     return out
 

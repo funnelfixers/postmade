@@ -1,5 +1,5 @@
 """ffmpeg helpers: probing, normalising uploads, contact sheets, cut detection."""
-import os, re, subprocess
+import json, os, re, subprocess
 from PIL import Image, ImageDraw, ImageFont
 from .engine.render import font
 
@@ -39,18 +39,42 @@ def normalize(src, dst):
     """Any phone video/photo -> H.264 mp4 at most 1080 on the short side, in its own aspect ratio (photos become a 4s still clip).
     Nothing is cropped here: the editor and the render decide per shot how a clip fills the 9:16 frame."""
     ext = os.path.splitext(src)[1].lower()
-    vf = "scale=w='2*trunc(min(iw,if(gt(iw,ih),1920,1080))/2)':h=-2,fps=30,format=yuv420p"
+    vf = "scale=w='2*trunc(min(iw,if(gt(iw,ih),1920,1080))/2)':h=-2:flags=lanczos,fps=30,format=yuv420p"
     if ext in IMG_EXT:
         try: src = photo_jpg(src)
         except Exception as e: print('photo_jpg failed, ffmpeg reads it as is:', e, flush=True)
         cmd = ['ffmpeg', '-v', 'error', '-y', '-loop', '1', '-t', '4', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-an', dst]
         kind = 'photo'
     else:
-        cmd = ['ffmpeg', '-v', 'error', '-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-an', dst]
+        info = video_info(src)
+        print('ingest source:', json.dumps(info), flush=True)   # resolution/bitrate/HDR of what the phone actually sent
+        hdr = info.get('color_transfer') in HDR_TRC
+        # The library copy is the master every render starts from, so it keeps nearly all detail (crf 17 on faster, was 20 on veryfast).
+        # iPhone video is HDR (HLG, 10 bit, BT.2020) by default: squeezed into 8 bit BT.709 without tone mapping it came out flat,
+        # washed out and banded. Tone-mapped to SDR here, once.
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-i', src, '-vf', (TONEMAP_VF + ',' if hdr else '') + vf, '-c:v', 'libx264', '-preset', 'faster', '-crf', '17',
+               *BT709, '-an', dst]
         kind = 'video'
     r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 and kind == 'video' and hdr:   # an ffmpeg without zscale: plain conversion as before
+        print('tonemap failed, plain convert:', r.stderr[-300:], flush=True)
+        cmd[cmd.index('-vf') + 1] = vf; r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or not os.path.exists(dst): raise RuntimeError('ffmpeg: ' + r.stderr[-400:])
     return kind
+
+HDR_TRC = ('arib-std-b67', 'smpte2084')   # HLG (iPhone), PQ (Dolby Vision/HDR10)
+TONEMAP_VF = 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv'
+BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']
+
+def video_info(src):
+    """Codec, size, bitrate, frame rate and colour of a video's first video stream (for the logs and HDR detection)."""
+    r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                        'stream=codec_name,width,height,pix_fmt,bit_rate,avg_frame_rate,color_transfer,color_primaries:format=bit_rate,size',
+                        '-of', 'json', src], capture_output=True, text=True)
+    try:
+        j = json.loads(r.stdout); s = (j.get('streams') or [{}])[0]; f = j.get('format') or {}
+        return {**s, 'format_bit_rate': f.get('bit_rate'), 'size': f.get('size')}
+    except Exception: return {}
 
 def frame_jpg(src, t, dst, w=360, h=640):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(max(0, t)), '-i', src, '-frames:v', '1', '-vf',
