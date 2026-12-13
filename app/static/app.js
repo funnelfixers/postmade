@@ -112,7 +112,7 @@ seg('mkFmt'); seg('mkFx', v => {
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Tekstpost: one image
   $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'Wat gebeurde er deze week? Werk, bouwen, gezin, training… Ik pak de beelden van deze week uit je library.'
-    : v === 'textpost' ? 'Typ je tekst. Precies zo komt hij op de foto, met je profielfoto en @naam erboven. *Zo* maak je een woord lime.'
+    : v === 'textpost' ? 'Typ je tekst. Hij komt als Threads-post op je foto, met je profielfoto en @naam. *Zo* maak je een woord lime.'
     : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
 });
 /* Tekstpost: his text on a photo he picks from the library (or straight from the phone) */

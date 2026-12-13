@@ -192,7 +192,7 @@ def revise(brand, item, feedback):
     if (item.get('plan') or {}).get('template') == 'btb':   # keep the magazine: layouts, photo counts, cover first and outro last
         sysp += '\n\n' + BTB
     if (item.get('plan') or {}).get('template') == 'textpost':
-        sysp += ('\n\nThis is a TEXT POST: one slide, his own words (lines = paragraphs) on one photo, signed with his profile picture '
+        sysp += ('\n\nThis is a TEXT POST: one slide, his own words (lines = paragraphs) in a Threads-style card on one photo, with his profile picture '
                  'and handle. Keep exactly one slide; change the words only where the feedback asks, otherwise leave them word for word.')
     return ai.claude_json(sysp, [f'CURRENT PLAN:\n{json.dumps(item["plan"], ensure_ascii=False)}',
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
