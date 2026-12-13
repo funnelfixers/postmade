@@ -21,7 +21,9 @@ from . import safezone, light, look
 E = os.path.dirname(os.path.abspath(__file__))
 LUT_VIDEO = os.path.join(E, 'luts', 'Raoul-Kodak-Portra-Cine.cube')
 LUT_PHOTO = os.path.join(E, 'luts', 'kodak_Portra_800_2.cube')
-LIME = '#E8FE84'; WHITE = '#FFFFFF'
+# accent of the marked *words*: lime. Tried 2026-12-13: orange #FF8A3D with a date-stamp glow (ACCENT_GLOW); Raoul kept
+# Inter Tight with lime 'for now'.
+LIME = ACCENT = '#E8FE84'; WHITE = '#FFFFFF'; ACCENT_GLOW = False
 FONT = 'SemiBold'; TRACK = -0.01
 FPS = 30
 
@@ -99,9 +101,17 @@ def draw_text(a, items, anchor):
             d = ImageDraw.Draw(m)
             for ch, ad in zip(txt, adv): d.text((x, y), ch, font=f, fill=255); x += ad
         M = np.asarray(m, np.float32)[..., None] / 255
-        Sh = np.asarray(m.filter(ImageFilter.GaussianBlur(10)), np.float32)[..., None] / 255 * 0.35
+        # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)
+        Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
+                     + np.asarray(m.filter(ImageFilter.GaussianBlur(3)), np.float32)[..., None] / 255 * 0.35, 0, 0.75)
         C = np.array([int(col[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
-        a = a * (1 - Sh); a = a * (1 - M) + C * M
+        # glow in the accent's own colour, like the LED digits of a date stamp
+        # (accent only: a glow on white words washed them out on a light background)
+        a = a * (1 - Sh)
+        if col == ACCENT and ACCENT_GLOW:
+            G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)
+            a = a * (1 - G) + C * G
+        a = a * (1 - M) + C * M
     return a
 
 # ---------- framing (same maths as the editor preview) ----------
@@ -238,6 +248,10 @@ def native_fps(clip):
     return nf
 
 BASE_V = 2     # bump when the way shots are cut changes, so old bases are not reused
+# retro camera finish (v2 house look): red and blue a few pixels apart, the colour fringe of a cheap plastic lens. Applied
+# after the text, so the words get the same fringe as the picture (as if filmed through the same lens).
+RETRO_VF = 'rgbashift=rh=-3:bh=3:edge=smear,' if look.ON else ''
+
 SRC_FPS = 30   # library clips are stored at 30 fps
 
 def motion(clip):
@@ -483,7 +497,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS[v0]')
         graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
-        graph.append('[w]noise=c0s=4:c0f=t[vout]')
+        graph.append(f'[w]{RETRO_VF}noise=c0s=4:c0f=t[vout]')
         cmd += ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
         cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(fps),
                 '-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-level', '4.1', '-b:v', '6M', '-maxrate', '7M', '-bufsize', '12M',
@@ -611,6 +625,12 @@ def finish(a, seed=1, vig=0.25, grain=0.008):
     lum = a.mean(-1, keepdims=True); a = a + g * grain * (0.5 + np.clip(1 - np.abs(lum - 0.4) * 2, 0, 1))
     return np.clip(a, 0, 1)
 
+def retro_np(a, px=3):
+    """Same colour fringe as RETRO_VF on an image (float HxWx3): red shifted left, blue right."""
+    if not look.ON: return a
+    a = a.copy(); a[:, :-px, 0] = a[:, px:, 0].copy(); a[:, px:, 2] = a[:, :-px, 2].copy()
+    return a
+
 def photo(clip, t, W, H, s=None):
     """One frame with the photo look. s carries the framing: cover=True for carousel slides (cover_vf), else fill/fit like a reel shot."""
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
@@ -651,7 +671,7 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     a = a * 255
     if clean:
         os.makedirs(clean, exist_ok=True)
-        Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(os.path.join(clean, f'slide-{i:02d}.jpg'), quality=93)
+        Image.fromarray(np.clip(retro_np(a), 0, 255).astype(np.uint8)).save(os.path.join(clean, f'slide-{i:02d}.jpg'), quality=93)
     size = int(s.get('size') or plan.get('text_size') or 34)
     for lines, anchor, cw in (tile_text if s.get('grid') else []):   # tweeluik: a sentence in the middle of each tile
         it_, _, _ = layout(lines, size, cw * 0.85); a = draw_text(a, it_, anchor)
@@ -660,5 +680,5 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
         y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
         a = draw_text(a, items, (W / 2, H * y))
     p = os.path.join(out_dir, f'slide-{i:02d}.jpg')
-    Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(p, quality=93)
+    Image.fromarray(np.clip(retro_np(a), 0, 255).astype(np.uint8)).save(p, quality=93)
     return p

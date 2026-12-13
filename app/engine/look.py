@@ -8,7 +8,7 @@ those differences; this module measures each clip after the film LUT and pulls i
 Measured on the 22 latest @ddaan.ct posts (88 frames, luma 0-255):
   median 43 (half of the frames 27-55), 95th pct 127, 99th 174, black (1st pct) ~0,
   saturation median 0.20 (Postmade's Portra output: 0.44), shadows neutral, highlights a little warm.
-Our target is a touch brighter (faces must stay readable on a phone in daylight) but the same shape.
+v1 targeted this; v2 is the bright retro film look below (see the targets).
 
 Everything is a per-pixel colour transform, so per clip it is baked into one 3D LUT (.cube) together with the
 light correction and the film LUT: rendering costs the same single lut3d as before.
@@ -16,16 +16,19 @@ light correction and the film LUT: rendering costs the same single lut3d as befo
 import json, os, threading
 import numpy as np
 
-LOOK_V = 1           # bump when the grade changes: every clip is measured and graded again
+LOOK_V = 2           # bump when the grade changes: every clip is measured and graded again
 ON = os.environ.get('HOUSE_LOOK', '1') != '0'
 
-# target, as fractions (0-1) of luma after the look
-T_BLACK = 0.012      # 1st percentile: real black, a hair above 0 so it never looks crushed on OLED
-T_MID = 0.20         # median ~51/255 (ddaan 43)
-T_HIGH = 0.56        # 97th percentile ~143/255 (ddaan p95 127, p99 174)
-T_SAT = 0.21         # median saturation
-WARM_HI = np.array([0.022, 0.008, -0.030], np.float32)   # highlights a little warm (ddaan: +6, +2.5, -8 on 255)
-WARM_SH = np.array([0.006, 0.000, -0.006], np.float32)   # shadows almost neutral
+# target, as fractions (0-1) of luma after the look. v2 (2026-12-13): Raoul found v1 (median 51/255, modelled on
+# @ddaan.ct) far too dark and contrasty; he wants a bright retro film-camera look. Measured on 5 of his own photos from a
+# retro camera app: luma median 86-145 (~110), 5th pct 5-18, 95th 190-236, saturation median 0.20-0.29 (one 0.49),
+# shadows warm/red (+25 R), highlights neutral to a touch cool-magenta.
+T_FADE = 0.025       # output black: a little lifted, faded like a print (never pitch black)
+T_MID = 0.42         # median ~107/255
+KNEE, TOP = 0.66, 0.95   # shoulder: lamps, windows and sky roll off instead of clipping
+T_SAT = 0.27         # median saturation
+WARM_HI = np.array([0.000, -0.004, 0.010], np.float32)   # highlights neutral, a hair cool
+WARM_SH = np.array([0.030, 0.006, -0.012], np.float32)   # shadows warm red
 Y = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 # ---------- .cube ----------
@@ -91,20 +94,21 @@ def measure(a):
     lo, mid = (float(np.percentile(yy, q)) for q in (1, 50))
     bp = min(lo, 0.035) * 0.85                                   # hazy blacks -> real black (not more than that)
     mid0 = max((mid - bp) / (1 - bp), 1e-3)
-    k = float(np.clip(T_MID / mid0, 0.45, 1.9))
+    k = float(np.clip(T_MID / mid0, 0.6, 3.2))   # a night clip gets brighter but stays a night clip
     xs = np.array([0, 0.01, 0.02, 0.04, 0.07, 0.1, 0.15, 0.2, 0.27, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 1.0])
     # darker: a gamma (whites stay bright: low key with bright practicals, like the reference); brighter: a gain
     g = float(np.log(T_MID) / np.log(mid0)) if k < 1 else 1.0
     f = (lambda v: v ** g) if k < 1 else (lambda v: v * k)
-    ys = [_shoulder(f(max(0.0, (x - bp) / (1 - bp)))) for x in xs]
+    # toe lift: shadows and low mids opened up (softer contrast, like a print from a cheap film camera)
+    ys = [_shoulder((lambda v: v + 0.3 * v * (1 - v) ** 2)(f(max(0.0, (x - bp) / (1 - bp))))) for x in xs]
     curve = [[round(float(x), 4), round(float(y), 4)] for x, y in zip(xs, np.maximum.accumulate(ys))]
     # 3. saturation: scale so the median lands on the target (never boosts much, mutes loud clips a lot)
     b = tone(a, curve)
     s = float(np.median(_sat(b)[(b @ Y) > 0.04])) if ((b @ Y) > 0.04).any() else T_SAT
-    sat = float(np.clip(T_SAT / max(s, 1e-3), 0.42, 1.1))
+    sat = float(np.clip(T_SAT / max(s, 1e-3), 0.5, 1.25))
     return {'gains': [round(float(x), 4) for x in gains], 'curve': curve, 'sat': round(sat, 3)}
 
-def _shoulder(v, knee=0.5, top=0.84):
+def _shoulder(v, knee=KNEE, top=TOP):
     """Linear up to the knee, then rolls off towards `top` (lamps and windows never clip to white)."""
     if v <= knee: return v
     return knee + (top - knee) * (1 - np.exp(-(v - knee) / (top - knee)))
@@ -117,7 +121,7 @@ def tone(a, curve):
     r = yn / np.maximum(yy, 1e-4)
     out = a * r[..., None]
     mx = out.max(-1, keepdims=True)
-    over = np.maximum(mx - 0.85, 0)   # keep hue when a channel would clip: pull towards the luma instead
+    over = np.maximum(mx - 0.95, 0)   # keep hue when a channel would clip: pull towards the luma instead
     if over.any():
         l = (out @ Y)[..., None]; t = np.clip(over / np.maximum(mx - l, 1e-4), 0, 1)
         out = out + (l - out) * t
@@ -151,7 +155,8 @@ def grade(a, p):
     a = l + (a - l) * k[..., None]
     # split tone: warm highlights, near-neutral shadows
     l = (a @ Y)[..., None]
-    a = a + WARM_HI * np.clip((l - 0.25) / 0.45, 0, 1) + WARM_SH * np.clip(1 - l / 0.2, 0, 1)
+    a = a + WARM_HI * np.clip((l - 0.4) / 0.45, 0, 1) + WARM_SH * np.clip(1 - l / 0.3, 0, 1)
+    a = T_FADE + a * (1 - T_FADE)   # faded blacks
     return np.clip(a, 0, 1).astype(np.float32)
 
 def _hue(a):
