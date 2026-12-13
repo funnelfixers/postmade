@@ -210,8 +210,9 @@ def _whole_plan(p, ref=None, exact=False):
             shots = _split_shots(shots, [0.0] + cuts + [dur])
     spare = [c['id'] for c in planner.catalog() if c.get('type') != 'photo' and _clip(c['id'])]
     for i, s in enumerate(shots):
-        if not _clip(s.get('clip_id')) and spare:
-            print(f'shot {s.get("t0")}: clip {s.get("clip_id")} not usable, replaced', flush=True)
+        c = _clip(s.get('clip_id'))
+        if (not c or c.get('kind') == 'photo') and spare:   # a reel only ever shows video (Raoul 2026-12-13): photos are replaced too
+            print(f'shot {s.get("t0")}: clip {s.get("clip_id")} not usable{" (photo)" if c else ""}, replaced', flush=True)
             s['clip_id'] = spare[i % len(spare)]; s['start'] = 0.0
     t = 0.0
     for i, s in enumerate(shots):
@@ -417,8 +418,12 @@ def engine_plan(it):
         raw = sorted(p['shots'], key=lambda s: float(s['t0']))
         for i, s in enumerate(raw):
             c = _clip(s.get('clip_id'))
+            if c and c.get('kind') == 'photo': c = None   # a reel shows video only, never a photo (also edited and older plans)
             if not c:   # clip deleted since the plan was made: other footage in its place, never a hole (the shot before it would stretch over the cut)
-                c = next((x for x in (_clip(y.get('clip_id')) for y in raw[i + 1:] + raw[:i][::-1]) if x and x.get('kind') != 'photo'), None)
+                # a library video the plan does not use yet (a neighbour's clip would hide the cut), else one of the plan's videos
+                inplan = {y.get('clip_id') for y in raw}
+                c = next((x for x in (_clip(v['id']) for v in planner.catalog() if v.get('type') != 'photo' and v['id'] not in inplan) if x), None) \
+                    or next((x for x in (_clip(y.get('clip_id')) for y in raw[i + 1:] + raw[:i][::-1]) if x and x.get('kind') != 'photo'), None)
                 if not c: continue
                 s = dict(s, start=0.0); print(f'engine_plan: clip {s.get("clip_id")} gone, shot {s.get("t0")} uses {c["id"]}', flush=True)
             t0 = 0.0 if not shots else shots[-1]['t1']; t1 = dur if i == len(raw) - 1 else float(s['t1'])
