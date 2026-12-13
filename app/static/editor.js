@@ -375,7 +375,7 @@ function tool(k) {
     if (k === 'speed') return speedPanel(i);
     if (k === 'frame') return framePanel(i);
     if (k === 'adjust') return adjustPanel(i);
-    if (k === 'replace') return pickClip(c => { edPush(); s.clip_id = c.id; s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s))); redraw(); edSeek(s.t0 + 0.01); }, s.clip_id, {multi: false, title: 'Vervang door'});
+    if (k === 'replace') return pickClip(c => { edPush(); s.clip_id = c.id; s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s))); redraw(); edSeek(s.t0 + 0.01); }, s.clip_id, {multi: false, title: 'Vervang door', video: true});
     if (k === 'dup') { edPush(); const old = ED.dur; ED.shots.splice(i + 1, 0, {...s}); fitBlocks(old); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(ED.shots[i + 1].t0 + 0.01); }
     if (k === 'del') {
       if (ED.shots.length === 1) return toast('Een reel heeft minstens één clip nodig');
@@ -504,7 +504,7 @@ function addClip() {
     edPush(); const i = ED.sel?.type === 'shot' ? ED.sel.i + 1 : ED.shots.length, old = ED.dur;
     ED.shots.splice(i, 0, {clip_id: c.id, start: c.best?.s || 0, len: Math.min(1.5, c.dur || 1.5), speed: null, zoom: null});
     fitBlocks(old); ED.sel = {type: 'shot', i}; redraw(); edSeek(ED.shots[i].t0 + 0.01);
-  });
+  }, null, {video: true});
 }
 
 /* ---------- text on the preview: drag up/down, tap to edit ---------- */
@@ -564,18 +564,18 @@ function openTextEd(i) {
 const USABLE = ['analysing', 'ready'];   // jobs.USABLE: usable once converted, the AI description may still be coming
 let PICK = null;
 function pickClip(cb, cur, opts = {}) {
-  edPause(); PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Kies een clip', ups: [], token: {}};
+  edPause(); PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Kies een clip', ups: [], token: {}, video: !!opts.video};
   $('#edPickTitle').textContent = PICK.title; $('#edPick').classList.remove('hidden'); drawPick(true);
 }
 let PICKF = 'all';
 function drawPick(toEnd) {
   const P = PICK, body = $('#edPickBody');
-  const all = Object.values(ED.lib).filter(c => USABLE.includes(c.status) && c.url), xs = libFilter(all, PICKF);
+  const all = Object.values(ED.lib).filter(c => USABLE.includes(c.status) && c.url && !(P.video && c.kind === 'photo')), xs = P.video ? all : libFilter(all, PICKF);   // reels: video only, never a photo
   const ups = P.ups.map(upTile).join('');
   $('#pkFiles').multiple = P.multi;
   const busy = P.ups.filter(u => !u.err && !u.done), pct = busy.length ? Math.round(busy.reduce((a, u) => a + u.pct, 0) / busy.length) : 0;
   $('#pkBtn').textContent = busy.length ? (busy.some(u => u.pct < 100) ? pct + '%' : 'Verwerken') : '';
-  $('#pkSeg').innerHTML = libSeg(PICKF); $('#pkSeg').classList.toggle('hidden', !all.length);
+  $('#pkSeg').innerHTML = libSeg(PICKF); $('#pkSeg').classList.toggle('hidden', !all.length || P.video);
   body.innerHTML = (xs.length || ups ? `<div class="pgrid">${xs.map(c => libTile(c, c.id === P.cur)).join('')}${ups}</div>`
     : `<div class="pempty">${pimEmpty(all.length ? (PICKF === 'photo' ? "Nog geen foto's." : "Nog geen video's.") : 'Nog geen beelden. Tik op + om iets uit je telefoon te kiezen.')}</div>`) +
     `<p class="pcount">${busy.some(u => u.pct >= 100) ? 'Ik zet hem om naar het juiste formaat. Als er nog iets rendert, duurt dit even.' : ''}</p>`;

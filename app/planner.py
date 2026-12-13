@@ -143,6 +143,9 @@ def _ref_text(ref):
 
 def plan(brand, kind, request, ref=None, exact=False, post=False):
     lib = catalog()
+    if kind == 'reel':   # Raoul 2026-12-13: a reel only ever shows video, never a photo
+        lib = [c for c in lib if c.get('type') != 'photo']
+        if not lib: raise ai.AIError('Er staan geen video\'s in je library. Een reel bestaat alleen uit video: upload eerst wat video\'s bij Library.')
     if not lib: raise ai.AIError('Je library is leeg. Upload eerst wat video\'s en foto\'s bij Library.')
     lib_txt = json.dumps(lib, ensure_ascii=False)
     mode = ('EXACT REMAKE: copy the example exactly in form: same number of blocks/slides, same timing, same layout (a photo collage stays a collage '
@@ -169,7 +172,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
                '"shots": [{"t0", "t1", "clip_id": id from LIBRARY, "start": second inside that clip (inside a good segment), "speed": optional whole-number speed-up 2 or 3, or a ramp like [3, 1] for movement (whole numbers only and never below 1: 1.5x or 0.85x plays as a stutter)}], '
                '"blocks": [{"t0", "t1", "lines": ["text with one *lime* span"]}], "text_size": "small|medium|large", '
                '"caption", "hashtags": ["#.."], "sound": "type of sound to pick in Instagram (or keep original audio)", "notes": what you changed vs the example}. '
-               'Shots must be contiguous from 0 to dur. Every shot shows something moving (him, hands, light, traffic): in a fast edit a still photo or a frame where nothing moves looks like the video froze. Mostly moving video; photos (type photo) only as short static inserts, never the first shot (the hook moves and is clearly visible: no near-black clip with light "dark" as the opening shot). '
+               'Shots must be contiguous from 0 to dur. Every shot shows something moving (him, hands, light, traffic): in a fast edit a still photo or a frame where nothing moves looks like the video froze. Only video clips, never a photo. The first shot hooks (the hook moves and is clearly visible: no near-black clip with light "dark" as the opening shot). '
                'Prefer clips with a low "used" count (how many of his last posts already used it) when a fresh clip fits just as well. '
                'Do not reuse the same clip moment twice. Keep each block on screen long enough to read (min 1.5s).')
     else:
@@ -184,7 +187,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
                                  f'LIBRARY (his footage):\n{lib_txt}', ask], max_tokens=8000, temperature=0.5)
 
 def revise(brand, item, feedback):
-    lib_txt = json.dumps(catalog(), ensure_ascii=False)
+    lib_txt = json.dumps([c for c in catalog() if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)   # reels: video only
     sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + writer(brand)
     return ai.claude_json(sysp, [f'CURRENT PLAN:\n{json.dumps(item["plan"], ensure_ascii=False)}',
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
