@@ -2,7 +2,7 @@
 
 House style (Raoul, Dec 2026):
 - Kodak Portra look, a bit cinematic darker, light fine grain.
-- Text: Inter Tight SemiBold, small, white, one accent span (orange, glowing) marked with *asterisks*.
+- Text: Inter Tight SemiBold, small, white, one lime span marked with *asterisks*.
 - Text always dead centre; only moved (smallest step up/down) when a face or head is behind it.
 - Reels: mostly moving footage, no zoom-on-photo slideshow.
 
@@ -21,9 +21,9 @@ from . import safezone, light, look
 E = os.path.dirname(os.path.abspath(__file__))
 LUT_VIDEO = os.path.join(E, 'luts', 'Raoul-Kodak-Portra-Cine.cube')
 LUT_PHOTO = os.path.join(E, 'luts', 'kodak_Portra_800_2.cube')
-# accent of the marked *words*: was lime (#E8FE84); since the retro look (2026-12-13) the orange of a film camera's date
-# stamp, with a soft glow like its LED digits
-LIME = ACCENT = '#FF8A3D'; WHITE = '#FFFFFF'
+# accent of the marked *words*: lime. Tried 2026-12-13: orange #FF8A3D with a date-stamp glow (ACCENT_GLOW); Raoul kept
+# Inter Tight with lime 'for now'.
+LIME = ACCENT = '#E8FE84'; WHITE = '#FFFFFF'; ACCENT_GLOW = False
 FONT = 'SemiBold'; TRACK = -0.01
 FPS = 30
 
@@ -108,7 +108,7 @@ def draw_text(a, items, anchor):
         # glow in the accent's own colour, like the LED digits of a date stamp
         # (accent only: a glow on white words washed them out on a light background)
         a = a * (1 - Sh)
-        if col == ACCENT:
+        if col == ACCENT and ACCENT_GLOW:
             G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)
             a = a * (1 - G) + C * G
         a = a * (1 - M) + C * M
