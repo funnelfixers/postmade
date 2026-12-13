@@ -107,7 +107,12 @@ seg('mkMode', v => {
   $('#mkText').placeholder = v === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
   mkState();
 });
-seg('mkFmt'); seg('mkFx', v => { if (v && segVal('mkFmt') === 'carousel') $('#mkFmt button[data-v=reel]').click(); });
+seg('mkFmt'); seg('mkFx', v => {
+  if (v === 'silhouette' && segVal('mkFmt') === 'carousel') $('#mkFmt button[data-v=reel]').click();
+  if (v === 'btb') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel
+  $('#mkText').placeholder = v === 'btb' ? 'Wat gebeurde er deze week? Werk, bouwen, gezin, training… Ik pak de beelden van deze week uit je library.'
+    : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
+});
 $('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
 $('#mkText').addEventListener('input', mkState); $('#mkUrls').addEventListener('input', mkState);
 /* examples are fetched and analysed as soon as a link is pasted, so "Maak" does not wait for it */

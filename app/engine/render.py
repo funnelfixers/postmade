@@ -660,6 +660,9 @@ def grid_shape(s):
 def render_carousel(plan, out_dir, W=1080, H=1440, log=print, clean=None):   # 3:4, the iPhone photo shape (Instagram shows 3:4 in feed)
     """clean: a folder that also gets every slide without its text (same look), for posting with your own text.
     Slides are independent: render them side by side (ffmpeg seeks and numpy run in parallel; face detection takes turns)."""
+    if plan.get('template') == 'btb':   # Behind The Build: magazine layouts
+        from . import editorial
+        return editorial.render_btb(plan, out_dir, W, H, log=log, clean=clean)
     os.makedirs(out_dir, exist_ok=True)
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(4) as ex:
