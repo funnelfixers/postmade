@@ -25,6 +25,7 @@ def log(item_id, msg):
 IQ = queue.Queue()   # uploads get their own worker, so a new clip never waits behind a render
 
 FRAMING = ('fit', 'sc', 'px', 'py', 'flip', 'adj')   # per-shot editor settings the render understands
+BTB_KEYS = ('layout', 'topic', 'title', 'meta')   # Behind The Build: per-slide fields of the magazine template
 
 def auto_fit(c, W=1080, H=1920):
     """Default framing: fill only clips that already have the frame's shape (9:16 video), show everything else whole on a blurred copy."""
@@ -356,6 +357,7 @@ def create(item_id, **_):
             db.update('items', item_id, status='ready', kind='concept', concept=c, ref=ref, title=c.get('title', 'Concept'),
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
             log(item_id, 'Concept klaar'); return
+        if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
@@ -400,6 +402,23 @@ def create(item_id, **_):
         do_render(item_id)
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
+
+def _create_btb(item_id, b, req):
+    """Behind The Build: this week's issue as a magazine carousel (cover, chapters, outro). Links are not used."""
+    import datetime
+    y, w, _ = datetime.date.today().isocalendar()
+    db.update('items', item_id, kind='carousel'); log(item_id, f'Behind The Build maken (week {w})')
+    p = planner.plan_btb(b, req.get('text', ''), w, y)
+    h = (b.get('ig_handle') or '').strip().lstrip('@')
+    p.update(template='btb', week=w, year=y, handle='@' + h if h else '')
+    p['slides'] = [s for s in p.get('slides') or [] if s.get('grid')][:12]
+    if len(p['slides']) < 3: raise ai.AIError('Te weinig beelden voor een Behind The Build. Upload eerst de foto\'s en video\'s van deze week.')
+    if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
+    p = voice.polish(b, 'carousel', p, req.get('text', ''))
+    p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
+    voice.remember_draft(item_id, 'carousel', p)
+    db.update('items', item_id, plan=p, title=p.get('title') or f'Behind the build: week {w}', caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
+    do_render(item_id)
 
 def _pick_matte(item_id, p):
     """Silhouette effect: the library video whose person becomes the window the reel plays through."""
@@ -464,6 +483,14 @@ def engine_plan(it):
         fx = p.get('effect') or {}; mc = _clip(fx.get('clip_id'))
         if fx.get('kind') == 'silhouette' and mc: out['effect'] = {'kind': 'silhouette', 'clip': mc['file'], 'start': float(fx.get('start') or 0)}
         return out
+    if p.get('template') == 'btb':   # magazine layouts: every slide is a list of photos plus its layout fields
+        slides = []
+        for s in p['slides'][:20]:
+            g = [{'clip': c['file'], 't': min(float(x.get('t', 0)), max(0, c['dur'] - 0.1)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py')}
+                 for x in (s.get('grid') or ([{'clip_id': s['clip_id'], 't': s.get('t', 0)}] if s.get('clip_id') else [])) for c in [_clip(x.get('clip_id'))] if c]
+            if g: slides.append({'grid': g, 'lines': s.get('lines') or [], **{k: s[k] for k in BTB_KEYS if s.get(k)}})
+        if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
+        return {'template': 'btb', 'slides': slides, **{k: p[k] for k in ('week', 'year', 'handle', 'issue_title') if p.get(k)}}
     slides = []
     for s in p['slides'][:20]:
         if s.get('grid'):

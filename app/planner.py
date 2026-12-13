@@ -189,7 +189,50 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
 def revise(brand, item, feedback):
     lib_txt = json.dumps([c for c in catalog() if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)   # reels: video only
     sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + writer(brand)
+    if (item.get('plan') or {}).get('template') == 'btb':   # keep the magazine: layouts, photo counts, cover first and outro last
+        sysp += '\n\n' + BTB
     return ai.claude_json(sysp, [f'CURRENT PLAN:\n{json.dumps(item["plan"], ensure_ascii=False)}',
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
                                  f'FEEDBACK (may be Dutch):\n{feedback}', f'LIBRARY:\n{lib_txt}',
                                  'Return the full updated plan in the same JSON schema, including "caption" and "hashtags".'], max_tokens=8000, temperature=0.4)
+
+# ---------- template: Behind The Build (weekly magazine carousel) ----------
+BTB = """FORMAT: "BEHIND THE BUILD", Raoul's weekly recap carousel, laid out like a magazine issue (one issue per week).
+Slide 1 is the COVER, the last slide the OUTRO, every slide in between is one CHAPTER of his week (6 to 8 chapters, 8-10 slides in total).
+- COVER: {"layout": "cover", "grid": [1 photo: the strongest portrait-like frame of the week, him in it if possible], "lines": ["where and when, e.g. Amsterdam, 7-13 dec."]}.
+  The big title, week number and the table of contents are added by the template.
+- CHAPTER: {"layout": one of the layouts below, "topic": ONE word for the contents list (Work, Build, Life, Family, Training, Shoot...),
+  "grid": [photos the layout needs], "lines": ["ONE sentence, 6-14 words, what happened, with the key words marked *like this* (they print bold)"],
+  "title": 2-4 words (only for sidebar and headline), "meta": "date | place" (only for offset, optional)}.
+  Layouts (number of photos):
+    split (2): two photos side by side, text on a dark band below.
+    trio (3): one wide photo with the text on it, two photos below.
+    block (1): full photo, a lime colour block with the text top left.
+    offset (2): two photos offset on paper, text under the first one.
+    sidebar (1): photo with a paper strip on the left that carries the big title, read upwards.
+    inset (2): one tall photo with the text on it and a small second photo next to it.
+    headline (1): photo next to a lime panel, a big title on paper below it.
+    frame (1): photo in a dark frame, text below.
+  Never use the same layout twice in a row; use at least 5 different ones. The photo count must match the layout.
+- OUTRO: {"layout": "outro", "grid": [1 photo: a calm wide frame, e.g. his desk or a room at the end of the day], "lines": ["Thanks for following along."]}
+  ("see you in week N" is added by the template).
+Chapters follow the week in order, mixing work on his business with life (family, training, walks), like a diary. Only facts from the request
+and FACTS; if he names fewer moments than chapters, make fewer chapters rather than inventing. Prefer footage from THIS week (low "days_ago").
+On-screen text here may be longer than the usual 7 words (a magazine caption), still plain and in his voice, max one marked span per sentence."""
+
+def plan_btb(brand, request, week, year):
+    """A 'Behind The Build' issue: cover, chapters in magazine layouts, outro. Clips carry days_ago so this week's footage comes first."""
+    import time as _t
+    lib = catalog(); now = _t.time(); created = {c['id']: c.get('created') for c in db.all('library')}
+    for c in lib:
+        if created.get(c['id']): c['days_ago'] = round((now - created[c['id']]) / 86400, 1)
+    if not lib: raise ai.AIError('Je library is leeg. Upload eerst de foto\'s en video\'s van deze week bij Library.')
+    sysp = 'You turn Raoul\'s week into his weekly "Behind The Build" carousel, using only his own footage.\n\n' + writer(brand)
+    ask = ('Return {"title": "Behind the build: week ' + str(week) + '", "kind": "carousel", "template": "btb", '
+           '"slides": [{"layout", "topic"?, "title"?, "meta"?, "grid": [{"clip_id": id from LIBRARY, "t": second in clip}], "lines": ["..."]}], '
+           '"caption", "hashtags": ["#.."], "notes"}. '
+           'Use a different clip moment for every photo, and every clip at most once in the whole issue. The subject must stay clearly visible: '
+           'never a near-black frame (light "dark"), pick t inside a good segment. Caption: line 1 "Behind the build, week ' + str(week) + '." '
+           'then a short recap of the week in his voice.')
+    return ai.claude_json(sysp, [BTB, f'THIS ISSUE: week {week} of {year}.', f'REQUEST (Raoul, what happened this week, may be Dutch):\n{request or "-"}',
+                                 f'LIBRARY (his footage):\n{json.dumps(lib, ensure_ascii=False)}', ask], max_tokens=8000, temperature=0.5)
