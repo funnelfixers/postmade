@@ -420,16 +420,19 @@ def _create_btb(item_id, b, req):
     db.update('items', item_id, plan=p, title=p.get('title') or f'Behind the build: week {w}', caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
     do_render(item_id)
 
+FX_V = 2   # silhouette v2: several people from the library take turns as the window, on the cuts (like the example)
+
 def _pick_matte(item_id, p):
-    """Silhouette effect: the library video whose person becomes the window the reel plays through."""
+    """Silhouette effect: the library videos whose person becomes the window the reel plays through."""
     from .engine import effects
     if not effects.available(): log(item_id, 'Silhouet-effect is niet beschikbaar op de server'); return
     log(item_id, 'Silhouet zoeken in je library')
     lib = [dict(c, file=x['file']) for c in planner.catalog() for x in [_clip(c['id'])] if x and c.get('type') != 'photo']
-    try: m = effects.pick_matte(lib)
-    except Exception: traceback.print_exc(); m = None
-    if not m: log(item_id, 'Geen clip met een duidelijk silhouet gevonden: reel zonder effect'); return
-    p['effect'] = {'kind': 'silhouette', **m}
+    try: ms = effects.pick_mattes(lib)
+    except Exception: traceback.print_exc(); ms = []
+    if not ms: log(item_id, 'Geen clip met een duidelijk silhouet gevonden: reel zonder effect'); return
+    p['effect'] = {'kind': 'silhouette', 'v': FX_V, 'mattes': ms}
+    log(item_id, f'Silhouet: {len(ms)} clips met jou erin')
 
 def _clip(cid):
     c = db.get('library', cid)
@@ -457,7 +460,9 @@ def engine_plan(it):
                     or next((x for x in (_clip(y.get('clip_id')) for y in raw[i + 1:] + raw[:i][::-1]) if x and x.get('kind') != 'photo'), None)
                 if not c: continue
                 s = dict(s, start=0.0); print(f'engine_plan: clip {s.get("clip_id")} gone, shot {s.get("t0")} uses {c["id"]}', flush=True)
-            t0 = 0.0 if not shots else shots[-1]['t1']; t1 = dur if i == len(raw) - 1 else float(s['t1'])
+            t0 = 0.0 if not shots else shots[-1]['t1']; t1 = dur if i == len(raw) - 1 else min(dur, float(s['t1']))
+            if t0 >= dur - 0.03:   # shots past the reel's end (a silhouette remake had 8.3s of shots on a 6.9s reel: 249 frames instead of 206, sound gone at the end)
+                print(f'engine_plan: {len(raw) - i} shots after the end ({dur}s) left out', flush=True); break
             if t1 - t0 < 0.03: continue   # was < 0.1: a 3-frame shot of the example (0.733 - 0.633 = 0.0999...) was dropped, so fast cuts went missing
             sp = s.get('speed'); fac = ((render._q(sp[0]) + render._q(sp[1])) / 2 if isinstance(sp, list) and len(sp) == 2 else render._q(sp or 1))
             start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac * 1.3 - 0.2)))   # room for the frames a 24 fps clip skips
@@ -480,8 +485,10 @@ def engine_plan(it):
             rf = int(round(float(a.get('fps') or 30)))
             if rf in (24, 25, 30): fps = rf
         out = {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
-        fx = p.get('effect') or {}; mc = _clip(fx.get('clip_id'))
-        if fx.get('kind') == 'silhouette' and mc: out['effect'] = {'kind': 'silhouette', 'clip': mc['file'], 'start': float(fx.get('start') or 0)}
+        fx = p.get('effect') or {}
+        if fx.get('kind') == 'silhouette':
+            ms = [{'clip': c['file'], 'start': float(m.get('start') or 0)} for m in (fx.get('mattes') or [fx]) for c in [_clip(m.get('clip_id'))] if c]
+            if ms: out['effect'] = {'kind': 'silhouette', 'v': FX_V, 'mattes': ms, 'cuts': [round(x['t1'], 3) for x in shots[:-1]]}
         return out
     if p.get('template') == 'btb':   # magazine layouts: every slide is a list of photos plus its layout fields
         slides = []
@@ -558,6 +565,9 @@ def do_render(item_id, **_):
                 if len(p['shots']) != n0 or [x.get('clip_id') for x in p['shots']] != ids0 or old_v != START_V:
                     p['start_v'] = START_V
                     log(item_id, f'Plan aangevuld: {n0} -> {len(p["shots"])} shots'); it = db.update('items', item_id, plan=p)
+            except Exception: traceback.print_exc()
+        if (it.get('request') or {}).get('effect') == 'silhouette' and it.get('plan') and ((it['plan'].get('effect') or {}).get('v') or 1) < FX_V:
+            try: p = it['plan']; _pick_matte(item_id, p); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
         db.update('items', item_id, status='rendering')
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
