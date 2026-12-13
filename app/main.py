@@ -333,6 +333,8 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
+    fx = b.get('effect') if b.get('effect') in ('silhouette',) and mode != 'concept' else None
+    if fx and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
     for u in urls:
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
@@ -343,7 +345,7 @@ async def new_items(req: Request):
     for bu in batches:
         iid = db.new_id()
         db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt,
-                              'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt}, 'log': []})
+                              'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx}, 'log': []})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
 

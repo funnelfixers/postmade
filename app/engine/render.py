@@ -13,7 +13,7 @@ Reel plan:
 Carousel plan:
   {"slides": [{"clip":"/data/library/x.mp4","t":2.0,"lines":["He's *building* again."],"size":34?}]}
 """
-import os, re, subprocess, tempfile
+import os, re, subprocess, tempfile, time
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from . import safezone, light, look
@@ -366,7 +366,7 @@ _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging)
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
-    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, plan.get('effect')], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
@@ -388,7 +388,17 @@ def render_base(plan, out, W=1080, H=1920):
         with ThreadPoolExecutor(3) as ex: parts = list(ex.map(lambda j: _render_shot(j[1], j[2], W, H, fps, os.path.join(td, f'{j[0]:03d}.mp4')), jobs))
         tmp = out + '.part.mp4'
         _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp)
-    print(f'base: {len(jobs)} shots, {sum(j[2] for j in jobs)} frames at {fps} fps ({dur:.2f}s)', flush=True)
+    nf = sum(j[2] for j in jobs)
+    print(f'base: {len(jobs)} shots, {nf} frames at {fps} fps ({dur:.2f}s)', flush=True)
+    fx = plan.get('effect')
+    if fx and fx.get('kind') == 'silhouette':
+        # the plain cut is kept next to it (cut-<key>.mp4): the self-check measures cuts and frozen frames there,
+        # the grey card and the smear of the effect would hide them
+        from . import effects
+        d, f = os.path.split(os.path.abspath(out)); cut = os.path.join(d, 'cut-' + f.removeprefix('base-'))
+        os.replace(tmp, cut)
+        t = time.time(); effects.silhouette(cut, fx, W, H, fps, nf, tmp)
+        print(f'effect silhouette: {nf} frames in {time.time() - t:.1f}s', flush=True)
     os.replace(tmp, out)
     return out
 

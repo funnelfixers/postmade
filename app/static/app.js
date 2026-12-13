@@ -101,13 +101,13 @@ function mkState() {
 }
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
-  $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkGo').textContent = MODE_GO[v];
+  $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
   $('#urlLbl').textContent = v === 'remake' ? 'Welke posts wil je namaken? Eén link per regel' : 'Instagram-links, één per regel';
   if (v === 'remake') showUrls(true); else if (!$('#mkUrls').value.trim()) showUrls(false);
   $('#mkText').placeholder = v === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
   mkState();
 });
-seg('mkFmt');
+seg('mkFmt'); seg('mkFx', v => { if (v && segVal('mkFmt') === 'carousel') $('#mkFmt button[data-v=reel]').click(); });
 $('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
 $('#mkText').addEventListener('input', mkState); $('#mkUrls').addEventListener('input', mkState);
 /* examples are fetched and analysed as soon as a link is pasted, so "Maak" does not wait for it */
@@ -132,7 +132,7 @@ recorder($('#recBtn'), $('#mkText'), $('#recHint'));
 $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
   const urls = igLinks();
-  const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt')};
+  const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx')};
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);

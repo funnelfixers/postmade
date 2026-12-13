@@ -385,6 +385,7 @@ def create(item_id, **_):
             except Exception: traceback.print_exc()
             try: _fresh_clips(p)
             except Exception: traceback.print_exc()
+            if req.get('effect') == 'silhouette': _pick_matte(item_id, p)
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
             try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
@@ -399,6 +400,17 @@ def create(item_id, **_):
         do_render(item_id)
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
+
+def _pick_matte(item_id, p):
+    """Silhouette effect: the library video whose person becomes the window the reel plays through."""
+    from .engine import effects
+    if not effects.available(): log(item_id, 'Silhouet-effect is niet beschikbaar op de server'); return
+    log(item_id, 'Silhouet zoeken in je library')
+    lib = [dict(c, file=x['file']) for c in planner.catalog() for x in [_clip(c['id'])] if x and c.get('type') != 'photo']
+    try: m = effects.pick_matte(lib)
+    except Exception: traceback.print_exc(); m = None
+    if not m: log(item_id, 'Geen clip met een duidelijk silhouet gevonden: reel zonder effect'); return
+    p['effect'] = {'kind': 'silhouette', **m}
 
 def _clip(cid):
     c = db.get('library', cid)
@@ -448,7 +460,10 @@ def engine_plan(it):
         if ref.get('kind') == 'reel' and len(a.get('cuts') or []) >= 3 and ((it.get('request') or {}).get('mode') == 'remake' or p.get('beat_v')):
             rf = int(round(float(a.get('fps') or 30)))
             if rf in (24, 25, 30): fps = rf
-        return {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
+        out = {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
+        fx = p.get('effect') or {}; mc = _clip(fx.get('clip_id'))
+        if fx.get('kind') == 'silhouette' and mc: out['effect'] = {'kind': 'silhouette', 'clip': mc['file'], 'start': float(fx.get('start') or 0)}
+        return out
     slides = []
     for s in p['slides'][:20]:
         if s.get('grid'):
@@ -472,7 +487,7 @@ def ensure_base(item_id, ep):
             os.makedirs(folder, exist_ok=True)
             render.render_base(ep, path)
             for f in os.listdir(folder):   # keep only the newest base per item (they are large)
-                if f.startswith('base-') and f != os.path.basename(path):
+                if (f.startswith('base-') and f != os.path.basename(path)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:]):
                     try: os.remove(os.path.join(folder, f))
                     except OSError: pass
     return path
