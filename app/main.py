@@ -333,9 +333,10 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
-    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb') and mode != 'concept' else None
+    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost') and mode != 'concept' else None
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
+    if fx == 'textpost': fmt, mode, urls = 'carousel', 'make', []   # Tekstpost: his words on one photo, with profile picture and @handle
     for u in urls:
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
@@ -346,7 +347,8 @@ async def new_items(req: Request):
     for bu in batches:
         iid = db.new_id()
         db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt,
-                              'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx}, 'log': []})
+                              'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
+                                          **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {})}, 'log': []})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
 

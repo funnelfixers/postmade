@@ -191,6 +191,9 @@ def revise(brand, item, feedback):
     sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + writer(brand)
     if (item.get('plan') or {}).get('template') == 'btb':   # keep the magazine: layouts, photo counts, cover first and outro last
         sysp += '\n\n' + BTB
+    if (item.get('plan') or {}).get('template') == 'textpost':
+        sysp += ('\n\nThis is a TEXT POST: one slide, his own words (lines = paragraphs) on one photo, signed with his profile picture '
+                 'and handle. Keep exactly one slide; change the words only where the feedback asks, otherwise leave them word for word.')
     return ai.claude_json(sysp, [f'CURRENT PLAN:\n{json.dumps(item["plan"], ensure_ascii=False)}',
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
                                  f'FEEDBACK (may be Dutch):\n{feedback}', f'LIBRARY:\n{lib_txt}',
@@ -236,3 +239,10 @@ def plan_btb(brand, request, week, year):
            'then a short recap of the week in his voice.')
     return ai.claude_json(sysp, [BTB, f'THIS ISSUE: week {week} of {year}.', f'REQUEST (Raoul, what happened this week, may be Dutch):\n{request or "-"}',
                                  f'LIBRARY (his footage):\n{json.dumps(lib, ensure_ascii=False)}', ask], max_tokens=8000, temperature=0.5)
+
+def caption_textpost(brand, text):
+    """Caption + max 3 hashtags for a Tekstpost: the words on the image are his and stay as they are."""
+    sysp = 'You write the Instagram caption for a text post by Raoul (his own words on one of his photos).\n\n' + writer(brand)
+    return ai.claude_json(sysp, [f'TEXT ON THE IMAGE (his, do not change it):\n{text}',
+                                 'Write a short caption that adds to the text (context, a story line or a question), not a repeat of it, in the '
+                                 'language of the text. Return {"caption": "...", "hashtags": ["#..", max 3]}'], max_tokens=1500)

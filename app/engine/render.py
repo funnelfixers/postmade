@@ -663,6 +663,9 @@ def render_carousel(plan, out_dir, W=1080, H=1440, log=print, clean=None):   # 3
     if plan.get('template') == 'btb':   # Behind The Build: magazine layouts
         from . import editorial
         return editorial.render_btb(plan, out_dir, W, H, log=log, clean=clean)
+    if plan.get('template') == 'textpost':   # his text on his photo, signed with his profile picture and @handle
+        from . import textpost
+        return textpost.render_textpost(plan, out_dir, W, H, log=log, clean=clean)
     os.makedirs(out_dir, exist_ok=True)
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(4) as ex:

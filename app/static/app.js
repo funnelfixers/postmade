@@ -109,10 +109,22 @@ seg('mkMode', v => {
 });
 seg('mkFmt'); seg('mkFx', v => {
   if (v === 'silhouette' && segVal('mkFmt') === 'carousel') $('#mkFmt button[data-v=reel]').click();
-  if (v === 'btb') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel
+  if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Tekstpost: one image
+  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'Wat gebeurde er deze week? Werk, bouwen, gezin, training… Ik pak de beelden van deze week uit je library.'
+    : v === 'textpost' ? 'Typ je tekst. Precies zo komt hij op de foto, met je profielfoto en @naam erboven. *Zo* maak je een woord lime.'
     : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
 });
+/* Tekstpost: his text on a photo he picks from the library (or straight from the phone) */
+let MK_BG = null;
+$('#mkBg').onclick = async () => {
+  if (!LIB.length) { try { LIB = await api('/api/library'); } catch (e) {} }
+  LIB.forEach(c => { ED.lib[c.id] = c; });
+  pickClip(c => {
+    MK_BG = {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0)};
+    $('#mkBgTh').style.backgroundImage = `url('${c.thumb || ''}')`; $('#mkBgLbl').textContent = 'Achtergrondfoto gekozen · tik om te wisselen';
+  }, MK_BG?.clip_id, {multi: false, title: 'Kies een achtergrondfoto'});
+};
 $('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
 $('#mkText').addEventListener('input', mkState); $('#mkUrls').addEventListener('input', mkState);
 /* examples are fetched and analysed as soon as a link is pasted, so "Maak" does not wait for it */
@@ -138,10 +150,11 @@ $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
   const urls = igLinks();
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx')};
+  if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; }
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = ''; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
     tab('content'); if (r.ids.length === 1) setTimeout(() => openItem(r.ids[0]), 300);
   } catch (e) { $('#mkErr').textContent = e.message; pim('error'); }

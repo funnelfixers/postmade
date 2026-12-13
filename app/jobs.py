@@ -358,6 +358,7 @@ def create(item_id, **_):
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
             log(item_id, 'Concept klaar'); return
         if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
+        if req.get('effect') == 'textpost': return _create_textpost(item_id, b, req)
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
@@ -418,6 +419,28 @@ def _create_btb(item_id, b, req):
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     voice.remember_draft(item_id, 'carousel', p)
     db.update('items', item_id, plan=p, title=p.get('title') or f'Behind the build: week {w}', caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
+    do_render(item_id)
+
+def _create_textpost(item_id, b, req):
+    """Tekstpost: his own words, as typed, on the photo he picked, with his Instagram profile picture, name and @handle.
+    Claude only writes the caption; the words on the image stay his."""
+    db.update('items', item_id, kind='carousel', post=True)
+    paras = [x.strip() for x in re.split(r'\n\s*\n|\n', req.get('text', '')) if x.strip()]
+    if not paras: raise ai.AIError('Typ de tekst voor je post')
+    bg = req.get('bg') or {}
+    c = _clip(bg.get('clip_id')) or next((x for x in (_clip(v['id']) for v in planner.catalog() if v.get('type') == 'photo') if x), None)
+    if not c: raise ai.AIError('Kies een achtergrondfoto (of upload er een in je library)')
+    t = float(bg['t']) if bg.get('t') is not None else (0.0 if c.get('kind') == 'photo' else float((c.get('best') or {}).get('s') or 0))
+    log(item_id, 'Profielfoto ophalen')
+    prof = instagram.own_profile(b.get('ig_handle') or '')
+    log(item_id, 'Caption schrijven')
+    try: cap = planner.caption_textpost(b, '\n'.join(paras))
+    except Exception: traceback.print_exc(); cap = {}
+    p = {'template': 'textpost', 'kind': 'carousel', 'title': re.sub(r'\*', '', paras[0])[:60],
+         'name': prof.get('name') or (b.get('name') or '').strip() or prof.get('handle', ''), 'handle': '@' + prof['handle'] if prof.get('handle') else '',
+         'avatar': prof.get('avatar'), 'slides': [{'clip_id': c['id'], 't': t, 'lines': paras}]}
+    p['caption'], p['hashtags'] = split_tags(cap.get('caption'), cap.get('hashtags'))
+    db.update('items', item_id, plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
     do_render(item_id)
 
 FX_V = 2   # silhouette v2: several people from the library take turns as the window, on the cuts (like the example)
@@ -490,6 +513,11 @@ def engine_plan(it):
             ms = [{'clip': c['file'], 'start': float(m.get('start') or 0)} for m in (fx.get('mattes') or [fx]) for c in [_clip(m.get('clip_id'))] if c]
             if ms: out['effect'] = {'kind': 'silhouette', 'v': FX_V, 'mattes': ms, 'cuts': [round(x['t1'], 3) for x in shots[:-1]]}
         return out
+    if p.get('template') == 'textpost':   # one photo with his words, profile picture and @handle
+        s = (p.get('slides') or [{}])[0]; c = _clip(s.get('clip_id'))
+        if not c: raise RuntimeError('De achtergrondfoto staat niet meer in je library')
+        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py') if s.get(k) is not None}}
+        return {'template': 'textpost', 'slides': [sl], **{k: p.get(k) for k in ('name', 'handle', 'avatar')}}
     if p.get('template') == 'btb':   # magazine layouts: every slide is a list of photos plus its layout fields
         slides = []
         for s in p['slides'][:20]:
@@ -614,6 +642,9 @@ def do_revise(item_id, feedback='', **_):
     try:
         db.update('items', item_id, status='working'); log(item_id, 'Feedback verwerken: ' + feedback[:120])
         p = planner.revise(brand(), it, feedback)
+        old = it.get('plan') or {}
+        if old.get('template') == 'textpost':   # the template, profile picture and @handle are not Claude's to drop
+            p.update({k: old[k] for k in ('template', 'name', 'handle', 'avatar') if k in old}); p['slides'] = (p.get('slides') or old.get('slides') or [])[:1]
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))
         voice.remember_draft(item_id, it['kind'], p)   # his feedback shaped this version; only his own typing after it counts as a correction
         db.update('items', item_id, plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
