@@ -9,9 +9,16 @@ def _img_block(path_or_bytes, media='image/jpeg'):
     b = path_or_bytes if isinstance(path_or_bytes, bytes) else open(path_or_bytes, 'rb').read()
     return {'type': 'image', 'source': {'type': 'base64', 'media_type': media, 'data': base64.b64encode(b).decode()}}
 
+THINK_ROOM = 16000   # the model thinks before it answers, and its thinking counts against max_tokens
+
 def claude(system, parts, max_tokens=6000, temperature=None, model=None):
     """parts: list of str or ('image', path). Returns text.
     temperature is accepted for old call sites but not sent: newer models reject it."""
+    return _claude(system, parts, max_tokens, model)[0]
+
+def _claude(system, parts, max_tokens=6000, model=None):
+    """(text, stop_reason). max_tokens is the room for the answer itself; THINK_ROOM is added on top. On 2026-12-13 a
+    remake plan with 8000 tokens spent 5-8K of them thinking, so the plan JSON was cut off (or empty) every time."""
     if not config.ANTHROPIC_API_KEY:
         raise AIError('ANTHROPIC_API_KEY ontbreekt in Railway Variables')
     content = []
@@ -21,16 +28,16 @@ def claude(system, parts, max_tokens=6000, temperature=None, model=None):
             content.append({'type': 'text', 'text': str(p)})
     if not content:
         raise AIError('Lege prompt: niets om naar Claude te sturen')
-    r = httpx.post('https://api.anthropic.com/v1/messages', timeout=300,
+    r = httpx.post('https://api.anthropic.com/v1/messages', timeout=600,
                    headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
-                   json={'model': model or config.CLAUDE_MODEL, 'max_tokens': max_tokens, 'system': system,
+                   json={'model': model or config.CLAUDE_MODEL, 'max_tokens': max_tokens + THINK_ROOM, 'system': system,
                          'messages': [{'role': 'user', 'content': content}]})
     if r.status_code != 200:
         raise AIError(f'Claude API {r.status_code}: {r.text[:400]}')
     j = r.json(); txt = ''.join(b.get('text', '') for b in j.get('content') or [])
     if j.get('stop_reason') not in ('end_turn', 'stop_sequence') or not txt.strip():
         print(f'claude: stop_reason={j.get("stop_reason")} text={len(txt)} chars, usage={j.get("usage")}', flush=True)
-    return txt
+    return txt, j.get('stop_reason')
 
 def _parse(txt):
     m = re.search(r'\{.*\}', txt, re.S)
@@ -40,13 +47,14 @@ def _parse(txt):
     except json.JSONDecodeError:
         return json.loads(re.sub(r',\s*([}\]])', r'\1', s))   # trailing commas
 
-def claude_json(system, parts, tries=3, **kw):
+def claude_json(system, parts, tries=3, max_tokens=6000, temperature=None, model=None):
     """One JSON object from Claude. An empty or broken answer (it happens now and then, e.g. a stray quote inside a text
     line) is asked again, up to `tries` times, instead of failing the whole item."""
     sysj = system + '\n\nAnswer with ONE JSON object only. No markdown fences, no commentary. Escape double quotes inside strings.'
     err = None
     for i in range(tries):
-        txt = claude(sysj, parts, **kw)
+        txt, stop = _claude(sysj, parts, max_tokens, model)
+        if stop == 'max_tokens': max_tokens *= 2   # cut off: more room next time
         try: return _parse(txt)
         except (ValueError, json.JSONDecodeError) as e:
             err = e; pos = getattr(e, 'pos', None)
