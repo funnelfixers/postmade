@@ -27,18 +27,32 @@ def claude(system, parts, max_tokens=6000, temperature=None, model=None):
                          'messages': [{'role': 'user', 'content': content}]})
     if r.status_code != 200:
         raise AIError(f'Claude API {r.status_code}: {r.text[:400]}')
-    return ''.join(b.get('text', '') for b in r.json()['content'])
+    j = r.json(); txt = ''.join(b.get('text', '') for b in j.get('content') or [])
+    if j.get('stop_reason') not in ('end_turn', 'stop_sequence') or not txt.strip():
+        print(f'claude: stop_reason={j.get("stop_reason")} text={len(txt)} chars, usage={j.get("usage")}', flush=True)
+    return txt
 
-def claude_json(system, parts, **kw):
-    txt = claude(system + '\n\nAnswer with ONE JSON object only. No markdown fences, no commentary.', parts, **kw)
+def _parse(txt):
     m = re.search(r'\{.*\}', txt, re.S)
-    if not m: raise AIError('Geen JSON in antwoord: ' + txt[:300])
+    if not m: raise ValueError('geen JSON')
     s = m.group(0)
-    try:
-        return json.loads(s)
+    try: return json.loads(s)
     except json.JSONDecodeError:
-        s2 = re.sub(r',\s*([}\]])', r'\1', s)   # trailing commas
-        return json.loads(s2)
+        return json.loads(re.sub(r',\s*([}\]])', r'\1', s))   # trailing commas
+
+def claude_json(system, parts, tries=3, **kw):
+    """One JSON object from Claude. An empty or broken answer (it happens now and then, e.g. a stray quote inside a text
+    line) is asked again, up to `tries` times, instead of failing the whole item."""
+    sysj = system + '\n\nAnswer with ONE JSON object only. No markdown fences, no commentary. Escape double quotes inside strings.'
+    err = None
+    for i in range(tries):
+        txt = claude(sysj, parts, **kw)
+        try: return _parse(txt)
+        except (ValueError, json.JSONDecodeError) as e:
+            err = e; pos = getattr(e, 'pos', None)
+            print(f'claude_json: try {i + 1}/{tries} unreadable ({e}); near: {txt[max(0, (pos or 0) - 120):(pos or 0) + 60]!r}' if pos else
+                  f'claude_json: try {i + 1}/{tries} unreadable ({e}); start: {txt[:200]!r}', flush=True)
+    raise AIError(f'Claude gaf {tries}x geen leesbaar antwoord ({err})')
 
 # A Dutch prompt nudges Whisper to Dutch spelling and punctuation, and keeps English creator jargon as-is.
 TRANSCRIBE_PROMPT_NL = 'Gesproken Nederlands, met Engelse termen zoals reel, carousel, caption, hashtags, content en AI.'
