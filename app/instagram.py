@@ -101,3 +101,33 @@ def download_post(it, folder):
         out['slides'].append(download(it['displayUrl'], os.path.join(folder, 'slide-01.jpg')))
     return out
 
+
+def own_profile(handle, max_age=14 * 86400):
+    """His own profile picture and name (for the Tekstpost): {'handle', 'name', 'avatar': path|None}.
+    Fetched once via Apify and kept in DATA/brand; fetched again when the handle changes or after two weeks. Never raises:
+    without a picture the post shows his initial."""
+    import json
+    h = (handle or '').strip().lstrip('@').split('instagram.com/')[-1].strip('/').split('/')[0].split('?')[0]
+    out = {'handle': h, 'name': '', 'avatar': None}
+    if not h: return out
+    d = os.path.join(config.DATA, 'brand'); os.makedirs(d, exist_ok=True)
+    meta_p, pic = os.path.join(d, 'profile.json'), os.path.join(d, 'avatar.jpg')
+    try: meta = json.load(open(meta_p))
+    except Exception: meta = {}
+    fresh = meta.get('handle') == h and time.time() - meta.get('at', 0) < max_age
+    if fresh or not config.APIFY_TOKEN:
+        if meta.get('handle') == h: out.update(name=meta.get('name', ''), avatar=pic if os.path.exists(pic) else None)
+        return out
+    try:
+        r = httpx.post('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items',
+                       params={'token': config.APIFY_TOKEN, 'timeout': 120}, timeout=180,
+                       json={'directUrls': [f'https://www.instagram.com/{h}/'], 'resultsType': 'details', 'resultsLimit': 1})
+        it = (r.json() or [{}])[0] if r.status_code < 300 else {}
+        url = it.get('profilePicUrlHD') or it.get('profilePicUrl')
+        if url: download(url, pic + '.tmp'); os.replace(pic + '.tmp', pic)
+        meta = {'handle': h, 'name': (it.get('fullName') or '').strip(), 'at': time.time()}
+        json.dump(meta, open(meta_p, 'w'))
+    except Exception as e:
+        print(f'profile picture of @{h} not fetched: {e}', flush=True)
+    if meta.get('handle') == h: out.update(name=meta.get('name', ''), avatar=pic if os.path.exists(pic) else None)
+    return out

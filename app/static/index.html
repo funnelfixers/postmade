@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=15">
+<link rel="stylesheet" href="/static/app.css?v=16">
 <link rel="stylesheet" href="/static/editor.css?v=11">
 </head>
 <body>
@@ -35,12 +35,13 @@
     </div>
     <p class="hint" id="modeHint">Meteen een reel of carousel. Een link gebruik ik als voorbeeld.</p>
     <div class="chips small" id="mkFmt"><button data-v="auto" class="on">Laat mij kiezen</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
-    <div class="chips small" id="mkFx"><button data-v="" class="on">Geen effect</button><button data-v="silhouette">Silhouet</button><button data-v="btb">Behind The Build</button></div>
+    <div class="chips small" id="mkFx"><button data-v="" class="on">Geen effect</button><button data-v="silhouette">Silhouet</button><button data-v="btb">Behind The Build</button><button data-v="textpost">Tekstpost</button></div>
     <div class="composer">
       <textarea id="mkText" class="auto" rows="4" placeholder="Waar gaat het over? Bijv. mijn ochtendritueel en de school run"></textarea>
       <div class="composer-foot"><span id="recHint" class="hint">Typ, of tik op de microfoon</span>
         <button id="recBtn" class="mic" type="button" aria-label="Inspreken"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button></div>
     </div>
+    <button id="mkBg" class="bgpick hidden" type="button"><i id="mkBgTh"></i><span id="mkBgLbl">Kies achtergrondfoto</span></button>
     <button id="mkAddUrl" class="addlink" type="button"><span>+</span> Voorbeeld van Instagram toevoegen</button>
     <label class="field hidden" id="urlWrap"><span id="urlLbl">Instagram-links, één per regel</span>
       <textarea id="mkUrls" class="auto" rows="2" placeholder="https://www.instagram.com/reel/..."></textarea></label>
@@ -185,7 +186,7 @@
   <div id="edPickBody" class="sheet-body"></div>
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
-<script src="/static/app.js?v=22"></script>
+<script src="/static/app.js?v=23"></script>
 <script src="/static/editor.js?v=14"></script>
 </body>
 </html>
