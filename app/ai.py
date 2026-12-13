@@ -40,13 +40,24 @@ def claude_json(system, parts, **kw):
         s2 = re.sub(r',\s*([}\]])', r'\1', s)   # trailing commas
         return json.loads(s2)
 
+# A Dutch prompt nudges Whisper to Dutch spelling and punctuation, and keeps English creator jargon as-is.
+TRANSCRIBE_PROMPT_NL = 'Gesproken Nederlands, met Engelse termen zoals reel, carousel, caption, hashtags, content en AI.'
+
+def transcribe_params():
+    data = {'model': config.TRANSCRIBE_MODEL}
+    if config.TRANSCRIBE_LANGUAGE:
+        data['language'] = config.TRANSCRIBE_LANGUAGE
+        if config.TRANSCRIBE_LANGUAGE == 'nl':
+            data['prompt'] = TRANSCRIBE_PROMPT_NL
+    return data
+
 def transcribe(path, filename='voice.webm'):
     if not config.OPENAI_API_KEY:
         raise AIError('OPENAI_API_KEY ontbreekt in Railway Variables (nodig voor inspreken)')
     with open(path, 'rb') as f:
         r = httpx.post('https://api.openai.com/v1/audio/transcriptions', timeout=300,
                        headers={'Authorization': f'Bearer {config.OPENAI_API_KEY}'},
-                       files={'file': (filename, f)}, data={'model': config.TRANSCRIBE_MODEL})
+                       files={'file': (filename, f)}, data=transcribe_params())
     if r.status_code != 200:
         raise AIError(f'Whisper {r.status_code}: {r.text[:300]}')
     return r.json().get('text', '')

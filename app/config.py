@@ -18,6 +18,8 @@ CLAUDE_MODEL = os.environ.get('CLAUDE_MODEL', 'claude-sonnet-5-5')
 WRITER_MODEL = os.environ.get('WRITER_MODEL', 'claude-opus-5-5')   # the voice pass: only the words, so the strongest writer is worth it
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 TRANSCRIBE_MODEL = os.environ.get('TRANSCRIBE_MODEL', 'whisper-1')
+# Spoken language for voice input. Whisper's auto-detect hears short Dutch clips as German, so pin it.
+TRANSCRIBE_LANGUAGE = os.environ.get('TRANSCRIBE_LANGUAGE', 'nl')
 APIFY_TOKEN = os.environ.get('APIFY_TOKEN', '')
 
 TZ = os.environ.get('TZ_NAME', 'Europe/Amsterdam')
