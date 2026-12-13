@@ -255,22 +255,43 @@ def motion(clip):
     except OSError: pass
     return d
 
-def _dups(d):
+def _dups(d, floor=0.3):
     """Repeated frames: no change while the frames around it do move. They come from a 24 fps phone clip stored at 30 fps (every
     5th frame), and from clips filmed in low light, where the iPhone drops to fewer frames per second at irregular moments.
     Shown at a steady rate they are the hitches. A still or slow shot (little change anywhere) has none."""
     if not len(d): return np.zeros(0, bool)
-    med = np.array([np.median(d[max(1, i - 4):i + 5]) if i else 0 for i in range(len(d))])
-    return (med > 0.3) & (d < 0.25 * med)
+    # against the upper quartile around it, not the median: in low light the phone can repeat more than half of the frames,
+    # and then the median itself is a repeated frame and none of them were found (they played as a stutter)
+    med = np.array([np.percentile(d[max(1, i - 4):i + 5], 75) if i else 0 for i in range(len(d))])
+    return (med > floor) & (d < 0.25 * med)
 
 def _keep(clip, start, need):
-    """Source frame numbers (from start) a shot shows: every frame that is a new picture, enough for need output frames."""
+    """Source frame numbers (counted from the returned start) a shot shows: every frame that is a new picture, need of them.
+    Returns (keep, stillness, start). When the clip ends before the shot has all its frames, the shot starts that much earlier:
+    it used to run out and stand still on its last picture (a reused clip was placed at the very end of the video, and a clip
+    filmed at 24 fps needs 1.25x its length in stored frames)."""
     d = motion(clip); s0 = int(round(max(0, start) * SRC_FPS))
-    if s0 >= len(d): return list(range(need)), 0.0
-    dup = _dups(d); keep = [i - s0 for i in range(s0, len(d)) if i == s0 or not dup[i]]
-    keep = keep[:need]
-    seg = d[s0 + 1:s0 + 1 + max(2, keep[-1] if keep else 2)]
-    return keep, float(np.median(seg)) if len(seg) else 0.0
+    if s0 >= len(d): s0 = max(0, len(d) - need - 1)
+    if not len(d): return list(range(need)), 0.0, start
+    dup = _dups(d); new = [i for i in range(len(d)) if not dup[i]]
+    at = next((k for k, i in enumerate(new) if i >= s0), len(new))
+    if len(new) - at < need: at = max(0, len(new) - need)
+    idx = new[at:at + need]
+    if not idx: return list(range(need)), 0.0, start
+    s1 = idx[0]; keep = [i - s1 for i in idx]
+    seg = d[s1 + 1:s1 + 1 + max(2, keep[-1])]
+    return keep, (float(np.median(seg)) if len(seg) else 0.0), (start if s1 == s0 else s1 / SRC_FPS)
+
+def steady(clip, t, ln):
+    """How well the stretch of a clip from t (ln seconds on screen) plays: the share of its stored frames that are new pictures.
+    About 0.8 for a 24 fps clip stored at 30, 1.0 for 30 fps and for a tripod shot, under 0.6 where the phone dropped frames in
+    low light (those stretches play as a stutter). None when it cannot be measured."""
+    try: d = motion(clip)
+    except Exception: return None
+    a = int(round(t * SRC_FPS)) + 1; w = d[a:a + max(4, int(round(ln * 1.3 * SRC_FPS)))]
+    if len(w) < 3: return None
+    top = float(np.percentile(w, 75))
+    return 1.0 if top < 0.3 else float((w >= 0.25 * top).mean())
 
 def _sel(keep):
     """select expression for these source frame numbers, as runs (between(n,a,b))."""
@@ -396,7 +417,9 @@ def _render_shot(s, n, W, H, fps, path):
     Every output frame is a new picture of the clip: repeated frames are left out and the rest play one per frame (a 30 fps clip in a
     24 fps reel plays at 0.8x, smooth). A shot in which nothing moves gets a slow push-in, so it never looks like the video froze."""
     g = graded(s['clip'])
-    try: keep, still = _keep(s['clip'], s.get('start', 0), _src_need(s, n))
+    try:
+        keep, still, st = _keep(s['clip'], s.get('start', 0), _src_need(s, n))
+        if st != s.get('start', 0): s = dict(s, start=st)
     except Exception as e: print(f'motion {os.path.basename(s["clip"])}: {e}', flush=True); keep, still = None, 1.0
     if keep is not None and not s.get('zoom') and still < 0.3: s = dict(s, zoom=[1.0, round(1.0 + min(0.12, max(0.03, 3.0 * n / H)), 3)])
     for mode in ('keep', 'dec', 'plain'):   # fallbacks: the older 24 fps repeat removal, then none
