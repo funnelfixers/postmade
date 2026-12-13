@@ -636,7 +636,8 @@ const lookUrl = (id, t, w, h) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(
 async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, tile: null, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, size: s.size ?? null, ls: s.ls ?? null,
-                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null}));
+                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null,
+                                             layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
   cDraw();
@@ -813,7 +814,7 @@ $('#cDone').onclick = async () => {
   $('#cDone').disabled = true;
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})});
+      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
     CS.dirty = false; closeCarousel(true); toast('Opslaan en opnieuw maken…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   $('#cDone').disabled = false;

@@ -333,8 +333,9 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
-    fx = b.get('effect') if b.get('effect') in ('silhouette',) and mode != 'concept' else None
-    if fx and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
+    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb') and mode != 'concept' else None
+    if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
+    if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
     for u in urls:
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
@@ -469,6 +470,8 @@ async def edit_slides(iid: str, req: Request):
                 if s.get(k): sl[k] = max(1, min(4, int(s[k])))
         else:
             c = ok(s.get('clip_id')); sl['clip_id'] = c['id']; sl['t'] = round(max(0.0, min(float(s.get('t', 0)), max(0.0, float(c.get('dur') or 0) - 0.1))), 2)
+        for k in jobs.BTB_KEYS:   # Behind The Build: layout, contents word, title and date line stay with their slide
+            if isinstance(s.get(k), str) and s[k].strip(): sl[k] = s[k].strip()[:80]
         slides.append(sl)
     if not slides: raise HTTPException(400, 'Een carousel heeft minstens één slide nodig')
     p = it['plan']; p['slides'] = slides
