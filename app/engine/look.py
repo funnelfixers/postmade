@@ -39,6 +39,59 @@ SAT_LO = 0.3                     # a loud clip can lose up to 70% of its colour
 CEIL, CEIL_K = 0.42, 2.5         # pixels above this saturation are compressed
 Y = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
+# ---------- styles (Merk > Huislook > Stijl) ----------
+# Raoul 2026-12-14: pick a style for the whole feed ("dark aesthetic", "Kodak retro", ...) and new content follows it.
+# A style is a full look: film LUT, target (exposure, contrast, colour, split tone), and finish (grain, vignette, lens fringe).
+# The module constants above are the default style (retro); a style overrides some of them. Every clip's cube carries the
+# style in its stamp, so switching regrades every clip on its next use.
+_RETRO = dict(T_FADE=T_FADE, T_MID=T_MID, KNEE=KNEE, TOP=TOP, T_SAT=T_SAT, WARM_HI=WARM_HI, WARM_SH=WARM_SH, W_MILD=W_MILD,
+              W_STRONG=W_STRONG, K_LO=K_LO, K_HI=K_HI, TOE=TOE, SAT_LO=SAT_LO, CEIL=CEIL, CEIL_K=CEIL_K,
+              FILM='cine', GRAIN=1.0, VIG=1.0, FRINGE=True, C_L=(7.0, 47.0, 80.0), C_AB=(2.5, 8.0), C_CHROMA=9.0)
+STYLES = {
+    'retro': dict(name='Kodak retro', desc='Licht, warm en zacht, als een wegwerpcamera. Kodak Portra, fijne grain.'),
+    'dark': dict(name='Dark aesthetic', desc='Donker en stil, echt zwart, gedempte kleur, warm licht van lampen.',
+                 T_MID=0.20, T_FADE=0.0, TOE=0.0, T_SAT=0.20, K_LO=0.35, K_HI=2.2, KNEE=0.55, TOP=0.92,
+                 WARM_HI=np.array([0.014, 0.005, -0.012], np.float32), WARM_SH=np.array([0.0, 0.0, 0.002], np.float32),
+                 GRAIN=1.2, VIG=1.6, FRINGE=False, C_L=(2.0, 24.0, 62.0), C_AB=(1.5, 4.0), C_CHROMA=7.0),
+    'clean': dict(name='Helder & clean', desc='Licht en natuurlijk, zonder filmfilter. Weinig grain, geen vignet.',
+                  FILM='none', T_MID=0.48, T_FADE=0.0, TOE=0.1, T_SAT=0.30, SAT_LO=0.4, CEIL=0.5,
+                  WARM_HI=np.array([0.004, 0.002, -0.004], np.float32), WARM_SH=np.array([0.006, 0.002, -0.004], np.float32),
+                  GRAIN=0.35, VIG=0.25, FRINGE=False, C_L=(5.0, 54.0, 86.0), C_AB=(1.0, 4.0), C_CHROMA=11.0),
+    'bw': dict(name='Zwart-wit film', desc='Zwart-wit met contrast en grove grain, als Ilford.',
+               T_MID=0.40, T_FADE=0.02, TOE=0.08, T_SAT=0.0, SAT_LO=0.0, CEIL=0.0, CEIL_K=0.0,
+               WARM_HI=np.array([0.0, 0.0, 0.0], np.float32), WARM_SH=np.array([0.006, 0.003, 0.0], np.float32),
+               GRAIN=1.9, VIG=1.3, FRINGE=False, C_L=(4.0, 45.0, 84.0), C_AB=(0.5, 1.0), C_CHROMA=0.0),
+}
+DEFAULT_STYLE = 'retro'
+
+class _Style:
+    def __init__(self, key):
+        self.key = key; d = {**_RETRO, **STYLES[key]}
+        for k, v in d.items(): setattr(self, k, v)
+
+_override = threading.local()
+_style_objs = {k: _Style(k) for k in STYLES}
+def style_key():
+    k = getattr(_override, 'key', None) or _saved().get('style') or DEFAULT_STYLE
+    return k if k in STYLES else DEFAULT_STYLE
+
+def style():
+    """The active style (Merk setting, or a preview override on this thread)."""
+    return _style_objs[style_key()]
+
+class preview_style:
+    """with preview_style('dark'): ... grades as that style on this thread only (Merk preview grid)."""
+    def __init__(self, key): self.key = key if key in STYLES else None   # None: the saved style
+    def __enter__(self): self.prev = getattr(_override, 'key', None); _override.key = self.key; return self
+    def __exit__(self, *a): _override.key = self.prev
+
+def film_for(film):
+    """The film LUT path of the active style: the render's LUT, or None for no film LUT."""
+    return None if style().FILM == 'none' else film
+
+def styles():
+    return [{'id': k, 'name': v['name'], 'desc': v['desc']} for k, v in STYLES.items()]
+
 # ---------- feed adjustment (Merk > Huislook) ----------
 # Raoul's own taste on top of the house look, ONE setting for the whole feed (2026-12-14: per-post sliders gave every post its
 # own grade: brightness at minimum on 3 of 5 reels, colour +100% on one). Baked into every clip's cube, so reels, carousel
@@ -48,20 +101,27 @@ def _feed_path():
     return os.path.join(os.environ.get('DATA_DIR', '/data'), 'brand', 'look.json')
 
 _feed_cache = [None, None]
-def feed():
-    """The feed adjustment {b, c, s, w} (zeros dropped)."""
+def _saved():
+    """look.json as saved on Merk: {b, c, s, w, style}."""
     p = _feed_path()
     try: m = os.path.getmtime(p)
     except OSError: return {}
     if _feed_cache[0] != m:
         try:
             with open(p) as fh: d = json.load(fh)
-            _feed_cache[:] = [m, {k: round(max(-1.0, min(1.0, float(d[k]))), 3) for k in FEED_KEYS if d.get(k)}]
+            out = {k: round(max(-1.0, min(1.0, float(d[k]))), 3) for k in FEED_KEYS if d.get(k)}
+            if d.get('style') in STYLES: out['style'] = d['style']
+            _feed_cache[:] = [m, out]
         except (OSError, ValueError, TypeError): _feed_cache[:] = [m, {}]
     return _feed_cache[1]
 
-def set_feed(d):
+def feed():
+    """The feed adjustment {b, c, s, w} (zeros dropped)."""
+    return {k: v for k, v in _saved().items() if k in FEED_KEYS}
+
+def set_feed(d, style_key_=None):
     d = {k: round(max(-1.0, min(1.0, float(v))), 3) for k, v in (d or {}).items() if k in FEED_KEYS and v}
+    if style_key_ in STYLES and style_key_ != DEFAULT_STYLE: d['style'] = style_key_
     p = _feed_path(); os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + '.tmp'
     with open(tmp, 'w') as fh: json.dump(d, fh)
@@ -83,12 +143,14 @@ def adjust(a, f=None):
 def paper(rgb, film=None):
     """A flat template colour (Silhouet's card, Behind The Build's paper) in the feed's look: same fade, split tone and
     feed adjustment as the footage, so a template post sits in the same light as the reels around it."""
+    S = style()
     a = np.array(rgb, np.float32).reshape(1, 3) / 255
+    film = film_for(film) if film else None
     if film:   # the film stock's colour on a mid grey, without its exposure: white paper gets the footage's cream tint
         t = apply_cube(np.full((1, 3), 0.5, np.float32), _film(film))[0]; a = a * (t / max(float(t @ Y), 1e-3)) ** 0.4
     l = (a @ Y)[..., None]
-    a = a + WARM_HI * np.clip((l - 0.4) / 0.45, 0, 1) + WARM_SH * np.clip(1 - l / 0.3, 0, 1)
-    a = adjust(T_FADE + np.clip(a, 0, 1) * (1 - T_FADE))
+    a = a + S.WARM_HI * np.clip((l - 0.4) / 0.45, 0, 1) + S.WARM_SH * np.clip(1 - l / 0.3, 0, 1)
+    a = adjust(S.T_FADE + np.clip(a, 0, 1) * (1 - S.T_FADE))
     return tuple(int(round(float(x) * 255)) for x in a[0])
 
 # ---------- .cube ----------
@@ -104,7 +166,8 @@ def load_cube(path):
     return np.array(rows, np.float32).reshape(n, n, n, 3)   # [b][g][r]
 
 def apply_cube(a, cube):
-    """Trilinear lookup, a: float RGB 0..1 (..., 3)."""
+    """Trilinear lookup, a: float RGB 0..1 (..., 3). cube None: unchanged."""
+    if cube is None: return np.asarray(a, np.float32)
     n = cube.shape[0]; x = np.clip(a, 0, 1) * (n - 1)
     i0 = np.minimum(np.floor(x).astype(np.int32), n - 2); f = x - i0
     r0, g0, b0 = i0[..., 0], i0[..., 1], i0[..., 2]; fr, fg, fb = f[..., :1], f[..., 1:2], f[..., 2:]
@@ -134,6 +197,7 @@ def _sat(a):
 def measure(a):
     """a: frames after light correction + film LUT, float RGB 0..1, any shape (..., 3).
     Returns the per-clip settings that bring it to the house target."""
+    S = style()
     a = a.reshape(-1, 3)
     # 1. colour cast: grey-world on the mid tones, most of it (deliberate coloured light gets muted, not removed:
     #    the saturation step below takes care of the rest)
@@ -145,7 +209,7 @@ def measure(a):
         # a mild cast is a white-balance error: take most of it out. A strong one is the light itself
         # (sunset, lamp, RGB): take out a little, the saturation step mutes the rest. Warm casts are kept more.
         # v3: one feed, so a coloured room (pink RGB light, yellow gym light) loses most of its cast too
-        w = W_MILD if cast < 0.2 else max(W_STRONG, W_MILD - (cast - 0.2) * 0.8)
+        w = S.W_MILD if cast < 0.2 else max(S.W_STRONG, S.W_MILD - (cast - 0.2) * 0.8)
         if c[0] > c[2]: w *= 0.8
         gains = np.clip(1 + (g - 1) * w, 0.72, 1.35).astype(np.float32)
         gains /= float(gains @ Y)
@@ -155,22 +219,23 @@ def measure(a):
     lo, mid = (float(np.percentile(yy, q)) for q in (1, 50))
     bp = min(lo, 0.035) * 0.85                                   # hazy blacks -> real black (not more than that)
     mid0 = max((mid - bp) / (1 - bp), 1e-3)
-    k = float(np.clip(T_MID / mid0, K_LO, K_HI))   # a night clip gets brighter but stays a night clip
+    k = float(np.clip(S.T_MID / mid0, S.K_LO, S.K_HI))   # a night clip gets brighter but stays a night clip
     xs = np.array([0, 0.01, 0.02, 0.04, 0.07, 0.1, 0.15, 0.2, 0.27, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 1.0])
     # darker: a gamma (whites stay bright: low key with bright practicals, like the reference); brighter: a gain
-    g = float(np.log(T_MID) / np.log(mid0)) if k < 1 else 1.0
+    g = float(np.log(S.T_MID) / np.log(mid0)) if k < 1 else 1.0
     f = (lambda v: v ** g) if k < 1 else (lambda v: v * k)
     # toe lift: shadows and low mids opened up (softer contrast, like a print from a cheap film camera)
-    ys = [_shoulder((lambda v: v + TOE * v * (1 - v) ** 2)(f(max(0.0, (x - bp) / (1 - bp))))) for x in xs]
+    ys = [_shoulder((lambda v: v + S.TOE * v * (1 - v) ** 2)(f(max(0.0, (x - bp) / (1 - bp))))) for x in xs]
     curve = [[round(float(x), 4), round(float(y), 4)] for x, y in zip(xs, np.maximum.accumulate(ys))]
     # 3. saturation: scale so the median lands on the target (never boosts much, mutes loud clips a lot)
     b = tone(a, curve)
-    s = float(np.median(_sat(b)[(b @ Y) > 0.04])) if ((b @ Y) > 0.04).any() else T_SAT
-    sat = float(np.clip(T_SAT / max(s, 1e-3), SAT_LO, 1.2))
+    s = float(np.median(_sat(b)[(b @ Y) > 0.04])) if ((b @ Y) > 0.04).any() else S.T_SAT
+    sat = float(np.clip(S.T_SAT / max(s, 1e-3), S.SAT_LO, 1.2))
     return {'gains': [round(float(x), 4) for x in gains], 'curve': curve, 'sat': round(sat, 3)}
 
-def _shoulder(v, knee=KNEE, top=TOP):
+def _shoulder(v, knee=None, top=None):
     """Linear up to the knee, then rolls off towards `top` (lamps and windows never clip to white)."""
+    S = style(); knee = S.KNEE if knee is None else knee; top = S.TOP if top is None else top
     if v <= knee: return v
     return knee + (top - knee) * (1 - np.exp(-(v - knee) / (top - knee)))
 
@@ -201,6 +266,7 @@ def _pchip(x, y, q):
 
 def grade(a, p):
     """The house grade with a clip's measured settings. a: float RGB 0..1 (..., 3)."""
+    S = style()
     if not p: return a
     a = np.clip(a * np.array(p['gains'], np.float32), 0, 1)
     a = tone(a, p['curve'])
@@ -213,12 +279,12 @@ def grade(a, p):
     skin = np.exp(-((hsv_h - 0.07 + 0.5) % 1 - 0.5) ** 2 / 0.006)   # skin, wood, lamp light, sunsets
     k = p['sat'] * (1 - 0.55 * np.clip(loud, 0, 1)) * (1 + 0.25 * skin)
     s = _sat(a)
-    k = k / (1 + CEIL_K * np.maximum(s - CEIL, 0))   # saturated pixels are pulled harder: one colour ceiling for the whole feed
+    k = k / (1 + S.CEIL_K * np.maximum(s - S.CEIL, 0))   # saturated pixels are pulled harder: one colour ceiling for the whole feed
     a = l + (a - l) * k[..., None]
     # split tone: warm highlights, near-neutral shadows
     l = (a @ Y)[..., None]
-    a = a + WARM_HI * np.clip((l - 0.4) / 0.45, 0, 1) + WARM_SH * np.clip(1 - l / 0.3, 0, 1)
-    a = T_FADE + a * (1 - T_FADE)   # faded blacks
+    a = a + S.WARM_HI * np.clip((l - 0.4) / 0.45, 0, 1) + S.WARM_SH * np.clip(1 - l / 0.3, 0, 1)
+    a = S.T_FADE + a * (1 - S.T_FADE)   # faded blacks
     return np.clip(a, 0, 1).astype(np.float32)
 
 def _hue(a):
@@ -229,6 +295,8 @@ def _hue(a):
 # ---------- per clip ----------
 _FILM = {}
 def _film(path):
+    """The film LUT, or None (no film: apply_cube passes the colours through)."""
+    if not path: return None
     if path not in _FILM: _FILM[path] = load_cube(path)
     return _FILM[path]
 
@@ -240,6 +308,8 @@ def _stamp(clip, film):
     st = {'v': LOOK_V, 'light': light.LIGHT_V if light.ON else 0, 'film': os.path.basename(film), 'film_n': os.path.getsize(film)}
     f = feed()
     if f: st['feed'] = f
+    if style_key() != DEFAULT_STYLE: st['style'] = style_key()
+    if not film_for(film): st['film'] = 'none'
     return st
 
 def current(clip, film):
@@ -260,7 +330,7 @@ def cube_for(clip, film):
     with _locks.setdefault(clip, threading.Lock()):
         p = current(clip, film)
         if p: return p
-        lp = light.params(clip); F = _film(film)
+        lp = light.params(clip); F = _film(film_for(film))
         frames = light._frames(clip)
         try:
             a = np.concatenate([f.reshape(-1, 3) for f in frames]).astype(np.float32) / 255
@@ -276,18 +346,18 @@ _prm = {}
 def params(clip, film):
     """The clip's measured house-look settings (cached in memory; the cube itself does not keep them)."""
     from . import light
-    key = (clip, os.path.getmtime(clip), LOOK_V, light.LIGHT_V if light.ON else 0, film)
+    key = (clip, os.path.getmtime(clip), LOOK_V, light.LIGHT_V if light.ON else 0, film, style_key())
     if key not in _prm:
         lp = light.params(clip)
         a = np.concatenate([f.reshape(-1, 3) for f in light._frames(clip)]).astype(np.float32) / 255
-        _prm[key] = (lp, measure(apply_cube(light.apply_np(a, lp), _film(film))))
+        _prm[key] = (lp, measure(apply_cube(light.apply_np(a, lp), _film(film_for(film)))))
     return _prm[key]
 
 def preview(clip, film, frame, f):
     """frame (float RGB 0..1, ungraded) through the whole look with feed adjustment f instead of the saved one (Merk preview)."""
     from . import light
     lp, prm = params(clip, film)
-    return adjust(grade(apply_cube(light.apply_np(frame, lp), _film(film)), prm), f)
+    return adjust(grade(apply_cube(light.apply_np(frame, lp), _film(film_for(film))), prm), f)
 
 def vf(clip, film):
     """ffmpeg filter that grades a clip (no trailing comma)."""

@@ -886,12 +886,21 @@ $('#fontFile').onchange = async e => {
 };
 $('#fontDel').onclick = async () => { if (!confirm('Terug naar Noto Serif Condensed?')) return; await api('/api/brand/font', {method: 'DELETE'}); loadFont(); };
 
-// Merk > Huislook: one colour setting for the whole feed (render: look.feed, baked into every clip's grade)
+// Merk > Huislook: a style for the whole feed (look.STYLES: film LUT, target, grain, vignette) + sliders on top (look.feed)
 const LOOK_K = [['b', 'Helderheid'], ['c', 'Contrast'], ['s', 'Kleur'], ['w', 'Warmte']];
-let LOOK = {}, LOOK_SAVED = '{}', lookT;
+let LOOK = {}, LOOK_SAVED = '{}', lookT, LOOK_STYLES = [], LOOK_ST = 'retro', LOOK_ST_SAVED = 'retro';
+const LOOK_BASES = {};   // style -> ImageData of the 9-post grid (false while loading)
 async function loadLook() {
   const r = await api('/api/brand/look').catch(() => ({look: {}}));
-  LOOK = r.look || {}; LOOK_SAVED = JSON.stringify(LOOK); drawLook(); lookPreview();
+  LOOK = r.look || {}; LOOK_SAVED = JSON.stringify(LOOK);
+  LOOK_STYLES = r.styles || []; LOOK_ST = LOOK_ST_SAVED = r.style || 'retro';
+  drawStyles(); drawLook(); lookPreview();
+}
+function drawStyles() {
+  const cur = LOOK_STYLES.find(x => x.id === LOOK_ST);
+  $('#lookSt').innerHTML = LOOK_STYLES.map(x => `<button type="button" data-st="${x.id}" class="${x.id === LOOK_ST ? 'on' : ''}">${esc(x.name)}</button>`).join('');
+  $('#lookStDesc').textContent = cur ? cur.desc : '';
+  $$('[data-st]').forEach(b => b.onclick = () => { LOOK_ST = b.dataset.st; drawStyles(); lookDirty(); lookPreview(); });
 }
 function drawLook() {
   $('#lookSl').innerHTML = LOOK_K.map(([k, l]) => { const v = Math.round((LOOK[k] || 0) * 100);
@@ -903,25 +912,32 @@ function drawLook() {
   });
   lookDirty();
 }
-function lookDirty() { $('#lookSave').disabled = JSON.stringify(LOOK) === LOOK_SAVED; $('#svLook').textContent = LOOK_SAVED === '{}' ? 'Standaard' : 'Aangepast'; }
-let LOOK_BASE = null;
+function lookDirty() {
+  $('#lookSave').disabled = JSON.stringify(LOOK) === LOOK_SAVED && LOOK_ST === LOOK_ST_SAVED;
+  const st = LOOK_STYLES.find(x => x.id === LOOK_ST_SAVED);
+  $('#svLook').textContent = (st ? st.name : 'Standaard') + (LOOK_SAVED === '{}' ? '' : ' · aangepast');
+}
 function lookPreview() {
-  const cv = $('#lookPrev');
-  if (!LOOK_BASE) {
-    if (LOOK_BASE === false) return; LOOK_BASE = false; cv.classList.add('busy'); $('#lookWait').classList.remove('hidden');
+  const cv = $('#lookPrev'), st = LOOK_ST, base = LOOK_BASES[st];
+  if (!base) {
+    cv.classList.add('busy'); $('#lookWait').classList.remove('hidden');
+    if (base === false) return; LOOK_BASES[st] = false;
     const im = new Image();
     im.onload = () => {
-      cv.width = im.naturalWidth; cv.height = im.naturalHeight; const x = cv.getContext('2d'); x.drawImage(im, 0, 0);
-      LOOK_BASE = x.getImageData(0, 0, cv.width, cv.height); cv.classList.remove('busy'); $('#lookWait').classList.add('hidden'); lookPreview();
+      const c2 = document.createElement('canvas'); c2.width = im.naturalWidth; c2.height = im.naturalHeight;
+      const x = c2.getContext('2d'); x.drawImage(im, 0, 0); LOOK_BASES[st] = x.getImageData(0, 0, c2.width, c2.height);
+      if (LOOK_ST === st) { cv.classList.remove('busy'); $('#lookWait').classList.add('hidden'); lookPreview(); }
     };
-    im.onerror = () => { LOOK_BASE = null; cv.classList.remove('busy'); $('#lookWait').textContent = 'Nog geen posts om te laten zien.'; };
-    im.src = '/api/brand/look/base.jpg?t=' + Date.now(); return;
+    im.onerror = () => { delete LOOK_BASES[st]; cv.classList.remove('busy'); $('#lookWait').textContent = 'Nog geen posts om te laten zien.'; };
+    im.src = `/api/brand/look/base.jpg?style=${st}&t=${Date.now()}`; return;
   }
+  cv.classList.remove('busy'); $('#lookWait').classList.add('hidden');
+  if (cv.width !== base.width) { cv.width = base.width; cv.height = base.height; }
   // look.adjust in render: gamma brightness, contrast around 0.42, saturation around luma, warmth gains
   const b = LOOK.b || 0, c = LOOK.c || 0, sa = LOOK.s || 0, w = LOOK.w || 0, gm = Math.pow(2, -b * 0.45), cf = 1 + c * 0.3, sf = 1 + sa * 0.6;
   const wr = 1 + w * 0.06, wg = 1 + w * 0.01, wb = 1 - w * 0.07, lut = new Float32Array(256);
   for (let i = 0; i < 256; i++) lut[i] = Math.pow(i / 255, gm);
-  const src = LOOK_BASE.data, out = new ImageData(LOOK_BASE.width, LOOK_BASE.height), d = out.data, cl = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  const src = base.data, out = new ImageData(base.width, base.height), d = out.data, cl = v => v < 0 ? 0 : v > 1 ? 1 : v;
   for (let i = 0; i < src.length; i += 4) {
     let r = lut[src[i]], g = lut[src[i + 1]], bl = lut[src[i + 2]];
     if (c) { r = 0.42 + (r - 0.42) * cf; g = 0.42 + (g - 0.42) * cf; bl = 0.42 + (bl - 0.42) * cf; }
@@ -931,10 +947,12 @@ function lookPreview() {
   cv.getContext('2d').putImageData(out, 0, 0);
 }
 $('#lookSave').onclick = async () => {
-  try { await put('/api/brand/look', {look: LOOK}); LOOK_SAVED = JSON.stringify(LOOK); lookDirty(); toast('Bewaard. Nieuwe renders krijgen deze look, je library wordt op de achtergrond bijgewerkt.'); }
-  catch (e) { toast(e.message); }
+  try {
+    await put('/api/brand/look', {look: LOOK, style: LOOK_ST}); LOOK_SAVED = JSON.stringify(LOOK); LOOK_ST_SAVED = LOOK_ST; lookDirty();
+    toast('Bewaard. Je volgende content krijgt deze stijl; je library wordt op de achtergrond bijgewerkt.');
+  } catch (e) { toast(e.message); }
 };
-$('#lookReset').onclick = () => { LOOK = {}; drawLook(); lookPreview(); };
+$('#lookReset').onclick = () => { LOOK = {}; LOOK_ST = 'retro'; drawStyles(); drawLook(); lookPreview(); };
 
 async function loadStatus() {
   STATUS = await api('/api/status'); const k = STATUS.keys, all = k.claude && k.whisper && k.apify;
