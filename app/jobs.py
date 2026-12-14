@@ -471,6 +471,10 @@ def row_scales(b):
     try: return [max(0.5, min(4.0, float(x))) for x in ls] if isinstance(ls, list) and len(ls) == len(lines) else None
     except (TypeError, ValueError): return None
 
+def layers_of(x):
+    """Extra texts of a slide or reel block (editor 'Tekst +'): [{lines, x, y, size?, w?}], only the ones with words."""
+    return [t for t in (x.get('layers') or []) if isinstance(t, dict) and any(l.strip() for l in t.get('lines') or [])]
+
 def engine_plan(it):
     p = it['plan']; kind = it['kind']; size = SIZES[kind].get(p.get('text_size', 'medium'), SIZES[kind]['medium'])
     if kind == 'reel':
@@ -502,7 +506,7 @@ def engine_plan(it):
         if not shots: raise RuntimeError('Geen bruikbare clips in het plan')
         shots[-1]['t1'] = dur
         blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': b.get('y'),
-                   'ls': row_scales(b)} for b in p.get('blocks', []) if b.get('lines')]
+                   'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx')} for b in p.get('blocks', []) if b.get('lines')]
         fps = render.reel_fps(shots)
         # A reel cut on an example's cuts plays at the example's frame rate, so every cut lands on its own frame. At 24 fps the
         # 3-frame shots of a 30 fps example came out as 2, 3, 2, 3 frames: an uneven rhythm against the music.
@@ -519,7 +523,7 @@ def engine_plan(it):
     if p.get('template') == 'textpost':   # one photo with his words, profile picture and @handle
         s = (p.get('slides') or [{}])[0]; c = _clip(s.get('clip_id'))
         if not c: raise RuntimeError('De achtergrondfoto staat niet meer in je library')
-        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y') if s.get(k) is not None}}
+        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
         out = {'template': 'textpost', 'slides': [sl], **{k: p.get(k) for k in ('name', 'handle', 'avatar')}}
         prof = instagram.own_profile(brand().get('ig_handle') or '')   # his Instagram name from Merk wins, also for posts made before he filled it in (cached)
         if prof.get('handle'): out.update(handle='@' + prof['handle'], name=prof.get('name') or out.get('name'), avatar=prof.get('avatar') or out.get('avatar'))
@@ -529,7 +533,7 @@ def engine_plan(it):
         for s in p['slides'][:20]:
             g = [{'clip': c['file'], 't': min(float(x.get('t', 0)), max(0, c['dur'] - 0.1)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py')}
                  for x in (s.get('grid') or ([{'clip_id': s['clip_id'], 't': s.get('t', 0)}] if s.get('clip_id') else [])) for c in [_clip(x.get('clip_id'))] if c]
-            if g: slides.append({'grid': g, 'lines': s.get('lines') or [], **{k: s[k] for k in BTB_KEYS if s.get(k)}})
+            if g: slides.append({'grid': g, 'lines': s.get('lines') or [], 'layers': layers_of(s), 'size': size, **{k: s[k] for k in BTB_KEYS if s.get(k)}})
         if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
         return {'template': 'btb', 'slides': slides, **{k: p[k] for k in ('week', 'year', 'handle', 'issue_title') if p.get(k)}}
     slides = []
@@ -538,10 +542,10 @@ def engine_plan(it):
             g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or []}
                  for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
-                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'pi': pi})
+                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi})
         else:
             c = _clip(s.get('clip_id'))
-            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
+            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'),
                                  **{k: s[k] for k in FRAMING if s.get(k) is not None}})
     if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
     return {'slides': slides}

@@ -121,9 +121,33 @@ def layout(lines, size, maxw, lh=1.28, ls=None):
     width = max([sum(text_width(t, sz) for t, _ in segments(l)) for l, sz in rows] + [0])
     return items, width, tot
 
-def draw_text(a, items, anchor):
-    """a: float32 HxWx3 (0-255). Draws items (white/lime) with a soft shadow."""
+FISH = 0.5   # fisheye strength: the middle of the text comes out 1/(1-FISH) = 2x bigger, the edges stay put (editor preview uses the same code)
+FX = ('fish',)
+LH_FISH = 1.02   # fisheye: rows tight together, so the whole text reads as one ball (Raoul's example, 2026-12-14)
+def lh_of(fx): return LH_FISH if fx == 'fish' else 1.28
+
+def text_box(items):
+    """(x0, y0, x1, y1) of laid-out items relative to their anchor."""
+    if not items: return (0, 0, 0, 0)
+    xs = [(it['dx'] - text_width(it['text'], it['size']) / 2, it['dx'] + text_width(it['text'], it['size']) / 2) for it in items]
+    return (min(a for a, _ in xs), min(it['dy'] - it['size'] * 0.64 for it in items), max(b for _, b in xs), max(it['dy'] + it['size'] * 0.64 for it in items))
+
+def fish_map(items, anchor, W, H, k=FISH):
+    """Remap grids (cv2.remap) for a fisheye lens over the text: a circle as wide as the text, the middle magnified,
+    the rim unchanged, so the words bulge like a trending 'fisheye' caption. None when there is no text."""
+    x0, y0, x1, y1 = text_box(items)
+    if x1 <= x0: return None
+    cx, cy = anchor[0] + (x0 + x1) / 2, anchor[1] + (y0 + y1) / 2
+    R = max((x1 - x0) / 2, (y1 - y0) / 2 * 1.25) * 1.04   # one circle over the whole text: rows near the top and bottom curve like a ball
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    dx, dy = xx - cx, yy - cy; r = np.sqrt(dx * dx + dy * dy); q = np.minimum(r / R, 1.0)
+    f = np.where(r < R, (1 - k) + k * q, 1.0)   # source radius = r * ((1-k) + k*q): slower in the middle (magnified), 1 at the rim
+    return (cx + dx * f).astype(np.float32), (cy + dy * f).astype(np.float32)
+
+def draw_text(a, items, anchor, fx=None):
+    """a: float32 HxWx3 (0-255). Draws items (white/lime) with a soft shadow. fx='fish': the words through a fisheye lens."""
     H, W = a.shape[:2]; cx, cy = anchor
+    fm = fish_map(items, anchor, W, H) if fx == 'fish' else None
     for col in sorted({it['color'] for it in items}):
         m = Image.new('L', (W, H), 0)
         for it in items:
@@ -132,6 +156,7 @@ def draw_text(a, items, anchor):
             asc, desc = f.getmetrics(); x = cx + it['dx'] - sum(adv) / 2; y = cy + it['dy'] - (asc + desc) / 2
             d = ImageDraw.Draw(m)
             for ch, ad in zip(txt, adv): d.text((x, y), ch, font=f, fill=255); x += ad
+        if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
         M = np.asarray(m, np.float32)[..., None] / 255
         # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)
         Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
@@ -145,6 +170,43 @@ def draw_text(a, items, anchor):
             a = a * (1 - G) + C * G
         a = a * (1 - M) + C * M
     return a
+
+def free_text(lines, size, W, H, x, y, w=None, ls=None, fx=None):
+    """A text placed anywhere (editor: dragged, snapped to a collage tile or the centre): (items, anchor).
+    x, y: the centre as a share of the frame; w: wrap width as a share of the width (0.8 = like a normal block).
+    The centre is pulled in so the whole text stays inside the frame (3% margin), the same way the editor does."""
+    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx))
+    m = W * 0.03
+    cx = min(max(m + tw / 2, W * float(0.5 if x is None else x)), W - m - tw / 2)
+    cy = min(max(m + th / 2, H * float(0.5 if y is None else y)), H - m - th / 2)
+    return items, (cx, cy)
+
+def layers(a, ls, size, W, H):
+    """Extra texts of a slide or reel block (editor 'Tekst +'): each with its own place and size, drawn like the main text."""
+    for t in ls or []:
+        lines = [l for l in (t.get('lines') or []) if l.strip()]
+        if not lines: continue
+        items, anchor = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'))
+        a = draw_text(a, items, anchor)
+    return a
+
+def text_png(lines, size, w=None, fx=None, ls=None, W=1080):
+    """Editor preview of a text with an effect: transparent PNG, W wide, the text's anchor in the middle.
+    Same layout + draw_text as the render, so the preview is exactly what the slide/reel gets."""
+    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx))
+    H = int(max(th * 2.4, size * 3)) // 2 * 2
+    anchor = (W / 2, H / 2)
+    lo = draw_text(np.zeros((H, W, 3), np.float32), items, anchor, fx); hi = draw_text(np.full((H, W, 3), 255, np.float32), items, anchor, fx)
+    K = np.clip((hi - lo) / 255, 0, 1)[..., :1]; al = 1 - K
+    col = np.where(al > 1e-4, lo / np.maximum(al, 1e-4), 0)
+    return Image.fromarray(np.round(np.concatenate([np.clip(col, 0, 255), al * 255], 2)).astype(np.uint8), 'RGBA')
+
+def stamp_layers(path, ls, size):
+    """Draw extra texts on a finished slide jpg (templates that compose their own slides: Behind The Build, Tekstpost)."""
+    if not any((t.get('lines') or []) for t in ls or []): return
+    im = Image.open(path).convert('RGB'); a = np.asarray(im, np.float32)
+    a = layers(a, ls, size, im.width, im.height)
+    Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(path, quality=93)
 
 # ---------- framing (same maths as the editor preview) ----------
 def _f(x, d, lo, hi):
@@ -564,7 +626,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         laid = []
         for b in blocks:
             size = int(b.get('size') or plan.get('text_size') or 42)
-            items, tw, th = layout(b['lines'], size, maxw, ls=b.get('ls'))
+            items, tw, th = layout(b['lines'], size, maxw, ls=b.get('ls'), lh=lh_of(b.get('fx')))
             if b.get('y') is not None: y = b['y']
             else:
                 face = None; wt = None
@@ -574,8 +636,12 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                         c = _shot_faces(s, W, H); face = c if face is None else np.maximum(face, c)
                         m = (c >= 10).astype(np.float32) * ov; wt = m if wt is None else wt + m
                 y = 0.5 if face is None else safezone.center_or_dodge(face, tw, th, weight=wt)
-            b['y_used'] = y; laid.append((b, items, (W / 2, H * y)))
-            log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y}')
+            b['y_used'] = y; laid.append((b, items, (W / 2, H * y), b.get('fx')))
+            for t in b.get('layers') or []:   # extra texts at the same moment, each where it was dragged
+                lines = [l for l in (t.get('lines') or []) if l.strip()]
+                if lines:
+                    it_, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w')); laid.append((b, it_, anc, None))
+            log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y} +{len(b.get("layers") or [])} layers')
         N = int(round(dur * fps))
         cmd = ['ffmpeg', '-v', 'error', '-y', '-i', base]; graph = []; k = 1
         # vignette + text: one overlay stream, each image converted once and repeated for its stretch of frames
@@ -671,7 +737,7 @@ def _overlays(laid, N, W, H, tmp, fps=FPS):
     Vignette and draw_text are affine per pixel (out = in*K + C), so 'over' with alpha = 1-K and colour = C/alpha is exact."""
     yy, xx = np.mgrid[0:H, 0:W]
     vig = (1 - 0.35 * (look.style().VIG if look.ON else 1) * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2)[..., None].astype(np.float32)
-    span = [(int(round(b['t0'] * fps)), int(round(b['t1'] * fps))) for b, _, _ in laid]
+    span = [(int(round(x[0]['t0'] * fps)), int(round(x[0]['t1'] * fps))) for x in laid]
     cuts = sorted({0, N} | {max(0, min(N, x)) for sp in span for x in sp})
     segs = []
     for f0, f1 in zip(cuts, cuts[1:]):
@@ -683,7 +749,7 @@ def _overlays(laid, N, W, H, tmp, fps=FPS):
     for f0, f1, on in segs:
         lo = np.zeros((H, W, 3), np.float32); hi = np.repeat(vig * 255, 3, 2)
         for i in on:
-            _, items, anchor = laid[i]; lo = draw_text(lo, items, anchor); hi = draw_text(hi, items, anchor)
+            _, items, anchor, fx = laid[i]; lo = draw_text(lo, items, anchor, fx); hi = draw_text(hi, items, anchor, fx)
         K = np.clip((hi - lo) / 255, 0, 1)[..., :1]; al = 1 - K
         col = np.where(al > 1e-4, lo / np.maximum(al, 1e-4), 0)
         rgba = np.concatenate([np.clip(col, 0, 255), al * 255], 2)
@@ -839,12 +905,16 @@ def grid_shape(s):
 def render_carousel(plan, out_dir, W=1080, H=1440, log=print, clean=None):   # 3:4, the iPhone photo shape (Instagram shows 3:4 in feed)
     """clean: a folder that also gets every slide without its text (same look), for posting with your own text.
     Slides are independent: render them side by side (ffmpeg seeks and numpy run in parallel; face detection takes turns)."""
-    if plan.get('template') == 'btb':   # Behind The Build: magazine layouts
-        from . import editorial
-        return editorial.render_btb(plan, out_dir, W, H, log=log, clean=clean)
-    if plan.get('template') == 'textpost':   # his text on his photo, signed with his profile picture and @handle
-        from . import textpost
-        return textpost.render_textpost(plan, out_dir, W, H, log=log, clean=clean)
+    if plan.get('template') in ('btb', 'textpost'):
+        if plan['template'] == 'btb':   # Behind The Build: magazine layouts
+            from . import editorial
+            files = editorial.render_btb(plan, out_dir, W, H, log=log, clean=clean)
+        else:   # his text on his photo, signed with his profile picture and @handle
+            from . import textpost
+            files = textpost.render_textpost(plan, out_dir, W, H, log=log, clean=clean)
+        for f, s in zip(files, plan['slides']):   # extra texts added in the editor go on top of the finished slide
+            stamp_layers(f, s.get('layers'), s.get('size') or 34)
+        return files
     os.makedirs(out_dir, exist_ok=True)
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(4) as ex:
@@ -857,6 +927,7 @@ def text_tile(s, cols, rows, n):
     (older edits stored only y), else every tile (the render picks the calmest)."""
     tt = s.get('tt')
     if isinstance(tt, int) and 0 <= tt < cols * rows: return [tt]
+    if tt == -1: return []   # dragged off the tiles (the collage centre, or anywhere): drawn at its own x/y
     if s.get('y') is not None:
         r = min(rows - 1, max(0, int(float(s['y']) * rows))); return list(range(r * cols, (r + 1) * cols))
     return list(range(cols * rows))
@@ -879,9 +950,10 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
             a = finish(a, seed=i * 31 % 997)   # vignette + grain once over the whole collage (per tile it drew a frame around every photo)
             if s.get('lines') and not tile_text:
                 cand = text_tile(s, cols, rows, n)
-                free = [k for k in cand if k >= n]   # an empty slot is the best place for the text
-                k = cand[0] if len(cand) == 1 else free[0] if free else cand[calm_tile([tiles[k] for k in cand])]
-                s['tt'] = k; tbox = rects[k]
+                if cand:
+                    free = [k for k in cand if k >= n]   # an empty slot is the best place for the text
+                    k = cand[0] if len(cand) == 1 else free[0] if free else cand[calm_tile([tiles[k] for k in cand])]
+                    s['tt'] = k; tbox = rects[k]
     else:
         s = {**s, 'cover': True}
         a = photo(s['clip'], s.get('t', 0), W, H, s)
@@ -895,16 +967,20 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     if tbox:   # collage: the text in the middle of its own tile, shrunk until it fits there, on a soft dark patch
         x, y, cw, ch = tbox; sz = size
         while True:
-            items, tw, th = layout(s.get('lines', []), sz, cw * 0.84, ls=s.get('ls'))
+            items, tw, th = layout(s.get('lines', []), sz, cw * 0.84, ls=s.get('ls'), lh=lh_of(s.get('fx')))
             if (th <= ch * 0.86 and tw <= cw * 0.9) or sz <= 16: break
             sz -= 2
         a = text_scrim(a, x, y, cw, ch, tw, th)
-        if items: a = draw_text(a, items, (x + cw / 2, y + ch / 2))
+        if items: a = draw_text(a, items, (x + cw / 2, y + ch / 2), s.get('fx'))
+    elif s.get('grid') and s.get('tt') == -1 and s.get('lines'):   # collage text dragged off the tiles: exactly where it was left
+        items, anchor = free_text(s['lines'], size, W, H, s.get('x'), s.get('y'), s.get('w'), ls=s.get('ls'), fx=s.get('fx'))
+        a = draw_text(a, items, anchor, s.get('fx'))
     else:
-        items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'))
+        items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'), lh=lh_of(s.get('fx')))
         if items:
             y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
-            a = draw_text(a, items, (W / 2, H * y))
+            a = draw_text(a, items, (W / 2, H * y), s.get('fx'))
+    a = layers(a, s.get('layers'), size, W, H)
     p = os.path.join(out_dir, f'slide-{i:02d}.jpg')
     Image.fromarray(np.clip(retro_np(a), 0, 255).astype(np.uint8)).save(p, quality=93)
     return p
