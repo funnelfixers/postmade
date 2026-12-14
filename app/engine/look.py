@@ -48,7 +48,7 @@ _RETRO = dict(T_FADE=T_FADE, T_MID=T_MID, KNEE=KNEE, TOP=TOP, T_SAT=T_SAT, WARM_
               W_STRONG=W_STRONG, K_LO=K_LO, K_HI=K_HI, TOE=TOE, SAT_LO=SAT_LO, CEIL=CEIL, CEIL_K=CEIL_K,
               FILM='cine', GRAIN=1.0, VIG=1.0, FRINGE=True, C_L=(7.0, 47.0, 80.0), C_AB=(2.5, 8.0), C_CHROMA=9.0)
 STYLES = {
-    'retro': dict(name='Kodak retro', desc='Licht, warm en zacht, als een wegwerpcamera. Kodak Portra, fijne grain.'),
+    'retro': dict(name='Kodak retro', desc='Licht, warm en zacht, als een wegwerpcamera. Kodak Portra.'),
     'dark': dict(name='Dark aesthetic', desc='Donker en stil, echt zwart, gedempte kleur, warm licht van lampen.',
                  T_MID=0.20, T_FADE=0.0, TOE=0.0, T_SAT=0.20, K_LO=0.35, K_HI=2.2, KNEE=0.55, TOP=0.92,
                  WARM_HI=np.array([0.014, 0.005, -0.012], np.float32), WARM_SH=np.array([0.0, 0.0, 0.002], np.float32),
@@ -57,7 +57,7 @@ STYLES = {
                   FILM='none', T_MID=0.48, T_FADE=0.0, TOE=0.1, T_SAT=0.30, SAT_LO=0.4, CEIL=0.5,
                   WARM_HI=np.array([0.004, 0.002, -0.004], np.float32), WARM_SH=np.array([0.006, 0.002, -0.004], np.float32),
                   GRAIN=0.35, VIG=0.25, FRINGE=False, C_L=(5.0, 54.0, 86.0), C_AB=(1.0, 4.0), C_CHROMA=11.0),
-    'bw': dict(name='Zwart-wit film', desc='Zwart-wit met contrast en grove grain, als Ilford.',
+    'bw': dict(name='Zwart-wit film', desc='Zwart-wit met contrast, als Ilford.',
                T_MID=0.40, T_FADE=0.02, TOE=0.08, T_SAT=0.0, SAT_LO=0.0, CEIL=0.0, CEIL_K=0.0,
                WARM_HI=np.array([0.0, 0.0, 0.0], np.float32), WARM_SH=np.array([0.006, 0.003, 0.0], np.float32),
                GRAIN=1.9, VIG=1.3, FRINGE=False, C_L=(4.0, 45.0, 84.0), C_AB=(0.5, 1.0), C_CHROMA=0.0),
@@ -90,16 +90,18 @@ def film_for(film):
     return None if style().FILM == 'none' else film
 
 def styles():
-    return [{'id': k, 'name': v['name'], 'desc': v['desc'], 'grain': v.get('GRAIN', 1.0)} for k, v in STYLES.items()]
+    return [{'id': k, 'name': v['name'], 'desc': v['desc'], 'grain': v.get('GRAIN', 1.0), 'gr': 0} for k, v in STYLES.items()]
 
+GRAIN_MAX = 3.0   # Grain slider at 100 = 3x the retro style's grain
 def grain_slider():
-    """Merk > Huislook > Grain, -1..1 (Raoul 2026-12-14: grain set apart from the style)."""
-    return _saved().get('g', 0.0)
+    """Merk > Huislook > Grain, 0..1, or None when not set (then the style's own grain).
+    Raoul 2026-12-14: grain apart from the style, and 0 must mean no grain at all."""
+    return _saved().get('gr')
 
 def grain():
-    """Grain strength: the style's grain times the Grain slider (-100 = none, 0 = the style's, +100 = 3x).
+    """Grain strength (1 = the retro style's): the Grain slider when set (0 = none), else the style's own.
     Not part of the cube: grain is added in the finish pass, so changing it needs no regrade."""
-    g = grain_slider(); return style().GRAIN * ((1 + g) if g < 0 else (1 + 2 * g))
+    g = grain_slider(); return 0.0 if g is None else g * GRAIN_MAX   # Raoul: no grain unless he sets it himself
 
 # ---------- feed adjustment (Merk > Huislook) ----------
 # Raoul's own taste on top of the house look, ONE setting for the whole feed (2026-12-14: per-post sliders gave every post its
@@ -120,7 +122,7 @@ def _saved():
             with open(p) as fh: d = json.load(fh)
             out = {k: round(max(-1.0, min(1.0, float(d[k]))), 3) for k in FEED_KEYS if d.get(k)}
             if d.get('style') in STYLES: out['style'] = d['style']
-            if d.get('g'): out['g'] = round(max(-1.0, min(1.0, float(d['g']))), 3)
+            if d.get('gr') is not None: out['gr'] = round(max(0.0, min(1.0, float(d['gr']))), 3)
             _feed_cache[:] = [m, out]
         except (OSError, ValueError, TypeError): _feed_cache[:] = [m, {}]
     return _feed_cache[1]
@@ -129,10 +131,10 @@ def feed():
     """The feed adjustment {b, c, s, w} (zeros dropped)."""
     return {k: v for k, v in _saved().items() if k in FEED_KEYS}
 
-def set_feed(d, style_key_=None, grain_=0):
+def set_feed(d, style_key_=None, grain_=None):
     d = {k: round(max(-1.0, min(1.0, float(v))), 3) for k, v in (d or {}).items() if k in FEED_KEYS and v}
     if style_key_ in STYLES and style_key_ != DEFAULT_STYLE: d['style'] = style_key_
-    if grain_: d['g'] = round(max(-1.0, min(1.0, float(grain_))), 3)
+    if grain_ is not None: d['gr'] = round(max(0.0, min(1.0, float(grain_))), 3)
     p = _feed_path(); os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + '.tmp'
     with open(tmp, 'w') as fh: json.dump(d, fh)
