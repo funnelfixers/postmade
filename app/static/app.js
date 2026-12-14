@@ -110,7 +110,8 @@ seg('mkMode', v => {
 seg('mkFmt'); seg('mkFx', v => {
   if (v === 'silhouette' && segVal('mkFmt') === 'carousel') $('#mkFmt button[data-v=reel]').click();
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Tekstpost: one image
-  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || !$('#urlWrap').classList.contains('hidden'));
+  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost');
+  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'Wat gebeurde er deze week? Werk, bouwen, gezin, training… Ik pak de beelden van deze week uit je library.'
     : v === 'textpost' ? 'Typ je tekst. Hij komt als Threads-post op je foto, met je profielfoto en @naam. *Zo* maak je een woord lime.'
     : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
@@ -150,7 +151,7 @@ $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
   const urls = igLinks();
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx')};
-  if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; }
+  if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
