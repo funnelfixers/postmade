@@ -90,16 +90,18 @@ def film_for(film):
     return None if style().FILM == 'none' else film
 
 def styles():
-    return [{'id': k, 'name': v['name'], 'desc': v['desc'], 'grain': v.get('GRAIN', 1.0)} for k, v in STYLES.items()]
+    return [{'id': k, 'name': v['name'], 'desc': v['desc'], 'grain': v.get('GRAIN', 1.0), 'gr': round(v.get('GRAIN', 1.0) / GRAIN_MAX, 3)} for k, v in STYLES.items()]
 
+GRAIN_MAX = 3.0   # Grain slider at 100 = 3x the retro style's grain
 def grain_slider():
-    """Merk > Huislook > Grain, -1..1 (Raoul 2026-12-14: grain set apart from the style)."""
-    return _saved().get('g', 0.0)
+    """Merk > Huislook > Grain, 0..1, or None when not set (then the style's own grain).
+    Raoul 2026-12-14: grain apart from the style, and 0 must mean no grain at all."""
+    return _saved().get('gr')
 
 def grain():
-    """Grain strength: the style's grain times the Grain slider (-100 = none, 0 = the style's, +100 = 3x).
+    """Grain strength (1 = the retro style's): the Grain slider when set (0 = none), else the style's own.
     Not part of the cube: grain is added in the finish pass, so changing it needs no regrade."""
-    g = grain_slider(); return style().GRAIN * ((1 + g) if g < 0 else (1 + 2 * g))
+    g = grain_slider(); return style().GRAIN if g is None else g * GRAIN_MAX
 
 # ---------- feed adjustment (Merk > Huislook) ----------
 # Raoul's own taste on top of the house look, ONE setting for the whole feed (2026-12-14: per-post sliders gave every post its
@@ -120,7 +122,7 @@ def _saved():
             with open(p) as fh: d = json.load(fh)
             out = {k: round(max(-1.0, min(1.0, float(d[k]))), 3) for k in FEED_KEYS if d.get(k)}
             if d.get('style') in STYLES: out['style'] = d['style']
-            if d.get('g'): out['g'] = round(max(-1.0, min(1.0, float(d['g']))), 3)
+            if d.get('gr') is not None: out['gr'] = round(max(0.0, min(1.0, float(d['gr']))), 3)
             _feed_cache[:] = [m, out]
         except (OSError, ValueError, TypeError): _feed_cache[:] = [m, {}]
     return _feed_cache[1]
@@ -129,10 +131,10 @@ def feed():
     """The feed adjustment {b, c, s, w} (zeros dropped)."""
     return {k: v for k, v in _saved().items() if k in FEED_KEYS}
 
-def set_feed(d, style_key_=None, grain_=0):
+def set_feed(d, style_key_=None, grain_=None):
     d = {k: round(max(-1.0, min(1.0, float(v))), 3) for k, v in (d or {}).items() if k in FEED_KEYS and v}
     if style_key_ in STYLES and style_key_ != DEFAULT_STYLE: d['style'] = style_key_
-    if grain_: d['g'] = round(max(-1.0, min(1.0, float(grain_))), 3)
+    if grain_ is not None: d['gr'] = round(max(0.0, min(1.0, float(grain_))), 3)
     p = _feed_path(); os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + '.tmp'
     with open(tmp, 'w') as fh: json.dump(d, fh)

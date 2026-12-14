@@ -137,7 +137,7 @@ def font_file():
 @app.get('/api/brand/look')
 def look_get():
     from .engine import look
-    return {'look': {**look.feed(), **({'g': look.grain_slider()} if look.grain_slider() else {})}, 'style': look.style_key(), 'styles': look.styles()}
+    return {'look': {**look.feed(), **({'gr': look.grain_slider()} if look.grain_slider() is not None else {})}, 'style': look.style_key(), 'styles': look.styles()}
 
 _regrade = [None]
 @app.put('/api/brand/look')
@@ -146,11 +146,11 @@ async def look_put(req: Request):
     import threading
     body = await req.json()
     lk = body.get('look') or {}
-    f = look.set_feed(lk, body.get('style') or look.style_key(), lk.get('g') or 0)
+    f = look.set_feed(lk, body.get('style') or look.style_key(), lk.get('gr'))
     # every library clip is regraded with the new setting in the background (renders before that grade on the fly, same look)
     if not (_regrade[0] and _regrade[0].is_alive()):
         _regrade[0] = threading.Thread(target=jobs.grade_backlog, daemon=True); _regrade[0].start()
-    return {'look': {**look.feed(), **({'g': look.grain_slider()} if look.grain_slider() else {})}, 'style': look.style_key()}
+    return {'look': {**look.feed(), **({'gr': look.grain_slider()} if look.grain_slider() is not None else {})}, 'style': look.style_key()}
 
 def _feed_tiles():
     """(clip file, time) of the cover shot of the last 9 posts, newest first, like the Instagram grid."""

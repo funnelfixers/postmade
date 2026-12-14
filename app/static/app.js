@@ -887,7 +887,9 @@ $('#fontFile').onchange = async e => {
 $('#fontDel').onclick = async () => { if (!confirm('Terug naar Noto Serif Condensed?')) return; await api('/api/brand/font', {method: 'DELETE'}); loadFont(); };
 
 // Merk > Huislook: a style for the whole feed (look.STYLES: film LUT, target, grain, vignette) + sliders on top (look.feed)
-const LOOK_K = [['b', 'Helderheid'], ['c', 'Contrast'], ['s', 'Kleur'], ['w', 'Warmte'], ['g', 'Grain']];
+const LOOK_K = [['b', 'Helderheid'], ['c', 'Contrast'], ['s', 'Kleur'], ['w', 'Warmte'], ['gr', 'Grain']];
+// Grain is a plain 0-100 scale (0 = none); until you move it, it shows and follows the chosen style's own grain
+const grainOf = () => LOOK.gr ?? (LOOK_STYLES.find(x => x.id === LOOK_ST)?.gr ?? 0.33);
 let LOOK = {}, LOOK_SAVED = '{}', lookT, LOOK_STYLES = [], LOOK_ST = 'retro', LOOK_ST_SAVED = 'retro';
 const LOOK_BASES = {};   // style -> ImageData of the 9-post grid (false while loading)
 async function loadLook() {
@@ -900,12 +902,13 @@ function drawStyles() {
   const cur = LOOK_STYLES.find(x => x.id === LOOK_ST);
   $('#lookSt').innerHTML = LOOK_STYLES.map(x => `<button type="button" data-st="${x.id}" class="${x.id === LOOK_ST ? 'on' : ''}">${esc(x.name)}</button>`).join('');
   $('#lookStDesc').textContent = cur ? cur.desc : '';
-  $$('[data-st]').forEach(b => b.onclick = () => { LOOK_ST = b.dataset.st; drawStyles(); lookDirty(); lookPreview(); });
+  $$('[data-st]').forEach(b => b.onclick = () => { LOOK_ST = b.dataset.st; drawStyles(); drawLook(); lookPreview(); });
 }
 function drawLook() {
-  $('#lookSl').innerHTML = LOOK_K.map(([k, l]) => { const v = Math.round((LOOK[k] || 0) * 100);
-    return `<label class="lk-sl"><span>${l}</span><input type="range" min="-100" max="100" step="1" value="${v}" data-lk="${k}"><b>${v}</b></label>`; }).join('');
+  $('#lookSl').innerHTML = LOOK_K.map(([k, l]) => { const g = k === 'gr', v = Math.round((g ? grainOf() : LOOK[k] || 0) * 100);
+    return `<label class="lk-sl"><span>${l}</span><input type="range" min="${g ? 0 : -100}" max="100" step="1" value="${v}" data-lk="${k}"><b>${v}</b></label>`; }).join('');
   $$('[data-lk]').forEach(r => r.oninput = () => {
+    if (r.dataset.lk === 'gr') { LOOK.gr = +r.value / 100; r.nextElementSibling.textContent = r.value; lookDirty(); cancelAnimationFrame(lookT); lookT = requestAnimationFrame(lookPreview); return; }
     const v = Math.abs(+r.value) < 4 ? 0 : +r.value / 100;
     if (v) LOOK[r.dataset.lk] = v; else delete LOOK[r.dataset.lk];
     r.nextElementSibling.textContent = Math.round(v * 100); lookDirty(); cancelAnimationFrame(lookT); lookT = requestAnimationFrame(lookPreview);
@@ -945,7 +948,7 @@ function lookPreview() {
     d[i] = cl(r * wr) * 255; d[i + 1] = cl(g * wg) * 255; d[i + 2] = cl(bl * wb) * 255; d[i + 3] = 255;
   }
   // grain like render.finish: monochrome, strongest in the mid tones; strength = style grain x Grain slider
-  const gs = LOOK.g || 0, st0 = LOOK_STYLES.find(x => x.id === LOOK_ST), gk = (st0 ? st0.grain : 1) * (gs < 0 ? 1 + gs : 1 + 2 * gs);
+  const gk = grainOf() * 3;   // look.GRAIN_MAX
   if (gk > 0.01) {
     let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     for (let i = 0; i < d.length; i += 4) {
