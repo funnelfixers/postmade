@@ -279,6 +279,14 @@ async function refreshOpen(force) {
   $('#sheet').dataset.sig = sig; renderItem(it);
   if (BUSY.includes(it.status)) { clearTimeout(poll); poll = setTimeout(() => { loadItems(); refreshOpen(); }, 4000); }
 }
+const COPY_IC = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1"/></svg>';
+/* copy to the clipboard, with a fallback for when the async clipboard is refused */
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) {}
+  const ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;opacity:0';
+  document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); return ok;
+}
 const SHARE_IC = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>';
 const EDIT_IC = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
 const CHECK_IC = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -336,8 +344,9 @@ function editorView(it) {
   <button class="btn primary wide" id="saveRender" style="margin-top:12px">Opslaan en opnieuw maken</button></details>`;
 }
 function captionView(it) {
-  return `<div class="sec"><h3>Caption <button id="copyCap" type="button">Kopieer</button></h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
-  <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (max 3)"></div></div>`;
+  return `<div class="sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
+  <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (max 3)"></div>
+  <div class="actions copyrow"><button class="btn primary" id="copyCap" type="button">${COPY_IC}<span>Kopieer alles</span></button><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
 }
 function publishView(it) {
   const p = it.publish;
@@ -372,7 +381,16 @@ function bindItem(it) {
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('change', () => saveCap().catch(e => toast(e.message))));
   const capText = () => ($('#cap')?.value || '').trim() + (($('#tags')?.value || '').trim() ? '\n\n' + $('#tags').value.trim() : '');
   on('#copySrc', async () => { const u = it.ref?.url || it.request?.urls?.[0]; try { await navigator.clipboard.writeText(u); toast('Link gekopieerd'); } catch (e) { toast(u); } });
-  on('#copyCap', async () => { await navigator.clipboard.writeText(capText()); toast('Caption gekopieerd'); });
+  // one tap copies; the button itself says "Gekopieerd" for a moment so you see it worked
+  const copyBtn = (sel, get, what) => on(sel, async () => {
+    const t = get(); if (!t) return toast(`Geen ${what.toLowerCase()} om te kopiëren`);
+    if (!await copyText(t)) return toast('Kopiëren lukte niet');
+    const b = $(sel), sp = b.querySelector('span'), was = sp.textContent; b.classList.add('done'); sp.textContent = 'Gekopieerd ✓';
+    toast(`${what} gekopieerd`); setTimeout(() => { b.classList.remove('done'); sp.textContent = was; }, 1600);
+  });
+  copyBtn('#copyCap', capText, 'Caption en hashtags');
+  copyBtn('#copyText', () => ($('#cap')?.value || '').trim(), 'Caption');
+  copyBtn('#copyTags', () => ($('#tags')?.value || '').trim(), 'Hashtags');
   on('#sched', async () => {
     const v = $('#when').value; if (!v) { $('#when').focus(); return toast('Kies een dag en tijd'); }
     try { await saveCap(true); await post(`/api/items/${it.id}/schedule`, {at: new Date(v).getTime() / 1000}); toast('In je planning gezet'); refreshOpen(true); }
