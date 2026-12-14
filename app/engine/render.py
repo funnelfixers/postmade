@@ -744,13 +744,14 @@ def feed_preview(entries, cols=3, rows=3, tw=240, th=320, style=None):
     g = np.full((rows * th + (rows - 1) * 4, cols * tw + (cols - 1) * 4, 3), 0.04, np.float32)   # the app's dark background
     for k, (clip, t) in enumerate(entries[:cols * rows]):
         try:
-            key = (clip, round(t, 2), os.path.getmtime(clip), look.LOOK_V, tw, th, style or look.style_key())
+            rk = (clip, round(t, 2), os.path.getmtime(clip), tw, th); key = rk + (look.LOOK_V, style or look.style_key())
             if key not in _tiles:
-                raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{max(0.0, t):.2f}', '-i', clip, '-frames:v', '1', '-vf',
-                                      f'scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
-                                     capture_output=True).stdout
-                a = np.frombuffer(raw, np.uint8).reshape(th, tw, 3).astype(np.float32) / 255
-                with look.preview_style(style): _tiles[key] = finish(look.preview(clip, LUT_VIDEO, a, {}), seed=k, grain=0)   # grain: added live on the page
+                if rk not in _tiles:   # the ungraded frame, shared by every style
+                    raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{max(0.0, t):.2f}', '-i', clip, '-frames:v', '1', '-vf',
+                                          f'scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                                         capture_output=True).stdout
+                    _tiles[rk] = np.frombuffer(raw, np.uint8).reshape(th, tw, 3).astype(np.float32) / 255
+                with look.preview_style(style): _tiles[key] = finish(look.preview(clip, LUT_VIDEO, _tiles[rk], {}), seed=k, grain=0)   # grain: added live on the page
             a = _tiles[key]
         except Exception as e:
             print('feed preview failed:', clip, e, flush=True); continue

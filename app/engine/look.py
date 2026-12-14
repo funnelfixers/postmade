@@ -353,15 +353,17 @@ def cube_for(clip, film):
         write_cube(cube_name(clip), cube, head='# ' + json.dumps(_stamp(clip, film)))
         return cube_name(clip)
 
-_prm = {}
+_prm, _frames_cache = {}, {}
 def params(clip, film):
     """The clip's measured house-look settings (cached in memory; the cube itself does not keep them)."""
     from . import light
     key = (clip, os.path.getmtime(clip), LOOK_V, light.LIGHT_V if light.ON else 0, film, style_key())
     if key not in _prm:
         lp = light.params(clip)
-        a = np.concatenate([f.reshape(-1, 3) for f in light._frames(clip)]).astype(np.float32) / 255
-        _prm[key] = (lp, measure(apply_cube(light.apply_np(a, lp), _film(film_for(film)))))
+        fk = (clip, os.path.getmtime(clip))   # the measuring frames are the same for every style: read them once
+        if fk not in _frames_cache:
+            _frames_cache[fk] = np.concatenate([f.reshape(-1, 3) for f in light._frames(clip, h=180)]).astype(np.float32) / 255
+        _prm[key] = (lp, measure(apply_cube(light.apply_np(_frames_cache[fk], lp), _film(film_for(film)))))
     return _prm[key]
 
 def preview(clip, film, frame, f):
