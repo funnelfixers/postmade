@@ -259,6 +259,21 @@ def lib_edit(lid: str, warm: int = 0):
     if warm: return Response(status_code=204)
     return FileResponse(out, media_type='video/mp4', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
 
+@app.get('/api/textfx.png')
+async def textfx(t: str):
+    """Editor preview of a text with an effect (fisheye): {lines, size, w?, fx, ls?} as JSON in t. PNG 1080 wide, the text's centre in the middle."""
+    try:
+        o = json.loads(t); lines = [l for l in (o.get('lines') or []) if isinstance(l, str) and l.strip()][:12]
+        size = int(max(12, min(240, float(o.get('size') or 42)))); w = max(0.15, min(0.94, float(o.get('w') or 0.8)))
+        fx = o.get('fx') if o.get('fx') in render.FX else None
+        ls = o.get('ls') if isinstance(o.get('ls'), list) and len(o['ls']) == len(lines) else None
+    except (ValueError, TypeError, AttributeError): raise HTTPException(400)
+    if not lines: raise HTTPException(400)
+    import io
+    def make():
+        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls).save(b, 'PNG', compress_level=1); return b.getvalue()
+    return Response(await asyncio.to_thread(make), media_type='image/png', headers={'Cache-Control': 'private, max-age=600'})
+
 @app.get('/api/library/{lid}/look.jpg')
 def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720, c: int = 0):
     """One frame with the carousel photo look (LUT + film finish), for the carousel editor preview.
@@ -531,6 +546,22 @@ async def edit_item(iid: str, req: Request):
         db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
 
+def _layers(x):
+    """Extra texts from the editor: [{lines, x, y, size?, w?}], at most 8, positions clamped to the frame."""
+    out = []
+    for t in (x.get('layers') or [])[:8] if isinstance(x.get('layers'), list) else []:
+        if not isinstance(t, dict): continue
+        lines = [l for l in (t.get('lines') or []) if isinstance(l, str) and l.strip()]
+        if not lines: continue
+        try:
+            L = {'lines': lines, 'x': round(max(0.0, min(1.0, float(t.get('x', 0.5)))), 4), 'y': round(max(0.0, min(1.0, float(t.get('y', 0.5)))), 4)}
+            if t.get('size'): L['size'] = int(max(12, min(240, float(t['size']))))
+            if t.get('w'): L['w'] = round(max(0.15, min(0.94, float(t['w']))), 4)
+            if t.get('fx') in render.FX: L['fx'] = t['fx']   # text style: 'fish' = fisheye
+        except (TypeError, ValueError): continue
+        out.append(L)
+    return out
+
 @app.put('/api/items/{iid}/timeline')
 async def edit_timeline(iid: str, req: Request):
     """Video editor save: {shots: [{clip_id, start, len, speed?, zoom?}] in play order,
@@ -563,6 +594,8 @@ async def edit_timeline(iid: str, req: Request):
         bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': x.get('y')}
         if x.get('size'): bl['size'] = x['size']
         if isinstance(x.get('ls'), list) and len(x['ls']) == len(lines): bl['ls'] = x['ls']   # words in different sizes (remake)
+        if _layers(x): bl['layers'] = _layers(x)
+        if x.get('fx') in render.FX: bl['fx'] = x['fx']   # more texts at the same moment, each where it was dragged
         blocks.append(bl)
     blocks.sort(key=lambda x: x['t0']); flat = []
     for bl in blocks:   # text never overlaps: a block starts where the previous one ends
@@ -592,6 +625,8 @@ async def edit_slides(iid: str, req: Request):
         except (TypeError, ValueError): pass
         if s.get('size'): sl['size'] = s['size']
         if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
+        if _layers(s): sl['layers'] = _layers(s)
+        if s.get('fx') in render.FX: sl['fx'] = s['fx']   # more texts on this slide, each where it was dragged
         for k in ('sc', 'px', 'py'):   # framing: zoom and which part of the photo shows
             try:
                 if s.get(k) is not None: sl[k] = round(float(s[k]), 4)
@@ -608,7 +643,8 @@ async def edit_slides(iid: str, req: Request):
             for k in ('cols', 'rows'):
                 if s.get(k): sl[k] = max(1, min(4, int(s[k])))
             try:   # collage: the tile the text sits in (None: the render picks the calmest one)
-                if s.get('tt') is not None: sl['tt'] = max(0, min(15, int(s['tt'])))
+                if s.get('tt') is not None: sl['tt'] = max(-1, min(15, int(s['tt'])))   # -1: off the tiles, at its own x/y
+                if s.get('w') is not None: sl['w'] = round(max(0.15, min(0.94, float(s['w']))), 4)
             except (TypeError, ValueError): pass
         else:
             c = ok(s.get('clip_id')); sl['clip_id'] = c['id']; sl['t'] = round(max(0.0, min(float(s.get('t', 0)), max(0.0, float(c.get('dur') or 0) - 0.1))), 2)

@@ -18,6 +18,8 @@ const IC = {
   dup: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0014.5 4h-9A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16H8"/>',
   del: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', center: '<path d="M4 12h16M12 4v4M12 16v4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  addt: '<path d="M4 6V4.5h11V6M9.5 4.5v13M7 17.5h5"/><path d="M18 13v8M14 17h8"/>',
+  fish: '<circle cx="12" cy="12" r="8.5"/><path d="M8 9.5c2.5-1.3 5.5-1.3 8 0M8 14.5c2.5 1.3 5.5 1.3 8 0M9.5 8c-.9 2.6-.9 5.4 0 8M14.5 8c.9 2.6.9 5.4 0 8"/>',
   frame: '<path d="M7 3v14h14"/><path d="M3 7h14v14"/>',
   adjust: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
@@ -84,7 +86,7 @@ async function openEditor(it) {
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: Math.max(0.2, (i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
-  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null, ls: b.ls ?? null}));
+  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
@@ -112,7 +114,7 @@ async function saveEditor() {
     await put(`/api/items/${ED.it.id}/timeline`, {render: true, text_size: ED.size,
       shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                   fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b)}))});
+      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, layers: layersOut(b.layers)}))});
     ED.dirty = false; closeEditor(true); toast('Opslaan en renderen…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   $('#edDone').disabled = false;
@@ -147,16 +149,73 @@ const rowSc = b => { const L = b.lines.filter(l => l.trim()); return Array.isArr
 // typographic quotes like the render (render.curly): I'm -> I’m
 const curly = t => t.replace(/(^|[\s(])(\*?)'(?!\d{2}s?\b)/g, '$1$2‘').replace(/'/g, '’').replace(/(^|[\s(])(\*?)"/g, '$1$2“').replace(/"/g, '”');
 const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()).map((l, k) => `<div${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(curly(l))}</div>`).join(''); };
+
+/* ---------- more texts: extra texts ("layers") anywhere on the frame, magnets, fisheye ----------
+   A layer is {lines, x, y, size?, w?, fx?}: x/y = its centre as a share of the frame, w = wrap width (share of the width).
+   The render draws it with the same layout (render.free_text), so where it sits here is where it sits in the post. */
+const layerCopy = ls => (ls || []).map(t => ({...t, lines: [...(t.lines || [])]}));
+const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null, fx: t.fx || null}));
+/* the words as HTML; with an effect (fisheye) the server's exact render of them lies on top of the invisible words (render.text_png) */
+function textInner(b, size, sc, w) {
+  if (!b.fx) return rowsHtml(b);
+  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b)}));
+  return `<div class="fxw">${rowsHtml(b)}</div><img class="fx" src="/api/textfx.png?t=${q}" style="width:${1080 * sc}px" alt="">`;
+}
+function layerHtml(t, attrs, sc, size, sel) {
+  const sz = t.size || size, w = t.w || 0.8;
+  return `<div class="ed-blk free ${t.fx ? 'fxon' : ''} ${sel ? 'sel' : ''}" ${attrs} data-fx="${t.x ?? 0.5}" data-fy="${t.y ?? 0.5}" style="left:${(t.x ?? 0.5) * 100}%;top:${(t.y ?? 0.5) * 100}%;max-width:${w * 100}%;font-size:${sz * sc}px">${textInner(t, sz, sc, w)}</div>`;
+}
+function freeClamp(box) {   // keep every free text inside the frame (3% margin), like render.free_text
+  const W = box.clientWidth, H = box.clientHeight, m = W * 0.03;
+  box.querySelectorAll('.ed-blk.free').forEach(el => {
+    const w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = clamp(+el.dataset.fx * W, m + w / 2, Math.max(m + w / 2, W - m - w / 2)) + 'px';
+    el.style.top = clamp(+el.dataset.fy * H, m + h / 2, Math.max(m + h / 2, H - m - h / 2)) + 'px';
+  });
+}
+/* magnets: the centre of the frame and, on a collage, the centre of every photo. Guides show while it holds. */
+function snapXY(x, y, T, fr) {
+  const near = (v, xs, px) => { let g = null; for (const t of xs) if (Math.abs(t - v) * px < 12 && (g == null || Math.abs(t - v) < Math.abs(g - v))) g = t; return g; };
+  const gx = near(x, T.xs, fr.width), gy = near(y, T.ys, fr.height);
+  return {x: gx ?? x, y: gy ?? y, gx, gy};
+}
+function snapShow(frame, T, p) {
+  let g = frame.querySelector('.ed-snap');
+  if (!p) { if (g) g.remove(); return; }
+  if (!g) {
+    g = document.createElement('div'); g.className = 'ed-snap';
+    g.innerHTML = '<i class="vx"></i><i class="hy"></i>' + T.xs.flatMap(x => T.ys.map(y => `<b style="left:${x * 100}%;top:${y * 100}%"></b>`)).join('');
+    frame.appendChild(g);
+  }
+  const [vx, hy] = g.children;
+  vx.style.display = p.gx == null ? 'none' : ''; vx.style.left = (p.gx ?? 0) * 100 + '%';
+  hy.style.display = p.gy == null ? 'none' : ''; hy.style.top = (p.gy ?? 0) * 100 + '%';
+  g.querySelectorAll('b').forEach(b => b.classList.toggle('on', p.gx != null && p.gy != null && b.style.left === p.gx * 100 + '%' && b.style.top === p.gy * 100 + '%'));
+}
+/* drag a free text: move(p) with the snapped centre while dragging, end(moved) after */
+function freeDrag(e, frame, start, T, push, move, end) {
+  const fr = frame.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY; let moved = false;
+  const mv = ev => {
+    if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+    if (!moved) { moved = true; push(); }
+    const p = snapXY(clamp(start.x + (ev.clientX - x0) / fr.width, 0.02, 0.98), clamp(start.y + (ev.clientY - y0) / fr.height, 0.02, 0.98), T, fr);
+    p.x = +p.x.toFixed(4); p.y = +p.y.toFixed(4); move(p); snapShow(frame, T, p);
+  };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); snapShow(frame, T, null); end(moved); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+}
 function drawText(T = ED.T, force) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
   // only rebuild when what is on screen changes: rebuilding the text (shadow, balanced lines, serif) on every frame made playback stutter
-  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.y, b.size, b.ls] : 0)]);
+  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.y, b.size, b.ls, b.fx, b.layers] : 0)]);
   if (!force && key === ED.textKey) return; ED.textKey = key;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
     if (!(T >= b.t0 && T < b.t1)) return '';
-    const px = (b.size || ED_SIZE[ED.size]) * sc;
-    return `<div class="ed-blk ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${px}px">${rowsHtml(b)}</div>`;
+    const sz = b.size || ED_SIZE[ED.size];
+    return `<div class="ed-blk ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${textInner(b, sz, sc, 0.82)}</div>`
+      + (b.layers || []).map((t, j) => layerHtml(t, `data-b="${i}" data-l="${j}"`, sc, ED_SIZE[ED.size], ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j)).join('');
   }).join('');
+  freeClamp($('#edText'));
 }
 function edSeek(T, fromScroll) {
   ED.T = clamp(T, 0, Math.max(0, ED.dur - 0.01));
@@ -225,7 +284,7 @@ function drawTimeline() {
       <i>${n1(s.len)}${avgSpeed(s) !== 1 ? ' · ' + (Array.isArray(spd(s)) ? 'ramp' : n1(spd(s)).replace(',0', '') + 'x') : ''}</i>
       ${sel ? '<span class="h l" data-h="l"></span><span class="h r" data-h="r"></span>' : ''}</div>`;
   }).join('') + `<button class="ed-plus" id="edPlus" aria-label="Clip toevoegen">${svg(IC.plus)}</button>`;
-  $('#edBlocks').innerHTML = ED.blocks.map((b, i) => `<div class="ed-bar ${isSel('block', i) ? 'sel' : ''}" data-b="${i}"><span>${esc(plain(b.lines.find(l => l.trim()) || ''))}</span>
+  $('#edBlocks').innerHTML = ED.blocks.map((b, i) => `<div class="ed-bar ${isSel('block', i) || (ED.sel?.type === 'layer' && ED.sel.i === i) ? 'sel' : ''}" data-b="${i}"><span>${esc(plain(b.lines.find(l => l.trim()) || ''))}${b.layers?.length ? ` <b>+${b.layers.length}</b>` : ''}</span>
       ${isSel('block', i) ? '<span class="h l" data-h="l"></span><span class="h r" data-h="r"></span>' : ''}</div>`).join('');
   posTimeline(); bindTimeline();
 }
@@ -371,15 +430,18 @@ $('#edTl').addEventListener('click', e => { if (!ED.justDragged && !e.target.clo
 })();
 
 /* ---------- selection + toolbar ---------- */
-function select(type, i) { ED.sel = type ? {type, i} : null; closePanel(); drawTimeline(); drawTools(); drawText(); }
+function select(type, i, j) { ED.sel = type ? (type === 'layer' ? {type, i, j} : {type, i}) : null; closePanel(); drawTimeline(); drawTools(); drawText(); }
 const TOOLS = {
   none: [['add', 'Clip', IC.plus], ['text', 'Tekst', IC.text], ['size', 'Tekstgrootte', IC.size]],
   shot: [['frame', 'Beeld', IC.frame], ['adjust', 'Aanpassen', IC.adjust], ['split', 'Knip', IC.split], ['speed', 'Snelheid', IC.speed], ['replace', 'Vervang', IC.swap], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
-  block: [['edit', 'Bewerk', IC.edit], ['bsmall', 'Kleiner', IC.size], ['bbig', 'Groter', IC.size], ['center', 'Midden', IC.center], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]]
+  block: [['edit', 'Bewerk', IC.edit], ['addl', 'Tekst +', IC.addt], ['bsmall', 'Kleiner', IC.size], ['bbig', 'Groter', IC.size], ['fx', 'Fisheye', IC.fish], ['center', 'Midden', IC.center], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
+  layer: [['edit', 'Bewerk', IC.edit], ['bsmall', 'Kleiner', IC.size], ['bbig', 'Groter', IC.size], ['fx', 'Fisheye', IC.fish], ['center', 'Midden', IC.center], ['del', 'Verwijder', IC.del]]
 };
+const selLayer = () => ED.sel?.type === 'layer' ? ED.blocks[ED.sel.i]?.layers?.[ED.sel.j] : null;
 function drawTools() {
   const kind = ED.sel?.type || 'none';
-  const items = TOOLS[kind].map(([k, l, ic]) => `<button data-tool="${k}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
+  const fxOn = (selLayer() || (kind === 'block' && ED.blocks[ED.sel.i]) || {}).fx;
+  const items = TOOLS[kind].map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
   $('#edTools').innerHTML = (ED.sel ? `<button class="bk" data-tool="back" aria-label="Terug">${svg(IC.back)}</button>` : '') + items;
   $$('#edTools [data-tool]').forEach(b => b.onclick = () => tool(b.dataset.tool));
 }
@@ -387,11 +449,21 @@ function tool(k) {
   const sel = ED.sel, i = sel?.i, s = sel?.type === 'shot' ? ED.shots[i] : null, b = sel?.type === 'block' ? ED.blocks[i] : null;
   if (!['speed', 'frame', 'adjust'].includes(k)) closePanel();
   if (k === 'back') return select(null);
+  const L = selLayer();
+  if (L) {   // an extra text
+    if (k === 'edit') return openLayerEd(i, sel.j);
+    edPush();
+    if (k === 'bsmall' || k === 'bbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || ED_SIZE[ED.size]) * (k === 'bbig' ? 1.15 : 1 / 1.15))));
+    if (k === 'fx') L.fx = L.fx ? null : 'fish';
+    if (k === 'center') { L.x = 0.5; L.y = 0.5; }
+    if (k === 'del') { ED.blocks[i].layers.splice(sel.j, 1); ED.sel = null; return redraw(); }
+    drawTools(); return drawText(ED.T, true);
+  }
   if (k === 'add') return addClip();
   if (k === 'text') return openTextEd(null);
   if (k === 'size') {   // blocks with their own size (remakes, a headline) scale along, so the button always changes what you see
     edPush(); const was = ED.size; ED.size = SIZE_NEXT[was] || 'medium';
-    ED.blocks.forEach(b => { if (b.size) b.size = Math.round(b.size * ED_SIZE[ED.size] / ED_SIZE[was]); });
+    ED.blocks.forEach(b => { if (b.size) b.size = Math.round(b.size * ED_SIZE[ED.size] / ED_SIZE[was]); (b.layers || []).forEach(t => { if (t.size) t.size = Math.round(t.size * ED_SIZE[ED.size] / ED_SIZE[was]); }); });
     drawTools(); return drawText(); }
   if (b && (k === 'bsmall' || k === 'bbig')) {   // size of this one block (remakes: every block its own size)
     edPush(); b.size = Math.max(16, Math.min(200, Math.round((b.size || ED_SIZE[ED.size]) * (k === 'bbig' ? 1.15 : 1 / 1.15)))); return drawText(); }
@@ -415,10 +487,16 @@ function tool(k) {
   if (b) {
     if (k === 'edit') return openTextEd(i);
     if (k === 'center') { edPush(); b.y = null; return drawText(); }
+    if (k === 'fx') { edPush(); b.fx = b.fx ? null : 'fish'; drawTools(); return drawText(ED.T, true); }
+    if (k === 'addl') return askText('', lines => {   // one more text at the same moment, free to drag anywhere
+      if (!lines.length) return;
+      edPush(); b.layers = b.layers || []; b.layers.push({lines, x: 0.5, y: (b.y ?? 0.5) > 0.4 ? 0.3 : 0.7});
+      ED.sel = {type: 'layer', i, j: b.layers.length - 1}; redraw(); if (ED.T < b.t0 || ED.T >= b.t1) edSeek(b.t0 + 0.01);
+    });
     if (k === 'dup') {
       const len = b.t1 - b.t0, g = freeGaps(-1).find(([g0, g1]) => g0 >= b.t1 - 0.001 && g1 - g0 >= 0.3) || freeGaps(-1).find(([g0, g1]) => g1 - g0 >= 0.3);
       if (!g) return toast('Geen ruimte meer voor nog een tekst. Maak een andere korter.');
-      edPush(); const nb = {...b, lines: [...b.lines], t0: g[0], t1: Math.min(g[1], g[0] + len)};
+      edPush(); const nb = {...b, lines: [...b.lines], layers: layerCopy(b.layers), t0: g[0], t1: Math.min(g[1], g[0] + len)};
       ED.blocks.push(nb); ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(nb)}; redraw(); return edSeek(nb.t0 + 0.01);
     }
     if (k === 'del') { edPush(); ED.blocks.splice(i, 1); ED.sel = null; return redraw(); }
@@ -542,12 +620,18 @@ function addClip() {
 $('#edFrame').addEventListener('click', e => { if (!e.target.closest('.ed-blk') && !ED.justDragged) togglePlay(); });
 /* a tap on empty space (stage, around the frame, controls row) clears the selection, like the empty timeline does */
 $('#editor').addEventListener('click', e => {
-  if (!ED.sel || ED.justDragged || e.target.closest('.ed-blk, .ed-shot, .ed-bar, .ed-plus, #edTools, #edPanel, .ed-top, .ed-ctl button, #edTl')) return;
+  if (!ED.sel || ED.justDragged || !e.target.isConnected || e.target.closest('.ed-blk, .ed-shot, .ed-bar, .ed-plus, #edTools, #edPanel, .ed-top, .ed-ctl button, #edTl')) return;
   select(null);
 });
 $('#edText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
   e.preventDefault(); e.stopPropagation(); edPause();
+  if (el.dataset.l != null) {   // an extra text: drag anywhere, magnets at the centre; tap it again to type
+    const i = +el.dataset.b, j = +el.dataset.l, L = ED.blocks[i].layers[j], was = ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j;
+    if (!was) select('layer', i, j);
+    return freeDrag(e, $('#edFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, {xs: [0.5], ys: [0.5]}, edPush,
+      p => { L.x = p.x; L.y = p.y; drawText(ED.T, true); }, moved => { if (moved) afterDrag(); else if (was) openLayerEd(i, j); });
+  }
   const i = +el.dataset.b, b = ED.blocks[i], fr = $('#edFrame').getBoundingClientRect(), y0 = e.clientY, by0 = b.y ?? 0.5, wasSel = isSel('block', i);
   if (!wasSel) select('block', i);
   let moved = false;
@@ -575,6 +659,10 @@ $('#edTxOk').onclick = () => {
   $('#edTextEd').classList.add('hidden'); $('#edTx').blur();
   const cb = TXCB; TXCB = null; cb && cb(lines);
 };
+function openLayerEd(i, j) {
+  edPause(); const L = ED.blocks[i].layers[j];
+  askText(L.lines.join('\n'), lines => { edPush(); if (!lines.length) { ED.blocks[i].layers.splice(j, 1); ED.sel = null; } else L.lines = lines; redraw(); });
+}
 function openTextEd(i) {
   edPause(); const b = i == null ? null : ED.blocks[i];
   askText(b ? b.lines.join('\n') : '', lines => {
@@ -657,7 +745,7 @@ const C_SIZE = {small: 30, medium: 34, large: 52, xl: 72, xxl: 96};   // jobs.SI
 const CS = {it: null, slides: [], size: 'medium', i: 0, hist: [], fut: [], dirty: false};
 const cSnap = () => JSON.stringify({slides: CS.slides, size: CS.size, i: CS.i});
 function cPush() { CS.hist.push(cSnap()); if (CS.hist.length > 80) CS.hist.shift(); CS.fut = []; CS.dirty = true; cUndoState(); }
-function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); }
+function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); CS.lsel = null; }
 function cUndoState() { $('#cUndo').disabled = !CS.hist.length; $('#cRedo').disabled = !CS.fut.length; }
 $('#cUndo').onclick = () => { const h = CS.hist.pop(); if (!h) return; CS.fut.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
 $('#cRedo').onclick = () => { const h = CS.fut.pop(); if (!h) return; CS.hist.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
@@ -666,17 +754,29 @@ const lookUrl = (id, t, w, h, col) => ED.lib[id] ? `/api/library/${id}/look.jpg?
 /* collage: columns x rows (same rule as render.grid_shape), and the tile the text sits in (render.text_tile) */
 const gShape = s => { const n = s.grid.length, gc = s.cols || (n > 4 ? 3 : n > 1 ? 2 : 1); return [gc, s.rows || Math.ceil(n / gc)]; };
 const gMulti = s => { const [gc, gr] = gShape(s); return gc * gr > 1; };
+/* magnets on a slide: the centre, and on a collage also the centre of every photo */
+function cTargets(s) {
+  const xs = [0.5], ys = [0.5];
+  if (s?.grid && gMulti(s)) { const [gc, gr] = gShape(s); for (let c = 0; c < gc; c++) xs.push((c + 0.5) / gc); for (let r = 0; r < gr; r++) ys.push((r + 0.5) / gr); }
+  return {xs: [...new Set(xs.map(v => +v.toFixed(4)))], ys: [...new Set(ys.map(v => +v.toFixed(4)))]};
+}
+/* the collage tile whose centre a snapped point is on (null: not on a tile centre) */
+function tileAt(s, p) {
+  if (!s?.grid || !gMulti(s) || p.gx == null || p.gy == null) return null;
+  const [gc, gr] = gShape(s), c = Math.round(p.gx * gc - 0.5), r = Math.round(p.gy * gr - 0.5);
+  return Math.abs((c + 0.5) / gc - p.gx) < 1e-3 && Math.abs((r + 0.5) / gr - p.gy) < 1e-3 ? r * gc + c : null;
+}
 function gTextTile(s) {
   const [gc, gr] = gShape(s); if (gc * gr < 2 || s.grid.some(g => g.lines?.length)) return null;
-  if (Number.isInteger(s.tt) && s.tt < gc * gr) return s.tt;
+  if (Number.isInteger(s.tt) && s.tt >= 0 && s.tt < gc * gr) return s.tt;   // -1: dragged off the tiles, it sits at its own x/y
   return null;   // not rendered yet: the render picks the calmest tile and stores it in tt
 }
 
 async function openCarousel(it) {
-  Object.assign(CS, {it, i: 0, tile: null, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
+  Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
   CS.tp = it.plan.template === 'textpost' ? {handle: (typeof BRAND !== 'undefined' && BRAND.ig_handle) || it.plan.handle || '', name: it.plan.name || '', avatar: '/media/brand/avatar.jpg?v=' + Math.floor(Date.now() / 60000)} : null;
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
-                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null,
+                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, layers: layerCopy(s.layers),
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
@@ -712,15 +812,17 @@ function cPreview() {
     } else lk.classList.remove('on');
   }
   if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); }
-  const W = $('#cFrame').clientWidth, px = (s.size || C_SIZE[CS.size]) * W / 1080;
-  if (CS.tp) return tpPreview(s, W);
-  const tt = s.grid ? gTextTile(s) : null;
+  const W = $('#cFrame').clientWidth, sc = W / 1080, sz = s.size || C_SIZE[CS.size], px = sz * sc;
+  const lay = () => { $('#cText').insertAdjacentHTML('beforeend', (s.layers || []).map((t, j) => layerHtml(t, `data-l="${j}"`, sc, C_SIZE[CS.size], CS.lsel === j)).join('')); freeClamp($('#cText')); };
+  if (CS.tp) { tpPreview(s, W); return lay(); }
+  const tt = s.grid ? gTextTile(s) : null, fxc = s.fx ? 'fxon' : '';
   if (tt != null) {   // collage: the text in the middle of its own tile, on a soft dark patch (render: text in tbox + text_scrim)
     const [gc, gr] = gShape(s), c = tt % gc, r = Math.floor(tt / gc);
-    $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk tile ${CS.tsel ? 'sel' : ''}" style="left:${(c + 0.5) / gc * 100}%;top:${(r + 0.5) / gr * 100}%;width:${84 / gc}%;font-size:${px}px">${rowsHtml(s)}</div>` : '';
-    return;
-  }
-  $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${rowsHtml(s)}</div>` : '';
+    $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk tile ${fxc} ${CS.tsel ? 'sel' : ''}" style="left:${(c + 0.5) / gc * 100}%;top:${(r + 0.5) / gr * 100}%;width:${84 / gc}%;font-size:${px}px">${textInner(s, sz, sc, 0.84 / gc)}</div>` : '';
+  } else if (s.grid && s.tt === -1) {   // collage text dragged off the tiles (the collage centre, or anywhere): free, like a layer
+    $('#cText').innerHTML = s.lines.length ? layerHtml({...s, size: sz}, 'data-m="1"', sc, sz, CS.tsel) : '';
+  } else $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${fxc} ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${textInner(s, sz, sc, 0.8)}</div>` : '';
+  lay();
 }
 /* Tekstpost: the Threads card as it will be rendered (textpost.py: 71% wide, same proportions), dragged anywhere on the photo */
 function tpPreview(s, W) {
@@ -811,17 +913,25 @@ function cStripDraw() {
     const u = c && (s.grid ? lookUrl(s.grid[0].clip_id, s.grid[0].t, 104, 138) : lookUrl(s.clip_id, s.t, 104, 138));
     return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" style="${u ? `background-image:url('${u}')` : ''}"><i>${i + 1}</i></button>`; }).join('')
     + (CS.slides.length < 20 ? `<button class="c-th c-plus" id="cPlus" aria-label="Slide toevoegen">${svg(IC.plus)}</button>` : '');
-  $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; CS.tile = null; $('#cPanel').classList.add('hidden'); cDraw(); });
+  $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; CS.tile = null; CS.lsel = null; $('#cPanel').classList.add('hidden'); cDraw(); });
   if ($('#cPlus')) $('#cPlus').onclick = cAdd;
   $('#cStrip .sel')?.scrollIntoView({inline: 'center', block: 'nearest'});
 }
 const C_TOOLS = [['text', 'Tekst', IC.text], ['fill', 'Vullen', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l-2-2M15 8l2-2M9 16l-2 2M15 16l2 2"/>'], ['moment', 'Moment', IC.speed], ['replace', 'Vervang', IC.swap], ['left', 'Eerder', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Grootte', IC.size], ['del', 'Verwijder', IC.del]];
+const L_TOOLS = [['ledit', 'Bewerk', IC.edit], ['lsmall', 'Kleiner', IC.size], ['lbig', 'Groter', IC.size], ['lfx', 'Fisheye', IC.fish], ['lcenter', 'Midden', IC.center], ['ldel', 'Verwijder', IC.del]];
+const cLayer = () => CS.lsel == null ? null : CS.slides[CS.i]?.layers?.[CS.lsel] || null;
 function cToolsDraw() {
-  const s = CS.slides[CS.i], tg = cTgt(), c = tg ? ED.lib[tg.clip_id] : null;
-  $('#cTools').innerHTML = C_TOOLS.filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
+  const s = CS.slides[CS.i], tg = cTgt(), c = tg ? ED.lib[tg.clip_id] : null, L = cLayer();
+  if (L) {   // an extra text is selected: its own tools
+    $('#cTools').innerHTML = `<button class="bk" data-tool="lback" aria-label="Terug">${svg(IC.back)}</button>` + L_TOOLS.map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'lfx' && L.fx ? 'on' : ''}">${svg(ic)}<span>${l}</span></button>`).join('');
+    $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
+    return;
+  }
+  const fxOk = s && s.lines.length && !CS.tp && !s.layout;   // the fisheye on the slide's own text (not on the Threads card or a magazine layout)
+  $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ['addl', 'Tekst +', IC.addt], ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
     .filter(([k]) => k !== 'fill' || (c && (tg.sc || tg.px != null || tg.py != null)))
     .filter(([k]) => !(s?.grid && CS.tile == null && k === 'replace'))
-    .map(([k, l, ic]) => `<button data-tool="${k}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
+    .map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && s?.fx ? 'on' : ''}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
   $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
 }
 function cAdd() {
@@ -834,9 +944,25 @@ function cTool(k) {
   if (k !== 'moment') $('#cPanel').classList.add('hidden');
   if (k === 'size') {   // slides with their own size (remakes, the cover) scale along: otherwise the button did nothing on them
     cPush(); const was = CS.size; CS.size = SIZE_NEXT[was] || 'medium';
-    CS.slides.forEach(x => { if (x.size) x.size = Math.round(x.size * C_SIZE[CS.size] / C_SIZE[was]); });
+    CS.slides.forEach(x => { if (x.size) x.size = Math.round(x.size * C_SIZE[CS.size] / C_SIZE[was]); (x.layers || []).forEach(t => { if (t.size) t.size = Math.round(t.size * C_SIZE[CS.size] / C_SIZE[was]); }); });
     return cDraw(); }
   if (!s) return;
+  const L = cLayer();
+  if (k === 'lback') { CS.lsel = null; return cDraw(); }
+  if (L && k.startsWith('l')) {
+    if (k === 'ledit') return askText(L.lines.join('\n'), lines => { cPush(); if (!lines.length) { s.layers.splice(CS.lsel, 1); CS.lsel = null; } else L.lines = lines; cDraw(); });
+    cPush();
+    if (k === 'lsmall' || k === 'lbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || C_SIZE[CS.size]) * (k === 'lbig' ? 1.15 : 1 / 1.15))));
+    if (k === 'lfx') L.fx = L.fx ? null : 'fish';
+    if (k === 'lcenter') { L.x = 0.5; L.y = 0.5; L.w = null; }
+    if (k === 'ldel') { s.layers.splice(CS.lsel, 1); CS.lsel = null; }
+    return cDraw();
+  }
+  if (k === 'addl') return askText('', lines => {   // one more text on this slide, free to drag anywhere
+    if (!lines.length) return;
+    cPush(); s.layers = s.layers || []; s.layers.push({lines, x: 0.5, y: (s.y ?? 0.5) > 0.4 ? 0.25 : 0.75}); CS.lsel = s.layers.length - 1; CS.tsel = false; cDraw();
+  });
+  if (k === 'fx') { cPush(); s.fx = s.fx ? null : 'fish'; return cDraw(); }
   const tg = cTgt();
   if (k === 'fill') { if (!tg) return; cPush(); tg.sc = tg.px = tg.py = null; return cDraw(); }
   if (k === 'text') return askText(s.lines.join('\n'), lines => { cPush(); s.lines = lines; cDraw(); });
@@ -861,7 +987,28 @@ function cTool(k) {
 $('#cText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
   e.preventDefault(); const s = CS.slides[CS.i], fr = $('#cFrame').getBoundingClientRect(), y0 = e.clientY, by0 = s.y ?? 0.5, x0 = e.clientX, bx0 = s.x ?? 0.5; let moved = false;
+  const done = moved => { CS.moved = Date.now(); if (moved) { cToolsDraw(); cStripDraw(); } };
+  if (el.dataset.l != null) {   // an extra text: drag anywhere; on a collage it snaps to the middle of each photo and of the whole collage
+    const j = +el.dataset.l, L = s.layers[j], was = CS.lsel === j;
+    if (!was) { CS.lsel = j; CS.tsel = false; CS.tile = null; cPreview(); cToolsDraw(); }
+    return freeDrag(e, $('#cFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, cTargets(s), cPush, p => {
+      L.x = p.x; L.y = p.y; const k = tileAt(s, p), [gc] = s.grid ? gShape(s) : [1];
+      L.w = k != null ? +(0.84 / gc).toFixed(4) : null;   // in a photo: as wide as that photo, like the collage's own text
+      cPreview();
+    }, moved => { done(moved); if (!moved && was) cTool('ledit'); });
+  }
+  if (CS.lsel != null) { CS.lsel = null; cToolsDraw(); }
   if (!CS.tsel) { CS.tsel = true; cPreview(); }
+  if (s.grid && gMulti(s) && !s.grid.some(g => g.lines?.length)) {   // collage text: free, with magnets in the middle of every photo and of the collage
+    const [gc, gr] = gShape(s), tt = gTextTile(s);
+    const start = tt != null ? {x: (tt % gc + 0.5) / gc, y: (Math.floor(tt / gc) + 0.5) / gr} : s.tt === -1 ? {x: s.x ?? 0.5, y: s.y ?? 0.5} : {x: 0.5, y: s.y ?? 0.5};
+    return freeDrag(e, $('#cFrame'), start, cTargets(s), cPush, p => {
+      const k = tileAt(s, p);
+      if (k != null) Object.assign(s, {tt: k, x: null, y: null, w: null});   // on a photo's centre: in that photo (scrim, fits the tile)
+      else Object.assign(s, {tt: -1, x: p.x, y: p.y, w: null});
+      cPreview();
+    }, moved => { done(moved); if (!moved) cTool('text'); });
+  }
   const mv = ev => {
     if (!moved && Math.abs(ev.clientY - y0) < 5 && Math.abs(ev.clientX - x0) < 5) return;
     if (!moved) { moved = true; cPush(); }
@@ -869,11 +1016,6 @@ $('#cText').addEventListener('pointerdown', e => {
       const el = $('#cText .tp'), hw = el ? el.offsetWidth / 2 / fr.width : 0.36, hh = el ? el.offsetHeight / 2 / fr.height : 0.1, m = 0.03 * fr.width / fr.height;
       s.x = +clamp(bx0 + (ev.clientX - x0) / fr.width, 0.03 + hw, 0.97 - hw).toFixed(3); s.y = +clamp(by0 + (ev.clientY - y0) / fr.height, m + hh, 1 - m - hh).toFixed(3);
       return cPreview();
-    }
-    if (s.grid && gMulti(s) && !s.grid.some(g => g.lines?.length)) {   // collage: the text moves to the tile under the finger
-      const [gc, gr] = gShape(s), c = clamp(Math.floor((ev.clientX - fr.left) / fr.width * gc), 0, gc - 1), r = clamp(Math.floor((ev.clientY - fr.top) / fr.height * gr), 0, gr - 1);
-      if (s.tt !== r * gc + c) { s.tt = r * gc + c; s.y = null; cPreview(); }
-      return;
     }
     const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;
     s.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); cPreview();
@@ -884,9 +1026,9 @@ $('#cText').addEventListener('pointerdown', e => {
 $('#cFrame').addEventListener('click', e => { if (Date.now() - (CS.moved || 0) < 400 || e.target.closest('[data-k]')) return; if (!e.target.closest('.ed-blk') && CS.slides[CS.i] && !CS.slides[CS.i].lines.length) cTool('text'); });
 /* a tap on anything that is not a tile, the text, a tool or a panel clears the selection (red tile frame, white text frame) */
 $('#carEd').addEventListener('click', e => {
-  if (e.target.closest('#cGrid [data-k], .ed-blk, #cTools, #cPanel, .ed-top, #cStrip [data-i]') || Date.now() - (CS.moved || 0) < 400) return;
-  if (CS.tile == null && !CS.tsel) return;
-  CS.tile = null; CS.tsel = false; $('#cPanel').classList.add('hidden'); cPreview(); cToolsDraw();
+  if (!e.target.isConnected || e.target.closest('#cGrid [data-k], .ed-blk, #cTools, #cPanel, .ed-top, #cStrip [data-i]') || Date.now() - (CS.moved || 0) < 400) return;   // a tool button that redrew itself is no longer in the page
+  if (CS.tile == null && !CS.tsel && CS.lsel == null) return;
+  CS.tile = null; CS.tsel = false; CS.lsel = null; $('#cPanel').classList.add('hidden'); cPreview(); cToolsDraw();
 });
 $('#cBack').onclick = () => closeCarousel();
 $('#cDone').onclick = async () => {
@@ -895,7 +1037,8 @@ $('#cDone').onclick = async () => {
   $('#cDone').disabled = true;
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
+      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, layers: layersOut(s.layers),
+        ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, x: s.x, y: s.y, w: s.w, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
     CS.dirty = false; closeCarousel(true); toast('Opslaan en opnieuw maken…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   $('#cDone').disabled = false;
