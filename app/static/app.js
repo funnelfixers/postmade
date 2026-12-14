@@ -829,15 +829,36 @@ function drawLook() {
   $$('[data-lk]').forEach(r => r.oninput = () => {
     const v = Math.abs(+r.value) < 4 ? 0 : +r.value / 100;
     if (v) LOOK[r.dataset.lk] = v; else delete LOOK[r.dataset.lk];
-    r.nextElementSibling.textContent = Math.round(v * 100); lookDirty(); clearTimeout(lookT); lookT = setTimeout(lookPreview, 350);
+    r.nextElementSibling.textContent = Math.round(v * 100); lookDirty(); cancelAnimationFrame(lookT); lookT = requestAnimationFrame(lookPreview);
   });
   lookDirty();
 }
 function lookDirty() { $('#lookSave').disabled = JSON.stringify(LOOK) === LOOK_SAVED; }
+let LOOK_BASE = null;
 function lookPreview() {
-  const q = LOOK_K.map(([k]) => `${k}=${LOOK[k] || 0}`).join('&'), im = $('#lookPrev');
-  im.classList.add('busy'); im.onload = im.onerror = () => im.classList.remove('busy');
-  im.src = `/api/brand/look/preview.jpg?${q}`;
+  const cv = $('#lookPrev');
+  if (!LOOK_BASE) {
+    if (LOOK_BASE === false) return; LOOK_BASE = false; cv.classList.add('busy'); $('#lookWait').classList.remove('hidden');
+    const im = new Image();
+    im.onload = () => {
+      cv.width = im.naturalWidth; cv.height = im.naturalHeight; const x = cv.getContext('2d'); x.drawImage(im, 0, 0);
+      LOOK_BASE = x.getImageData(0, 0, cv.width, cv.height); cv.classList.remove('busy'); $('#lookWait').classList.add('hidden'); lookPreview();
+    };
+    im.onerror = () => { LOOK_BASE = null; cv.classList.remove('busy'); $('#lookWait').textContent = 'Nog geen posts om te laten zien.'; };
+    im.src = '/api/brand/look/base.jpg?t=' + Date.now(); return;
+  }
+  // look.adjust in render: gamma brightness, contrast around 0.42, saturation around luma, warmth gains
+  const b = LOOK.b || 0, c = LOOK.c || 0, sa = LOOK.s || 0, w = LOOK.w || 0, gm = Math.pow(2, -b * 0.45), cf = 1 + c * 0.3, sf = 1 + sa * 0.6;
+  const wr = 1 + w * 0.06, wg = 1 + w * 0.01, wb = 1 - w * 0.07, lut = new Float32Array(256);
+  for (let i = 0; i < 256; i++) lut[i] = Math.pow(i / 255, gm);
+  const src = LOOK_BASE.data, out = new ImageData(LOOK_BASE.width, LOOK_BASE.height), d = out.data, cl = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  for (let i = 0; i < src.length; i += 4) {
+    let r = lut[src[i]], g = lut[src[i + 1]], bl = lut[src[i + 2]];
+    if (c) { r = 0.42 + (r - 0.42) * cf; g = 0.42 + (g - 0.42) * cf; bl = 0.42 + (bl - 0.42) * cf; }
+    if (sa) { const l = 0.2126 * r + 0.7152 * g + 0.0722 * bl; r = l + (r - l) * sf; g = l + (g - l) * sf; bl = l + (bl - l) * sf; }
+    d[i] = cl(r * wr) * 255; d[i + 1] = cl(g * wg) * 255; d[i + 2] = cl(bl * wb) * 255; d[i + 3] = 255;
+  }
+  cv.getContext('2d').putImageData(out, 0, 0);
 }
 $('#lookSave').onclick = async () => {
   try { await put('/api/brand/look', {look: LOOK}); LOOK_SAVED = JSON.stringify(LOOK); lookDirty(); toast('Bewaard. Nieuwe renders krijgen deze look, je library wordt op de achtergrond bijgewerkt.'); }

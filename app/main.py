@@ -150,19 +150,41 @@ async def look_put(req: Request):
         _regrade[0] = threading.Thread(target=jobs.grade_backlog, daemon=True); _regrade[0].start()
     return {'look': f}
 
-@app.get('/api/brand/look/preview.jpg')
-def look_preview(b: float = 0, c: float = 0, s: float = 0, w: float = 0):
-    """Six recent library videos through the house look with these (unsaved) slider values, as a small feed grid."""
+def _feed_tiles():
+    """(clip file, time) of the cover shot of the last 9 posts, newest first, like the Instagram grid."""
+    out = []
+    for it in sorted(db.all('items'), key=lambda x: -(x.get('created') or 0)):
+        if it.get('status') != 'ready' or not it.get('plan'): continue
+        p = it['plan']; cid, t = None, 0.0
+        if it.get('kind') == 'reel' and p.get('shots'):
+            s0 = p['shots'][0]; cid, t = s0.get('clip_id'), float(s0.get('start') or 0) + 0.3
+        elif p.get('slides'):
+            s0 = p['slides'][0]; g = (s0.get('grid') or [{}])[0]
+            cid = s0.get('clip_id') or g.get('clip_id'); t = float(s0.get('t') or g.get('t') or 0)
+        c = db.get('library', cid or '')
+        if c and c.get('file') and os.path.exists(c['file']): out.append((c['file'], t))
+        if len(out) == 9: break
+    return out
+
+@app.get('/api/brand/look/base.jpg')
+def look_base():
+    """Your last 9 posts as an Instagram grid in the house look, without the Merk setting (the page applies the sliders live)."""
     from PIL import Image
-    import numpy as np
-    clips = [x['file'] for x in sorted(db.all('library'), key=lambda x: -(x.get('created') or 0))
-             if x.get('status') == 'ready' and x.get('kind') != 'photo' and x.get('file') and os.path.exists(x['file'])][:6]
-    if not clips: raise HTTPException(404, 'Nog geen video\'s in je library')
-    f = {k: max(-1.0, min(1.0, v)) for k, v in (('b', b), ('c', c), ('s', s), ('w', w)) if v}
-    a = render.feed_preview(clips, f)
-    import io
-    buf = io.BytesIO(); Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(buf, 'JPEG', quality=86)
-    return Response(buf.getvalue(), media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=600'})
+    import io, numpy as np
+    from .engine import look
+    tiles = _feed_tiles()
+    if not tiles: raise HTTPException(404, 'Nog geen posts')
+    key = hashlib.sha1(json.dumps([tiles, look.LOOK_V, [os.path.getmtime(f) for f, _ in tiles]]).encode()).hexdigest()[:12]
+    p = os.path.join(config.DATA, 'brand', f'look-base-{key}.jpg')
+    if not os.path.exists(p):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        for old in os.listdir(os.path.dirname(p)):
+            if old.startswith('look-base-'):
+                try: os.remove(os.path.join(os.path.dirname(p), old))
+                except OSError: pass
+        a = render.feed_preview(tiles)
+        Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(p + '.tmp.jpg', quality=90); os.replace(p + '.tmp.jpg', p)
+    return FileResponse(p, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=300'})
 
 @app.get('/api/brand/voice')
 def voice_status():
@@ -685,6 +707,10 @@ def _start():
             except OSError: pass
     jobs.brand(); jobs.start()
     from . import diag; diag.start()   # one-off playback measurements in the deploy logs
+    def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
+        try: look_base()
+        except Exception as e: print('look base warm failed:', e, flush=True)
+    import threading; threading.Timer(20, _warm_look).start()
 
 app.mount('/static', StaticFiles(directory=STATIC), name='static')
 

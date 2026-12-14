@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=18">
+<link rel="stylesheet" href="/static/app.css?v=19">
 <link rel="stylesheet" href="/static/editor.css?v=13">
 </head>
 <body>
@@ -113,9 +113,9 @@
     <h3>Merk</h3>
     <div id="brandForm"></div>
     <h3>Huislook</h3>
-    <p class="hint">Eén look voor je hele feed. Wat je hier instelt, geldt voor elke reel en carousel tegelijk, ook de templates. Zo voelt je profiel als één geheel.</p>
+    <p class="hint">Eén look voor je hele feed. Wat je hier instelt, geldt voor elke reel en carousel tegelijk, ook de templates. Hieronder zie je je laatste 9 posts zoals ze in je profiel komen te staan.</p>
     <div class="looklab">
-      <img id="lookPrev" alt="">
+      <div class="lookwrap"><canvas id="lookPrev"></canvas><span id="lookWait" class="hint hidden">Je laatste 9 posts laden… de eerste keer duurt dit een halve minuut.</span></div>
       <div id="lookSl"></div>
       <div class="voicerow"><button class="btn small" id="lookSave" type="button" disabled>Bewaar look</button><button class="btn small ghost" id="lookReset" type="button">Standaard</button></div>
     </div>
@@ -197,7 +197,7 @@
   <div id="edPickBody" class="sheet-body"></div>
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
-<script src="/static/app.js?v=25"></script>
+<script src="/static/app.js?v=26"></script>
 <script src="/static/editor.js?v=16"></script>
 </body>
 </html>
