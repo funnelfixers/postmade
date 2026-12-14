@@ -7,6 +7,7 @@ segmenter (Apache 2.0, 250 KB, ~5 ms a frame on CPU) run with LiteRT.
 """
 import json, os, subprocess
 import numpy as np, cv2
+from . import look, render
 
 M = os.path.join(os.path.dirname(__file__), 'models', 'selfie_segmenter.tflite')
 GREY = (200, 198, 193)
@@ -108,7 +109,7 @@ def silhouette(base, fx, W, H, fps, n, dst):
                             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-r', str(fps), '-an', dst],
                            stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     sw, sh = W // 4, H // 4                                         # the mask is found small and scaled up (fast, edges stay smooth)
-    bg = np.empty((H, W, 3), np.float32); bg[:] = GREY
+    bg = np.empty((H, W, 3), np.float32); bg[:] = look.paper(GREY, render.LUT_VIDEO)   # the card in the feed's light (fade, warm shadows, Merk setting)
     bg += np.random.default_rng(1).normal(0, 3, (H, W, 1)).astype(np.float32)
     # several people take turns as the window, switching on the reel's own cuts (at most every SWITCH frames), like the
     # example where every few cuts another runner is the silhouette. Older plans have one clip ('clip').

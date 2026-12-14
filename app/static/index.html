@@ -11,8 +11,8 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=17">
-<link rel="stylesheet" href="/static/editor.css?v=12">
+<link rel="stylesheet" href="/static/app.css?v=18">
+<link rel="stylesheet" href="/static/editor.css?v=13">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -112,6 +112,13 @@
     <div class="voicerow"><button class="btn small" id="voiceGo" type="button">Analyseer mijn stem</button><span class="hint" id="voiceEdits" style="margin:0"></span></div>
     <h3>Merk</h3>
     <div id="brandForm"></div>
+    <h3>Huislook</h3>
+    <p class="hint">Eén look voor je hele feed. Wat je hier instelt, geldt voor elke reel en carousel tegelijk, ook de templates. Zo voelt je profiel als één geheel.</p>
+    <div class="looklab">
+      <img id="lookPrev" alt="">
+      <div id="lookSl"></div>
+      <div class="voicerow"><button class="btn small" id="lookSave" type="button" disabled>Bewaar look</button><button class="btn small ghost" id="lookReset" type="button">Standaard</button></div>
+    </div>
     <h3>Lettertype</h3>
     <p class="hint">De tekst in je reels en carousels. Heb je een eigen lettertype gekocht, zet het .otf- of .ttf-bestand hier. Het blijft op je eigen server.</p>
     <div class="keys"><div><span><b id="fontName">Noto Serif Condensed</b> <span class="hint" style="margin:0" id="fontNote">· standaard</span></span><span style="display:flex;gap:6px;flex:none"><button id="fontDel" class="btn small ghost hidden" type="button">Weg</button><label class="btn small" style="cursor:pointer;white-space:nowrap">Kies<input id="fontFile" type="file" accept=".otf,.ttf,font/otf,font/ttf" hidden></label></span></div></div>
@@ -190,7 +197,7 @@
   <div id="edPickBody" class="sheet-body"></div>
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
-<script src="/static/app.js?v=24"></script>
-<script src="/static/editor.js?v=15"></script>
+<script src="/static/app.js?v=25"></script>
+<script src="/static/editor.js?v=16"></script>
 </body>
 </html>

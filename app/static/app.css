@@ -340,3 +340,11 @@ details.more>.hint:first-of-type{margin-top:0}
 #edPick .pcount{margin-bottom:90px}
 .srcrow{display:flex;align-items:center;gap:12px}
 .srcrow a{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft,#C9C0B4)}
+
+/* Merk > Huislook */
+.looklab{display:grid;gap:10px;margin-bottom:6px}
+.looklab img{width:100%;aspect-ratio:728/644;object-fit:cover;border-radius:12px;background:var(--card);transition:opacity .2s}
+.looklab img.busy{opacity:.55}
+.lk-sl{display:grid;grid-template-columns:92px 1fr 38px;align-items:center;gap:10px;font-size:13px;color:#8F8F8F}
+.lk-sl b{font-weight:600;color:#fff;text-align:right;font-variant-numeric:tabular-nums}
+.lk-sl input{width:100%;accent-color:#fff}

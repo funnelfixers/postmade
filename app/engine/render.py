@@ -203,10 +203,14 @@ def frame_vf(s, W, H, tag=''):
     return (f"{fl}scale=w='2*ceil(max({W}/iw,{H}/ih)*iw*{z}/2)':h='2*ceil(max({W}/iw,{H}/ih)*ih*{z}/2)',"
             f"crop={W}:{H}:x='(iw-{W})*{px}':y='(ih-{H})*{py}'")
 
+ADJ_RANGE = 1 / 3   # editor.js ADJ_R must match
+
 def adjust_vf(s):
-    """Per-shot colour tweaks from the editor (adj: b, c, s, w in -1..1) on top of the house look."""
+    """Per-shot colour tweaks from the editor (adj: b, c, s, w in -1..1) on top of the house look.
+    Since 2026-12-14 a small correction only (a third of the old range): the look of the feed is set once on Merk
+    (look.feed), so a slider at its end nudges one clip that is off instead of giving the post its own grade."""
     a = s.get('adj') or {}
-    b = _f(a.get('b'), 0, -1, 1); c = _f(a.get('c'), 0, -1, 1); sa = _f(a.get('s'), 0, -1, 1); w = _f(a.get('w'), 0, -1, 1)
+    b, c, sa, w = (_f(a.get(k), 0, -1, 1) * ADJ_RANGE for k in ('b', 'c', 's', 'w'))
     f = f"eq=brightness={s.get('bright', -0.02) + b * 0.12:.4f}:contrast={1 + c * 0.35:.4f}:saturation={s.get('sat', 0.95) * (1 + sa * 0.7):.4f}:gamma={s.get('gamma', 1.0)}"
     if abs(w) > 0.01: f += f",colorchannelmixer=rr={1 + w * 0.1:.4f}:bb={1 - w * 0.1:.4f}"
     return f
@@ -728,6 +732,23 @@ def photo(clip, t, W, H, s=None, fin=True):
     if not fin: return a
     return finish(a, seed=int(t * 100) % 997) if look.ON else film_finish(a, seed=int(t * 100) % 997)
 
+# ---------- Merk > Huislook preview ----------
+def feed_preview(clips, f, cols=3, rows=2, tw=240, th=320):
+    """A small feed grid of library clips through the house look with feed adjustment f (not saved yet)."""
+    g = np.full((rows * th + (rows - 1) * 4, cols * tw + (cols - 1) * 4, 3), 1.0, np.float32)
+    for k, clip in enumerate(clips[:cols * rows]):
+        try:
+            d = light._dur(clip); t = min(0.5, d / 2) if d <= 4.05 else d * 0.4
+            raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{t:.2f}', '-i', clip, '-frames:v', '1', '-vf',
+                                  f'scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                                 capture_output=True).stdout
+            a = np.frombuffer(raw, np.uint8).reshape(th, tw, 3).astype(np.float32) / 255
+            a = finish(look.preview(clip, LUT_VIDEO, a, f), seed=k)
+        except Exception as e:
+            print('feed preview failed:', clip, e, flush=True); continue
+        r, c = divmod(k, cols); g[r * (th + 4):r * (th + 4) + th, c * (tw + 4):c * (tw + 4) + tw] = a
+    return g
+
 # ---------- collage: one look over all tiles ----------
 # Raoul 2026-12-14: a 3x2 collage (blue sea, pink sunset, bright salad, dark treadmill) did not read as one. The house look is
 # measured per clip on the whole frame and its pull is limited (a night clip stays a night clip), which is right for a reel
@@ -841,7 +862,7 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
         for k, g in enumerate(s['grid'][:n]):
             x, y, cw, ch = rects[k]
             t = photo(g['clip'], g.get('t', 0), cw, ch, {'cover': True, 'sc': g.get('sc'), 'px': g.get('px'), 'py': g.get('py')}, fin=not multi)
-            if multi: t = collage_match(t)
+            if multi: t = look.adjust(collage_match(t))   # the Merk feed setting again on top (collage_match pulls it back)
             tiles.append(t); a[y:y + ch, x:x + cw] = t
             if g.get('lines'): tile_text.append((g['lines'], (x + cw / 2, y + ch / 2), cw))
         if multi:

@@ -47,6 +47,7 @@ function fitOf(s, v) {
   const c = clipOf(s), w = c?.w || v?.videoWidth, h = c?.h || v?.videoHeight;
   return w && h && Math.abs((w / h) / (9 / 16) - 1) > 0.08 ? 'fit' : 'fill';   // only clips that already are 9:16 fill the frame; the rest shows whole (same rule as the render)
 }
+const ADJ_R = 1 / 3;   // per-clip correction is a third of the old range (render.ADJ_RANGE); the feed look lives on Merk
 function applyLook(v, k) {
   const s = ED.shots[k]; if (!s || !v) return;
   const fit = fitOf(s, v), sc = s.sc || 1, px = s.px ?? 0.5, py = s.py ?? 0.5, a = s.adj || {};
@@ -55,8 +56,8 @@ function applyLook(v, k) {
   v.style.transformOrigin = '0 0';
   v.style.transform = `translate(${(s.flip ? px + sc * (1 - px) : px * (1 - sc)) * 100}%, ${py * (1 - sc) * 100}%) scale(${s.flip ? -sc : sc}, ${sc})`;
   const w = a.w || 0;
-  v.style.filter = `${clipOf(s)?.graded ? GRADED_F : BASE_F} brightness(${1 + (a.b || 0) * 0.25}) contrast(${1 + (a.c || 0) * 0.35}) saturate(${1 + (a.s || 0) * 0.7})` +
-    (w > 0 ? ` sepia(${w * 0.35})` : w < 0 ? ` hue-rotate(${-w * 12}deg) saturate(${1 + w * 0.2})` : '');
+  v.style.filter = `${clipOf(s)?.graded ? GRADED_F : BASE_F} brightness(${1 + (a.b || 0) * 0.25 * ADJ_R}) contrast(${1 + (a.c || 0) * 0.35 * ADJ_R}) saturate(${1 + (a.s || 0) * 0.7 * ADJ_R})` +
+    (w > 0 ? ` sepia(${w * 0.35 * ADJ_R})` : w < 0 ? ` hue-rotate(${-w * 12 * ADJ_R}deg) saturate(${1 + w * 0.2 * ADJ_R})` : '');
   if (v.classList.contains('on')) {
     const bg = $('#edBg'), c = clipOf(s);
     bg.classList.toggle('on', fit === 'fit'); bg.style.backgroundImage = fit === 'fit' && c?.thumb ? `url('${c.thumb}')` : '';
@@ -471,7 +472,8 @@ function adjustPanel(i) {
     const a = s.adj || {}, v = Math.round((a[cur] || 0) * 100);
     $('#edPanel').innerHTML = `<div class="chips">${ADJ.map(([k, l]) => `<button data-k="${k}" class="${k === cur ? 'on' : ''}">${l}${a[k] ? ' •' : ''}</button>`).join('')}</div>
       <label class="ed-sl"><span>${ADJ.find(x => x[0] === cur)[1]}</span><input type="range" min="-100" max="100" step="1" value="${v}" id="edAdj"><b>${v}</b></label>
-      <div class="chips"><button data-x="all">Op alle clips</button><button data-x="reset">Reset</button></div>`;
+      <div class="chips"><button data-x="all">Op alle clips</button><button data-x="reset">Reset</button></div>
+      <p class="ed-note">Kleine correctie voor deze clip. De look van je hele feed stel je in op Merk.</p>`;
     $$('#edPanel [data-k]').forEach(b => b.onclick = () => { cur = ED.adjKey = b.dataset.k; draw(); });
     const r = $('#edAdj');
     r.onpointerdown = () => edPush();
