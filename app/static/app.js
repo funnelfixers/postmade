@@ -889,7 +889,7 @@ $('#fontDel').onclick = async () => { if (!confirm('Terug naar Noto Serif Conden
 // Merk > Huislook: a style for the whole feed (look.STYLES: film LUT, target, grain, vignette) + sliders on top (look.feed)
 const LOOK_K = [['b', 'Helderheid'], ['c', 'Contrast'], ['s', 'Kleur'], ['w', 'Warmte'], ['gr', 'Grain']];
 // Grain is a plain 0-100 scale (0 = none); until you move it, it shows and follows the chosen style's own grain
-const grainOf = () => LOOK.gr ?? (LOOK_STYLES.find(x => x.id === LOOK_ST)?.gr ?? 0.33);
+const grainOf = () => LOOK.gr ?? 0;   // no grain unless you set it
 let LOOK = {}, LOOK_SAVED = '{}', lookT, LOOK_STYLES = [], LOOK_ST = 'retro', LOOK_ST_SAVED = 'retro';
 const LOOK_BASES = {};   // style -> ImageData of the 9-post grid (false while loading)
 async function loadLook() {
