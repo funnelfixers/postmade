@@ -228,7 +228,7 @@ def _lib_view(c):
     c['graded'] = media_url(g) + f'?v={v}' if g else None   # same clip with the full grade, so the editor shows the real look
     # small fast-seeking copy for the reel editor preview (render.edit_copy), made on first request or in the background
     # the editor copy carries the current look even before the master is regraded: its URL changes with the Merk style/sliders
-    lk = hashlib.md5(json.dumps([render.look.style_key(), render.look.feed()], sort_keys=True).encode()).hexdigest()[:6] if render.look.ON else '0'
+    lk = hashlib.md5(json.dumps([render.look.LOOK_V, render.look.style_key(), render.look.feed()], sort_keys=True).encode()).hexdigest()[:6] if render.look.ON else '0'
     c['edit'] = f'/api/library/{c["id"]}/edit.mp4?v={v}.{render.EDIT_V}.{lk}' if c.get('file') and c.get('kind') != 'photo' else None
     c['strip'] = f'/api/library/{c["id"]}/strip.jpg?v={v}' + ('&g=1' if g else '') if c.get('file') else None
     return c
