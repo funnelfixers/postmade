@@ -2,7 +2,7 @@
 
 House style (Raoul, Dec 2026):
 - Kodak Portra look, a bit cinematic darker, light fine grain.
-- Text: Inter Tight SemiBold, small, white, one lime span marked with *asterisks*.
+- Text: Noto Serif Condensed (Raoul 2026-12-14, after his own reel DQmv2OuDHR9), small, white, one lime span marked with *asterisks*.
 - Text always dead centre; only moved (smallest step up/down) when a face or head is behind it.
 - Reels: mostly moving footage, no zoom-on-photo slideshow.
 
@@ -24,14 +24,18 @@ LUT_PHOTO = os.path.join(E, 'luts', 'kodak_Portra_800_2.cube')
 # accent of the marked *words*: lime. Tried 2026-12-13: orange #FF8A3D with a date-stamp glow (ACCENT_GLOW); Raoul kept
 # Inter Tight with lime 'for now'.
 LIME = ACCENT = '#E8FE84'; WHITE = '#FFFFFF'; ACCENT_GLOW = False
-FONT = 'SemiBold'; TRACK = -0.01
+# content text (reels + plain carousels): a condensed editorial serif, tight, like Raoul's reel 'Sorry. *I'm busy.*'
+# (closest free match: Noto Serif at width 75, OFL). Templates (Behind The Build, Tekstpost) and contact sheets ask
+# for Inter Tight by weight name ('Regular', 'Bold', ...).
+FONT = 'SerifMedium'; TRACK = -0.02   # Medium: Regular's hairlines got lost at 42 px after grade, fringe and Instagram's compression
 FPS = 30
 
 _fonts = {}
 def font(size, name=FONT):
     k = (name, size)
     if k not in _fonts:
-        path = os.path.join(E, 'fonts', 'InstrumentSerif-Regular.ttf' if name == 'Serif' else f'InterTight-{name}.ttf')
+        path = os.path.join(E, 'fonts', {'Serif': 'NotoSerifCondensed-Regular.ttf', 'SerifMedium': 'NotoSerifCondensed-Medium.ttf',
+                                         'Instrument': 'InstrumentSerif-Regular.ttf'}.get(name, f'InterTight-{name}.ttf'))
         _fonts[k] = ImageFont.truetype(path, size)
     return _fonts[k]
 
@@ -74,10 +78,16 @@ def _wrap(line, size, maxw):
         res.append(s)
     return res
 
+def curly(t):
+    """Typewriter quotes to typographic ones (I'm -> I’m), as a serif wants them. *lime* markers are ignored."""
+    t = re.sub(r"(^|[\s(])(\*?)'(?!\d{2}s?\b)", '\\1\\2‘', t).replace("'", '’')   # opening ‘, everything else ’ (it’s, ’25)
+    return re.sub(r'(^|[\s(])(\*?)"', '\\1\\2“', t).replace('"', '”')
+
 def layout(lines, size, maxw, lh=1.28, ls=None):
     """Text items (dx, dy relative to the block anchor) for a block of lines.
     ls: optional scale per line (a remake whose rows have different sizes, e.g. a small 'he is' above a big 'DISCIPLINED.')."""
     rows = []
+    lines = [curly(ln) for ln in lines]
     for i, ln in enumerate(lines):
         sz = int(round(size * (ls[i] if ls and i < len(ls) else 1)))
         rows += [(w, sz) for w in wrap(ln, sz, maxw)]

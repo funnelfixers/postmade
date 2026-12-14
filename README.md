@@ -1,6 +1,6 @@
 # Postmade Studio
 
-Raoul's content app: speak an idea or drop Instagram links, get a concept or a finished reel/carousel in his house style (Kodak Portra look, subtle Inter Tight text, text centred unless a face is behind it), edit the texts, then plan it and share it to the Instagram app.
+Raoul's content app: speak an idea or drop Instagram links, get a concept or a finished reel/carousel in his house style (Kodak Portra look, subtle Noto Serif Condensed text with one lime accent, text centred unless a face is behind it), edit the texts, then plan it and share it to the Instagram app.
 
 ## Railway variables
 | Variable | What |

@@ -134,7 +134,9 @@ function showAt(T) {   // show the frame at timeline time T without moving the p
 }
 /* words in different sizes (a remake): ls = scale per row, only while the rows are still the same */
 const rowSc = b => { const L = b.lines.filter(l => l.trim()); return Array.isArray(b.ls) && b.ls.length === L.length ? b.ls : null; };
-const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()).map((l, k) => `<div${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(l)}</div>`).join(''); };
+// typographic quotes like the render (render.curly): I'm -> I’m
+const curly = t => t.replace(/(^|[\s(])(\*?)'(?!\d{2}s?\b)/g, '$1$2‘').replace(/'/g, '’').replace(/(^|[\s(])(\*?)"/g, '$1$2“').replace(/"/g, '”');
+const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()).map((l, k) => `<div${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(curly(l))}</div>`).join(''); };
 function drawText(T = ED.T) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
