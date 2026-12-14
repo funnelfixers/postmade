@@ -388,6 +388,7 @@ function renderItem(it) {
   if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Deel naar Instagram</button></div>
     <p class="subtle">Kies Instagram in het deelmenu, dan ${reel ? 'Reel' : 'Bericht'}. De caption staat al op je klembord: plakken, ${reel ? 'geluid toevoegen, ' : ''}posten of inplannen.</p>
     <div class="actions">${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Bewerken</button>` : ''}${it.publish?.status !== 'posted' ? `<button class="btn" id="posted">${CHECK_IC}Staat erop</button>` : ''}</div>`;
+  if (has && it.old_look) h += `<div class="state"><p>Gemaakt in een oudere look dan je huislook.</p><button class="btn small" id="relook">Zet in huislook</button></div>`;
   const src = it.ref?.url || it.request?.urls?.[0];
   if (src) h += `<div class="sec"><h3>Origineel</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Kopieer</button></div></div>`;
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
@@ -518,6 +519,7 @@ function bindItem(it) {
     if (it.kind === 'reel') { $('#pv')?.pause(); openEditor(it); }
     else openCarousel(it);
   });
+  on('#relook', async () => { try { await post(`/api/items/${it.id}/relook`); toast('Opnieuw maken in je huislook…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   on('#retry', async () => { await post(`/api/items/${it.id}/retry`); refreshOpen(true); });
   on('#delItem', async () => { if (await deleteItem(it.id)) $('#sheetBack').click(); });
   on('#archItem', async () => { $('#sheetBack').click(); setArchived(it.id, !it.archived); });

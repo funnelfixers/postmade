@@ -462,6 +462,7 @@ def _item_view(it):
         r = it['ref']; it['ref'] = {'url': r.get('url'), 'owner': r.get('owner'), 'kind': r.get('kind'), 'plays': r.get('plays'), 'likes': r.get('likes'),
                                      'summary': (r.get('analysis') or {}).get('summary')}
     it['caption_full'] = jobs.caption_of(it)
+    it['old_look'] = bool(it.get('plan') and it.get('status') == 'ready' and it.get('look') != render.look.tag())   # made before the current Merk > Huislook
     pr = it.get('prog')
     if pr and it.get('status') in ('queued', 'working', 'rendering'):   # making-of: the picked clips as thumbnails
         th = [os.path.join(config.LIB, f'{c}.thumb.jpg') for c in pr.get('clips') or []]
@@ -670,6 +671,15 @@ async def feedback(iid: str, req: Request):
     b = await req.json()
     if not (b.get('text') or '').strip(): raise HTTPException(400, 'Lege feedback')
     db.update('items', iid, status='queued'); jobs.enqueue('revise', iid, feedback=b['text']); return {'ok': True}
+
+def _relookable(it):
+    return bool(it and it.get('plan') and it.get('kind') in ('reel', 'carousel') and it.get('status') == 'ready')
+
+@app.post('/api/items/{iid}/relook')
+def relook(iid: str):
+    it = db.get('items', iid)
+    if not _relookable(it): raise HTTPException(400, 'Deze post kan nu niet opnieuw gemaakt worden')
+    db.update('items', iid, status='queued'); jobs.enqueue('render', iid, relook=True); return {'ok': True}
 
 @app.post('/api/items/{iid}/retry')
 def retry(iid: str):
