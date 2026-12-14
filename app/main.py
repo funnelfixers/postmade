@@ -462,7 +462,7 @@ def _item_view(it):
         r = it['ref']; it['ref'] = {'url': r.get('url'), 'owner': r.get('owner'), 'kind': r.get('kind'), 'plays': r.get('plays'), 'likes': r.get('likes'),
                                      'summary': (r.get('analysis') or {}).get('summary')}
     it['caption_full'] = jobs.caption_of(it)
-    it['old_look'] = bool(it.get('plan') and it.get('status') == 'ready' and it.get('look') != render.look.tag())   # made before the current Merk > Huislook
+    it['old_look'] = bool(it.get('plan') and it.get('status') == 'ready' and it.get('look') != render.look_tag())   # made before the current Merk > Huislook
     pr = it.get('prog')
     if pr and it.get('status') in ('queued', 'working', 'rendering'):   # making-of: the picked clips as thumbnails
         th = [os.path.join(config.LIB, f'{c}.thumb.jpg') for c in pr.get('clips') or []]

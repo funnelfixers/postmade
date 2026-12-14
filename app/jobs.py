@@ -625,7 +625,7 @@ def do_render(item_id, relook=False, **_):
         if not relook and (it.get('request') or {}).get('effect') == 'silhouette' and it.get('plan') and ((it['plan'].get('effect') or {}).get('v') or 1) < FX_V:
             try: p = it['plan']; _pick_matte(item_id, p); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
-        db.update('items', item_id, status='rendering'); lk = render.look.tag()
+        db.update('items', item_id, status='rendering'); lk = render.look_tag()
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
         ep = engine_plan(it); L = lambda m: log(item_id, m)
         if it['kind'] == 'reel':

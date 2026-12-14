@@ -800,10 +800,11 @@ def retro_np(a, px=3):
 def photo(clip, t, W, H, s=None, fin=True):
     """One frame with the photo look. s carries the framing: cover=True for carousel slides (cover_vf), else fill/fit like a reel shot.
     fin=False: graded only (collage tiles get matched to each other and finished as one image)."""
+    # 16 bit from the decode on: the look LUT and the collage match stretch dark footage, and in 8 bit that shows as bands
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
-                          f"{slide_vf(s, clip, W, H)},{photo_grade_vf(clip)}", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                          f"{slide_vf(s, clip, W, H)},format=rgb48le,{photo_grade_vf(clip)}", '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-'],
                          capture_output=True).stdout
-    a = np.frombuffer(raw, np.uint8).reshape(H, W, 3).astype(np.float32) / 255 if raw else np.zeros((H, W, 3), np.float32)
+    a = np.frombuffer(raw, '<u2').reshape(H, W, 3).astype(np.float32) / 65535 if raw else np.zeros((H, W, 3), np.float32)
     if not fin: return a
     return finish(a, seed=int(t * 100) % 997) if look.ON else film_finish(a, seed=int(t * 100) % 997)
 
@@ -838,9 +839,14 @@ def feed_preview(entries, cols=3, rows=3, tw=240, th=320, style=None):
 C_L = (7.0, 47.0, 80.0)    # L (0-100) at the 5th, 50th and 95th percentile: the v2 retro look (median ~110/255), soft highlights
 C_AB = (2.5, 8.0)          # mean a, b: one warm cast over every tile (a little red, more yellow, like the retro film prints)
 C_CHROMA = 9.0             # median chroma: muted, the same in every tile
-COLLAGE_V = 1          # bump when collage_match changes (editor preview cache)
+COLLAGE_V = 2          # bump when collage_match changes (editor preview cache)
 C_K = 0.8                  # how far a tile moves to the target (1 = all the way): keeps a hint of each photo's own light
 C_GAP = 6                  # px between tiles at 1080 wide (a thin dark line: tiles read as a designed grid, not a mosaic)
+
+SLOPE_MAX = 1.8
+def look_tag():
+    """look.tag() plus the collage version: a post made before either changed gets 'Zet in huislook'."""
+    return f'{look.tag()}-c{COLLAGE_V}'
 
 def collage_match(a, k=C_K):
     """a: float RGB 0..1 (a collage tile, graded) -> the same tile pulled to the collage target."""
@@ -853,10 +859,14 @@ def collage_match(a, k=C_K):
     t = p + (np.array(C_L) - p) * k
     t[1] = min(t[1], p[1] * 2.6 + 5)   # a near-black tile gets lifted a lot, not so far that its noise shows
     t = np.maximum.accumulate(t + [0, 1e-3, 2e-3])
-    xs = [0.0, *p, 100.0]; ys = [min(1.5, t[0]), *t, max(t[2] + 1, min(97.0, 100 - (100 - p[2]) * 0.6))]
-    L2 = np.interp(L, xs, np.maximum.accumulate(ys)).astype(np.float32)
+    xs = [0.0, *p, 100.0]; ys = np.maximum.accumulate([min(1.5, t[0]), *t, max(t[2] + 1, min(97.0, 100 - (100 - p[2]) * 0.6))])
+    for i in range(1, len(xs)):   # no segment steeper than SLOPE_MAX: a steep stretch turns smooth skin and walls into bands
+        ys[i] = min(ys[i], ys[i - 1] + (xs[i] - xs[i - 1]) * SLOPE_MAX)
+    L2 = np.interp(L, xs, ys).astype(np.float32)
     ma, mb = float(A.mean()), float(B.mean()); C = np.hypot(A - ma, B - mb)
-    f = float(np.clip(C_CHROMA / max(float(np.median(np.hypot(A, B))), 1.0), 0.55, 1.6)) ** k
+    # colour is only ever calmed, never pushed: a boost (up to 1.46x) blew a lamp-lit tile up to orange and a screen-lit one to blue
+    # in Dark aesthetic, whose grade leaves little colour (Raoul 2026-12-14)
+    f = float(np.clip(C_CHROMA / max(float(np.median(np.hypot(A, B))), 1.0), 0.55, 1.0)) ** k
     A2 = (A - ma) * f + ma + (C_AB[0] - ma) * k; B2 = (B - mb) * f + mb + (C_AB[1] - mb) * k
     shadow = np.clip(1 - L2 / 12, 0, 1)   # near-black stays neutral-warm, never tinted green/blue
     A2 = A2 * (1 - shadow) + C_AB[0] * 0.5 * shadow; B2 = B2 * (1 - shadow) + C_AB[1] * 0.5 * shadow
