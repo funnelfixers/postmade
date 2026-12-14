@@ -530,12 +530,12 @@ def engine_plan(it):
         if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
         return {'template': 'btb', 'slides': slides, **{k: p[k] for k in ('week', 'year', 'handle', 'issue_title') if p.get(k)}}
     slides = []
-    for s in p['slides'][:20]:
+    for pi, s in enumerate(p['slides'][:20]):
         if s.get('grid'):
             g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or []}
                  for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
-                                 'cols': s.get('cols'), 'rows': s.get('rows')})
+                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'pi': pi})
         else:
             c = _clip(s.get('clip_id'))
             if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
@@ -626,6 +626,12 @@ def do_render(item_id, **_):
             with zipfile.ZipFile(cz, 'w') as z:
                 for f in sorted(os.listdir(cdir)): z.write(os.path.join(cdir, f), f)
             out['clean'] = cz
+            # collage: the tile the render put the text in goes back into the plan, so the editor shows the text there too
+            ps = it['plan'].get('slides') or []; got = False
+            for x in ep.get('slides') or []:
+                if x.get('tt') is not None and x.get('pi') is not None and x['pi'] < len(ps) and ps[x['pi']].get('grid') and ps[x['pi']].get('tt') is None:
+                    ps[x['pi']]['tt'] = x['tt']; got = True
+            if got: it = db.update('items', item_id, plan=it['plan'])
         # write back the text positions the engine chose, so the editor shows them
         db.update('items', item_id, status='ready', version=v, outputs=out, engine=ep, error=None)
         L('Klaar')

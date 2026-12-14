@@ -633,13 +633,21 @@ function cUndoState() { $('#cUndo').disabled = !CS.hist.length; $('#cRedo').disa
 $('#cUndo').onclick = () => { const h = CS.hist.pop(); if (!h) return; CS.fut.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
 $('#cRedo').onclick = () => { const h = CS.fut.pop(); if (!h) return; CS.hist.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
 const cClip = s => ED.lib[s.grid ? s.grid[0]?.clip_id : s.clip_id];
-const lookUrl = (id, t, w, h) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(+t || 0).toFixed(2)}&w=${w}&h=${h}&v=${ED.lib[id].lv ?? 0}` : null;
+const lookUrl = (id, t, w, h, col) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(+t || 0).toFixed(2)}&w=${w}&h=${h}&v=${ED.lib[id].lv ?? 0}${col ? '&c=1' : ''}` : null;
+/* collage: columns x rows (same rule as render.grid_shape), and the tile the text sits in (render.text_tile) */
+const gShape = s => { const n = s.grid.length, gc = s.cols || (n > 4 ? 3 : n > 1 ? 2 : 1); return [gc, s.rows || Math.ceil(n / gc)]; };
+const gMulti = s => { const [gc, gr] = gShape(s); return gc * gr > 1; };
+function gTextTile(s) {
+  const [gc, gr] = gShape(s); if (gc * gr < 2 || s.grid.some(g => g.lines?.length)) return null;
+  if (Number.isInteger(s.tt) && s.tt < gc * gr) return s.tt;
+  return null;   // not rendered yet: the render picks the calmest tile and stores it in tt
+}
 
 async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, tile: null, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
   CS.tp = it.plan.template === 'textpost' ? {handle: (typeof BRAND !== 'undefined' && BRAND.ig_handle) || it.plan.handle || '', name: it.plan.name || '', avatar: '/media/brand/avatar.jpg?v=' + Math.floor(Date.now() / 60000)} : null;
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
-                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null,
+                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null,
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
@@ -658,10 +666,11 @@ function cPreview() {
     : `Slide ${CS.i + 1} van ${CS.slides.length}`;
   if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cText').innerHTML = ''; return; }
   const lk = $('#cLook');
-  if (s.grid) { const n = s.grid.length, gc = s.cols || (n > 4 ? 3 : n > 1 ? 2 : 1), gr = s.rows || Math.ceil(n / gc);
+  if (s.grid) { const [gc, gr] = gShape(s);
     g.style.gridTemplateColumns = `repeat(${gc},1fr)`; g.style.gridTemplateRows = `repeat(${gr},1fr)`;
+    g.style.gap = gc * gr > 1 ? `${6 * $('#cFrame').clientWidth / 1080}px` : '0';   /* render.C_GAP */
     v.style.opacity = 0; lk.classList.remove('on'); g.innerHTML = s.grid.map((x, k) => `<span data-k="${k}" class="${CS.tile === k ? 'sel' : ''} ${ED.lib[x.clip_id] ? '' : 'gone'}"></span>`).join('');
-    g.querySelectorAll('[data-k]').forEach(sp => tilePaint(sp, s.grid[+sp.dataset.k])); }
+    g.querySelectorAll('[data-k]').forEach(sp => tilePaint(sp, s.grid[+sp.dataset.k], gMulti(s))); }
   else {
     g.innerHTML = ''; const c = ED.lib[s.clip_id];
     if (c && v.dataset.url !== srcOf(c)) { v.dataset.url = srcOf(c); v.src = srcOf(c); v.addEventListener('loadedmetadata', () => { v.currentTime = s.t; }, {once: true}); v.load(); }
@@ -676,6 +685,12 @@ function cPreview() {
   if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); }
   const W = $('#cFrame').clientWidth, px = (s.size || C_SIZE[CS.size]) * W / 1080;
   if (CS.tp) return tpPreview(s, W);
+  const tt = s.grid ? gTextTile(s) : null;
+  if (tt != null) {   // collage: the text in the middle of its own tile, on a soft dark patch (render: text in tbox + text_scrim)
+    const [gc, gr] = gShape(s), c = tt % gc, r = Math.floor(tt / gc);
+    $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk tile ${CS.tsel ? 'sel' : ''}" style="left:${(c + 0.5) / gc * 100}%;top:${(r + 0.5) / gr * 100}%;width:${84 / gc}%;font-size:${px}px">${rowsHtml(s)}</div>` : '';
+    return;
+  }
   $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${rowsHtml(s)}</div>` : '';
 }
 /* Tekstpost: the Threads card as it will be rendered (textpost.py: 71% wide, same proportions), dragged anywhere on the photo */
@@ -712,10 +727,10 @@ function cGeom(s, c, FW = $('#cFrame').clientWidth, FH = $('#cFrame').clientHeig
   return {FW, FH, sw, sh, kmin, x: sw > FW ? -(sw - FW) * px : (FW - sw) * px, y: sh > FH ? -(sh - FH) * py : (FH - sh) * py};
 }
 /* a collage tile: same cover/zoom/position maths, painted as the tile's background */
-function tilePaint(sp, g) {
+function tilePaint(sp, g, col = gMulti(CS.slides[CS.i] || {grid: [g]})) {
   const c = ED.lib[g.clip_id]; if (!c) { sp.style.backgroundImage = ''; return; }
   const r = sp.getBoundingClientRect(), G = cGeom(g, c, r.width, r.height), [lw, lh] = cLookSize(c);
-  Object.assign(sp.style, {backgroundImage: `url('${lookUrl(c.id, g.t, Math.round(lw / 2), Math.round(lh / 2))}')`,
+  Object.assign(sp.style, {backgroundImage: `url('${lookUrl(c.id, g.t, Math.round(lw / 2), Math.round(lh / 2), col)}')`,
     backgroundSize: `${G.sw}px ${G.sh}px`, backgroundPosition: `${G.x}px ${G.y}px`});
 }
 const cTgt = () => { const s = CS.slides[CS.i]; return !s ? null : s.grid ? (CS.tile != null ? s.grid[CS.tile] : null) : s; };
@@ -826,6 +841,11 @@ $('#cText').addEventListener('pointerdown', e => {
       s.x = +clamp(bx0 + (ev.clientX - x0) / fr.width, 0.03 + hw, 0.97 - hw).toFixed(3); s.y = +clamp(by0 + (ev.clientY - y0) / fr.height, m + hh, 1 - m - hh).toFixed(3);
       return cPreview();
     }
+    if (s.grid && gMulti(s) && !s.grid.some(g => g.lines?.length)) {   // collage: the text moves to the tile under the finger
+      const [gc, gr] = gShape(s), c = clamp(Math.floor((ev.clientX - fr.left) / fr.width * gc), 0, gc - 1), r = clamp(Math.floor((ev.clientY - fr.top) / fr.height * gr), 0, gr - 1);
+      if (s.tt !== r * gc + c) { s.tt = r * gc + c; s.y = null; cPreview(); }
+      return;
+    }
     const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;
     s.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); cPreview();
   };
@@ -846,7 +866,7 @@ $('#cDone').onclick = async () => {
   $('#cDone').disabled = true;
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
+      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
     CS.dirty = false; closeCarousel(true); toast('Opslaan en opnieuw maken…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   $('#cDone').disabled = false;

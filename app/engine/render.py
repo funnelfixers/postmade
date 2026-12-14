@@ -683,13 +683,84 @@ def retro_np(a, px=3):
     a = a.copy(); a[:, :-px, 0] = a[:, px:, 0].copy(); a[:, px:, 2] = a[:, :-px, 2].copy()
     return a
 
-def photo(clip, t, W, H, s=None):
-    """One frame with the photo look. s carries the framing: cover=True for carousel slides (cover_vf), else fill/fit like a reel shot."""
+def photo(clip, t, W, H, s=None, fin=True):
+    """One frame with the photo look. s carries the framing: cover=True for carousel slides (cover_vf), else fill/fit like a reel shot.
+    fin=False: graded only (collage tiles get matched to each other and finished as one image)."""
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
                           f"{slide_vf(s, clip, W, H)},{photo_grade_vf(clip)}", '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                          capture_output=True).stdout
     a = np.frombuffer(raw, np.uint8).reshape(H, W, 3).astype(np.float32) / 255 if raw else np.zeros((H, W, 3), np.float32)
+    if not fin: return a
     return finish(a, seed=int(t * 100) % 997) if look.ON else film_finish(a, seed=int(t * 100) % 997)
+
+# ---------- collage: one look over all tiles ----------
+# Raoul 2026-12-14: a 3x2 collage (blue sea, pink sunset, bright salad, dark treadmill) did not read as one. The house look is
+# measured per clip on the whole frame and its pull is limited (a night clip stays a night clip), which is right for a reel
+# shot but leaves six tiles side by side with six exposures and six colour casts. Here every tile, as it is cropped in the
+# collage, is pulled much harder to one fixed target in Lab: same black, middle and highlight, same warm cast, same amount of
+# colour. Fixed (not the average of the tiles) so a tile looks the same in the editor preview as in the render.
+C_L = (7.0, 47.0, 80.0)    # L (0-100) at the 5th, 50th and 95th percentile: the v2 retro look (median ~110/255), soft highlights
+C_AB = (2.5, 8.0)          # mean a, b: one warm cast over every tile (a little red, more yellow, like the retro film prints)
+C_CHROMA = 9.0             # median chroma: muted, the same in every tile
+COLLAGE_V = 1          # bump when collage_match changes (editor preview cache)
+C_K = 0.8                  # how far a tile moves to the target (1 = all the way): keeps a hint of each photo's own light
+C_GAP = 6                  # px between tiles at 1080 wide (a thin dark line: tiles read as a designed grid, not a mosaic)
+
+def collage_match(a, k=C_K):
+    """a: float RGB 0..1 (a collage tile, graded) -> the same tile pulled to the collage target."""
+    if a.size == 0 or float(a.max()) <= 0: return a
+    lab = cv2.cvtColor(np.clip(a, 0, 1).astype(np.float32), cv2.COLOR_RGB2LAB)
+    L, A, B = lab[..., 0], lab[..., 1], lab[..., 2]
+    p = np.percentile(L, (5, 50, 95)).astype(np.float64)
+    p = np.maximum.accumulate(np.maximum(p, [0.5, 1.0, 1.5]) + [0, 1e-3, 2e-3])
+    t = p + (np.array(C_L) - p) * k
+    t[1] = min(t[1], p[1] * 2.6 + 5)   # a near-black tile gets lifted a lot, not so far that its noise shows
+    t = np.maximum.accumulate(t + [0, 1e-3, 2e-3])
+    xs = [0.0, *p, 100.0]; ys = [min(1.5, t[0]), *t, max(t[2] + 1, min(97.0, 100 - (100 - p[2]) * 0.6))]
+    L2 = np.interp(L, xs, np.maximum.accumulate(ys)).astype(np.float32)
+    ma, mb = float(A.mean()), float(B.mean()); C = np.hypot(A - ma, B - mb)
+    f = float(np.clip(C_CHROMA / max(float(np.median(np.hypot(A, B))), 1.0), 0.55, 1.6)) ** k
+    A2 = (A - ma) * f + ma + (C_AB[0] - ma) * k; B2 = (B - mb) * f + mb + (C_AB[1] - mb) * k
+    shadow = np.clip(1 - L2 / 12, 0, 1)   # near-black stays neutral-warm, never tinted green/blue
+    A2 = A2 * (1 - shadow) + C_AB[0] * 0.5 * shadow; B2 = B2 * (1 - shadow) + C_AB[1] * 0.5 * shadow
+    out = cv2.cvtColor(np.stack([L2, A2, B2], -1).astype(np.float32), cv2.COLOR_LAB2RGB)
+    return np.clip(out, 0, 1)
+
+def tile_rects(cols, rows, W, H, gap=0):
+    """(x, y, w, h) of every collage tile, even sizes, gap px between tiles (not at the outer edge)."""
+    xs = [round(W * c / cols) for c in range(cols + 1)]; ys = [round(H * r / rows) for r in range(rows + 1)]
+    out = []
+    for r in range(rows):
+        for c in range(cols):
+            x0 = xs[c] + (gap // 2 if c else 0); x1 = xs[c + 1] - (gap - gap // 2 if c < cols - 1 else 0)
+            y0 = ys[r] + (gap // 2 if r else 0); y1 = ys[r + 1] - (gap - gap // 2 if r < rows - 1 else 0)
+            out.append((x0, y0, (x1 - x0) // 2 * 2, (y1 - y0) // 2 * 2))
+    return out
+
+def calm_tile(tiles):
+    """Index (in tiles) of the tile where the collage's text reads best: the calmest, darkest one (few edges in the middle
+    where the text goes, no face), so the text never sits on a seam or over busy food or gym gear."""
+    best, bi = None, 0
+    for i, a in enumerate(tiles):
+        h, w = a.shape[:2]; g = cv2.cvtColor((a * 255).astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
+        m = g[int(h * 0.2):int(h * 0.8), int(w * 0.08):int(w * 0.92)]
+        edges = float(np.abs(cv2.Sobel(m, cv2.CV_32F, 1, 0)).mean() + np.abs(cv2.Sobel(m, cv2.CV_32F, 0, 1)).mean())
+        bright = max(0.0, float(m.mean()) - 0.35)   # white text: a dark tile reads better than a bright one
+        try:
+            face = float(safezone.cost_map(cv2.cvtColor((a * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)).max()) >= 10
+        except Exception: face = False
+        sc = edges + 0.35 * bright + (1.0 if face else 0)
+        if best is None or sc < best: best, bi = sc, i
+    return bi
+
+def text_scrim(a, x, y, w, h, tw, th, k=0.38):
+    """Darken a soft patch behind the text inside its tile (a: 0-255), so white words stay readable on any photo."""
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    cx, cy = w / 2, h / 2; rx, ry = max(tw * 0.62, w * 0.3), max(th * 0.75, 40)
+    d = ((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2
+    m = np.clip(1.6 - d, 0, 1) ** 1.5 * k
+    a[y:y + h, x:x + w] *= (1 - m)[..., None]
+    return a
 
 def grid_shape(s):
     """Collage columns x rows: as planned, else 3x3 (the old default), else the smallest grid that fits the tiles."""
@@ -715,14 +786,36 @@ def render_carousel(plan, out_dir, W=1080, H=1440, log=print, clean=None):   # 3
     log(f'{len(files)} slides done')
     return files
 
+def text_tile(s, cols, rows, n):
+    """Tiles the collage text may go in: [the one picked in the editor (tt)], else the tiles of the row the text was dragged to
+    (older edits stored only y), else every tile (the render picks the calmest)."""
+    tt = s.get('tt')
+    if isinstance(tt, int) and 0 <= tt < cols * rows: return [tt]
+    if s.get('y') is not None:
+        r = min(rows - 1, max(0, int(float(s['y']) * rows))); return list(range(r * cols, (r + 1) * cols))
+    return list(range(cols * rows))
+
 def _slide(s, i, plan, out_dir, W, H, clean=None):
+    tbox = None   # (x, y, w, h) of the tile the slide's text goes in (a collage)
     if s.get('grid'):
-        cols, rows = grid_shape(s); tile_text = []
-        a = np.zeros((H, W, 3), np.float32); xs = [round(W * c / cols) for c in range(cols + 1)]; ys = [round(H * r / rows) for r in range(rows + 1)]
-        for k, g in enumerate(s['grid'][:cols * rows]):
-            r, c = divmod(k, cols); cw, ch = (xs[c + 1] - xs[c]) // 2 * 2, (ys[r + 1] - ys[r]) // 2 * 2
-            a[ys[r]:ys[r] + ch, xs[c]:xs[c] + cw] = photo(g['clip'], g.get('t', 0), cw, ch, {'cover': True, 'sc': g.get('sc'), 'px': g.get('px'), 'py': g.get('py')})
-            if g.get('lines'): tile_text.append((g['lines'], (xs[c] + cw / 2, ys[r] + ch / 2), cw))
+        cols, rows = grid_shape(s); tile_text = []; n = min(len(s['grid']), cols * rows)
+        multi = cols * rows > 1 and look.ON
+        rects = tile_rects(cols, rows, W, H, C_GAP * W // 1080 if multi else 0)
+        a = np.full((H, W, 3), 0.045, np.float32) if multi else np.zeros((H, W, 3), np.float32)   # gap colour: warm black
+        tiles = []
+        for k, g in enumerate(s['grid'][:n]):
+            x, y, cw, ch = rects[k]
+            t = photo(g['clip'], g.get('t', 0), cw, ch, {'cover': True, 'sc': g.get('sc'), 'px': g.get('px'), 'py': g.get('py')}, fin=not multi)
+            if multi: t = collage_match(t)
+            tiles.append(t); a[y:y + ch, x:x + cw] = t
+            if g.get('lines'): tile_text.append((g['lines'], (x + cw / 2, y + ch / 2), cw))
+        if multi:
+            a = finish(a, seed=i * 31 % 997)   # vignette + grain once over the whole collage (per tile it drew a frame around every photo)
+            if s.get('lines') and not tile_text:
+                cand = text_tile(s, cols, rows, n)
+                free = [k for k in cand if k >= n]   # an empty slot is the best place for the text
+                k = cand[0] if len(cand) == 1 else free[0] if free else cand[calm_tile([tiles[k] for k in cand])]
+                s['tt'] = k; tbox = rects[k]
     else:
         s = {**s, 'cover': True}
         a = photo(s['clip'], s.get('t', 0), W, H, s)
@@ -733,10 +826,19 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     size = int(s.get('size') or plan.get('text_size') or 34)
     for lines, anchor, cw in (tile_text if s.get('grid') else []):   # tweeluik: a sentence in the middle of each tile
         it_, _, _ = layout(lines, size, cw * 0.85); a = draw_text(a, it_, anchor)
-    items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'))
-    if items:
-        y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
-        a = draw_text(a, items, (W / 2, H * y))
+    if tbox:   # collage: the text in the middle of its own tile, shrunk until it fits there, on a soft dark patch
+        x, y, cw, ch = tbox; sz = size
+        while True:
+            items, tw, th = layout(s.get('lines', []), sz, cw * 0.84, ls=s.get('ls'))
+            if (th <= ch * 0.86 and tw <= cw * 0.9) or sz <= 16: break
+            sz -= 2
+        a = text_scrim(a, x, y, cw, ch, tw, th)
+        if items: a = draw_text(a, items, (x + cw / 2, y + ch / 2))
+    else:
+        items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'))
+        if items:
+            y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
+            a = draw_text(a, items, (W / 2, H * y))
     p = os.path.join(out_dir, f'slide-{i:02d}.jpg')
     Image.fromarray(np.clip(retro_np(a), 0, 255).astype(np.uint8)).save(p, quality=93)
     return p
