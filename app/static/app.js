@@ -59,7 +59,7 @@ function tab(name) {
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
   if (name === 'content' || name === 'plan') loadItems();
   if (name === 'lib') loadLib(true);
-  if (name === 'brand') loadBrand();
+  if (name === 'brand') { setPage(null); loadBrand(); }
   if (name === 'make') loadInspo();
   scrollTo(0, 0); requestAnimationFrame(() => growAll($('#tab-' + name)));
 }
@@ -754,23 +754,53 @@ function useInspo(p, mode) {
 }
 
 /* ---------- merk ---------- */
-const BF = [['lang', 'Taal', 'Waarin je post, bijv. English of Nederlands.'], ['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie.'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid.'], ['tone', 'Toon', ''], ['pillars', 'Pijlers', 'De onderwerpen waar je over post.'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', ''], ['style', 'Stijl', ''], ['hashtags', 'Vaste hashtags', '']];
+// Over jou, in iOS-style groups; the hint is the placeholder, so the screen stays short
+const BF = [['Basis', [['lang', 'Taal', 'English of Nederlands'], ['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid']]],
+  ['Schrijven', [['tone', 'Toon', 'Bijv. droog, eerlijk, kort'], ['style', 'Stijl', 'Bijv. korte zinnen'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', '']]],
+  ['Onderwerpen', [['pillars', 'Pijlers', 'Waar je over post'], ['hashtags', 'Vaste hashtags', '#zo']]]];
+const BF_KEYS = BF.flatMap(([, f]) => f.map(x => x[0]));
 let BRAND = {};
 async function loadBrand() {
   BRAND = await api('/api/brand'); await loadStatus();
   const k = STATUS.keys || {};
-  $('#keys').innerHTML = [['claude', 'Claude', 'schrijven en plannen'], ['whisper', 'Whisper', 'inspreken'], ['apify', 'Apify', 'Instagram-links ophalen']].map(([key, l, w]) => `<div><span><b>${l}</b> <span class="hint" style="margin:0">· ${w}</span></span><span class="${k[key] ? 'ok' : 'no'}">${k[key] ? 'Verbonden' : 'Ontbreekt'}</span></div>`).join('');
-  $('#brandForm').innerHTML = BF.map(([key, l, h]) => `<label class="field"><span>${l}${h ? ` <span style="opacity:.7">· ${h}</span>` : ''}</span><textarea class="auto" rows="${key === 'hashtags' ? 1 : 2}" data-b="${key}">${esc(BRAND[key] || '')}</textarea></label>`).join('');
-  growAll($('#brandForm')); brandDirty(false);
+  const KS = [['claude', 'Claude', 'schrijven en plannen'], ['whisper', 'Whisper', 'inspreken'], ['apify', 'Apify', 'Instagram-links ophalen']];
+  $('#keys').innerHTML = KS.map(([key, l, w]) => `<div class="scell"><span class="sl">${l}<small>${w}</small></span><span class="sv ${k[key] ? '' : 'warn'}">${k[key] ? 'Verbonden' : 'Ontbreekt'}</span></div>`).join('');
+  const miss = KS.filter(([key]) => !k[key]).length;
+  $('#svKeys').textContent = miss ? `${miss} ontbreekt` : 'Alles verbonden'; $('#svKeys').classList.toggle('warn', !!miss);
+  $('#brandForm').innerHTML = BF.map(([g, f]) => `<h3 class="shead">${g}</h3><div class="sgroup">${f.map(([key, l, h]) => `<label class="scell sfield"><span class="sl">${l}</span><textarea class="auto sta" rows="1" data-b="${key}" placeholder="${h}">${esc(BRAND[key] || '')}</textarea></label>`).join('')}</div>`).join('');
+  $('#svShare').textContent = 'iPhone-opdracht';
+  brandDirty(false);
   api('/api/shortcut').then(sc => {
     $('#scUrl').textContent = location.origin + sc.url;
     $('#scKey').onclick = async () => { try { await navigator.clipboard.writeText(sc.key); toast('Sleutel gekopieerd'); } catch (e) { toast(sc.key); } };
   }).catch(() => {});
-  $$('#tab-brand > label [data-b]').forEach(t => { t.value = BRAND[t.dataset.b] || ''; }); growAll($('#tab-brand'));
+  $$('#tab-brand [data-b]').forEach(t => { t.value = BRAND[t.dataset.b] || ''; });
   $$('[data-b]').forEach(t => t.oninput = () => brandDirty(true));
-  $('#igHandle').value = BRAND.ig_handle || '';
+  $('#igHandle').value = BRAND.ig_handle || ''; $('#igHandle').oninput = () => brandDirty(true);
+  brandSummary();
   voiceEdits(); loadLook();
 }
+// Merk is a short iOS-style list; each row opens its own screen. Leaving a screen saves text changes, like iOS Settings.
+function brandSummary() {
+  $('#svVoice').textContent = BRAND.ig_handle || (BRAND.voice ? 'Stemkaart klaar' : 'Instellen');
+  const n = BF_KEYS.filter(k => (BRAND[k] || '').trim()).length;
+  $('#svAbout').textContent = n === BF_KEYS.length ? 'Compleet' : `${n} van ${BF_KEYS.length}`;
+}
+function setPage(name) {
+  $('#setRoot').classList.toggle('hidden', !!name);
+  $$('#tab-brand .spage').forEach(p => p.classList.toggle('hidden', p.dataset.page !== name));
+  if (name) growAll($(`#tab-brand [data-page="${name}"]`));
+  scrollTo(0, 0);
+}
+function openPage(name) { setPage(name); history.pushState({sp: name}, ''); }
+async function closePage() {
+  if (!$('#brandSave').disabled) { try { await saveBrand(); toast('Opgeslagen'); } catch (e) { toast(e.message); } }
+  brandSummary();
+  if (history.state && history.state.sp) history.back(); else setPage(null);
+}
+$$('#tab-brand [data-go]').forEach(b => b.onclick = () => openPage(b.dataset.go));
+$$('#tab-brand [data-back]').forEach(b => b.onclick = closePage);
+addEventListener('popstate', () => { if (!$('#tab-brand').classList.contains('hidden')) setPage(history.state && history.state.sp || null); });
 async function voiceEdits() {
   const v = await api('/api/brand/voice').catch(() => ({edits: 0}));
   $('#voiceEdits').innerHTML = v.edits ? `${v.edits} correctie${v.edits === 1 ? '' : 's'} van jou geleerd · <button class="linkbtn" id="voiceForget" type="button">vergeet</button>` : 'Pas je teksten aan in een item, dan leer ik daarvan.';
@@ -797,12 +827,13 @@ $('#voiceGo').onclick = async () => {
 };
 function brandDirty(d) { const b = $('#brandSave'); b.disabled = !d; b.parentElement.classList.toggle('hidden', !d); }
 $('#brandSave').onclick = async () => { await saveBrand(); toast('Opgeslagen'); };
-$('#keyWarn').onclick = () => tab('brand');
+$('#keyWarn').onclick = () => { tab('brand'); openPage('keys'); };
 // own content font (Merk > Lettertype): shown in the Merk row and used by the editor preview, like the render
 async function loadFont() {
   const r = await api('/api/brand/font').catch(() => ({font: null}));
   $('#fontName').textContent = r.font || 'Noto Serif Condensed';
-  $('#fontNote').textContent = r.font ? '· eigen lettertype' : '· standaard';
+  $('#fontNote').textContent = r.font ? 'eigen lettertype' : 'standaard';
+  $('#svFont').textContent = r.font || 'Standaard';
   $('#fontDel').classList.toggle('hidden', !r.font);
   let st = $('#pcFace'); if (!st) { st = document.createElement('style'); st.id = 'pcFace'; document.head.appendChild(st); }
   st.textContent = r.font ? `@font-face{font-family:PC;src:url(/api/brand/font/file?v=${r.v});font-display:swap}` : '';
@@ -833,7 +864,7 @@ function drawLook() {
   });
   lookDirty();
 }
-function lookDirty() { $('#lookSave').disabled = JSON.stringify(LOOK) === LOOK_SAVED; }
+function lookDirty() { $('#lookSave').disabled = JSON.stringify(LOOK) === LOOK_SAVED; $('#svLook').textContent = LOOK_SAVED === '{}' ? 'Standaard' : 'Aangepast'; }
 let LOOK_BASE = null;
 function lookPreview() {
   const cv = $('#lookPrev');
