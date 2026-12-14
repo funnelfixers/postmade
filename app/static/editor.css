@@ -80,7 +80,7 @@
 .c-stage{container-type:size}
 .c-frame{aspect-ratio:3/4;height:auto;width:min(100cqw,75cqh);touch-action:none;background:#111}   /* always exactly 3:4, like the slide */
 .c-frame video{opacity:1}
-.c-grid{position:absolute;inset:0;z-index:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);pointer-events:none}
+.c-grid{position:absolute;inset:0;z-index:0;background:#0b0a09;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);pointer-events:none}
 .c-grid span{background:#111 no-repeat;pointer-events:auto;position:relative;touch-action:none;overflow:hidden}
 .c-grid span.sel{box-shadow:inset 0 0 0 3px #F2542D;z-index:1}
 .c-grid span.gone{background:#2a1512}
@@ -111,6 +111,7 @@ body.editing .toast{bottom:auto;top:calc(env(safe-area-inset-top) + 60px)}
 .c-look{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;pointer-events:none;transition:opacity .15s}
 .c-look.on{opacity:1}
 /* Tekstpost: Threads card preview (textpost.py proportions, font-size = 2.65% of the frame width) */
+.ed-blk.tile{right:auto;transform:translate(-50%,-50%);padding:.6em 0;background:radial-gradient(closest-side,rgba(0,0,0,.34),rgba(0,0,0,.16) 60%,transparent);border-radius:0}
 .ed-blk.tp{right:auto;width:71.2%;transform:translate(-50%,-50%);text-align:left;background:rgba(16,16,16,.98);border-radius:1.15em;padding:.68em .68em .8em;font-weight:400;text-shadow:none;line-height:1.5;letter-spacing:0;box-shadow:0 .6em 2em rgba(0,0,0,.35);text-wrap:wrap}
 .tp-h{display:flex;align-items:center;gap:.6em;margin-bottom:.55em;font-size:1.04em}
 .tp-h img,.tp-h i{width:2.6em;height:2.6em;border-radius:50%;object-fit:cover;flex:none;background:var(--lime);color:#0d0d0d;font-style:normal;font-weight:700;display:grid;place-items:center}
