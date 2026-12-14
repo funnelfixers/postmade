@@ -135,3 +135,7 @@ body.pc .ed-blk:not(.tp),body.pc .ed-texted textarea{letter-spacing:0}
 #edTools button.on,#cTools button.on{color:var(--lime)}
 .ed-bar b{font-weight:600;opacity:.7}
 .ed-blk.fxon{line-height:1.02}
+.c-grid span.lift{z-index:3;box-shadow:0 8px 24px rgba(0,0,0,.6),inset 0 0 0 2px var(--lime);transition:none}
+.c-grid span.drop{box-shadow:inset 0 0 0 3px var(--lime)}
+.c-grid.swapping span:not(.lift){opacity:.85}
+.c-grid:empty{display:none}   /* a normal slide or Tekstpost: the empty collage grid covered the photo (black slide) */

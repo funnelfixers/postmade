@@ -207,6 +207,9 @@ function snapShow(frame, T, p) {
 let TPZ = {on: false};
 function textPinch(e, get, set, push, end) { TPZ = {on: true, pts: new Map([[e.pointerId, {x: e.clientX, y: e.clientY}]]), get, set, push, end, pinching: false, pinched: false}; }
 function pinchJoin(e) {
+  // a first finger (isPrimary) always starts fresh: on an iPhone a finger lifted from an element that was just redrawn never
+  // reports its release, and the editor then kept swallowing every touch on the photos (Raoul, 2026-12-14)
+  if (e.isPrimary && !TPZ.pts?.has(e.pointerId)) TPZ.on = false;   // (the text's own handler may have just started it for this finger)
   if (!TPZ.on || TPZ.pts.has(e.pointerId)) return false;
   e.preventDefault(); e.stopPropagation(); TPZ.pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
   if (TPZ.pts.size === 2) { const [a, b] = [...TPZ.pts.values()]; TPZ.d0 = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)); TPZ.s0 = TPZ.get(); TPZ.pinching = true; if (!TPZ.pinched) { TPZ.pinched = true; TPZ.push(); } }
@@ -605,6 +608,7 @@ function adjustPanel(i) {
 const PTRS = new Map(); let FST = null;
 $('#edFrame').addEventListener('pointerdown', e => {
   if (pinchJoin(e)) return;
+  if (e.isPrimary) { PTRS.clear(); FST = null; }
   if (ED.sel?.type !== 'shot' || e.target.closest('.ed-blk')) return;
   const i = ED.sel.i, s = ED.shots[i]; if (!s) return;
   if (ED.T < s.t0 || ED.T >= s.t1) { showShot(i); afterDrag(); return; }
@@ -831,7 +835,7 @@ function cDraw() { cPreview(); cStripDraw(); cToolsDraw(); }
 function cPreview() {
   const s = CS.slides[CS.i], v = $('#cV'), g = $('#cGrid');
   if (s?.grid && CS.tile != null && !s.grid[CS.tile]) CS.tile = null;
-  $('#cCount').textContent = !CS.slides.length ? '' : s?.grid ? (CS.tile != null ? `Vak ${CS.tile + 1} van ${s.grid.length} · knijp of sleep om te verplaatsen` : 'Tik een vak om die foto te vervangen of te verschuiven')
+  $('#cCount').textContent = !CS.slides.length ? '' : s?.grid ? (CS.tile != null ? `Vak ${CS.tile + 1} van ${s.grid.length} · knijp of sleep om te verplaatsen` : 'Tik een vak om die foto te vervangen of te verschuiven · houd vast en sleep om te wisselen')
     : `Slide ${CS.i + 1} van ${CS.slides.length}`;
   if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cText').innerHTML = ''; return; }
   const lk = $('#cLook');
@@ -885,7 +889,7 @@ function tpClamp() {   // keep the card inside the frame, like the render does
   const el = $('#cText .tp'); if (!el) return; const fr = $('#cFrame'), W = fr.clientWidth, H = fr.clientHeight, m = W * 0.03;
   const s = CS.slides[CS.i], w = el.offsetWidth, h = el.offsetHeight;
   const cx = Math.min(Math.max(m + w / 2, W * (s.x ?? 0.5)), W - m - w / 2), cy = Math.min(Math.max(m + h / 2, H * (s.y ?? 0.5)), H - m - h / 2);
-  el.style.left = cx + 'px'; el.style.top = cy + 'px';
+  if (W && H) { el.style.left = cx / W * 100 + '%'; el.style.top = cy / H * 100 + '%'; }   // a share of the frame: survives the frame settling its size
 }
 /* framing: the photo covers the 3:4 slide by default; pinch to zoom (in, or out until the whole photo shows), drag to move.
    Same maths as render.cover_vf, so the preview is the slide. */
@@ -912,6 +916,7 @@ function cPlace(s, el, c) {
 const CP = new Map(); let CF = null;
 $('#cFrame').addEventListener('pointerdown', e => {
   if (pinchJoin(e)) return;
+  if (e.isPrimary) { CP.clear(); CF = null; }   // same: never stay stuck on a release that was never reported
   const sl = CS.slides[CS.i]; if (!sl || e.target.closest('.ed-blk')) return;
   let s = sl, box = null;
   if (sl.grid) {   // a collage: work on the tile under the finger
@@ -922,13 +927,24 @@ $('#cFrame').addEventListener('pointerdown', e => {
   const base = () => { CF.pts = new Map([...CP].map(([k, p]) => [k, {...p}])); CF.px = s.px ?? 0.5; CF.py = s.py ?? 0.5; CF.sc = s.sc || 1; };
   if (CP.size > 1) { if (CF) base(); return; }   // second finger: pinch from here
   CF = {pushed: false, box}; base();
+  /* collage: hold a photo still for a moment, then drag it onto another photo to swap them */
+  if (box && gMulti(sl)) CF.hold = setTimeout(() => {
+    if (!CF || CF.pushed || CP.size > 1) return;
+    CF.swap = +box.dataset.k; box.classList.add('lift'); $('#cGrid').classList.add('swapping'); navigator.vibrate?.(10);
+  }, 380);
   const c = ED.lib[s.clip_id], bw = box ? box.getBoundingClientRect().width : undefined, bh = box ? box.getBoundingClientRect().height : undefined, dist = m => { const [a, b] = [...m.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   const mv = ev => {
     if (!CP.has(ev.pointerId)) return;
     CP.set(ev.pointerId, {x: ev.clientX, y: ev.clientY});
     const p0 = CF.pts.get(ev.pointerId); if (!p0) return;
     const dx = ev.clientX - p0.x, dy = ev.clientY - p0.y;
-    if (!CF.pushed) { if (Math.hypot(dx, dy) < 4) return; CF.pushed = true; cPush(); }
+    if (CF.swap != null) {   // swapping: mark the photo under the finger
+      const over = document.elementsFromPoint(ev.clientX, ev.clientY).find(x => x.matches?.('#cGrid [data-k]') && x !== box);   // also under a text
+      CF.over = over ? +over.dataset.k : null; box.style.transform = `translate(${dx}px,${dy}px) scale(.92)`;
+      $$('#cGrid [data-k]').forEach(x => x.classList.toggle('drop', +x.dataset.k === CF.over && CF.over !== CF.swap));
+      return;
+    }
+    if (!CF.pushed) { if (Math.hypot(dx, dy) < 4) return; clearTimeout(CF.hold); CF.pushed = true; cPush(); }
     if (CP.size >= 2 && CF.pts.size >= 2) {
       const z = clamp(CF.sc * dist(CP) / Math.max(10, dist(CF.pts)), cGeom({}, c, bw, bh).kmin, 4); s.sc = Math.abs(z - 1) < 0.01 ? null : +z.toFixed(3);
     } else {
@@ -941,8 +957,16 @@ $('#cFrame').addEventListener('pointerdown', e => {
   };
   const up = ev => {
     CP.delete(ev.pointerId);
-    if (CP.size) { base(); return; }   // one finger left: keep moving from where it is
+    if (CF?.hold) clearTimeout(CF.hold);
+    if (CP.size && CF?.swap == null) { base(); return; }   // one finger left: keep moving from where it is
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+    if (!CF) return;
+    if (CF.swap != null) {   // drop: swap the two photos (each keeps its own framing), the dropped one is selected
+      const a = CF.swap, b = CF.over; $('#cGrid').classList.remove('swapping');
+      if (b != null && b !== a && sl.grid[b]) { cPush(); [sl.grid[a], sl.grid[b]] = [sl.grid[b], sl.grid[a]]; CS.tile = b; }
+      else CS.tile = a;   // held and let go on the same photo: just select it
+      CS.moved = Date.now(); CF = null; CP.clear(); cPreview(); cToolsDraw(); cStripDraw(); return;
+    }
     if (CF.pushed) { CS.moved = Date.now(); cPreview(); cToolsDraw(); }
     else if (box) { const k = +box.dataset.k; CS.tile = CS.tile === k ? null : k; CS.moved = Date.now(); $('#cPanel').classList.add('hidden'); cPreview(); cToolsDraw(); }   // tap a tile: select / deselect
     CF = null;
@@ -1030,7 +1054,7 @@ $('#cText').addEventListener('pointerdown', e => {
   if (pinchJoin(e)) return;   // second finger: resize the text the first finger holds
   e.preventDefault(); const s = CS.slides[CS.i], fr = $('#cFrame').getBoundingClientRect(), y0 = e.clientY, by0 = s.y ?? 0.5, x0 = e.clientX, bx0 = s.x ?? 0.5; let moved = false;
   const sc = fr.width / 1080, L = el.dataset.l != null ? s.layers[+el.dataset.l] : null, o = L || s;
-  const collage = !L && s.grid && gMulti(s) && !s.grid.some(g => g.lines?.length);
+  const collage = !L && s.grid && gMulti(s) && !s.layout && !s.grid.some(g => g.lines?.length);   // (not a Behind The Build page: its layout places the text)
   /* a collage text still sitting in its tile becomes a free text the moment you move or pinch it: free on the whole collage,
      as wide as a normal text, and the magnets put it back on the middle of any photo or of the whole collage */
   const freeUp = () => {
@@ -1038,7 +1062,8 @@ $('#cText').addEventListener('pointerdown', e => {
     const [gc, gr] = gShape(s), tt = gTextTile(s);
     Object.assign(s, tt != null ? {tt: -1, x: +((tt % gc + 0.5) / gc).toFixed(4), y: +((Math.floor(tt / gc) + 0.5) / gr).toFixed(4), w: null} : {tt: -1, x: 0.5, y: s.y ?? 0.5, w: null});
   };
-  const done = mv => { CS.moved = Date.now(); cPreview(); if (mv) { cToolsDraw(); cStripDraw(); } };
+  const done = mv => { CS.moved = Date.now(); if (TPZ.on && TPZ.pts.size) return;   // a finger is still down: redraw when it lifts (TPZ.end)
+    cPreview(); if (mv) { cToolsDraw(); cStripDraw(); } };
   if (!CS.tp) textPinch(e, () => o.size || C_SIZE[CS.size], v => {   // the Threads card keeps its size
     freeUp(); o.size = v; CS.dirty = true;
     if (L || collage) liveFree(el, o, v * sc); else el.style.fontSize = v * sc + 'px';
@@ -1095,3 +1120,10 @@ $('#cDone').onclick = async () => {
   $('#cDone').disabled = false;
 };
 addEventListener('resize', () => { if (!$('#carEd').classList.contains('hidden')) cPreview(); });
+/* the frame settles its size after the editor opens (toolbar, strip, safe areas): photo framing and texts were then laid out
+   for the old size (photo too big or shifted, a card off-centre). Lay out again whenever the frame's size changes, but never mid-gesture. */
+if (typeof ResizeObserver !== 'undefined') {
+  let cw = 0, ew = 0;
+  new ResizeObserver(() => { const w = $('#cFrame').clientWidth; if (w && w !== cw && !$('#carEd').classList.contains('hidden') && !TPZ.on && !CF) { cw = w; cPreview(); } }).observe($('#cFrame'));
+  new ResizeObserver(() => { const w = $('#edFrame').clientWidth; if (w && w !== ew && !$('#editor').classList.contains('hidden') && !TPZ.on) { ew = w; drawText(ED.T, true); } }).observe($('#edFrame'));
+}
