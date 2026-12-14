@@ -168,6 +168,9 @@ def _feed_tiles():
         if len(out) == 9: break
     return out
 
+import threading
+_base_locks = {}
+
 @app.get('/api/brand/look/base.jpg')
 def look_base(style: str = ''):
     """Your last 9 posts as an Instagram grid in a style (default: the saved one), without the Merk sliders
@@ -180,14 +183,15 @@ def look_base(style: str = ''):
     if not tiles: raise HTTPException(404, 'Nog geen posts')
     key = hashlib.sha1(json.dumps([tiles, look.LOOK_V, st, 'nograin', [os.path.getmtime(f) for f, _ in tiles]]).encode()).hexdigest()[:12]
     d = os.path.join(config.DATA, 'brand'); p = os.path.join(d, f'look-base-{st}-{key}.jpg')
-    if not os.path.exists(p):
-        os.makedirs(d, exist_ok=True)
-        for old in os.listdir(d):
-            if old.startswith(f'look-base-{st}-') or (old.startswith('look-base-') and old.count('-') == 2):
-                try: os.remove(os.path.join(d, old))
-                except OSError: pass
-        a = render.feed_preview(tiles, style=st)
-        Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(p + '.tmp.jpg', quality=90); os.replace(p + '.tmp.jpg', p)
+    with _base_locks.setdefault(st, threading.Lock()):   # the startup warm-up and a request never build the same grid twice
+        if not os.path.exists(p):
+            os.makedirs(d, exist_ok=True)
+            for old in os.listdir(d):
+                if old.startswith(f'look-base-{st}-') or (old.startswith('look-base-') and old.count('-') == 2):
+                    try: os.remove(os.path.join(d, old))
+                    except OSError: pass
+            a = render.feed_preview(tiles, style=st)
+            Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(p + '.tmp.jpg', quality=90); os.replace(p + '.tmp.jpg', p)
     return FileResponse(p, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=300'})
 
 @app.get('/api/brand/voice')
