@@ -58,7 +58,7 @@ function applyLook(v, k) {
   v.style.transformOrigin = '0 0';
   v.style.transform = `translate(${(s.flip ? px + sc * (1 - px) : px * (1 - sc)) * 100}%, ${py * (1 - sc) * 100}%) scale(${s.flip ? -sc : sc}, ${sc})`;
   const w = a.w || 0;
-  v.style.filter = `${clipOf(s)?.graded ? GRADED_F : BASE_F} brightness(${1 + (a.b || 0) * 0.25 * ADJ_R}) contrast(${1 + (a.c || 0) * 0.35 * ADJ_R}) saturate(${1 + (a.s || 0) * 0.7 * ADJ_R})` +
+  v.style.filter = `${clipOf(s)?.graded || clipOf(s)?.edit ? GRADED_F : BASE_F} brightness(${1 + (a.b || 0) * 0.25 * ADJ_R}) contrast(${1 + (a.c || 0) * 0.35 * ADJ_R}) saturate(${1 + (a.s || 0) * 0.7 * ADJ_R})` +
     (w > 0 ? ` sepia(${w * 0.35 * ADJ_R})` : w < 0 ? ` hue-rotate(${-w * 12 * ADJ_R}deg) saturate(${1 + w * 0.2 * ADJ_R})` : '');
   if (v.classList.contains('on')) {
     const bg = $('#edBg'), c = clipOf(s);

@@ -464,19 +464,24 @@ def edit_copy(clip, build=True):
     The masters are 1080x1920 at crf 15-17 with a keyframe every ~8 s: on an iPhone every cut downloaded
     tens of megabits and every seek decoded seconds of frames, so playback in the editor stuttered.
     This copy is 540 wide, ~2-4 Mbps, a keyframe every half second and faststart: cuts and seeks are instant."""
-    src = graded(clip) or clip; out = edit_name(clip)
+    # The look must always be in the editor copy: right after a style/slider change on Merk (or a LOOK_V bump) the graded
+    # master is out of date until the background regrade reaches it (can take half an hour for the whole library), and the
+    # editor then played the raw clip. Then the copy is made from the clip with the current look cube applied (fast at 540p).
+    g = graded(clip); out = edit_name(clip)
+    src, lut = (g, None) if g else (clip, look.vf(clip, LUT_VIDEO) if look.ON else None)
+    deps = [src] + ([look.cube_name(clip)] if lut and look.ON else [])
     try:
-        if os.path.getmtime(out) >= os.path.getmtime(src): return out
+        if os.path.getmtime(out) >= max(os.path.getmtime(x) for x in deps): return out
     except OSError: pass
     if not build: return None
     with _edit_lock: lk = _edit_locks.setdefault(out, threading.Lock())
     with lk:
         try:
-            if os.path.getmtime(out) >= os.path.getmtime(src): return out
+            if os.path.getmtime(out) >= max(os.path.getmtime(x) for x in deps): return out
         except OSError: pass
         tmp = out + f'.{os.getpid()}.part.mp4'
         r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src,
-                            '-vf', "scale='if(gt(iw,ih),960,540)':-2:flags=bicubic,format=yuv420p",
+                            '-vf', "scale='if(gt(iw,ih),960,540)':-2:flags=bicubic," + (lut + ',' if lut else '') + "format=yuv420p",
                             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-maxrate', '4M', '-bufsize', '8M',
                             '-profile:v', 'high', '-level', '4.0', '-g', '15', '-keyint_min', '15', '-sc_threshold', '0',
                             *BT709, '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
