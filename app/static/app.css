@@ -194,6 +194,7 @@ textarea.auto{resize:none;overflow:hidden;min-height:0}
 .sec>h3 button{font-size:13px;color:var(--soft);font-weight:500}
 .actions{display:flex;gap:8px;margin:14px 0 0}
 .actions .btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px}
+.copyrow{display:grid;grid-template-columns:1fr 1fr}.copyrow .btn{min-width:0;white-space:nowrap;padding:11px 12px}.copyrow .btn.primary{grid-column:1/-1}.copyrow .btn.done{background:var(--text);color:var(--on);border-color:var(--text)}
 .actions .btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .subtle{color:var(--mute);font-size:13px;text-align:center;margin:10px 0 0}
 .linkrow{display:flex;justify-content:center;gap:22px;margin:34px 0 0}
