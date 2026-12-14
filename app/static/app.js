@@ -1071,20 +1071,8 @@ async function loadLook() {
   const r = await api('/api/brand/look').catch(() => ({look: {}}));
   LOOK = r.look || {}; LOOK_SAVED = JSON.stringify(LOOK);
   LOOK_STYLES = r.styles || []; LOOK_ST = LOOK_ST_SAVED = r.style || 'retro';
-  drawStyles(); drawLook(); lookPreview(); relookCount();
+  drawStyles(); drawLook(); lookPreview();
 }
-async function relookCount() {   // posts made before the current look: one button brings them all into it
-  const r = await api('/api/brand/look/relook').catch(() => ({n: 0}));
-  $('#relookRow').classList.toggle('hidden', !r.n);
-  $('#relookTxt').textContent = r.n === 1 ? '1 post is nog in een oudere look gemaakt.' : `${r.n} posts zijn nog in een oudere look gemaakt.`;
-}
-$('#relookAll').onclick = async () => {
-  if (LOOK_DIRTY()) return toast('Bewaar eerst je look.');
-  if (!confirm('Al je oude posts opnieuw maken in deze huislook? Teksten en clips blijven hetzelfde; de oude versies worden vervangen.')) return;
-  try { const r = await post('/api/brand/look/relook'); toast(`${r.n} posts worden opnieuw gemaakt. Dat gaat één voor één op de achtergrond.`); relookCount(); loadItems(); }
-  catch (e) { toast(e.message); }
-};
-const LOOK_DIRTY = () => JSON.stringify(LOOK) !== LOOK_SAVED || LOOK_ST !== LOOK_ST_SAVED;
 function drawStyles() {
   const cur = LOOK_STYLES.find(x => x.id === LOOK_ST);
   $('#lookSt').innerHTML = LOOK_STYLES.map(x => `<button type="button" data-st="${x.id}" class="${x.id === LOOK_ST ? 'on' : ''}">${esc(x.name)}</button>`).join('');
@@ -1148,7 +1136,7 @@ function lookPreview() {
 $('#lookSave').onclick = async () => {
   try {
     await put('/api/brand/look', {look: LOOK, style: LOOK_ST}); LOOK_SAVED = JSON.stringify(LOOK); LOOK_ST_SAVED = LOOK_ST; lookDirty();
-    toast('Bewaard. Je volgende content krijgt deze stijl; je library wordt op de achtergrond bijgewerkt.'); relookCount();
+    toast('Bewaard. Je volgende content krijgt deze stijl; je library wordt op de achtergrond bijgewerkt.');
   } catch (e) { toast(e.message); }
 };
 $('#lookReset').onclick = () => { LOOK = {}; LOOK_ST = 'retro'; drawStyles(); drawLook(); lookPreview(); };
