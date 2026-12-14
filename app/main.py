@@ -137,18 +137,20 @@ def font_file():
 @app.get('/api/brand/look')
 def look_get():
     from .engine import look
-    return {'look': look.feed()}
+    return {'look': {**look.feed(), **({'g': look.grain_slider()} if look.grain_slider() else {})}, 'style': look.style_key(), 'styles': look.styles()}
 
 _regrade = [None]
 @app.put('/api/brand/look')
 async def look_put(req: Request):
     from .engine import look
     import threading
-    f = look.set_feed((await req.json()).get('look') or {})
+    body = await req.json()
+    lk = body.get('look') or {}
+    f = look.set_feed(lk, body.get('style') or look.style_key(), lk.get('g') or 0)
     # every library clip is regraded with the new setting in the background (renders before that grade on the fly, same look)
     if not (_regrade[0] and _regrade[0].is_alive()):
         _regrade[0] = threading.Thread(target=jobs.grade_backlog, daemon=True); _regrade[0].start()
-    return {'look': f}
+    return {'look': {**look.feed(), **({'g': look.grain_slider()} if look.grain_slider() else {})}, 'style': look.style_key()}
 
 def _feed_tiles():
     """(clip file, time) of the cover shot of the last 9 posts, newest first, like the Instagram grid."""
@@ -167,22 +169,24 @@ def _feed_tiles():
     return out
 
 @app.get('/api/brand/look/base.jpg')
-def look_base():
-    """Your last 9 posts as an Instagram grid in the house look, without the Merk setting (the page applies the sliders live)."""
+def look_base(style: str = ''):
+    """Your last 9 posts as an Instagram grid in a style (default: the saved one), without the Merk sliders
+    (the page applies those live)."""
     from PIL import Image
-    import io, numpy as np
+    import numpy as np
     from .engine import look
+    st = style if style in look.STYLES else look.style_key()
     tiles = _feed_tiles()
     if not tiles: raise HTTPException(404, 'Nog geen posts')
-    key = hashlib.sha1(json.dumps([tiles, look.LOOK_V, [os.path.getmtime(f) for f, _ in tiles]]).encode()).hexdigest()[:12]
-    p = os.path.join(config.DATA, 'brand', f'look-base-{key}.jpg')
+    key = hashlib.sha1(json.dumps([tiles, look.LOOK_V, st, 'nograin', [os.path.getmtime(f) for f, _ in tiles]]).encode()).hexdigest()[:12]
+    d = os.path.join(config.DATA, 'brand'); p = os.path.join(d, f'look-base-{st}-{key}.jpg')
     if not os.path.exists(p):
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        for old in os.listdir(os.path.dirname(p)):
-            if old.startswith('look-base-'):
-                try: os.remove(os.path.join(os.path.dirname(p), old))
+        os.makedirs(d, exist_ok=True)
+        for old in os.listdir(d):
+            if old.startswith(f'look-base-{st}-') or (old.startswith('look-base-') and old.count('-') == 2):
+                try: os.remove(os.path.join(d, old))
                 except OSError: pass
-        a = render.feed_preview(tiles)
+        a = render.feed_preview(tiles, style=st)
         Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(p + '.tmp.jpg', quality=90); os.replace(p + '.tmp.jpg', p)
     return FileResponse(p, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=300'})
 
@@ -260,7 +264,7 @@ def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720, c: int = 0):
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
     w, h = max(40, min(1080, w)) // 2 * 2, max(40, min(1440, h)) // 2 * 2; t = round(max(0.0, min(t, float(c.get('dur') or 0))), 2)
     d = os.path.join(config.LIB, 'look'); os.makedirs(d, exist_ok=True)
-    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}-c{render.light.LIGHT_V if render.light.ON else 0}-l{render.look.LOOK_V if render.look.ON else 0}{f'-m{render.COLLAGE_V}' if cm else ''}.jpg')
+    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}-c{render.light.LIGHT_V if render.light.ON else 0}-l{render.look.LOOK_V if render.look.ON else 0}{render.look.style_key()}{hashlib.md5(json.dumps(render.look.feed(), sort_keys=True).encode()).hexdigest()[:4]}{f'-m{render.COLLAGE_V}' if cm else ''}.jpg')
     if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(render.LUT_PHOTO):
         import numpy as np
         from PIL import Image
@@ -714,8 +718,10 @@ def _start():
     jobs.brand(); jobs.start()
     from . import diag; diag.start()   # one-off playback measurements in the deploy logs
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
-        try: look_base()
-        except Exception as e: print('look base warm failed:', e, flush=True)
+        from .engine import look
+        for st in [look.style_key()] + [k for k in look.STYLES if k != look.style_key()]:   # every style, the saved one first
+            try: look_base(st)
+            except Exception as e: print('look base warm failed:', st, e, flush=True)
     import threading; threading.Timer(20, _warm_look).start()
 
 app.mount('/static', StaticFiles(directory=STATIC), name='static')

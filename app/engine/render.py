@@ -293,7 +293,9 @@ BASE_V = 2     # bump when the way shots are cut changes, so old bases are not r
 FINAL_X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-maxrate', '25M', '-bufsize', '50M', '-profile:v', 'high', '-level', '4.2']
 # Rec.709 tags, so iPhone, Instagram and browsers show the colours as rendered (untagged video is guessed, often a gamma shift).
 BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']
-RETRO_VF = 'rgbashift=rh=-3:bh=3:edge=smear,' if look.ON else ''
+def retro_vf():
+    """Lens fringe of the retro styles (look.style().FRINGE), as an ffmpeg filter with a trailing comma."""
+    return 'rgbashift=rh=-3:bh=3:edge=smear,' if look.ON and look.style().FRINGE else ''
 
 SRC_FPS = 30   # library clips are stored at 30 fps
 
@@ -444,7 +446,7 @@ _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging)
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
-    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, plan.get('effect')], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect')], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
@@ -585,7 +587,8 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS[v0]')
         graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
-        graph.append(f'[w]{RETRO_VF}noise=c0s=4:c0f=t[vout]')
+        gr = max(0, round(4 * look.grain())) if look.ON else 4   # grain: style x Grain slider on Merk
+        graph.append(f'[w]{retro_vf()}' + (f'noise=c0s={gr}:c0f=t' if gr else 'null') + '[vout]')
         cmd += ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
         cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(fps),
                 *FINAL_X264, '-pix_fmt', 'yuv420p', *BT709, '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out]
@@ -667,7 +670,7 @@ def _overlays(laid, N, W, H, tmp, fps=FPS):
     """Vignette + text as one straight-alpha RGBA image per stretch of frames with the same text.
     Vignette and draw_text are affine per pixel (out = in*K + C), so 'over' with alpha = 1-K and colour = C/alpha is exact."""
     yy, xx = np.mgrid[0:H, 0:W]
-    vig = (1 - 0.35 * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2)[..., None].astype(np.float32)
+    vig = (1 - 0.35 * (look.style().VIG if look.ON else 1) * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2)[..., None].astype(np.float32)
     span = [(int(round(b['t0'] * fps)), int(round(b['t1'] * fps))) for b, _, _ in laid]
     cuts = sorted({0, N} | {max(0, min(N, x)) for sp in span for x in sp})
     segs = []
@@ -709,6 +712,7 @@ def photo_grade_vf(clip):
     return look.vf(clip, LUT_VIDEO) if look.ON else light.vf(clip) + f"lut3d='{LUT_PHOTO}'"
 
 def finish(a, seed=1, vig=0.25, grain=0.008):
+    if look.ON: vig *= look.style().VIG; grain *= look.grain()   # the style's vignette, grain: style x Grain slider
     """Photos with the house look: the grade is already in the clip's look LUT (same as reels), so only vignette + fine grain."""
     h, w, _ = a.shape
     yy, xx = np.mgrid[0:h, 0:w]; v = 1 - vig * (((xx - w / 2) / (w / 1.2)) ** 2 + ((yy - h / 2) / (h / 1.2)) ** 2); a = a * v[..., None]
@@ -718,7 +722,7 @@ def finish(a, seed=1, vig=0.25, grain=0.008):
 
 def retro_np(a, px=3):
     """Same colour fringe as RETRO_VF on an image (float HxWx3): red shifted left, blue right."""
-    if not look.ON: return a
+    if not look.ON or not look.style().FRINGE: return a
     a = a.copy(); a[:, :-px, 0] = a[:, px:, 0].copy(); a[:, px:, 2] = a[:, :-px, 2].copy()
     return a
 
@@ -734,19 +738,19 @@ def photo(clip, t, W, H, s=None, fin=True):
 
 # ---------- Merk > Huislook preview ----------
 _tiles = {}
-def feed_preview(entries, cols=3, rows=3, tw=240, th=320):
+def feed_preview(entries, cols=3, rows=3, tw=240, th=320, style=None):
     """Raoul's feed as a grid: one tile per post (clip, time), graded with the house look but WITHOUT the Merk feed
     setting: the Merk page applies the sliders on top in the browser (look.adjust, same maths), so dragging is instant."""
     g = np.full((rows * th + (rows - 1) * 4, cols * tw + (cols - 1) * 4, 3), 0.04, np.float32)   # the app's dark background
     for k, (clip, t) in enumerate(entries[:cols * rows]):
         try:
-            key = (clip, round(t, 2), os.path.getmtime(clip), look.LOOK_V, tw, th)
+            key = (clip, round(t, 2), os.path.getmtime(clip), look.LOOK_V, tw, th, style or look.style_key())
             if key not in _tiles:
                 raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{max(0.0, t):.2f}', '-i', clip, '-frames:v', '1', '-vf',
                                       f'scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                                      capture_output=True).stdout
                 a = np.frombuffer(raw, np.uint8).reshape(th, tw, 3).astype(np.float32) / 255
-                _tiles[key] = finish(look.preview(clip, LUT_VIDEO, a, {}), seed=k)
+                with look.preview_style(style): _tiles[key] = finish(look.preview(clip, LUT_VIDEO, a, {}), seed=k, grain=0)   # grain: added live on the page
             a = _tiles[key]
         except Exception as e:
             print('feed preview failed:', clip, e, flush=True); continue
@@ -773,6 +777,7 @@ def collage_match(a, k=C_K):
     L, A, B = lab[..., 0], lab[..., 1], lab[..., 2]
     p = np.percentile(L, (5, 50, 95)).astype(np.float64)
     p = np.maximum.accumulate(np.maximum(p, [0.5, 1.0, 1.5]) + [0, 1e-3, 2e-3])
+    st = look.style(); C_L, C_AB, C_CHROMA = st.C_L, st.C_AB, st.C_CHROMA   # the style's collage target
     t = p + (np.array(C_L) - p) * k
     t[1] = min(t[1], p[1] * 2.6 + 5)   # a near-black tile gets lifted a lot, not so far that its noise shows
     t = np.maximum.accumulate(t + [0, 1e-3, 2e-3])
