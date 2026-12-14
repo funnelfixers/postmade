@@ -13,7 +13,7 @@ Reel plan:
 Carousel plan:
   {"slides": [{"clip":"/data/library/x.mp4","t":2.0,"lines":["He's *building* again."],"size":34?}]}
 """
-import os, re, subprocess, tempfile, time
+import os, re, subprocess, tempfile, threading, time
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from . import safezone, light, look
@@ -383,6 +383,41 @@ def graded(clip):
         need = max([os.path.getmtime(clip)] + [os.path.getmtime(x) for x in deps])
         return g if os.path.getmtime(g) >= need else None
     except OSError: return None
+
+# ---------- editor preview copies ----------
+EDIT_V = 1   # bump to rebuild every editor copy
+_edit_locks, _edit_lock = {}, threading.Lock()
+
+def edit_name(clip):
+    return os.path.splitext(clip)[0] + '.edit.mp4'
+
+def edit_copy(clip, build=True):
+    """Small copy of a library clip (graded when it can be) for the video editor preview.
+    The masters are 1080x1920 at crf 15-17 with a keyframe every ~8 s: on an iPhone every cut downloaded
+    tens of megabits and every seek decoded seconds of frames, so playback in the editor stuttered.
+    This copy is 540 wide, ~2-4 Mbps, a keyframe every half second and faststart: cuts and seeks are instant."""
+    src = graded(clip) or clip; out = edit_name(clip)
+    try:
+        if os.path.getmtime(out) >= os.path.getmtime(src): return out
+    except OSError: pass
+    if not build: return None
+    with _edit_lock: lk = _edit_locks.setdefault(out, threading.Lock())
+    with lk:
+        try:
+            if os.path.getmtime(out) >= os.path.getmtime(src): return out
+        except OSError: pass
+        tmp = out + f'.{os.getpid()}.part.mp4'
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src,
+                            '-vf', "scale='if(gt(iw,ih),960,540)':-2:flags=bicubic,format=yuv420p",
+                            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-maxrate', '4M', '-bufsize', '8M',
+                            '-profile:v', 'high', '-level', '4.0', '-g', '15', '-keyint_min', '15', '-sc_threshold', '0',
+                            *BT709, '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
+        if r.returncode != 0 or not os.path.exists(tmp):
+            try: os.remove(tmp)
+            except OSError: pass
+            raise RuntimeError('ffmpeg edit copy: ' + r.stderr[-400:])
+        os.replace(tmp, out)
+    return out
 
 def grade(clip):
     """Apply light correction + the video LUT to a whole library clip once, so renders skip the (slow) grading step."""
