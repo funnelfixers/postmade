@@ -13,6 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="Postmade">
 <link rel="stylesheet" href="/static/app.css?v=20">
 <link rel="stylesheet" href="/static/editor.css?v=15">
+<link rel="stylesheet" href="/static/feel.css?v=1">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -34,13 +35,17 @@
       <button data-v="make" class="on">Maken</button><button data-v="concept">Concept</button><button data-v="remake">Namaken</button>
     </div>
     <p class="hint" id="modeHint">Meteen een reel of carousel. Een link gebruik ik als voorbeeld.</p>
-    <div class="chips small" id="mkFmt"><button data-v="auto" class="on">Laat mij kiezen</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
-    <div class="chips small" id="mkFx"><button data-v="" class="on">Geen effect</button><button data-v="silhouette">Silhouet</button><button data-v="btb">Behind The Build</button><button data-v="textpost">Tekstpost</button></div>
-    <div class="composer">
-      <textarea id="mkText" class="auto" rows="4" placeholder="Waar gaat het over? Bijv. mijn ochtendritueel en de school run"></textarea>
-      <div class="composer-foot"><span id="recHint" class="hint">Typ, of tik op de microfoon</span>
-        <button id="recBtn" class="mic" type="button" aria-label="Inspreken"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button></div>
+    <div class="mkhero">
+      <button id="recBtn" class="mic hero" type="button" aria-label="Inspreken"><i class="lvl"></i><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
+      <p id="recHint" class="hint">Tik en vertel het, of typ hieronder</p>
     </div>
+    <div class="composer">
+      <textarea id="mkText" class="auto" rows="3" placeholder="Waar gaat het over? Bijv. mijn ochtendritueel en de school run"></textarea>
+    </div>
+    <div class="tplw" id="mkFx"><p class="lbl2">Kies een vorm</p><div class="tpl">
+      <button data-v="" class="on"><i class="tim" data-fx=""></i><span>Vrij</span></button><button data-v="silhouette"><i class="tim" data-fx="silhouette"></i><span>Silhouet</span></button><button data-v="btb"><i class="tim" data-fx="btb"></i><span>Behind the build</span></button><button data-v="textpost"><i class="tim" data-fx="textpost"></i><span>Tekstpost</span></button>
+    </div></div>
+    <div class="chips small" id="mkFmt"><button data-v="auto" class="on">Laat mij kiezen</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
     <label class="field hidden" id="mkIgW"><span>Je Instagram-naam · voor je profielfoto en @handle</span><input id="mkIg" placeholder="@jouwnaam" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
     <button id="mkBg" class="bgpick hidden" type="button"><i id="mkBgTh"></i><span id="mkBgLbl">Kies achtergrondfoto</span></button>
     <button id="mkAddUrl" class="addlink" type="button"><span>+</span> Voorbeeld van Instagram toevoegen</button>
@@ -76,7 +81,7 @@
 
   <!-- CONTENT -->
   <section id="tab-content" class="tab hidden">
-    <header class="top"><h1>Content</h1></header>
+    <header class="top"><h1>Content</h1><button class="vtog" id="vTog" type="button" aria-label="Wissel tussen grid en lijst"><svg class="g" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg><svg class="l" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></header>
     <div class="chips" id="flt"><button data-v="all" class="on">Alles</button><button data-v="concept">Concepten</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button><button data-v="archived">Archief</button></div>
     <div id="list" class="list"></div>
     <p class="hint swipehint" id="swipeHint">Swipe een item naar links om te archiveren of verwijderen.</p>
@@ -183,6 +188,7 @@
     <div class="pv-when" id="pvWhen"></div><button id="pvDel" class="pv-ic" aria-label="Verwijderen"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg></button></header>
 </div>
 
+<div id="reveal" class="rv hidden" role="dialog" aria-label="Je post staat klaar"></div>
 <div id="toast" class="toast"></div>
 <div id="editor" class="ed hidden">
   <header class="ed-top"><button id="edBack" class="ed-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><span class="sp"></span>
@@ -221,7 +227,8 @@
   <div id="edPickBody" class="sheet-body"></div>
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
-<script src="/static/app.js?v=29"></script>
+<script src="/static/feel.js?v=1"></script>
+<script src="/static/app.js?v=30"></script>
 <script src="/static/editor.js?v=18"></script>
 </body>
 </html>

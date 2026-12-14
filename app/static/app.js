@@ -20,9 +20,9 @@ const MIC = '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx
 function grow(t) { if (!t) return; t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; }
 document.addEventListener('input', e => { if (e.target.matches('textarea.auto')) grow(e.target); });
 const growAll = root => (root || document).querySelectorAll('textarea.auto').forEach(grow);
-function toast(t, undo) {
+function toast(t, undo, label) {
   const el = $('#toast'); el.textContent = t; el.classList.toggle('act', !!undo);
-  if (undo) { const b = document.createElement('button'); b.textContent = 'Ongedaan'; b.onclick = () => { el.classList.remove('on', 'act'); undo(); }; el.append(b); }
+  if (undo) { const b = document.createElement('button'); b.textContent = label || 'Ongedaan'; b.onclick = () => { el.classList.remove('on', 'act'); undo(); }; el.append(b); }
   el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on', 'act'), undo ? 4500 : 2600);
 }
 async function api(path, opt = {}) {
@@ -77,9 +77,10 @@ function recorder(btn, target, hint) {
       const stream = await navigator.mediaDevices.getUserMedia({audio: true});
       const type = ['audio/webm', 'audio/mp4', 'audio/aac'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
       rec = new MediaRecorder(stream, type ? {mimeType: type} : {}); chunks = [];
+      const meter = listenLevel(stream, btn, hint);
       rec.ondataavailable = e => e.data.size && chunks.push(e.data);
       rec.onstop = async () => {
-        stream.getTracks().forEach(t => t.stop()); btn.classList.remove('on'); btn.classList.add('busy'); pim('scan');
+        meter(); stream.getTracks().forEach(t => t.stop()); btn.classList.remove('on'); btn.classList.add('busy'); pim('scan'); haptic('light');
         if (hint) hint.textContent = 'Omzetten naar tekst…';
         const ext = (rec.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
         const fd = new FormData(); fd.append('audio', new Blob(chunks, {type: rec.mimeType}), 'voice.' + ext);
@@ -87,9 +88,27 @@ function recorder(btn, target, hint) {
         catch (e) { pim('error'); if (hint) hint.textContent = e.message; else toast(e.message); }
         btn.classList.remove('busy');
       };
-      rec.start(); btn.classList.add('on'); pim('listen'); if (hint) hint.textContent = 'Aan het opnemen… tik om te stoppen';
+      rec.start(); btn.classList.add('on'); pim('listen'); if (hint) hint.textContent = '0:00 · tik om te stoppen';
     } catch (e) { toast('Geen toegang tot de microfoon'); }
   };
+}
+
+/* the mic button breathes with your voice, and the hint counts the seconds */
+function listenLevel(stream, btn, hint) {
+  let ctx, raf, t0 = Date.now(), lastS = -1;
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)(); const an = ctx.createAnalyser(); an.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(an); const buf = new Uint8Array(an.fftSize); let lv = 0;
+    const loop = () => {
+      an.getByteTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128));
+      lv = lv * .7 + Math.min(1, m / 60) * .3; btn.style.setProperty('--lvl', lv.toFixed(3));
+      const sec = Math.floor((Date.now() - t0) / 1000);
+      if (hint && sec !== lastS) { lastS = sec; hint.textContent = `${mmss(sec)} · tik om te stoppen`; }
+      raf = requestAnimationFrame(loop);
+    };
+    loop();
+  } catch (e) {}
+  return () => { cancelAnimationFrame(raf); btn.style.removeProperty('--lvl'); try { ctx && ctx.close(); } catch (e) {} };
 }
 
 /* ---------- maak ---------- */
@@ -116,6 +135,14 @@ seg('mkFmt'); seg('mkFx', v => {
     : v === 'textpost' ? 'Typ je tekst. Hij komt als Threads-post op je foto, met je profielfoto en @naam. *Zo* maak je een woord lime.'
     : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
 });
+/* the template tiles show your own latest post in that form; until there is one, a drawn preview (CSS) */
+function tplThumbs() {
+  const img = it => it.kind === 'reel' ? it.media?.thumb : it.media?.slides?.[0];
+  $$('#mkFx .tim').forEach(el => {
+    const fx = el.dataset.fx, it = ITEMS.find(i => !i.archived && i.status === 'ready' && ((i.request || {}).effect || '') === fx && img(i));
+    el.style.backgroundImage = it ? `url('${img(it)}')` : ''; el.classList.toggle('own', !!it);
+  });
+}
 /* Tekstpost: his text on a photo he picks from the library (or straight from the phone) */
 let MK_BG = null;
 $('#mkBg').onclick = async () => {
@@ -164,7 +191,20 @@ $('#mkGo').onclick = async () => {
 
 /* ---------- content ---------- */
 seg('flt', () => { OPEN_ROW = null; renderList(true); });
-async function loadItems() { try { ITEMS = await api('/api/items'); renderList(); renderPlan(); schedulePoll(); } catch (e) {} }
+let SEEN_BUSY = null;
+async function loadItems() {
+  try {
+    ITEMS = await api('/api/items');
+    // something you started finished while you were elsewhere in the app: say so, with a way to see it
+    const now = new Set(ITEMS.filter(i => BUSY.includes(i.status)).map(i => i.id));
+    if (SEEN_BUSY) for (const id of SEEN_BUSY) {
+      const it = ITEMS.find(i => i.id === id);
+      if (it && it.status === 'ready' && OPEN !== id && it.kind !== 'concept') { pim('done'); haptic('success'); toast(`${it.title || 'Je post'} staat klaar`, () => reveal(it), 'Bekijk'); }
+    }
+    SEEN_BUSY = now;
+    renderList(); renderPlan(); tplThumbs(); schedulePoll();
+  } catch (e) {}
+}
 function schedulePoll() {
   clearTimeout(poll);
   const busy = ITEMS.some(i => BUSY.includes(i.status)) || LIB.some(c => ['queued', 'working', 'analysing'].includes(c.status));
@@ -185,6 +225,20 @@ function card(it) {
   return `<button class="card" data-id="${it.id}">${thumb(it)}<div class="meta"><div class="t">${esc(it.title || 'Zonder titel')}</div><div class="s">${kind}${pub}</div>${pill}</div></button>`;
 }
 const live = () => ITEMS.filter(i => !i.archived);
+/* Content as your Instagram grid (3 columns, 3:4), or the old list with swipe-to-archive */
+let VIEW = localStorage.pmView || 'grid';
+const gridOn = () => VIEW === 'grid' && segVal('flt') !== 'archived';
+$('#vTog').onclick = () => { VIEW = VIEW === 'grid' ? 'list' : 'grid'; localStorage.pmView = VIEW; renderList(true); };
+const STEPW = {queued: 'In de wachtrij', working: 'Schrijven…', rendering: 'Knippen…'};
+function tile(it) {
+  const img = it.kind === 'reel' ? it.media?.thumb : it.media?.slides?.[0], busy = BUSY.includes(it.status);
+  const pub = it.publish?.status === 'planned' ? `<i class="fb plan">${new Date(it.publish.at * 1000).toLocaleString('nl-NL', {weekday: 'short', hour: '2-digit', minute: '2-digit'})}</i>` : '';
+  const kind = it.kind === 'reel' ? '<svg class="fk" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>' : it.kind === 'carousel' && (it.media?.slides || []).length > 1 ? '<svg class="fk" viewBox="0 0 24 24"><rect x="7" y="7" width="12" height="12" rx="2"/><path d="M4 15V6a2 2 0 012-2h9"/></svg>' : '';
+  if (busy) return `<button class="ft busy" data-id="${it.id}"><span class="fring"></span>${PIM(it.status === 'rendering' ? 'edit' : 'scan')}<i class="fb">${STEPW[it.status]}</i></button>`;
+  if (it.status === 'error') return `<button class="ft err" data-id="${it.id}">${PIM('error')}<b>${esc(it.title || 'Mislukt')}</b><i class="fb bad">Mislukt</i></button>`;
+  if (it.kind === 'concept' || !img) return `<button class="ft txt" data-id="${it.id}"><b>${lime(it.concept?.hook || it.title || 'Zonder titel')}</b><i class="fb">${it.kind === 'concept' ? 'Concept' : KIND[it.kind] || ''}</i></button>`;
+  return `<button class="ft" data-id="${it.id}" style="background-image:url('${img}')">${kind}${pub}</button>`;
+}
 let DRAG = false, LIST_PENDING = false;
 function renderList(force) {
   if (!force && (OPEN_ROW || DRAG)) { LIST_PENDING = true; return; }   // don't yank a row out from under a swipe
@@ -194,7 +248,18 @@ function renderList(force) {
   const xs = pick(f);
   $$('#flt button').forEach(b => { const c = pick(b.dataset.v).length; b.innerHTML = b.textContent.replace(/\d+$/, '').trim() + (c && b.dataset.v !== 'all' ? `<i>${c}</i>` : ''); });
   $('#flt button[data-v=archived]').classList.toggle('hidden', !ITEMS.some(i => i.archived) && f !== 'archived');
-  const arch = f === 'archived';
+  const arch = f === 'archived', grid = gridOn();
+  $('#vTog').classList.toggle('isgrid', VIEW === 'grid'); $('#vTog').classList.toggle('hidden', arch);
+  $('#list').classList.toggle('fgrid', grid && !!xs.length); $('#list').classList.toggle('list', !grid || !xs.length);
+  if (grid && xs.length) {
+    const first = !$('#list').dataset.g; $('#list').dataset.g = 1;
+    $('#list').innerHTML = xs.map(tile).join(''); $('#list').classList.toggle('enter', first);
+    $('#swipeHint').classList.add('hidden');
+    $$('#list .ft').forEach(t => t.onclick = () => openItem(t.dataset.id, t));
+    $('#busyBadge').classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+    return;
+  }
+  $('#list').dataset.g = '';
   $('#list').innerHTML = xs.length ? xs.map(it => `<div class="swipe" data-id="${it.id}"><div class="swipe-acts">
       <button class="sa-arch" data-act="${arch ? 'restore' : 'archive'}">${arch ? 'Terugzetten' : 'Archiveer'}</button><button class="sa-del" data-act="delete">Verwijder</button></div>${card(it)}</div>`).join('')
     : pimEmpty(arch ? 'Het archief is leeg.' : f === 'all' ? 'Nog niks. Begin bij Maak.' : 'Hier staat nog niks van.');
@@ -235,7 +300,7 @@ function swipeRow(row) {
     row.classList.remove('far');
   };
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
-  c.addEventListener('click', e => { if (moved) { e.preventDefault(); return; } if (row.classList.contains('open')) return closeRow(row); closeRow(OPEN_ROW); openItem(row.dataset.id); });
+  c.addEventListener('click', e => { if (moved) { e.preventDefault(); return; } if (row.classList.contains('open')) return closeRow(row); closeRow(OPEN_ROW); openItem(row.dataset.id, c); });
   row.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
     const id = row.dataset.id, a = b.dataset.act;
     if (a === 'delete') { if (!(await deleteItem(id))) closeRow(row); }
@@ -264,19 +329,40 @@ function renderPlan() {
 }
 
 /* ---------- item sheet ---------- */
-$('#sheetBack').onclick = () => { stopMedia(); OPEN = null; $('#sheet').classList.add('hidden'); loadItems(); };
-async function openItem(id) { stopMedia(); OPEN = id; $('#sheet').dataset.sig = ''; $('#sStatus').className = 'pill hidden'; $('#sTitle').textContent = ''; $('#sheet').classList.remove('hidden'); $('#sheet').scrollTop = 0; $('#sBody').innerHTML = pimEmpty('Even kijken…'); await refreshOpen(true); }
+/* the picture you tapped grows into the player, and shrinks back into its tile when you close */
+const heroOf = it => !it || BUSY.includes(it.status) ? '' : it.kind === 'reel' && it.media?.thumb ? `<div class="player hero" id="hero" style="background:#000 url('${it.media.thumb}') center/cover"></div>`
+  : it.media?.slides?.length ? `<div class="slides"><img id="hero" src="${it.media.slides[0]}" alt=""></div>` : '';
+const tileOf = id => $(`#list [data-id="${id}"]${gridOn() ? '' : ' .th'}`) || $(`#planList .card[data-id="${id}"] .th`);
+$('#sheetBack').onclick = () => {
+  stopMedia(); const id = OPEN; OPEN = null;
+  const from = $('#pv') || $('#sBody .slides img'), to = tileOf(id);
+  const hide = () => { $('#sheet').classList.add('hidden'); };
+  const seen = !$('#tab-content').classList.contains('hidden') || !$('#tab-plan').classList.contains('hidden');
+  if (from && to && seen && canVT()) swap(hide, from, () => tileOf(id));
+  else { $('#sheet').classList.add('out'); setTimeout(() => { $('#sheet').classList.remove('out'); hide(); }, 200); }
+  loadItems();
+};
+async function openItem(id, from) {
+  stopMedia(); OPEN = id;
+  const it0 = ITEMS.find(i => i.id === id), hero = heroOf(it0);
+  const show = () => { $('#sheet').dataset.sig = ''; $('#sStatus').className = 'pill hidden'; $('#sTitle').textContent = it0?.title || ''; $('#sheet').classList.remove('hidden'); $('#sheet').scrollTop = 0; $('#sBody').innerHTML = hero || pimEmpty('Even kijken…'); };
+  const src = from && (from.matches('.ft') ? from : from.querySelector('.th') || from);
+  if (src && hero) await swap(show, src, () => $('#hero')); else show();
+  await refreshOpen(true);
+}
 async function refreshOpen(force) {
   if (!OPEN) return;
   const it = await api('/api/items/' + OPEN);
-  const was = $('#sheet').dataset.sig, sig = it.status + it.version;
+  const was = $('#sheet').dataset.sig, sig = it.status + it.version + (it.prog ? ':' + (it.prog.n || 0) : '');
   $('#sTitle').textContent = it.title || 'Item';
   $('#sStatus').className = 'pill ' + (BUSY.includes(it.status) ? 'busy' : it.status === 'error' ? 'error' : 'hidden'); $('#sStatus').textContent = it.status === 'error' ? 'Mislukt' : ST[it.status] || it.status;
   if (!force && was === sig && !BUSY.includes(it.status)) return;
   if (!force && BUSY.includes(it.status) && was === sig) return;
   const wasBusy = was && BUSY.some(s => was.startsWith(s));
-  if (wasBusy && it.status === 'ready') { it._justDone = true; pim('done'); toast('Staat klaar'); setTimeout(() => $('#pimDone')?.remove(), 4000); }
+  const done = wasBusy && it.status === 'ready';
+  if (done) { pim('done'); haptic('success'); }
   $('#sheet').dataset.sig = sig; renderItem(it);
+  if (done && it.kind !== 'concept' && OPEN === it.id) reveal(it);
   if (BUSY.includes(it.status)) { clearTimeout(poll); poll = setTimeout(() => { loadItems(); refreshOpen(); }, 4000); }
 }
 const COPY_IC = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1"/></svg>';
@@ -292,9 +378,8 @@ const EDIT_IC = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><pa
 const CHECK_IC = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 function renderItem(it) {
   const b = $('#sBody'), busy = BUSY.includes(it.status); let h = '';
-  if (busy) h += `<div class="pimbox">${PIM(it.status === 'rendering' ? 'edit' : 'scan')}<p>${it.status === 'rendering' ? 'Ik ben aan het knippen. Een reel duurt een paar minuten.' : it.status === 'queued' ? 'Even wachten, ik kom eraan.' : 'Ik kijk het voorbeeld en je footage door.'}</p><p class="hint">Je kunt dit scherm gewoon sluiten.</p></div>`;
+  if (busy) h += makingOf(it);
   if (it.status === 'error') h += `<div class="pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
-  if (it._justDone) h += `<div class="pimbox" id="pimDone">${PIM('done')}<p>Staat klaar. Check hem even.</p></div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
@@ -312,6 +397,75 @@ function renderItem(it) {
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Maak reel</button><button class="btn" data-make="carousel">Maak carousel</button></div>`;
   b.innerHTML = h; bindItem(it); growAll(b);
 }
+/* making-of: while it is being made you see what happens. Steps tick off, the clips it picked fly in, the hook gets typed.
+   The server tells the picked clips and the first line (item.prog) as soon as the plan is there. */
+const MO_SEEN = {};   // item id -> what already animated in, so a refresh doesn't replay it
+function moSteps(it) {
+  const k = it.kind || it.request?.format, n = it.prog?.n, fx = it.request?.effect;
+  if (it.request?.mode === 'concept' || k === 'concept') return ['Je idee lezen', 'Hook en teksten bedenken', 'In jouw stem zetten', 'Concept uitschrijven'];
+  const car = k === 'carousel' || fx === 'btb' || fx === 'textpost';
+  return [car ? 'Verhaal en teksten schrijven' : 'Verhaal en hook schrijven', n ? `${n} ${n === 1 ? 'beeld' : 'beelden'} gekozen uit je library` : 'Beelden kiezen uit je library',
+          car ? 'Slides opbouwen' : 'Knippen op het ritme', 'Huislook en tekst erop'];
+}
+function makingOf(it) {
+  const st = it.status, pr = it.prog, steps = moSteps(it);
+  const at = st === 'queued' ? 0 : st === 'rendering' ? 3 : pr ? 2 : 0;   // the step that is running now
+  const to = st === 'queued' ? 4 : st === 'rendering' ? 94 : pr ? 70 : 38;   // where the bar creeps to during this step
+  const from = st === 'queued' ? 0 : st === 'rendering' ? 72 : pr ? 42 : 6;
+  const seen = MO_SEEN[it.id] ||= {thumbs: 0, hook: ''};
+  const thumbs = (pr?.thumbs || []).slice(0, 5);
+  const cards = thumbs.map((u, i) => `<i class="mo-card${i < seen.thumbs ? ' seen' : ''}" style="--i:${i};--n:${thumbs.length};--d:${Math.max(0, i - seen.thumbs) * 140}ms;background-image:url('${u}')"></i>`).join('');
+  const hook = pr?.hook || '', typed = hook && seen.hook === hook;
+  setTimeout(() => {
+    seen.thumbs = thumbs.length;
+    const el = $('#moHook'); if (!el || !hook || typed) return; seen.hook = hook;
+    const plain = hook.replace(/\*/g, ''); let n = 0;
+    const step = () => {
+      if (!document.body.contains(el)) return;
+      n = Math.min(plain.length, n + 2);
+      el.innerHTML = n < plain.length ? esc(plain.slice(0, n)) + '<span class="mo-cur"></span>' : lime(hook) + '<span class="mo-cur"></span>';
+      if (n < plain.length) setTimeout(step, 30);
+    };
+    step();
+  }, 30);
+  const title = st === 'queued' ? 'Even wachten, ik kom eraan' : st === 'rendering' ? (it.kind === 'reel' ? 'Ik ben je reel aan het knippen' : 'Ik zet je slides in elkaar') : pr ? 'Ik heb je beelden gekozen' : 'Ik ben aan het schrijven';
+  return `<div class="mo"><h2 class="mo-t">${title}</h2>
+    <div class="mo-stage${thumbs.length ? ' has' : ''}">${thumbs.length ? cards : `<div class="mo-pim">${PIM(st === 'queued' ? 'idle' : 'scan')}</div>`}
+      <p class="mo-hook" id="moHook">${typed ? lime(hook) + '<span class="mo-cur"></span>' : ''}</p></div>
+    <ol class="mo-steps">${steps.map((t, i) => `<li class="${i < at ? 'd' : i === at && st !== 'queued' ? 'a' : ''}"><i></i>${esc(t)}</li>`).join('')}</ol>
+    <div class="mo-bar"><b style="--from:${from}%;--to:${to}%"></b></div>
+    <p class="mo-foot">Je kunt dit scherm sluiten. Als hij klaar is, zie je het meteen.</p></div>`;
+}
+
+/* reveal: when it is done it opens full screen and plays, with the share button under your thumb */
+let OPEN_RV = null;
+function reveal(it) {
+  const el = $('#reveal'), reel = it.kind === 'reel';
+  if (!it.media || !(reel ? it.media.video : it.media.slides?.length)) return;
+  stopMedia(); OPEN_RV = it;
+  const n = (it.media.slides || []).length;
+  const len = reel ? '' : ` · ${n} ${n === 1 ? 'slide' : 'slides'}`;
+  el.innerHTML = `<div class="rv-media">${reel ? `<video id="rvV" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} autoplay muted playsinline loop></video>`
+      : `<div class="rv-slides" id="rvS">${it.media.slides.map(u => `<img src="${u}" alt="">`).join('')}</div>`}</div>
+    <div class="rv-top"><button class="rv-ic" id="rvX" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <span class="rv-badge" id="rvBadge">Klaar${len}</span>${reel && it.media.preview ? `<button class="rv-ic" id="rvSnd" aria-label="Geluid aan"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button>` : '<span class="rv-ic ghost"></span>'}</div>
+    ${!reel && n > 1 ? `<div class="rv-dots">${it.media.slides.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
+    <div class="rv-bot"><div class="rv-pim">${PIM('done')}</div><h2>${esc(it.title || 'Staat klaar')}</h2><p>${reel ? 'Reel' : it.post ? 'Post' : 'Carousel'} · caption staat klaar</p>
+      <button class="btn primary wide" id="rvShare">${SHARE_IC}<span>Deel naar Instagram</span></button>
+      <div class="rv-row">${it.plan ? `<button class="btn" id="rvEdit">${EDIT_IC}Bewerk</button>` : ''}<button class="btn" id="rvPlan">Plan in</button><button class="btn" id="rvMore">Details</button></div></div>`;
+  el.classList.remove('hidden'); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
+  const close = () => { $('#rvV')?.pause(); el.classList.remove('on'); OPEN_RV = null; setTimeout(() => { if (!OPEN_RV) { el.classList.add('hidden'); el.innerHTML = ''; } }, 280); };
+  const toSheet = async () => { close(); if (OPEN !== it.id || $('#sheet').classList.contains('hidden')) await openItem(it.id); };
+  $('#rvX').onclick = close; $('#rvMore').onclick = toSheet;
+  $('#rvShare').onclick = () => shareNow(it, it.caption_full || [it.caption, (it.hashtags || []).join(' ')].filter(Boolean).join('\n\n'));
+  $('#rvPlan').onclick = async () => { await toSheet(); setTimeout(() => { const w = $('#when'); if (w) { w.scrollIntoView({behavior: 'smooth', block: 'center'}); w.focus(); } }, 350); };
+  if ($('#rvEdit')) $('#rvEdit').onclick = async () => { await toSheet(); reel ? openEditor(it) : openCarousel(it); };
+  if ($('#rvSnd')) $('#rvSnd').onclick = () => { const v = $('#rvV'); v.muted = !v.muted; $('#rvSnd').classList.toggle('on', !v.muted); if (v.paused) v.play().catch(() => {}); };
+  const v = $('#rvV'); if (v) { v.onloadedmetadata = () => { $('#rvBadge').textContent = 'Klaar · ' + mmss(v.duration); }; v.play().catch(() => {}); }
+  const sl = $('#rvS'); if (sl) sl.onscroll = () => { const i = Math.round(sl.scrollLeft / sl.clientWidth); $$('.rv-dots i').forEach((d, j) => d.classList.toggle('on', i === j)); };
+  prepShare(it);
+}
+
 /* the render's own check: are all cuts that should be there really in the video */
 function checkView(it) {
   const c = it.check; if (!c || c.v !== it.version || c.want_cuts == null) return '';
@@ -398,15 +552,7 @@ function bindItem(it) {
   });
   on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); });
   on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Gemarkeerd als gepost'); refreshOpen(true); });
-  on('#share', () => {
-    // iOS only opens the share sheet straight from the tap. So no awaits before share():
-    // the files are fetched ahead (prepShare), and the caption copy runs alongside.
-    const ready = SHARE.key === shareKey(it) && SHARE.files;
-    if (!ready) { prepShare(it); return toast('Even klaarzetten, tik zo nog een keer'); }
-    navigator.clipboard?.writeText(capText()).catch(() => {});
-    if (!(navigator.canShare && navigator.canShare({files: SHARE.files}))) return toast('Delen kan hier niet. Gebruik Download.');
-    navigator.share({files: SHARE.files}).then(() => toast('Caption staat op je klembord')).catch(e => { if (e.name !== 'AbortError') toast(e.message); });
-  });
+  on('#share', () => shareNow(it, capText()));
   // Download: on a phone the share sheet with the real photo/video files offers "Bewaar N afbeeldingen" / "Bewaar video",
   // so it lands in the camera roll in full quality. Where files can't be shared (desktop) the link downloads the file/zip as before.
   const saveTap = (sel, clean) => on(sel, e => {
@@ -418,6 +564,15 @@ function bindItem(it) {
   });
   saveTap('#save', false); saveTap('#saveClean', true);
   if ($('#share')) prepShare(it);
+}
+/* iOS only opens the share sheet straight from the tap. So no awaits before share():
+   the files are fetched ahead (prepShare), and the caption copy runs alongside. */
+function shareNow(it, cap) {
+  const ready = SHARE.key === shareKey(it) && SHARE.files;
+  if (!ready) { prepShare(it); return toast('Even klaarzetten, tik zo nog een keer'); }
+  navigator.clipboard?.writeText(cap || '').catch(() => {});
+  if (!(navigator.canShare && navigator.canShare({files: SHARE.files}))) return toast('Delen kan hier niet. Gebruik Download.');
+  navigator.share({files: SHARE.files}).then(() => { haptic('success'); toast('Caption staat op je klembord'); }).catch(e => { if (e.name !== 'AbortError') toast(e.message); });
 }
 const canShareFiles = () => { try { return !!(navigator.canShare && navigator.canShare({files: [new File([''], 'x.jpg', {type: 'image/jpeg'})]})); } catch (e) { return false; } };
 let SHARE = {key: null, files: null};
@@ -443,19 +598,37 @@ async function prepShare(it) {
   const key = shareKey(it); if (SHARE.key === key) return;
   SHARE = {key, files: null};
   const btn = $('#share'); if (btn) { btn.disabled = true; btn.lastChild.textContent = 'Klaarzetten…'; }
+  const rb = $('#rvShare'); if (rb) { rb.disabled = true; rb.lastChild.textContent = 'Klaarzetten…'; }
   try { const files = await prepFiles(it, false); if (SHARE.key === key) SHARE.files = files; }
   catch (e) { if (SHARE.key === key) SHARE.key = null; }
   const b = $('#share'); if (b && OPEN === it.id) { b.disabled = false; b.lastChild.textContent = 'Deel naar Instagram'; }
+  const r = $('#rvShare'); if (r) { r.disabled = false; r.lastChild.textContent = 'Deel naar Instagram'; }
 }
 
 /* ---------- library ---------- */
-async function loadLib(toEnd) { try { LIB = await api('/api/library'); renderLib(toEnd); schedulePoll(); } catch (e) {} }
+let LIB_LOOK = null;
+async function loadLib(toEnd) {
+  try {
+    LIB = await api('/api/library');
+    // clips Pim finished looking at since the last poll: one short line on what he saw
+    const now = new Set(LIB.filter(c => LOOKING.includes(c.status)).map(c => c.id));
+    if (LIB_LOOK) {
+      const done = LIB.filter(c => LIB_LOOK.has(c.id) && c.status === 'ready');
+      if (done.length) {
+        const me = done.filter(c => c.people === 'me').length, n = done.length;
+        toast(`${n} ${n === 1 ? 'clip' : 'clips'} bekeken${me ? ` · ${me === n ? (n === 1 ? 'jij staat erin' : 'jij staat in allemaal') : me + ' met jou erin'}` : ''}`); pim('done');
+      }
+    }
+    LIB_LOOK = now; renderLib(toEnd); schedulePoll();
+  } catch (e) {}
+}
 let LIBF = 'all';   // Alles / Foto's / Video's
 const libFilter = (xs, f) => xs.filter(c => f === 'all' || c.kind === f).sort((a, b) => (a.created || 0) - (b.created || 0));   // oldest first, newest at the bottom (like Photos)
 const libShown = () => libFilter(LIB, LIBF);
 const mmss = s => { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 /* one square tile, shared by the Library tab and the picker in the editors */
-const libTile = (c, cur) => `<button data-id="${c.id}" class="${cur ? 'cur' : ''}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Foto' : 'Video'}">${
+const LOOKING = ['queued', 'working', 'analysing'];   // Pim is still looking at this clip: a scan line runs over the tile
+const libTile = (c, cur) => `<button data-id="${c.id}" class="${cur ? 'cur' : ''}${LOOKING.includes(c.status) && c.thumb ? ' scan' : ''}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Foto' : 'Video'}">${
   c.status === 'error' ? '<i class="st">!</i>' : !c.file && !c.url ? '<i class="spin"></i>' : ''}${c.kind !== 'photo' && c.dur ? `<i class="dur">${mmss(c.dur)}</i>` : ''}${cur ? '<i class="ck"></i>' : ''}</button>`;
 const upTile = u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}${u.err ? '<i class="st">!</i>' : u.pct >= 100 ? '<i class="spin"></i>' : ''}<b style="width:${u.err ? 0 : u.pct}%"></b></button>`;
 const libSeg = f => `<button data-f="all" class="${f === 'all' ? 'on' : ''}">Alles</button><button data-f="photo" class="${f === 'photo' ? 'on' : ''}">Foto's</button><button data-f="video" class="${f === 'video' ? 'on' : ''}">Video's</button>`;

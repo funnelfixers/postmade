@@ -436,10 +436,10 @@ def item_thumb(iid: str):
     dozens of range requests and busy video decoders while he played a reel in the sheet, which made playback stutter."""
     it = db.get('items', iid); v = ((it or {}).get('outputs') or {}).get('video')
     if not v or not os.path.exists(v): raise HTTPException(404)
-    out = os.path.join(os.path.dirname(v), 'thumb.jpg')
+    out = os.path.join(os.path.dirname(v), 'thumb-480.jpg')   # sharp enough for a tile in the 3-column Content grid
     if not os.path.exists(out):
         tmp = out + f'.{os.getpid()}.tmp.jpg'
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', v, '-frames:v', '1', '-vf', 'scale=240:-2', '-q:v', '4', tmp], capture_output=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', v, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', tmp], capture_output=True)
         if not os.path.exists(tmp): raise HTTPException(500, 'Thumbnail mislukt')
         os.replace(tmp, out)
     return FileResponse(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
@@ -452,7 +452,7 @@ def _clean_slides(o):
 
 def _item_view(it):
     it = dict(it); o = it.get('outputs') or {}
-    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
+    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
     ra = (it.get('ref') or {}).get('audio')
     it['media']['audio'] = media_url(ra) if ra and os.path.exists(ra) else None
@@ -460,6 +460,11 @@ def _item_view(it):
         r = it['ref']; it['ref'] = {'url': r.get('url'), 'owner': r.get('owner'), 'kind': r.get('kind'), 'plays': r.get('plays'), 'likes': r.get('likes'),
                                      'summary': (r.get('analysis') or {}).get('summary')}
     it['caption_full'] = jobs.caption_of(it)
+    pr = it.get('prog')
+    if pr and it.get('status') in ('queued', 'working', 'rendering'):   # making-of: the picked clips as thumbnails
+        th = [os.path.join(config.LIB, f'{c}.thumb.jpg') for c in pr.get('clips') or []]
+        it['prog'] = {**pr, 'thumbs': [media_url(t) for t in th if os.path.exists(t)]}
+    else: it.pop('prog', None)
     return it
 
 @app.get('/api/items')
