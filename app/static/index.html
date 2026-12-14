@@ -100,34 +100,56 @@
     <div class="lseg" id="libSeg" role="tablist"><button data-f="all" class="on">Alles</button><button data-f="photo">Foto's</button><button data-f="video">Video's</button></div>
   </section>
 
-  <!-- MERK -->
+  <!-- MERK: iOS-style settings: one short grouped list, every row opens its own screen -->
   <section id="tab-brand" class="tab hidden">
+    <div id="setRoot">
     <header class="top"><h1>Merk</h1></header>
-    <p class="hint lead">Hoe jij klinkt en wat waar is. Dit gebruik ik bij alles wat ik maak.</p>
-    <h3>Jouw stem</h3>
-    <p class="hint">Hoe meer echte posts van jou, hoe meer het als jou klinkt. Beschrijvingen helpen een beetje, voorbeelden helpen veel.</p>
-    <div class="when"><input id="igHandle" placeholder="@jouwnaam" autocapitalize="off" autocorrect="off" aria-label="Instagram-naam"><button class="btn" id="igFetch" type="button">Haal posts op</button></div>
-    <label class="field" style="margin-top:14px"><span>Voorbeelden <span style="opacity:.7">· eigen captions en schermteksten, gescheiden door ---</span></span><textarea class="auto" rows="4" data-b="examples" placeholder="Plak hier 5 tot 10 posts die echt als jou klinken"></textarea></label>
-    <label class="field"><span>Stemkaart <span style="opacity:.7">· hoe je schrijft, door mij uit je voorbeelden gehaald. Pas gerust aan.</span></span><textarea class="auto" rows="3" data-b="voice"></textarea></label>
-    <div class="voicerow"><button class="btn small" id="voiceGo" type="button">Analyseer mijn stem</button><span class="hint" id="voiceEdits" style="margin:0"></span></div>
-    <h3>Merk</h3>
-    <div id="brandForm"></div>
-    <h3>Huislook</h3>
-    <p class="hint">Eén look voor je hele feed. Wat je hier instelt, geldt voor elke reel en carousel tegelijk, ook de templates. Hieronder zie je je laatste 9 posts zoals ze in je profiel komen te staan.</p>
-    <div class="looklab">
-      <div class="lookwrap"><canvas id="lookPrev"></canvas><span id="lookWait" class="hint hidden">Je laatste 9 posts laden… de eerste keer duurt dit een halve minuut.</span></div>
-      <div id="lookSl"></div>
-      <div class="voicerow"><button class="btn small" id="lookSave" type="button" disabled>Bewaar look</button><button class="btn small ghost" id="lookReset" type="button">Standaard</button></div>
+    <p class="sfoot" style="margin:-6px 4px 18px">Dit gebruik ik bij alles wat ik maak.</p>
+    <div class="sgroup"><button class="srow" data-go="voice" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2"/></svg></i><span class="sl">Jouw stem</span><span class="sv" id="svVoice"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="about" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></i><span class="sl">Over jou</span><span class="sv" id="svAbout"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <div class="sgroup"><button class="srow" data-go="look" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 000 16z" fill="currentColor"/></svg></i><span class="sl">Huislook</span><span class="sv" id="svLook"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="font" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M5 19L11 5h2l6 14M8 14h8"/></svg></i><span class="sl">Lettertype</span><span class="sv" id="svFont"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <div class="sgroup"><button class="srow" data-go="share" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg></i><span class="sl">Uploaden via Delen</span><span class="sv" id="svShare"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="keys" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M9 15l6-6M10 6l1-1a4 4 0 016 6l-1 1M14 18l-1 1a4 4 0 01-6-6l1-1"/></svg></i><span class="sl">Verbindingen</span><span class="sv" id="svKeys"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
     </div>
-    <h3>Lettertype</h3>
-    <p class="hint">De tekst in je reels en carousels. Heb je een eigen lettertype gekocht, zet het .otf- of .ttf-bestand hier. Het blijft op je eigen server.</p>
-    <div class="keys"><div><span><b id="fontName">Noto Serif Condensed</b> <span class="hint" style="margin:0" id="fontNote">· standaard</span></span><span style="display:flex;gap:6px;flex:none"><button id="fontDel" class="btn small ghost hidden" type="button">Weg</button><label class="btn small" style="cursor:pointer;white-space:nowrap">Kies<input id="fontFile" type="file" accept=".otf,.ttf,font/otf,font/ttf" hidden></label></span></div></div>
-    <h3>Uploaden via Delen</h3>
-    <p class="hint">Met een iPhone-opdracht stuur je foto's en video's vanuit Foto's via Delen → <b>Naar Postmade</b> direct naar je library, zonder wachten in de app.</p>
-    <div class="keys"><div><span><b>Adres</b></span><span id="scUrl" class="hint" style="margin:0;word-break:break-all"></span></div>
-      <div><span><b>Sleutel</b></span><button id="scKey" class="btn small ghost">Kopieer</button></div></div>
-    <h3>Verbindingen</h3>
-    <div id="keys" class="keys"></div>
+    <div class="spage hidden" data-page="voice">
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Jouw stem</h2></div>
+      <h3 class="shead">Instagram</h3>
+      <div class="sgroup"><div class="scell when"><input id="igHandle" placeholder="@jouwnaam" autocapitalize="off" autocorrect="off" aria-label="Instagram-naam"><button class="btn small" id="igFetch" type="button">Haal posts op</button></div></div>
+      <p class="sfoot">Haalt je eigen captions op als voorbeelden.</p>
+      <h3 class="shead">Voorbeelden</h3>
+      <div class="sgroup"><textarea class="auto sta" rows="4" data-b="examples" aria-label="Voorbeelden" placeholder="Plak 5 tot 10 posts die echt als jou klinken"></textarea></div>
+      <p class="sfoot">Scheid posts met ---. Voorbeelden helpen het meest.</p>
+      <h3 class="shead">Stemkaart</h3>
+      <div class="sgroup"><textarea class="auto sta" rows="3" data-b="voice" aria-label="Stemkaart" placeholder="Nog leeg. Tik op Analyseer."></textarea>
+        <button class="srow sact" id="voiceGo" type="button">Analyseer mijn stem</button></div>
+      <p class="sfoot" id="voiceEdits"></p>
+    </div>
+    <div class="spage hidden" data-page="about">
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Over jou</h2></div>
+      <div id="brandForm"></div>
+    </div>
+    <div class="spage hidden" data-page="look">
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Huislook</h2></div>
+      <div class="looklab">
+        <div class="lookwrap"><canvas id="lookPrev"></canvas><span id="lookWait" class="hint hidden">Je laatste 9 posts laden… de eerste keer duurt dit een halve minuut.</span></div>
+        <div class="sgroup slk"><div id="lookSl"></div></div>
+        <div class="voicerow"><button class="btn small ghost" id="lookReset" type="button">Standaard</button><button class="btn small primary" id="lookSave" type="button" disabled>Bewaar look</button></div>
+      </div>
+      <p class="sfoot">Eén look voor je hele feed: elke reel, carousel en template.</p>
+    </div>
+    <div class="spage hidden" data-page="font">
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Lettertype</h2></div>
+      <div class="sgroup"><div class="scell"><span class="sl"><b id="fontName">Noto Serif Condensed</b><small id="fontNote">standaard</small></span><span class="sbtns"><button id="fontDel" class="btn small ghost hidden" type="button">Weg</button><label class="btn small" style="cursor:pointer;white-space:nowrap">Kies<input id="fontFile" type="file" accept=".otf,.ttf,font/otf,font/ttf" hidden></label></span></div></div>
+      <p class="sfoot">Voor de tekst in je reels en carousels. Een eigen .otf of .ttf blijft op je eigen server.</p>
+    </div>
+    <div class="spage hidden" data-page="share">
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Uploaden via Delen</h2></div>
+      <div class="sgroup"><div class="scell"><span class="sl">Adres</span><span id="scUrl" class="sv wrap"></span></div>
+        <div class="scell"><span class="sl">Sleutel</span><button id="scKey" class="btn small" type="button">Kopieer</button></div></div>
+      <p class="sfoot">Voor de iPhone-opdracht <b>Naar Postmade</b>: deel foto's en video's vanuit Foto's direct naar je library.</p>
+    </div>
+    <div class="spage hidden" data-page="keys">
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Verbindingen</h2></div>
+      <div id="keys" class="sgroup"></div>
+    </div>
     <div class="dock hidden"><button id="brandSave" class="btn primary wide" disabled>Opslaan</button></div>
   </section>
 
