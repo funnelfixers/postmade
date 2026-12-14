@@ -1,7 +1,7 @@
 """Postmade Studio: Raoul's content app. FastAPI + one background worker."""
 import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from . import ai, config, db, inspo, instagram, jobs, refs, voice
 from .engine import render
@@ -165,6 +165,8 @@ def _lib_view(c):
     v = int(os.path.getmtime(g)) if g else (render.look.LOOK_V if render.look.ON else 0)
     c['lv'] = v
     c['graded'] = media_url(g) + f'?v={v}' if g else None   # same clip with the full grade, so the editor shows the real look
+    # small fast-seeking copy for the reel editor preview (render.edit_copy), made on first request or in the background
+    c['edit'] = f'/api/library/{c["id"]}/edit.mp4?v={v}.{render.EDIT_V}' if c.get('file') and c.get('kind') != 'photo' else None
     c['strip'] = f'/api/library/{c["id"]}/strip.jpg?v={v}' + ('&g=1' if g else '') if c.get('file') else None
     return c
 
@@ -185,6 +187,16 @@ def lib_strip(lid: str):
         if not os.path.exists(tmp): raise HTTPException(500, 'Filmstrip mislukt')
         os.replace(tmp, out)
     return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
+
+@app.get('/api/library/{lid}/edit.mp4')
+def lib_edit(lid: str, warm: int = 0):
+    """Editor preview copy of a clip (render.edit_copy). warm=1: only make sure it exists (the editor asks this for every clip of the reel when it opens)."""
+    c = db.get('library', lid)
+    if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
+    try: out = render.edit_copy(c['file'])
+    except Exception as e: raise HTTPException(500, str(e)[:200])
+    if warm: return Response(status_code=204)
+    return FileResponse(out, media_type='video/mp4', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
 
 @app.get('/api/library/{lid}/look.jpg')
 def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720, c: int = 0):
@@ -335,7 +347,7 @@ async def patch_lib(lid: str, req: Request):
 def del_lib(lid: str):
     c = db.get('library', lid) or {}
     for f in [c.get('file'), c.get('sheet'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg'),
-              os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file']), render.light.json_name(c['file']), render.look.cube_name(c['file']), os.path.splitext(c['file'])[0] + '.motion.npy', os.path.splitext(c['file'])[0] + '.nfps'] if c.get('file') else []) + \
+              os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file']), render.edit_name(c['file']), render.light.json_name(c['file']), render.look.cube_name(c['file']), os.path.splitext(c['file'])[0] + '.motion.npy', os.path.splitext(c['file'])[0] + '.nfps'] if c.get('file') else []) + \
              [os.path.join(config.LIB, 'look', x) for x in (os.listdir(os.path.join(config.LIB, 'look')) if os.path.isdir(os.path.join(config.LIB, 'look')) else []) if x.startswith(lid + '-')]:
         try: os.remove(f or '')
         except OSError: pass

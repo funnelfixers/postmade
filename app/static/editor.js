@@ -41,6 +41,7 @@ const isSel = (type, i) => ED.sel && ED.sel.type === type && ED.sel.i === i;
 const BASE_F = 'brightness(.92) saturate(.95) sepia(.08)';   // rough stand-in for the LUT while a clip isn't graded yet
 const GRADED_F = 'brightness(.98) saturate(.95)';             // graded clips already carry the LUT; this is the render's light eq on top
 const srcOf = c => c.graded || c.url;
+const edSrc = c => c.edit || srcOf(c);   // reel preview: the small fast-seeking copy (render.edit_copy); the full master made every cut stutter on a phone
 function fitOf(s, v) {
   if (s.fit) return s.fit;
   const c = clipOf(s), w = c?.w || v?.videoWidth, h = c?.h || v?.videoHeight;
@@ -87,7 +88,15 @@ async function openEditor(it) {
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
   const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
-  redraw(); edSeek(0);
+  redraw(); edSeek(0); warmCopies();
+}
+async function warmCopies() {   // make sure every clip of this reel has its editor copy, in timeline order, before playback reaches it
+  const seen = new Set();
+  for (const s of ED.shots) {
+    const c = clipOf(s); if (!c?.edit || seen.has(c.id)) continue; seen.add(c.id);
+    try { await fetch(c.edit + '&warm=1', {credentials: 'same-origin'}); } catch (e) {}
+    if ($('#editor').classList.contains('hidden')) return;
+  }
 }
 function closeEditor(force) {
   if (!force && ED.dirty && !confirm('Je wijzigingen weggooien?')) return;
@@ -110,14 +119,14 @@ async function saveEditor() {
 
 /* ---------- preview ---------- */
 const VIDS = () => [$('#edA'), $('#edB')];
-function loadInto(v, k, t) {
+function loadInto(v, k, t, tol = 0.03) {   // tol: how far off the element may be before we seek (a seek on a phone costs a stall)
   const c = clipOf(ED.shots[k]); v.dataset.shot = k;
   if (!c) { v.removeAttribute('src'); v.dataset.url = ''; return; }
   const at = clamp(t, 0, Math.max(0, (c.dur || 0) - 0.04));
-  if (v.dataset.url !== srcOf(c)) {
-    v.dataset.url = srcOf(c); v.src = srcOf(c);
+  if (v.dataset.url !== edSrc(c)) {
+    v.dataset.url = edSrc(c); v.src = edSrc(c);
     v.addEventListener('loadedmetadata', () => { v.currentTime = at; applyLook(v, +v.dataset.shot); }, {once: true}); v.load();
-  } else if (Math.abs(v.currentTime - at) > 0.03) v.currentTime = at;
+  } else if (Math.abs(v.currentTime - at) > tol) v.currentTime = at;
   applyLook(v, k);
 }
 function front(k, T) {   // make the element holding shot k visible, loading it if needed
@@ -137,8 +146,11 @@ const rowSc = b => { const L = b.lines.filter(l => l.trim()); return Array.isArr
 // typographic quotes like the render (render.curly): I'm -> I’m
 const curly = t => t.replace(/(^|[\s(])(\*?)'(?!\d{2}s?\b)/g, '$1$2‘').replace(/'/g, '’').replace(/(^|[\s(])(\*?)"/g, '$1$2“').replace(/"/g, '”');
 const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()).map((l, k) => `<div${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(curly(l))}</div>`).join(''); };
-function drawText(T = ED.T) {
+function drawText(T = ED.T, force) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
+  // only rebuild when what is on screen changes: rebuilding the text (shadow, balanced lines, serif) on every frame made playback stutter
+  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.y, b.size, b.ls] : 0)]);
+  if (!force && key === ED.textKey) return; ED.textKey = key;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
     if (!(T >= b.t0 && T < b.t1)) return '';
     const px = (b.size || ED_SIZE[ED.size]) * sc;
@@ -152,15 +164,15 @@ function edSeek(T, fromScroll) {
   if (!fromScroll) setScroll(ED.T);
 }
 function setScroll(T) { const tl = $('#edTl'); tl.scrollLeft = T * ED.PX; ED.prog = tl.scrollLeft; }
-function edClock() { $('#edT').textContent = n1(ED.T); $('#edDur').textContent = n1(ED.dur); }
+function edClock() { const a = n1(ED.T), b = n1(ED.dur); if (a !== ED.clockA) $('#edT').textContent = ED.clockA = a; if (b !== ED.clockB) $('#edDur').textContent = ED.clockB = b; }
 function edPlay() {
   if (!ED.shots.length) return;
   if (ED.T >= ED.dur - 0.05) edSeek(0);
   ED.playing = true; $('#editor').classList.add('playing');
-  const k = shotAt(ED.T), v = front(k, ED.T); loadInto(v, k, srcTime(k, ED.T)); v.playbackRate = rateAt(k, ED.T); v.play().catch(() => {});
-  ED.playK = k; preloadNext(k);
+  const k = shotAt(ED.T), v = front(k, ED.T); loadInto(v, k, srcTime(k, ED.T)); setRate(v, rateAt(k, ED.T)); v.play().catch(() => {});
+  ED.playK = k; ED.seekAt = 0; preloadNext(k);
   const au = $('#edAudio'); if (au.getAttribute('src') && !au.muted) { au.currentTime = ED.T; au.play().catch(() => {}); }
-  ED.t0 = performance.now() - ED.T * 1000; cancelAnimationFrame(ED.raf); ED.raf = requestAnimationFrame(edTick);
+  ED.t0 = performance.now() - ED.T * 1000; ED.last = performance.now(); cancelAnimationFrame(ED.raf); ED.raf = requestAnimationFrame(edTick);
 }
 function edPause() {
   ED.playing = false; $('#editor').classList.remove('playing'); cancelAnimationFrame(ED.raf);
@@ -171,18 +183,33 @@ function preloadNext(k) {
   if (k + 1 >= ED.shots.length) return;
   const back = VIDS().find(v => !v.classList.contains('on')); loadInto(back, k + 1, ED.shots[k + 1].start); back.pause();
 }
+const setRate = (v, r) => { r = clamp(r, 0.25, 4); if (Math.abs(v.playbackRate - r) > 0.001) v.playbackRate = r; };   // setting it, even to the same value, can hiccup in Safari
+/* One clock drives the preview. With sound: the audio element (smooth, and it never has to be seeked back).
+   Without: the wall clock, but it waits while the visible video is still loading or seeking, so the
+   picture is never left behind and then yanked forward with a seek (that seek-stall-seek loop was the stutter). */
 function edTick(now) {
   if (!ED.playing) return;
-  let T = (now - ED.t0) / 1000;
-  if (T >= ED.dur) { T = 0; ED.t0 = now; const au = $('#edAudio'); if (au.getAttribute('src')) au.currentTime = 0; }   // loop, like Instagram
+  const au = $('#edAudio'), cur = VIDS().find(x => x.classList.contains('on'));
+  const auOn = au.getAttribute('src') && !au.muted && !au.paused && !au.seeking && au.readyState > 2 && au.currentTime < ED.dur;
+  let waiting = cur && cur.dataset.url && !cur.ended && (cur.seeking || cur.readyState < 3);
+  if (waiting) { ED.waitFrom = ED.waitFrom || now; if (now - ED.waitFrom > 1500) waiting = false; } else ED.waitFrom = 0;   // never hang on a clip that won't load
+  let T;
+  if (auOn) { T = au.currentTime; ED.t0 = now - T * 1000; }
+  else if (waiting) { T = ED.T; ED.t0 = now - T * 1000; }
+  else T = (now - ED.t0) / 1000;
+  if (T >= ED.dur - 0.005) { T = 0; ED.t0 = now; if (au.getAttribute('src')) au.currentTime = 0; }   // loop, like Instagram
   ED.T = T; const k = shotAt(T);
-  if (k !== ED.playK) { const v = front(k, T); loadInto(v, k, srcTime(k, T)); v.play().catch(() => {}); ED.playK = k; preloadNext(k); }
+  if (k !== ED.playK) {   // a cut: the next shot is already waiting (preloadNext) in the hidden element, so only seek if it is clearly off
+    const v = front(k, T); loadInto(v, k, srcTime(k, T), 0.2); setRate(v, rateAt(k, T)); v.play().catch(() => {}); ED.playK = k; ED.seekAt = now; preloadNext(k);
+  }
   const v = VIDS().find(x => x.classList.contains('on'));
   if (v) {
-    v.playbackRate = clamp(rateAt(k, T), 0.25, 4);
-    if (!v.seeking && v.readyState > 1 && Math.abs(v.currentTime - srcTime(k, T)) > 0.3) v.currentTime = srcTime(k, T);
+    setRate(v, rateAt(k, T));
+    if (v.paused && v.readyState > 1) v.play().catch(() => {});
+    // drift: only correct a clear offset, and not again within a second (each seek on a phone is a short freeze)
+    if (!v.seeking && v.readyState > 2 && now - (ED.seekAt || 0) > 1000 && Math.abs(v.currentTime - srcTime(k, T)) > 0.35) { v.currentTime = srcTime(k, T); ED.seekAt = now; }
   }
-  const au = $('#edAudio'); if (!au.paused && Math.abs(au.currentTime - T) > 0.25) au.currentTime = T;
+  if (!auOn && au.getAttribute('src') && !au.muted && !au.paused && !au.seeking && Math.abs(au.currentTime - T) > 0.4) au.currentTime = T;
   drawText(); edClock(); setScroll(T);
   ED.raf = requestAnimationFrame(edTick);
 }

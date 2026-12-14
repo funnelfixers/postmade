@@ -56,6 +56,9 @@ def ingest(lib_id, **_):
         except Exception: traceback.print_exc()
         try: render.grade(dst)   # LUT once now, so every render of this clip skips it (until then renders grade on the fly)
         except Exception: traceback.print_exc()
+        if kind != 'photo':
+            try: render.edit_copy(dst)   # small copy for the reel editor preview
+            except Exception: traceback.print_exc()
         sp = os.path.join(config.LIB, f'{lib_id}.sheet.jpg'); media.sheet(dst, sp, n=8 if kind == 'photo' else 16)
         db.update('library', lib_id, sheet=sp)
         try:
@@ -710,4 +713,9 @@ def grade_backlog():
         f = c.get('file')
         if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f):
             try: render.motion(f)
+            except Exception: traceback.print_exc()
+    for c in db.all('library'):   # editor preview copies of older clips (render.edit_copy)
+        f = c.get('file')
+        if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f):
+            try: render.edit_copy(f)
             except Exception: traceback.print_exc()
