@@ -167,15 +167,22 @@ function layerHtml(t, attrs, sc, size, sel) {
   const sz = t.size || size, w = t.w || 0.8;
   return `<div class="ed-blk free ${t.fx ? 'fxon' : ''} ${sel ? 'sel' : ''}" ${attrs} data-fx="${t.x ?? 0.5}" data-fy="${t.y ?? 0.5}" style="left:${(t.x ?? 0.5) * 100}%;top:${(t.y ?? 0.5) * 100}%;max-width:${w * 100}%;font-size:${sz * sc}px">${textInner(t, sz, sc, w)}</div>`;
 }
-function freeClamp(box) {   // keep every free text inside the frame (3% margin), like render.free_text
-  const W = box.clientWidth, H = box.clientHeight, m = W * 0.03;
-  box.querySelectorAll('.ed-blk.free').forEach(el => {
-    const w = el.offsetWidth, h = el.offsetHeight;
-    if (!W || !H) return;   // as a share of the frame, so a frame that still changes size (opening the editor) keeps it in place
-    el.style.left = clamp(+el.dataset.fx * W, m + w / 2, Math.max(m + w / 2, W - m - w / 2)) / W * 100 + '%';
-    el.style.top = clamp(+el.dataset.fy * H, m + h / 2, Math.max(m + h / 2, H - m - h / 2)) / H * 100 + '%';
-  });
+function clampEl(el) {   // keep a free text inside the frame (3% margin), like render.free_text
+  const box = el.parentElement, W = box?.clientWidth, H = box?.clientHeight, m = W * 0.03, w = el.offsetWidth, h = el.offsetHeight;
+  if (!W || !H) return;   // as a share of the frame, so a frame that still changes size (opening the editor) keeps it in place
+  el.style.left = clamp(+el.dataset.fx * W, m + w / 2, Math.max(m + w / 2, W - m - w / 2)) / W * 100 + '%';
+  el.style.top = clamp(+el.dataset.fy * H, m + h / 2, Math.max(m + h / 2, H - m - h / 2)) / H * 100 + '%';
 }
+function freeClamp(box) { box.querySelectorAll('.ed-blk.free').forEach(clampEl); }
+/* during a drag or a pinch the text under the finger is changed in place, never rebuilt: on an iPhone a finger whose element
+   is replaced stops sending moves, so the text froze after the first step (Raoul, 2026-12-14). Everything is redrawn on release. */
+function liveFree(el, o, px) {
+  el.classList.remove('tile'); el.classList.add('free'); el.style.width = '';
+  el.dataset.fx = o.x ?? 0.5; el.dataset.fy = o.y ?? 0.5; el.style.maxWidth = (o.w || 0.8) * 100 + '%';
+  if (px) el.style.fontSize = px + 'px';
+  clampEl(el);
+}
+function selIn(box, el) { box.querySelectorAll('.ed-blk.sel').forEach(x => x !== el && x.classList.remove('sel')); el.classList.add('sel'); }
 /* magnets: the centre of the frame and, on a collage, the centre of every photo. Guides show while it holds. */
 function snapXY(x, y, T, fr) {
   const near = (v, xs, px) => { let g = null; for (const t of xs) if (Math.abs(t - v) * px < 12 && (g == null || Math.abs(t - v) < Math.abs(g - v))) g = t; return g; };
@@ -198,7 +205,7 @@ function snapShow(frame, T, p) {
 /* pinch a text with two fingers to make it bigger or smaller, like Instagram/CapCut. The first finger on a text starts it
    (textPinch); a second finger anywhere on the frame joins it (pinchJoin, called first by the frame's own handlers). */
 let TPZ = {on: false};
-function textPinch(e, get, set, push) { TPZ = {on: true, pts: new Map([[e.pointerId, {x: e.clientX, y: e.clientY}]]), get, set, push, pinching: false, pinched: false}; }
+function textPinch(e, get, set, push, end) { TPZ = {on: true, pts: new Map([[e.pointerId, {x: e.clientX, y: e.clientY}]]), get, set, push, end, pinching: false, pinched: false}; }
 function pinchJoin(e) {
   if (!TPZ.on || TPZ.pts.has(e.pointerId)) return false;
   e.preventDefault(); e.stopPropagation(); TPZ.pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
@@ -211,7 +218,8 @@ addEventListener('pointermove', e => {
   if (!TPZ.pinching || TPZ.pts.size < 2) return;
   const [a, b] = [...TPZ.pts.values()]; TPZ.set(Math.round(clamp(TPZ.s0 * Math.hypot(a.x - b.x, a.y - b.y) / TPZ.d0, 16, 240)));
 });
-const pinchUp = e => { if (!TPZ.on) return; TPZ.pts.delete(e.pointerId); if (TPZ.pts.size < 2) TPZ.pinching = false; if (!TPZ.pts.size) TPZ.on = false; };
+const pinchUp = e => { if (!TPZ.on || !TPZ.pts.has(e.pointerId)) return; TPZ.pts.delete(e.pointerId); if (TPZ.pts.size < 2) TPZ.pinching = false;
+  if (!TPZ.pts.size) { TPZ.on = false; if (TPZ.pinched && TPZ.end) setTimeout(TPZ.end); } };
 addEventListener('pointerup', pinchUp); addEventListener('pointercancel', pinchUp);
 
 /* drag a free text: move(p) with the snapped centre while dragging, end(moved) after */
@@ -651,29 +659,32 @@ $('#edText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
   if (pinchJoin(e)) return;   // second finger: resize the text the first finger holds
   e.preventDefault(); e.stopPropagation(); edPause();
-  { const i = +el.dataset.b, b = ED.blocks[i], L = el.dataset.l != null ? b.layers[+el.dataset.l] : null, o = L || b;
-    textPinch(e, () => o.size || ED_SIZE[ED.size], v => { o.size = v; ED.dirty = true; drawText(ED.T, true); }, edPush); }
-  if (el.dataset.l != null) {   // an extra text: drag anywhere, magnets at the centre; tap it again to type
-    const i = +el.dataset.b, j = +el.dataset.l, L = ED.blocks[i].layers[j], was = ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j;
-    if (!was) select('layer', i, j);
+  const i = +el.dataset.b, b = ED.blocks[i], j = el.dataset.l != null ? +el.dataset.l : null, L = j != null ? b.layers[j] : null, o = L || b;
+  const sc = () => $('#edFrame').clientWidth / 1080;
+  textPinch(e, () => o.size || ED_SIZE[ED.size], v => { o.size = v; ED.dirty = true; el.style.fontSize = v * sc() + 'px'; if (L) clampEl(el); },
+    edPush, () => { afterDrag(); drawText(ED.T, true); });
+  // select without rebuilding the text (see liveFree)
+  const was = L ? ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j : isSel('block', i);
+  if (!was) { ED.sel = L ? {type: 'layer', i, j} : {type: 'block', i}; closePanel(); drawTimeline(); drawTools(); selIn($('#edText'), el); ED.textKey = null; }
+  if (L) {   // an extra text: drag anywhere, magnets at the centre; tap it again to type
     return freeDrag(e, $('#edFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, {xs: [0.5], ys: [0.5]}, edPush,
-      p => { L.x = p.x; L.y = p.y; drawText(ED.T, true); }, moved => { if (moved) afterDrag(); else if (was) openLayerEd(i, j); });
+      p => { L.x = p.x; L.y = p.y; liveFree(el, L); },
+      moved => { if (moved) { afterDrag(); drawText(ED.T, true); } else if (was) openLayerEd(i, j); else drawText(ED.T, true); });
   }
-  const i = +el.dataset.b, b = ED.blocks[i], fr = $('#edFrame').getBoundingClientRect(), y0 = e.clientY, by0 = b.y ?? 0.5, wasSel = isSel('block', i);
-  if (!wasSel) select('block', i);
+  const fr = $('#edFrame').getBoundingClientRect(), y0 = e.clientY, by0 = b.y ?? 0.5;
   let moved = false;
   const mv = ev => {
     if (TPZ.pinched || ev.pointerId !== e.pointerId) return;
     if (!moved && Math.abs(ev.clientY - y0) < 5) return;
     if (!moved) { moved = true; edPush(); }
     const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;   // snaps to the centre (= Auto)
-    b.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#edFrame').classList.toggle('snap', snapped); drawText();
+    b.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#edFrame').classList.toggle('snap', snapped); el.style.top = (b.y ?? 0.5) * 100 + '%';
   };
   const up = ev => {
     if (ev.pointerId !== e.pointerId) return;
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     $('#edFrame').classList.remove('snap');
-    if (moved || TPZ.pinched) afterDrag(); else if (wasSel) openTextEd(i);
+    if (moved || TPZ.pinched) { afterDrag(); drawText(ED.T, true); } else if (was) openTextEd(i); else drawText(ED.T, true);
   };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
@@ -1018,43 +1029,49 @@ $('#cText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
   if (pinchJoin(e)) return;   // second finger: resize the text the first finger holds
   e.preventDefault(); const s = CS.slides[CS.i], fr = $('#cFrame').getBoundingClientRect(), y0 = e.clientY, by0 = s.y ?? 0.5, x0 = e.clientX, bx0 = s.x ?? 0.5; let moved = false;
-  const done = moved => { CS.moved = Date.now(); if (moved) { cToolsDraw(); cStripDraw(); } };
-  if (!CS.tp) { const o = el.dataset.l != null ? s.layers[+el.dataset.l] : s;   // the Threads card keeps its size
-    textPinch(e, () => o.size || C_SIZE[CS.size], v => { o.size = v; CS.dirty = true; cPreview(); }, cPush); }
-  if (el.dataset.l != null) {   // an extra text: drag anywhere; on a collage it snaps to the middle of each photo and of the whole collage
-    const j = +el.dataset.l, L = s.layers[j], was = CS.lsel === j;
-    if (!was) { CS.lsel = j; CS.tsel = false; CS.tile = null; cPreview(); cToolsDraw(); }
-    return freeDrag(e, $('#cFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, cTargets(s), cPush, p => {
-      L.x = p.x; L.y = p.y; const k = tileAt(s, p), [gc] = s.grid ? gShape(s) : [1];
-      L.w = k != null ? +(0.84 / gc).toFixed(4) : null;   // in a photo: as wide as that photo, like the collage's own text
-      cPreview();
-    }, moved => { done(moved); if (!moved && was) cTool('ledit'); });
+  const sc = fr.width / 1080, L = el.dataset.l != null ? s.layers[+el.dataset.l] : null, o = L || s;
+  const collage = !L && s.grid && gMulti(s) && !s.grid.some(g => g.lines?.length);
+  /* a collage text still sitting in its tile becomes a free text the moment you move or pinch it: free on the whole collage,
+     as wide as a normal text, and the magnets put it back on the middle of any photo or of the whole collage */
+  const freeUp = () => {
+    if (!collage || s.tt === -1) return;
+    const [gc, gr] = gShape(s), tt = gTextTile(s);
+    Object.assign(s, tt != null ? {tt: -1, x: +((tt % gc + 0.5) / gc).toFixed(4), y: +((Math.floor(tt / gc) + 0.5) / gr).toFixed(4), w: null} : {tt: -1, x: 0.5, y: s.y ?? 0.5, w: null});
+  };
+  const done = mv => { CS.moved = Date.now(); cPreview(); if (mv) { cToolsDraw(); cStripDraw(); } };
+  if (!CS.tp) textPinch(e, () => o.size || C_SIZE[CS.size], v => {   // the Threads card keeps its size
+    freeUp(); o.size = v; CS.dirty = true;
+    if (L || collage) liveFree(el, o, v * sc); else el.style.fontSize = v * sc + 'px';
+  }, cPush, () => done(true));
+  // select without rebuilding the text (see liveFree)
+  if (L) {   // an extra text: drag anywhere; on a collage it snaps to the middle of each photo and of the whole collage
+    const j = +el.dataset.l, was = CS.lsel === j;
+    if (!was) { CS.lsel = j; CS.tsel = false; CS.tile = null; selIn($('#cText'), el); cToolsDraw(); }
+    return freeDrag(e, $('#cFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, cTargets(s), cPush, p => { L.x = p.x; L.y = p.y; L.w = null; liveFree(el, L); },
+      mv => { if (!mv && was) { CS.moved = Date.now(); cTool('ledit'); } else done(mv); });
   }
-  if (CS.lsel != null) { CS.lsel = null; cToolsDraw(); }
-  if (!CS.tsel) { CS.tsel = true; cPreview(); }
-  if (s.grid && gMulti(s) && !s.grid.some(g => g.lines?.length)) {   // collage text: free, with magnets in the middle of every photo and of the collage
+  const wasSel = CS.tsel;
+  if (CS.lsel != null || !CS.tsel) { CS.lsel = null; CS.tsel = true; selIn($('#cText'), el); cToolsDraw(); }
+  if (collage) {   // collage text: free, with magnets in the middle of every photo and of the collage
     const [gc, gr] = gShape(s), tt = gTextTile(s);
     const start = tt != null ? {x: (tt % gc + 0.5) / gc, y: (Math.floor(tt / gc) + 0.5) / gr} : s.tt === -1 ? {x: s.x ?? 0.5, y: s.y ?? 0.5} : {x: 0.5, y: s.y ?? 0.5};
-    return freeDrag(e, $('#cFrame'), start, cTargets(s), cPush, p => {
-      const k = tileAt(s, p);
-      if (k != null) Object.assign(s, {tt: k, x: null, y: null, w: null});   // on a photo's centre: in that photo (scrim, fits the tile)
-      else Object.assign(s, {tt: -1, x: p.x, y: p.y, w: null});
-      cPreview();
-    }, moved => { done(moved); if (!moved) cTool('text'); });
+    return freeDrag(e, $('#cFrame'), start, cTargets(s), cPush, p => { freeUp(); Object.assign(s, {x: p.x, y: p.y}); liveFree(el, s); },
+      mv => { if (!mv) { CS.moved = Date.now(); cTool('text'); } else done(mv); });
   }
   const mv = ev => {
     if (TPZ.pinched || ev.pointerId !== e.pointerId) return;
     if (!moved && Math.abs(ev.clientY - y0) < 5 && Math.abs(ev.clientX - x0) < 5) return;
     if (!moved) { moved = true; cPush(); }
     if (CS.tp) {   // Tekstpost: the card goes anywhere; the render keeps it inside the frame the same way
-      const el = $('#cText .tp'), hw = el ? el.offsetWidth / 2 / fr.width : 0.36, hh = el ? el.offsetHeight / 2 / fr.height : 0.1, m = 0.03 * fr.width / fr.height;
+      const hw = el.offsetWidth / 2 / fr.width, hh = el.offsetHeight / 2 / fr.height, m = 0.03 * fr.width / fr.height;
       s.x = +clamp(bx0 + (ev.clientX - x0) / fr.width, 0.03 + hw, 0.97 - hw).toFixed(3); s.y = +clamp(by0 + (ev.clientY - y0) / fr.height, m + hh, 1 - m - hh).toFixed(3);
-      return cPreview();
+      el.style.left = s.x * 100 + '%'; el.style.top = s.y * 100 + '%'; return;
     }
     const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;
-    s.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); cPreview();
+    s.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); el.style.top = (s.y ?? 0.5) * 100 + '%';
   };
-  const up = ev => { if (ev.pointerId !== e.pointerId) return; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); $('#cFrame').classList.remove('snap'); if (TPZ.pinched) done(true); else if (!moved) cTool('text'); };
+  const up = ev => { if (ev.pointerId !== e.pointerId) return; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); $('#cFrame').classList.remove('snap');
+    if (TPZ.pinched || moved) done(true); else { CS.moved = Date.now(); cTool('text'); } };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
 $('#cFrame').addEventListener('click', e => { if (Date.now() - (CS.moved || 0) < 400 || e.target.closest('[data-k]')) return; if (!e.target.closest('.ed-blk') && CS.slides[CS.i] && !CS.slides[CS.i].lines.length) cTool('text'); });
