@@ -343,10 +343,24 @@ def _beat_timing(p, audio, cuts=None):
     if blocks: p['blocks'] = blocks
     p['beat_v'] = BEAT_V
 
+def _prog(item_id, p):
+    """what the making-of screen shows while the item is being made: the clips the plan picked and its first line (the hook)"""
+    try:
+        ids = []
+        for x in (p.get('shots') or []) + (p.get('slides') or []):
+            for cid in [x.get('clip_id')] + [g.get('clip_id') for g in (x.get('grid') or []) if isinstance(g, dict)]:
+                if cid and cid not in ids: ids.append(cid)
+        hook = ''
+        for x in (p.get('blocks') or []) + (p.get('slides') or []):
+            ln = x.get('lines') or ([x['text']] if x.get('text') else [])
+            if ln: hook = ' '.join(str(l) for l in ln); break
+        db.update('items', item_id, prog={'clips': ids[:8], 'hook': hook[:160], 'n': len(ids)})
+    except Exception: traceback.print_exc()
+
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
-        db.update('items', item_id, status='working')
+        db.update('items', item_id, status='working', prog=None)   # a new making-of: no clips from an earlier run
         b = brand()
         if req['mode'] == 'concept':
             ref, ex = None, ''
@@ -376,6 +390,7 @@ def create(item_id, **_):
         log(item_id, f'Plan maken ({kind})')
         p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post)
         if post: p['slides'] = (p.get('slides') or [])[:1]
+        _prog(item_id, p)
         if exact and ref and kind == 'reel':
             try: _ref_blocks(p, ref)
             except Exception: traceback.print_exc()
@@ -417,6 +432,7 @@ def _create_btb(item_id, b, req):
     p.update(template='btb', week=w, year=y, handle='@' + h if h else '')
     p['slides'] = [s for s in p.get('slides') or [] if s.get('grid')][:12]
     if len(p['slides']) < 3: raise ai.AIError('Te weinig beelden voor een Behind The Build. Upload eerst de foto\'s en video\'s van deze week.')
+    _prog(item_id, p)
     if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
     p = voice.polish(b, 'carousel', p, req.get('text', ''))
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
