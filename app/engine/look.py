@@ -16,7 +16,7 @@ light correction and the film LUT: rendering costs the same single lut3d as befo
 import hashlib, json, os, threading
 import numpy as np
 
-LOOK_V = 3           # bump when the grade changes: every clip is measured and graded again
+LOOK_V = 4           # bump when the grade changes: every clip is measured and graded again
 ON = os.environ.get('HOUSE_LOOK', '1') != '0'
 
 # target, as fractions (0-1) of luma after the look. v2 (2026-12-13): Raoul found v1 (median 51/255, modelled on
@@ -44,7 +44,7 @@ Y = np.array([0.2126, 0.7152, 0.0722], np.float32)
 # A style is a full look: film LUT, target (exposure, contrast, colour, split tone), and finish (grain, vignette, lens fringe).
 # The module constants above are the default style (retro); a style overrides some of them. Every clip's cube carries the
 # style in its stamp, so switching regrades every clip on its next use.
-_RETRO = dict(T_FADE=T_FADE, T_MID=T_MID, KNEE=KNEE, TOP=TOP, T_SAT=T_SAT, WARM_HI=WARM_HI, WARM_SH=WARM_SH, W_MILD=W_MILD,
+_RETRO = dict(LIGHT_K=1.0, T_FADE=T_FADE, T_MID=T_MID, KNEE=KNEE, TOP=TOP, T_SAT=T_SAT, WARM_HI=WARM_HI, WARM_SH=WARM_SH, W_MILD=W_MILD,
               W_STRONG=W_STRONG, K_LO=K_LO, K_HI=K_HI, TOE=TOE, SAT_LO=SAT_LO, CEIL=CEIL, CEIL_K=CEIL_K,
               FILM='cine', GRAIN=1.0, VIG=1.0, FRINGE=True, C_L=(7.0, 47.0, 80.0), C_AB=(2.5, 8.0), C_CHROMA=9.0)
 STYLES = {
@@ -52,7 +52,7 @@ STYLES = {
     'dark': dict(name='Dark aesthetic', desc='Donker en stil, echt zwart, gedempte kleur, warm licht van lampen.',
                  T_MID=0.20, T_FADE=0.0, TOE=0.0, T_SAT=0.20, K_LO=0.35, K_HI=2.2, KNEE=0.55, TOP=0.92,
                  WARM_HI=np.array([0.014, 0.005, -0.012], np.float32), WARM_SH=np.array([0.0, 0.0, 0.002], np.float32),
-                 GRAIN=1.2, VIG=1.6, FRINGE=False, C_L=(2.0, 24.0, 62.0), C_AB=(1.5, 4.0), C_CHROMA=7.0),
+                 GRAIN=1.2, VIG=1.6, FRINGE=False, LIGHT_K=0.2, C_L=(2.0, 24.0, 62.0), C_AB=(1.5, 4.0), C_CHROMA=7.0),
     'clean': dict(name='Helder & clean', desc='Licht en natuurlijk, zonder filmfilter. Weinig grain, geen vignet.',
                   FILM='none', T_MID=0.48, T_FADE=0.0, TOE=0.1, T_SAT=0.30, SAT_LO=0.4, CEIL=0.5,
                   WARM_HI=np.array([0.004, 0.002, -0.004], np.float32), WARM_SH=np.array([0.006, 0.002, -0.004], np.float32),
@@ -319,6 +319,15 @@ def _film(path):
     if path not in _FILM: _FILM[path] = load_cube(path)
     return _FILM[path]
 
+def _light(clip):
+    """The clip's light correction, scaled by the style's LIGHT_K. Dark aesthetic keeps low-key footage low-key: the auto
+    exposure lifted a dark gym photo 2x in the shadows, the dark grade then pulled it back, and the two together left
+    blown, plastic skin and bands (Raoul 2026-12-14)."""
+    from . import light
+    lp = light.params(clip); k = style().LIGHT_K
+    if not lp or k >= 1: return lp
+    return {'gains': [1 + (g - 1) * k for g in lp['gains']], 'curve': [[x, x + (y - x) * k] for x, y in lp['curve']]}
+
 def cube_name(clip):
     return os.path.splitext(clip)[0] + '.look.cube'
 
@@ -329,6 +338,7 @@ def _stamp(clip, film):
     if f: st['feed'] = f
     if style_key() != DEFAULT_STYLE: st['style'] = style_key()
     if not film_for(film): st['film'] = 'none'
+    if style().LIGHT_K < 1: st['lk'] = style().LIGHT_K
     return st
 
 def current(clip, film):
@@ -349,7 +359,7 @@ def cube_for(clip, film):
     with _locks.setdefault(clip, threading.Lock()):
         p = current(clip, film)
         if p: return p
-        lp = light.params(clip); F = _film(film_for(film))
+        lp = _light(clip); F = _film(film_for(film))
         frames = light._frames(clip)
         try:
             a = np.concatenate([f.reshape(-1, 3) for f in frames]).astype(np.float32) / 255
@@ -367,7 +377,7 @@ def params(clip, film):
     from . import light
     key = (clip, os.path.getmtime(clip), LOOK_V, light.LIGHT_V if light.ON else 0, film, style_key())
     if key not in _prm:
-        lp = light.params(clip)
+        lp = _light(clip)
         fk = (clip, os.path.getmtime(clip))   # the measuring frames are the same for every style: read them once
         if fk not in _frames_cache:
             _frames_cache[fk] = np.concatenate([f.reshape(-1, 3) for f in light._frames(clip, h=180)]).astype(np.float32) / 255

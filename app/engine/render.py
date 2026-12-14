@@ -839,11 +839,12 @@ def feed_preview(entries, cols=3, rows=3, tw=240, th=320, style=None):
 C_L = (7.0, 47.0, 80.0)    # L (0-100) at the 5th, 50th and 95th percentile: the v2 retro look (median ~110/255), soft highlights
 C_AB = (2.5, 8.0)          # mean a, b: one warm cast over every tile (a little red, more yellow, like the retro film prints)
 C_CHROMA = 9.0             # median chroma: muted, the same in every tile
-COLLAGE_V = 2          # bump when collage_match changes (editor preview cache)
+COLLAGE_V = 3          # bump when collage_match changes (editor preview cache)
 C_K = 0.8                  # how far a tile moves to the target (1 = all the way): keeps a hint of each photo's own light
 C_GAP = 6                  # px between tiles at 1080 wide (a thin dark line: tiles read as a designed grid, not a mosaic)
 
 SLOPE_MAX = 1.8
+CEIL_X = 1.8   # per-pixel colour ceiling of a collage tile, x the style's C_CHROMA (Dark: 12.6)
 def look_tag():
     """look.tag() plus the collage version: a post made before either changed gets 'Zet in huislook'."""
     return f'{look.tag()}-c{COLLAGE_V}'
@@ -868,6 +869,10 @@ def collage_match(a, k=C_K):
     # in Dark aesthetic, whose grade leaves little colour (Raoul 2026-12-14)
     f = float(np.clip(C_CHROMA / max(float(np.median(np.hypot(A, B))), 1.0), 0.55, 1.0)) ** k
     A2 = (A - ma) * f + ma + (C_AB[0] - ma) * k; B2 = (B - mb) * f + mb + (C_AB[1] - mb) * k
+    # no loud spots either: colour past C_CHROMA x CEIL_X (a lamp on skin, a laptop screen on a face) folds back softly
+    dA, dB = A2 - C_AB[0], B2 - C_AB[1]; c = np.hypot(dA, dB); cm = max(C_CHROMA * CEIL_X, 1.0)
+    g = np.where(c > cm, (cm + (c - cm) * 0.3) / np.maximum(c, 1e-6), 1.0)
+    A2 = C_AB[0] + dA * g; B2 = C_AB[1] + dB * g
     shadow = np.clip(1 - L2 / 12, 0, 1)   # near-black stays neutral-warm, never tinted green/blue
     A2 = A2 * (1 - shadow) + C_AB[0] * 0.5 * shadow; B2 = B2 * (1 - shadow) + C_AB[1] * 0.5 * shadow
     out = cv2.cvtColor(np.stack([L2, A2, B2], -1).astype(np.float32), cv2.COLOR_LAB2RGB)

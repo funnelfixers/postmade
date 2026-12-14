@@ -224,11 +224,11 @@ def _lib_view(c):
     g = render.graded(c['file']) if c.get('file') else None
     # version of the clip's grade in every URL: the browser cached the old look under the same URL (editor showed the pre-huislook colours)
     v = int(os.path.getmtime(g)) if g else (render.look.LOOK_V if render.look.ON else 0)
-    c['lv'] = v
+    c['lv'] = f'{v}.{render.look_tag()}'   # editor collage/photo previews: a new look or collage version is a new URL (the browser kept the old one a day)
     c['graded'] = media_url(g) + f'?v={v}' if g else None   # same clip with the full grade, so the editor shows the real look
     # small fast-seeking copy for the reel editor preview (render.edit_copy), made on first request or in the background
     # the editor copy carries the current look even before the master is regraded: its URL changes with the Merk style/sliders
-    lk = hashlib.md5(json.dumps([render.look.style_key(), render.look.feed()], sort_keys=True).encode()).hexdigest()[:6] if render.look.ON else '0'
+    lk = hashlib.md5(json.dumps([render.look.LOOK_V, render.look.style_key(), render.look.feed()], sort_keys=True).encode()).hexdigest()[:6] if render.look.ON else '0'
     c['edit'] = f'/api/library/{c["id"]}/edit.mp4?v={v}.{render.EDIT_V}.{lk}' if c.get('file') and c.get('kind') != 'photo' else None
     c['strip'] = f'/api/library/{c["id"]}/strip.jpg?v={v}' + ('&g=1' if g else '') if c.get('file') else None
     return c
