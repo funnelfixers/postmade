@@ -140,17 +140,20 @@ def lib_strip(lid: str):
     return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
 
 @app.get('/api/library/{lid}/look.jpg')
-def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720):
-    """One frame with the carousel photo look (LUT + film finish), for the carousel editor preview."""
+def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720, c: int = 0):
+    """One frame with the carousel photo look (LUT + film finish), for the carousel editor preview.
+    c=1: a collage tile, pulled to the shared collage look like the render does (render.collage_match)."""
+    cm = bool(c)
     c = db.get('library', lid)
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
     w, h = max(40, min(1080, w)) // 2 * 2, max(40, min(1440, h)) // 2 * 2; t = round(max(0.0, min(t, float(c.get('dur') or 0))), 2)
     d = os.path.join(config.LIB, 'look'); os.makedirs(d, exist_ok=True)
-    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}-c{render.light.LIGHT_V if render.light.ON else 0}-l{render.look.LOOK_V if render.look.ON else 0}.jpg')
+    out = os.path.join(d, f'{lid}-{t:.2f}-{w}x{h}-c{render.light.LIGHT_V if render.light.ON else 0}-l{render.look.LOOK_V if render.look.ON else 0}{f'-m{render.COLLAGE_V}' if cm else ''}.jpg')
     if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(render.LUT_PHOTO):
         import numpy as np
         from PIL import Image
-        a = render.photo(c['file'], t, w, h, {'fit': 'fill'})   # cover crop; the editor asks the clip's own shape to show it whole
+        if cm and render.look.ON: a = render.finish(render.collage_match(render.photo(c['file'], t, w, h, {'fit': 'fill'}, fin=False)), vig=0)
+        else: a = render.photo(c['file'], t, w, h, {'fit': 'fill'})   # cover crop; the editor asks the clip's own shape to show it whole
         tmp = out + f'.{os.getpid()}.tmp.jpg'; Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(tmp, quality=86); os.replace(tmp, out)
     return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
 
@@ -478,6 +481,9 @@ async def edit_slides(iid: str, req: Request):
                 sl['grid'].append(tile)
             for k in ('cols', 'rows'):
                 if s.get(k): sl[k] = max(1, min(4, int(s[k])))
+            try:   # collage: the tile the text sits in (None: the render picks the calmest one)
+                if s.get('tt') is not None: sl['tt'] = max(0, min(15, int(s['tt'])))
+            except (TypeError, ValueError): pass
         else:
             c = ok(s.get('clip_id')); sl['clip_id'] = c['id']; sl['t'] = round(max(0.0, min(float(s.get('t', 0)), max(0.0, float(c.get('dur') or 0) - 0.1))), 2)
         for k in jobs.BTB_KEYS:   # Behind The Build: layout, contents word, title and date line stay with their slide
