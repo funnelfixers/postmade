@@ -6,6 +6,8 @@
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-BoldItalic.woff2) format('woff2');font-weight:700;font-style:italic}
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-ExtraBoldItalic.woff2) format('woff2');font-weight:800;font-style:italic}
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-MediumItalic.woff2) format('woff2');font-weight:500;font-style:italic}
+@font-face{font-family:NSC;src:url(/static/fonts/NotoSerifCondensed-Regular.woff2) format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:NSC;src:url(/static/fonts/NotoSerifCondensed-Medium.woff2) format('woff2');font-weight:500;font-display:swap}
 /* huisstijl Papier, donker: warm zwart, creme tekst, tomaatrood accent, Bricolage Grotesque koppen */
 :root{--bg:#141210;--card:#1F1C19;--card2:#2A2622;--line:#2E2924;--text:#F4EFE7;--ink:#E9E2D8;--mute:#9A9084;--soft:#C9C0B4;--rec:#F4EFE7;--live:#FF453A;--acc:#F2542D;--lime:#E8FE84;--warm:#F5A524;--red:#FF5A4F;--on:#141210;--hf:BG,IT,system-ui,sans-serif;color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}

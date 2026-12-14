@@ -2,7 +2,7 @@
 
 House style (Raoul, Dec 2026):
 - Kodak Portra look, a bit cinematic darker, light fine grain.
-- Text: Inter Tight SemiBold, small, white, one lime span marked with *asterisks*.
+- Text: Noto Serif Condensed (Raoul 2026-12-14, after his own reel DQmv2OuDHR9), small, white, one lime span marked with *asterisks*.
 - Text always dead centre; only moved (smallest step up/down) when a face or head is behind it.
 - Reels: mostly moving footage, no zoom-on-photo slideshow.
 
@@ -24,14 +24,40 @@ LUT_PHOTO = os.path.join(E, 'luts', 'kodak_Portra_800_2.cube')
 # accent of the marked *words*: lime. Tried 2026-12-13: orange #FF8A3D with a date-stamp glow (ACCENT_GLOW); Raoul kept
 # Inter Tight with lime 'for now'.
 LIME = ACCENT = '#E8FE84'; WHITE = '#FFFFFF'; ACCENT_GLOW = False
-FONT = 'SemiBold'; TRACK = -0.01
+# content text (reels + plain carousels): a condensed editorial serif, tight, like Raoul's reel 'Sorry. *I'm busy.*'
+# (closest free match: Noto Serif at width 75, OFL). Templates (Behind The Build, Tekstpost) and contact sheets ask
+# for Inter Tight by weight name ('Regular', 'Bold', ...).
+FONT = 'SerifMedium'; TRACK = -0.02   # Medium: Regular's hairlines got lost at 42 px after grade, fringe and Instagram's compression
 FPS = 30
 
+# Raoul's own licensed font (Advercase, 2026-12-14), uploaded on Merk to the volume, never in the (public) repo.
+# When present it replaces the content serif; Noto Serif Condensed stays the fallback.
+CUSTOM = os.path.join(os.environ.get('DATA_DIR', '/data'), 'brand', 'fonts')
+
+def custom_font():
+    """Path of the uploaded content font, or None."""
+    for ext in ('otf', 'ttf'):
+        p = os.path.join(CUSTOM, f'content.{ext}')
+        if os.path.exists(p): return p
+    return None
+
+def track():
+    """Letter spacing of content text: the uploaded font as designed, the Noto fallback a bit tighter."""
+    return 0.0 if custom_font() else TRACK
+
 _fonts = {}
-def font(size, name=FONT):
+def font(size, name=None):
+    name = name or FONT
+    if name in ('Serif', 'SerifMedium'):
+        cp = custom_font()
+        if cp:
+            k = (cp, os.path.getmtime(cp), size)
+            if k not in _fonts: _fonts[k] = ImageFont.truetype(cp, size)
+            return _fonts[k]
     k = (name, size)
     if k not in _fonts:
-        path = os.path.join(E, 'fonts', 'InstrumentSerif-Regular.ttf' if name == 'Serif' else f'InterTight-{name}.ttf')
+        path = os.path.join(E, 'fonts', {'Serif': 'NotoSerifCondensed-Regular.ttf', 'SerifMedium': 'NotoSerifCondensed-Medium.ttf',
+                                         'Instrument': 'InstrumentSerif-Regular.ttf'}.get(name, f'InterTight-{name}.ttf'))
         _fonts[k] = ImageFont.truetype(path, size)
     return _fonts[k]
 
@@ -39,7 +65,7 @@ def _adv(f, txt, tr):
     return [f.getlength(txt[i:i + 2]) - f.getlength(txt[i + 1]) + tr if i + 1 < len(txt) else f.getlength(ch) for i, ch in enumerate(txt)]
 
 def text_width(t, size):
-    f = font(size); return sum(_adv(f, t, TRACK * size))
+    f = font(size); return sum(_adv(f, t, track() * size))
 
 def segments(line):
     """'Walking *without my phone*.' -> [('Walking ', white), ('without my phone', lime), ('.', white)]"""
@@ -74,10 +100,16 @@ def _wrap(line, size, maxw):
         res.append(s)
     return res
 
+def curly(t):
+    """Typewriter quotes to typographic ones (I'm -> I’m), as a serif wants them. *lime* markers are ignored."""
+    t = re.sub(r"(^|[\s(])(\*?)'(?!\d{2}s?\b)", '\\1\\2‘', t).replace("'", '’')   # opening ‘, everything else ’ (it’s, ’25)
+    return re.sub(r'(^|[\s(])(\*?)"', '\\1\\2“', t).replace('"', '”')
+
 def layout(lines, size, maxw, lh=1.28, ls=None):
     """Text items (dx, dy relative to the block anchor) for a block of lines.
     ls: optional scale per line (a remake whose rows have different sizes, e.g. a small 'he is' above a big 'DISCIPLINED.')."""
     rows = []
+    lines = [curly(ln) for ln in lines]
     for i, ln in enumerate(lines):
         sz = int(round(size * (ls[i] if ls and i < len(ls) else 1)))
         rows += [(w, sz) for w in wrap(ln, sz, maxw)]
@@ -96,7 +128,7 @@ def draw_text(a, items, anchor):
         m = Image.new('L', (W, H), 0)
         for it in items:
             if it['color'] != col: continue
-            f = font(it['size']); txt = it['text']; adv = _adv(f, txt, TRACK * it['size'])
+            f = font(it['size']); txt = it['text']; adv = _adv(f, txt, track() * it['size'])
             asc, desc = f.getmetrics(); x = cx + it['dx'] - sum(adv) / 2; y = cy + it['dy'] - (asc + desc) / 2
             d = ImageDraw.Draw(m)
             for ch, ad in zip(txt, adv): d.text((x, y), ch, font=f, fill=255); x += ad
