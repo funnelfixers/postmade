@@ -30,8 +30,30 @@ LIME = ACCENT = '#E8FE84'; WHITE = '#FFFFFF'; ACCENT_GLOW = False
 FONT = 'SerifMedium'; TRACK = -0.02   # Medium: Regular's hairlines got lost at 42 px after grade, fringe and Instagram's compression
 FPS = 30
 
+# Raoul's own licensed font (Advercase, 2026-12-14), uploaded on Merk to the volume, never in the (public) repo.
+# When present it replaces the content serif; Noto Serif Condensed stays the fallback.
+CUSTOM = os.path.join(os.environ.get('DATA_DIR', '/data'), 'brand', 'fonts')
+
+def custom_font():
+    """Path of the uploaded content font, or None."""
+    for ext in ('otf', 'ttf'):
+        p = os.path.join(CUSTOM, f'content.{ext}')
+        if os.path.exists(p): return p
+    return None
+
+def track():
+    """Letter spacing of content text: the uploaded font as designed, the Noto fallback a bit tighter."""
+    return 0.0 if custom_font() else TRACK
+
 _fonts = {}
-def font(size, name=FONT):
+def font(size, name=None):
+    name = name or FONT
+    if name in ('Serif', 'SerifMedium'):
+        cp = custom_font()
+        if cp:
+            k = (cp, os.path.getmtime(cp), size)
+            if k not in _fonts: _fonts[k] = ImageFont.truetype(cp, size)
+            return _fonts[k]
     k = (name, size)
     if k not in _fonts:
         path = os.path.join(E, 'fonts', {'Serif': 'NotoSerifCondensed-Regular.ttf', 'SerifMedium': 'NotoSerifCondensed-Medium.ttf',
@@ -43,7 +65,7 @@ def _adv(f, txt, tr):
     return [f.getlength(txt[i:i + 2]) - f.getlength(txt[i + 1]) + tr if i + 1 < len(txt) else f.getlength(ch) for i, ch in enumerate(txt)]
 
 def text_width(t, size):
-    f = font(size); return sum(_adv(f, t, TRACK * size))
+    f = font(size); return sum(_adv(f, t, track() * size))
 
 def segments(line):
     """'Walking *without my phone*.' -> [('Walking ', white), ('without my phone', lime), ('.', white)]"""
@@ -106,7 +128,7 @@ def draw_text(a, items, anchor):
         m = Image.new('L', (W, H), 0)
         for it in items:
             if it['color'] != col: continue
-            f = font(it['size']); txt = it['text']; adv = _adv(f, txt, TRACK * it['size'])
+            f = font(it['size']); txt = it['text']; adv = _adv(f, txt, track() * it['size'])
             asc, desc = f.getmetrics(); x = cx + it['dx'] - sum(adv) / 2; y = cy + it['dy'] - (asc + desc) / 2
             d = ImageDraw.Draw(m)
             for ch, ad in zip(txt, adv): d.text((x, y), ch, font=f, fill=255); x += ad

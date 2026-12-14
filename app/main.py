@@ -86,6 +86,53 @@ async def put_brand(req: Request):
     b = await req.json(); b.pop('id', None)
     return db.put('settings', 'brand', b)
 
+# ---------- own content font (a licensed font file stays on the volume, never in the public repo) ----------
+def _font_info():
+    p = render.custom_font()
+    if not p: return {'font': None}
+    from PIL import ImageFont
+    fam, sty = ImageFont.truetype(p, 20).getname()
+    return {'font': f'{fam} {sty}'.replace(' Regular', '').strip(), 'v': int(os.path.getmtime(p))}
+
+@app.get('/api/brand/font')
+def font_info():
+    return _font_info()
+
+@app.post('/api/brand/font')
+async def font_upload(file: UploadFile = File(...)):
+    ext = (file.filename or '').rsplit('.', 1)[-1].lower()
+    if ext not in ('otf', 'ttf'): raise HTTPException(400, 'Kies een .otf- of .ttf-bestand')
+    data = await file.read()
+    if len(data) > 8_000_000: raise HTTPException(400, 'Bestand te groot')
+    os.makedirs(render.CUSTOM, exist_ok=True)
+    tmp = os.path.join(render.CUSTOM, f'upload.{ext}')
+    with open(tmp, 'wb') as f: f.write(data)
+    try:
+        from PIL import ImageFont
+        f = ImageFont.truetype(tmp, 40)
+        if f.getlength('Sorry. I’m busy.') <= 0: raise ValueError
+    except Exception:
+        os.remove(tmp); raise HTTPException(400, 'Dit is geen bruikbaar lettertype')
+    for e in ('otf', 'ttf'):
+        old = os.path.join(render.CUSTOM, f'content.{e}')
+        if os.path.exists(old): os.remove(old)
+    os.replace(tmp, os.path.join(render.CUSTOM, f'content.{ext}'))
+    return _font_info()
+
+@app.delete('/api/brand/font')
+def font_delete():
+    for e in ('otf', 'ttf'):
+        p = os.path.join(render.CUSTOM, f'content.{e}')
+        if os.path.exists(p): os.remove(p)
+    return {'font': None}
+
+@app.get('/api/brand/font/file')
+def font_file():
+    """The uploaded font for the editor preview (behind the login, like everything under /api)."""
+    p = render.custom_font()
+    if not p: raise HTTPException(404, 'Geen eigen lettertype')
+    return FileResponse(p, media_type='font/otf' if p.endswith('otf') else 'font/ttf', headers={'Cache-Control': 'private, max-age=31536000'})
+
 @app.get('/api/brand/voice')
 def voice_status():
     return {'edits': voice.edit_count()}

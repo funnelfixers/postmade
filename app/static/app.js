@@ -798,6 +798,23 @@ $('#voiceGo').onclick = async () => {
 function brandDirty(d) { const b = $('#brandSave'); b.disabled = !d; b.parentElement.classList.toggle('hidden', !d); }
 $('#brandSave').onclick = async () => { await saveBrand(); toast('Opgeslagen'); };
 $('#keyWarn').onclick = () => tab('brand');
+// own content font (Merk > Lettertype): shown in the Merk row and used by the editor preview, like the render
+async function loadFont() {
+  const r = await api('/api/brand/font').catch(() => ({font: null}));
+  $('#fontName').textContent = r.font || 'Noto Serif Condensed';
+  $('#fontNote').textContent = r.font ? '· eigen lettertype' : '· standaard';
+  $('#fontDel').classList.toggle('hidden', !r.font);
+  let st = $('#pcFace'); if (!st) { st = document.createElement('style'); st.id = 'pcFace'; document.head.appendChild(st); }
+  st.textContent = r.font ? `@font-face{font-family:PC;src:url(/api/brand/font/file?v=${r.v});font-display:swap}` : '';
+  document.body.classList.toggle('pc', !!r.font);
+}
+$('#fontFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const fd = new FormData(); fd.append('file', f);
+  try { await api('/api/brand/font', {method: 'POST', body: fd}); await loadFont(); toast('Lettertype staat erin. Nieuwe renders gebruiken het.'); }
+  catch (err) { toast(err.message); }
+};
+$('#fontDel').onclick = async () => { if (!confirm('Terug naar Noto Serif Condensed?')) return; await api('/api/brand/font', {method: 'DELETE'}); loadFont(); };
 
 async function loadStatus() {
   STATUS = await api('/api/status'); const k = STATUS.keys, all = k.claude && k.whisper && k.apify;
@@ -806,6 +823,6 @@ async function loadStatus() {
 async function boot() {
   try { await loadStatus(); } catch (e) { return; }
   if (!STATUS.authed) return showLogin();
-  $('#app').classList.remove('hidden'); loadItems(); loadInspo();
+  $('#app').classList.remove('hidden'); loadItems(); loadInspo(); loadFont();
 }
 boot();
