@@ -300,7 +300,7 @@ function renderItem(it) {
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
   if (has) h += publishView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
-  h += `<div class="linkrow">${has ? `<a href="${reel ? it.media.video : it.media.zip}" download>Download</a>` : ''}${has && it.media.clean ? `<a href="${it.media.clean}" download>Zonder tekst</a>` : ''}<button id="archItem">${it.archived ? 'Terugzetten' : 'Archiveren'}</button><button class="danger" id="delItem">Verwijderen</button></div>`;
+  h += `<div class="linkrow">${has ? `<a id="save" href="${reel ? it.media.video : it.media.zip}" download>Bewaar in Foto's</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Zonder tekst</a>` : ''}<button id="archItem">${it.archived ? 'Terugzetten' : 'Archiveren'}</button><button class="danger" id="delItem">Verwijderen</button></div>`;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Maak reel</button><button class="btn" data-make="carousel">Maak carousel</button></div>`;
   b.innerHTML = h; bindItem(it); growAll(b);
 }
@@ -389,23 +389,44 @@ function bindItem(it) {
     if (!(navigator.canShare && navigator.canShare({files: SHARE.files}))) return toast('Delen kan hier niet. Gebruik Download.');
     navigator.share({files: SHARE.files}).then(() => toast('Caption staat op je klembord')).catch(e => { if (e.name !== 'AbortError') toast(e.message); });
   });
+  // Download: on a phone the share sheet with the real photo/video files offers "Bewaar N afbeeldingen" / "Bewaar video",
+  // so it lands in the camera roll in full quality. Where files can't be shared (desktop) the link downloads the file/zip as before.
+  const saveTap = (sel, clean) => on(sel, e => {
+    if (!canShareFiles()) return;   // let the plain download happen
+    e.preventDefault();
+    const k = shareKey(it, clean), c = SAVE[k];
+    if (!c?.files) { prepFiles(it, clean); return toast(c ? 'Nog even laden, tik zo nog een keer' : 'Even klaarzetten, tik zo nog een keer'); }
+    navigator.share({files: c.files}).catch(err => { if (err.name !== 'AbortError') toast(err.message); });
+  });
+  saveTap('#save', false); saveTap('#saveClean', true);
   if ($('#share')) prepShare(it);
 }
+const canShareFiles = () => { try { return !!(navigator.canShare && navigator.canShare({files: [new File([''], 'x.jpg', {type: 'image/jpeg'})]})); } catch (e) { return false; } };
 let SHARE = {key: null, files: null};
-const shareKey = it => it.id + ':' + it.version;
+const SAVE = {};   // shareKey -> {files}: fetched once per item version, shared by "Deel naar Instagram" and "Bewaar in Foto's"
+const shareKey = (it, clean) => it.id + ':' + it.version + (clean ? ':clean' : '');
+async function prepFiles(it, clean) {
+  const key = shareKey(it, clean); if (SAVE[key]) return SAVE[key].p;
+  const reel = it.kind === 'reel', urls = reel ? [it.media.video] : clean ? it.media.clean_slides || [] : it.media.slides;
+  const c = SAVE[key] = {files: null};
+  c.p = (async () => {
+    if (!urls.length) throw new Error('Geen losse bestanden');
+    const files = await Promise.all(urls.map(async (u, i) => {
+      const r = await fetch(u); if (!r.ok) throw new Error('Bestand niet gevonden');
+      const bl = await r.blob(), ext = (u.split('?')[0].match(/\.(\w+)$/) || [, reel ? 'mp4' : 'jpg'])[1].toLowerCase();
+      return new File([bl], reel ? 'reel.mp4' : `slide-${String(i + 1).padStart(2, '0')}${clean ? '-zonder-tekst' : ''}.${ext}`,
+                      {type: reel ? 'video/mp4' : ext === 'png' ? 'image/png' : 'image/jpeg'});
+    }));
+    c.files = files; return files;
+  })().catch(e => { delete SAVE[key]; throw e; });
+  return c.p;
+}
 async function prepShare(it) {
   const key = shareKey(it); if (SHARE.key === key) return;
   SHARE = {key, files: null};
   const btn = $('#share'); if (btn) { btn.disabled = true; btn.lastChild.textContent = 'Klaarzetten…'; }
-  try {
-    const reel = it.kind === 'reel', urls = reel ? [it.media.video] : it.media.slides;
-    const files = await Promise.all(urls.map(async (u, i) => {
-      const r = await fetch(u); if (!r.ok) throw new Error('Bestand niet gevonden');
-      const bl = await r.blob();
-      return new File([bl], reel ? 'reel.mp4' : `slide-${String(i + 1).padStart(2, '0')}.jpg`, {type: reel ? 'video/mp4' : 'image/jpeg'});
-    }));
-    if (SHARE.key === key) SHARE.files = files;
-  } catch (e) { if (SHARE.key === key) SHARE.key = null; }
+  try { const files = await prepFiles(it, false); if (SHARE.key === key) SHARE.files = files; }
+  catch (e) { if (SHARE.key === key) SHARE.key = null; }
   const b = $('#share'); if (b && OPEN === it.id) { b.disabled = false; b.lastChild.textContent = 'Deel naar Instagram'; }
 }
 

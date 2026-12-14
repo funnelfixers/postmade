@@ -421,10 +421,16 @@ def item_thumb(iid: str):
         os.replace(tmp, out)
     return FileResponse(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
 
+def _clean_slides(o):
+    """the carousel slides without text, as single images (the zip sits next to their folder)"""
+    d = os.path.join(os.path.dirname(o['clean']), 'zonder-tekst') if o.get('clean') else None
+    if not d or not os.path.isdir(d): return []
+    return [media_url(os.path.join(d, f)) for f in sorted(os.listdir(d)) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
+
 def _item_view(it):
     it = dict(it); o = it.get('outputs') or {}
     it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
-                   'slides': [media_url(s) for s in o.get('slides', [])]}
+                   'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
     ra = (it.get('ref') or {}).get('audio')
     it['media']['audio'] = media_url(ra) if ra and os.path.exists(ra) else None
     if it.get('ref'):
