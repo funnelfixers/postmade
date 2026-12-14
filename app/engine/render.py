@@ -587,7 +587,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS[v0]')
         graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
-        gr = max(0, round(4 * look.style().GRAIN)) if look.ON else 4   # grain strength of the style
+        gr = max(0, round(4 * look.grain())) if look.ON else 4   # grain: style x Grain slider on Merk
         graph.append(f'[w]{retro_vf()}' + (f'noise=c0s={gr}:c0f=t' if gr else 'null') + '[vout]')
         cmd += ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
         cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(fps),
@@ -712,7 +712,7 @@ def photo_grade_vf(clip):
     return look.vf(clip, LUT_VIDEO) if look.ON else light.vf(clip) + f"lut3d='{LUT_PHOTO}'"
 
 def finish(a, seed=1, vig=0.25, grain=0.008):
-    if look.ON: st = look.style(); vig *= st.VIG; grain *= st.GRAIN   # the style's grain and vignette
+    if look.ON: vig *= look.style().VIG; grain *= look.grain()   # the style's vignette, grain: style x Grain slider
     """Photos with the house look: the grade is already in the clip's look LUT (same as reels), so only vignette + fine grain."""
     h, w, _ = a.shape
     yy, xx = np.mgrid[0:h, 0:w]; v = 1 - vig * (((xx - w / 2) / (w / 1.2)) ** 2 + ((yy - h / 2) / (h / 1.2)) ** 2); a = a * v[..., None]
@@ -750,7 +750,7 @@ def feed_preview(entries, cols=3, rows=3, tw=240, th=320, style=None):
                                       f'scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                                      capture_output=True).stdout
                 a = np.frombuffer(raw, np.uint8).reshape(th, tw, 3).astype(np.float32) / 255
-                with look.preview_style(style): _tiles[key] = finish(look.preview(clip, LUT_VIDEO, a, {}), seed=k)
+                with look.preview_style(style): _tiles[key] = finish(look.preview(clip, LUT_VIDEO, a, {}), seed=k, grain=0)   # grain: added live on the page
             a = _tiles[key]
         except Exception as e:
             print('feed preview failed:', clip, e, flush=True); continue

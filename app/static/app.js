@@ -887,7 +887,7 @@ $('#fontFile').onchange = async e => {
 $('#fontDel').onclick = async () => { if (!confirm('Terug naar Noto Serif Condensed?')) return; await api('/api/brand/font', {method: 'DELETE'}); loadFont(); };
 
 // Merk > Huislook: a style for the whole feed (look.STYLES: film LUT, target, grain, vignette) + sliders on top (look.feed)
-const LOOK_K = [['b', 'Helderheid'], ['c', 'Contrast'], ['s', 'Kleur'], ['w', 'Warmte']];
+const LOOK_K = [['b', 'Helderheid'], ['c', 'Contrast'], ['s', 'Kleur'], ['w', 'Warmte'], ['g', 'Grain']];
 let LOOK = {}, LOOK_SAVED = '{}', lookT, LOOK_STYLES = [], LOOK_ST = 'retro', LOOK_ST_SAVED = 'retro';
 const LOOK_BASES = {};   // style -> ImageData of the 9-post grid (false while loading)
 async function loadLook() {
@@ -943,6 +943,15 @@ function lookPreview() {
     if (c) { r = 0.42 + (r - 0.42) * cf; g = 0.42 + (g - 0.42) * cf; bl = 0.42 + (bl - 0.42) * cf; }
     if (sa) { const l = 0.2126 * r + 0.7152 * g + 0.0722 * bl; r = l + (r - l) * sf; g = l + (g - l) * sf; bl = l + (bl - l) * sf; }
     d[i] = cl(r * wr) * 255; d[i + 1] = cl(g * wg) * 255; d[i + 2] = cl(bl * wb) * 255; d[i + 3] = 255;
+  }
+  // grain like render.finish: monochrome, strongest in the mid tones; strength = style grain x Grain slider
+  const gs = LOOK.g || 0, st0 = LOOK_STYLES.find(x => x.id === LOOK_ST), gk = (st0 ? st0.grain : 1) * (gs < 0 ? 1 + gs : 1 + 2 * gs);
+  if (gk > 0.01) {
+    let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < d.length; i += 4) {
+      const n = (rnd() + rnd() + rnd() - 1.5) * 2 * 0.008 * gk * 255, l = (d[i] + d[i + 1] + d[i + 2]) / 765, m = 0.5 + Math.max(0, 1 - Math.abs(l - 0.4) * 2);
+      d[i] += n * m; d[i + 1] += n * m; d[i + 2] += n * m;
+    }
   }
   cv.getContext('2d').putImageData(out, 0, 0);
 }

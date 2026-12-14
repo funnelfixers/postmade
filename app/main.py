@@ -137,7 +137,7 @@ def font_file():
 @app.get('/api/brand/look')
 def look_get():
     from .engine import look
-    return {'look': look.feed(), 'style': look.style_key(), 'styles': look.styles()}
+    return {'look': {**look.feed(), **({'g': look.grain_slider()} if look.grain_slider() else {})}, 'style': look.style_key(), 'styles': look.styles()}
 
 _regrade = [None]
 @app.put('/api/brand/look')
@@ -145,11 +145,12 @@ async def look_put(req: Request):
     from .engine import look
     import threading
     body = await req.json()
-    f = look.set_feed(body.get('look') or {}, body.get('style') or look.style_key())
+    lk = body.get('look') or {}
+    f = look.set_feed(lk, body.get('style') or look.style_key(), lk.get('g') or 0)
     # every library clip is regraded with the new setting in the background (renders before that grade on the fly, same look)
     if not (_regrade[0] and _regrade[0].is_alive()):
         _regrade[0] = threading.Thread(target=jobs.grade_backlog, daemon=True); _regrade[0].start()
-    return {'look': look.feed(), 'style': look.style_key()}
+    return {'look': {**look.feed(), **({'g': look.grain_slider()} if look.grain_slider() else {})}, 'style': look.style_key()}
 
 def _feed_tiles():
     """(clip file, time) of the cover shot of the last 9 posts, newest first, like the Instagram grid."""
@@ -177,7 +178,7 @@ def look_base(style: str = ''):
     st = style if style in look.STYLES else look.style_key()
     tiles = _feed_tiles()
     if not tiles: raise HTTPException(404, 'Nog geen posts')
-    key = hashlib.sha1(json.dumps([tiles, look.LOOK_V, st, [os.path.getmtime(f) for f, _ in tiles]]).encode()).hexdigest()[:12]
+    key = hashlib.sha1(json.dumps([tiles, look.LOOK_V, st, 'nograin', [os.path.getmtime(f) for f, _ in tiles]]).encode()).hexdigest()[:12]
     d = os.path.join(config.DATA, 'brand'); p = os.path.join(d, f'look-base-{st}-{key}.jpg')
     if not os.path.exists(p):
         os.makedirs(d, exist_ok=True)
