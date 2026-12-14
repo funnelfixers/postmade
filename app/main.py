@@ -557,7 +557,6 @@ def _layers(x):
             L = {'lines': lines, 'x': round(max(0.0, min(1.0, float(t.get('x', 0.5)))), 4), 'y': round(max(0.0, min(1.0, float(t.get('y', 0.5)))), 4)}
             if t.get('size'): L['size'] = int(max(12, min(240, float(t['size']))))
             if t.get('w'): L['w'] = round(max(0.15, min(0.94, float(t['w']))), 4)
-            if t.get('fx') in render.FX: L['fx'] = t['fx']   # text style: 'fish' = fisheye
         except (TypeError, ValueError): continue
         out.append(L)
     return out

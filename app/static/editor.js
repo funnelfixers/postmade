@@ -154,7 +154,9 @@ const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()
    A layer is {lines, x, y, size?, w?, fx?}: x/y = its centre as a share of the frame, w = wrap width (share of the width).
    The render draws it with the same layout (render.free_text), so where it sits here is where it sits in the post. */
 const layerCopy = ls => (ls || []).map(t => ({...t, lines: [...(t.lines || [])]}));
-const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null, fx: t.fx || null}));
+const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null}));
+/* fisheye is a look for ONE text on the image (Raoul, 2026-12-14): only on the main text, and only while there are no extra texts */
+const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim()));
 /* the words as HTML; with an effect (fisheye) the server's exact render of them lies on top of the invisible words (render.text_png) */
 function textInner(b, size, sc, w) {
   if (!b.fx) return rowsHtml(b);
@@ -435,13 +437,14 @@ const TOOLS = {
   none: [['add', 'Clip', IC.plus], ['text', 'Tekst', IC.text], ['size', 'Tekstgrootte', IC.size]],
   shot: [['frame', 'Beeld', IC.frame], ['adjust', 'Aanpassen', IC.adjust], ['split', 'Knip', IC.split], ['speed', 'Snelheid', IC.speed], ['replace', 'Vervang', IC.swap], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
   block: [['edit', 'Bewerk', IC.edit], ['addl', 'Tekst +', IC.addt], ['bsmall', 'Kleiner', IC.size], ['bbig', 'Groter', IC.size], ['fx', 'Fisheye', IC.fish], ['center', 'Midden', IC.center], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
-  layer: [['edit', 'Bewerk', IC.edit], ['bsmall', 'Kleiner', IC.size], ['bbig', 'Groter', IC.size], ['fx', 'Fisheye', IC.fish], ['center', 'Midden', IC.center], ['del', 'Verwijder', IC.del]]
+  layer: [['edit', 'Bewerk', IC.edit], ['bsmall', 'Kleiner', IC.size], ['bbig', 'Groter', IC.size], ['center', 'Midden', IC.center], ['del', 'Verwijder', IC.del]]
 };
 const selLayer = () => ED.sel?.type === 'layer' ? ED.blocks[ED.sel.i]?.layers?.[ED.sel.j] : null;
 function drawTools() {
   const kind = ED.sel?.type || 'none';
   const fxOn = (selLayer() || (kind === 'block' && ED.blocks[ED.sel.i]) || {}).fx;
-  const items = TOOLS[kind].map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
+  const blk = kind === 'block' ? ED.blocks[ED.sel.i] : null;
+  const items = TOOLS[kind].filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
   $('#edTools').innerHTML = (ED.sel ? `<button class="bk" data-tool="back" aria-label="Terug">${svg(IC.back)}</button>` : '') + items;
   $$('#edTools [data-tool]').forEach(b => b.onclick = () => tool(b.dataset.tool));
 }
@@ -454,7 +457,6 @@ function tool(k) {
     if (k === 'edit') return openLayerEd(i, sel.j);
     edPush();
     if (k === 'bsmall' || k === 'bbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || ED_SIZE[ED.size]) * (k === 'bbig' ? 1.15 : 1 / 1.15))));
-    if (k === 'fx') L.fx = L.fx ? null : 'fish';
     if (k === 'center') { L.x = 0.5; L.y = 0.5; }
     if (k === 'del') { ED.blocks[i].layers.splice(sel.j, 1); ED.sel = null; return redraw(); }
     drawTools(); return drawText(ED.T, true);
@@ -487,8 +489,8 @@ function tool(k) {
   if (b) {
     if (k === 'edit') return openTextEd(i);
     if (k === 'center') { edPush(); b.y = null; return drawText(); }
-    if (k === 'fx') { edPush(); b.fx = b.fx ? null : 'fish'; drawTools(); return drawText(ED.T, true); }
-    if (k === 'addl') return askText('', lines => {   // one more text at the same moment, free to drag anywhere
+    if (k === 'fx') { if (!fishOk(b)) return toast('Fisheye werkt met één tekst. Haal eerst de extra teksten weg.'); edPush(); b.fx = b.fx ? null : 'fish'; drawTools(); return drawText(ED.T, true); }
+    if (k === 'addl') return b.fx ? toast('Fisheye is één tekst. Zet fisheye uit om meer tekst toe te voegen.') : askText('', lines => {   // one more text at the same moment, free to drag anywhere
       if (!lines.length) return;
       edPush(); b.layers = b.layers || []; b.layers.push({lines, x: 0.5, y: (b.y ?? 0.5) > 0.4 ? 0.3 : 0.7});
       ED.sel = {type: 'layer', i, j: b.layers.length - 1}; redraw(); if (ED.T < b.t0 || ED.T >= b.t1) edSeek(b.t0 + 0.01);
@@ -918,7 +920,7 @@ function cStripDraw() {
   $('#cStrip .sel')?.scrollIntoView({inline: 'center', block: 'nearest'});
 }
 const C_TOOLS = [['text', 'Tekst', IC.text], ['fill', 'Vullen', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l-2-2M15 8l2-2M9 16l-2 2M15 16l2 2"/>'], ['moment', 'Moment', IC.speed], ['replace', 'Vervang', IC.swap], ['left', 'Eerder', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Grootte', IC.size], ['del', 'Verwijder', IC.del]];
-const L_TOOLS = [['ledit', 'Bewerk', IC.edit], ['lsmall', 'Kleiner', IC.size], ['lbig', 'Groter', IC.size], ['lfx', 'Fisheye', IC.fish], ['lcenter', 'Midden', IC.center], ['ldel', 'Verwijder', IC.del]];
+const L_TOOLS = [['ledit', 'Bewerk', IC.edit], ['lsmall', 'Kleiner', IC.size], ['lbig', 'Groter', IC.size], ['lcenter', 'Midden', IC.center], ['ldel', 'Verwijder', IC.del]];
 const cLayer = () => CS.lsel == null ? null : CS.slides[CS.i]?.layers?.[CS.lsel] || null;
 function cToolsDraw() {
   const s = CS.slides[CS.i], tg = cTgt(), c = tg ? ED.lib[tg.clip_id] : null, L = cLayer();
@@ -927,8 +929,8 @@ function cToolsDraw() {
     $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
     return;
   }
-  const fxOk = s && s.lines.length && !CS.tp && !s.layout;   // the fisheye on the slide's own text (not on the Threads card or a magazine layout)
-  $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ['addl', 'Tekst +', IC.addt], ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
+  const fxOk = s && s.lines.length && !CS.tp && !s.layout && fishOk(s);   // the fisheye on the slide's own text (not on the Threads card or a magazine layout)
+  $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ...(s?.fx ? [] : [['addl', 'Tekst +', IC.addt]]), ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
     .filter(([k]) => k !== 'fill' || (c && (tg.sc || tg.px != null || tg.py != null)))
     .filter(([k]) => !(s?.grid && CS.tile == null && k === 'replace'))
     .map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && s?.fx ? 'on' : ''}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
@@ -953,16 +955,16 @@ function cTool(k) {
     if (k === 'ledit') return askText(L.lines.join('\n'), lines => { cPush(); if (!lines.length) { s.layers.splice(CS.lsel, 1); CS.lsel = null; } else L.lines = lines; cDraw(); });
     cPush();
     if (k === 'lsmall' || k === 'lbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || C_SIZE[CS.size]) * (k === 'lbig' ? 1.15 : 1 / 1.15))));
-    if (k === 'lfx') L.fx = L.fx ? null : 'fish';
     if (k === 'lcenter') { L.x = 0.5; L.y = 0.5; L.w = null; }
     if (k === 'ldel') { s.layers.splice(CS.lsel, 1); CS.lsel = null; }
     return cDraw();
   }
+  if (k === 'addl' && s.fx) return toast('Fisheye is één tekst. Zet fisheye uit om meer tekst toe te voegen.');
   if (k === 'addl') return askText('', lines => {   // one more text on this slide, free to drag anywhere
     if (!lines.length) return;
     cPush(); s.layers = s.layers || []; s.layers.push({lines, x: 0.5, y: (s.y ?? 0.5) > 0.4 ? 0.25 : 0.75}); CS.lsel = s.layers.length - 1; CS.tsel = false; cDraw();
   });
-  if (k === 'fx') { cPush(); s.fx = s.fx ? null : 'fish'; return cDraw(); }
+  if (k === 'fx') { if (!fishOk(s)) return toast('Fisheye werkt met één tekst. Haal eerst de extra teksten weg.'); cPush(); s.fx = s.fx ? null : 'fish'; return cDraw(); }
   const tg = cTgt();
   if (k === 'fill') { if (!tg) return; cPush(); tg.sc = tg.px = tg.py = null; return cDraw(); }
   if (k === 'text') return askText(s.lines.join('\n'), lines => { cPush(); s.lines = lines; cDraw(); });

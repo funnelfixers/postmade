@@ -134,3 +134,4 @@ body.pc .ed-blk:not(.tp),body.pc .ed-texted textarea{letter-spacing:0}
 .ed-snap b.on{border-color:var(--lime);background:none;width:16px;height:16px;margin:-8px 0 0 -8px}
 #edTools button.on,#cTools button.on{color:var(--lime)}
 .ed-bar b{font-weight:600;opacity:.7}
+.ed-blk.fxon{line-height:1.02}

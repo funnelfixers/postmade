@@ -123,6 +123,8 @@ def layout(lines, size, maxw, lh=1.28, ls=None):
 
 FISH = 0.5   # fisheye strength: the middle of the text comes out 1/(1-FISH) = 2x bigger, the edges stay put (editor preview uses the same code)
 FX = ('fish',)
+LH_FISH = 1.02   # fisheye: rows tight together, so the whole text reads as one ball (Raoul's example, 2026-12-14)
+def lh_of(fx): return LH_FISH if fx == 'fish' else 1.28
 
 def text_box(items):
     """(x0, y0, x1, y1) of laid-out items relative to their anchor."""
@@ -136,7 +138,7 @@ def fish_map(items, anchor, W, H, k=FISH):
     x0, y0, x1, y1 = text_box(items)
     if x1 <= x0: return None
     cx, cy = anchor[0] + (x0 + x1) / 2, anchor[1] + (y0 + y1) / 2
-    R = max((x1 - x0) / 2, (y1 - y0) / 2 * 1.6) * 1.06
+    R = max((x1 - x0) / 2, (y1 - y0) / 2 * 1.25) * 1.04   # one circle over the whole text: rows near the top and bottom curve like a ball
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     dx, dy = xx - cx, yy - cy; r = np.sqrt(dx * dx + dy * dy); q = np.minimum(r / R, 1.0)
     f = np.where(r < R, (1 - k) + k * q, 1.0)   # source radius = r * ((1-k) + k*q): slower in the middle (magnified), 1 at the rim
@@ -169,11 +171,11 @@ def draw_text(a, items, anchor, fx=None):
         a = a * (1 - M) + C * M
     return a
 
-def free_text(lines, size, W, H, x, y, w=None, ls=None):
+def free_text(lines, size, W, H, x, y, w=None, ls=None, fx=None):
     """A text placed anywhere (editor: dragged, snapped to a collage tile or the centre): (items, anchor).
     x, y: the centre as a share of the frame; w: wrap width as a share of the width (0.8 = like a normal block).
     The centre is pulled in so the whole text stays inside the frame (3% margin), the same way the editor does."""
-    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls)
+    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx))
     m = W * 0.03
     cx = min(max(m + tw / 2, W * float(0.5 if x is None else x)), W - m - tw / 2)
     cy = min(max(m + th / 2, H * float(0.5 if y is None else y)), H - m - th / 2)
@@ -185,13 +187,13 @@ def layers(a, ls, size, W, H):
         lines = [l for l in (t.get('lines') or []) if l.strip()]
         if not lines: continue
         items, anchor = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'))
-        a = draw_text(a, items, anchor, t.get('fx'))
+        a = draw_text(a, items, anchor)
     return a
 
 def text_png(lines, size, w=None, fx=None, ls=None, W=1080):
     """Editor preview of a text with an effect: transparent PNG, W wide, the text's anchor in the middle.
     Same layout + draw_text as the render, so the preview is exactly what the slide/reel gets."""
-    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls)
+    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx))
     H = int(max(th * 2.4, size * 3)) // 2 * 2
     anchor = (W / 2, H / 2)
     lo = draw_text(np.zeros((H, W, 3), np.float32), items, anchor, fx); hi = draw_text(np.full((H, W, 3), 255, np.float32), items, anchor, fx)
@@ -624,7 +626,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         laid = []
         for b in blocks:
             size = int(b.get('size') or plan.get('text_size') or 42)
-            items, tw, th = layout(b['lines'], size, maxw, ls=b.get('ls'))
+            items, tw, th = layout(b['lines'], size, maxw, ls=b.get('ls'), lh=lh_of(b.get('fx')))
             if b.get('y') is not None: y = b['y']
             else:
                 face = None; wt = None
@@ -638,7 +640,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
             for t in b.get('layers') or []:   # extra texts at the same moment, each where it was dragged
                 lines = [l for l in (t.get('lines') or []) if l.strip()]
                 if lines:
-                    it_, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w')); laid.append((b, it_, anc, t.get('fx')))
+                    it_, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w')); laid.append((b, it_, anc, None))
             log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y} +{len(b.get("layers") or [])} layers')
         N = int(round(dur * fps))
         cmd = ['ffmpeg', '-v', 'error', '-y', '-i', base]; graph = []; k = 1
@@ -965,16 +967,16 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     if tbox:   # collage: the text in the middle of its own tile, shrunk until it fits there, on a soft dark patch
         x, y, cw, ch = tbox; sz = size
         while True:
-            items, tw, th = layout(s.get('lines', []), sz, cw * 0.84, ls=s.get('ls'))
+            items, tw, th = layout(s.get('lines', []), sz, cw * 0.84, ls=s.get('ls'), lh=lh_of(s.get('fx')))
             if (th <= ch * 0.86 and tw <= cw * 0.9) or sz <= 16: break
             sz -= 2
         a = text_scrim(a, x, y, cw, ch, tw, th)
         if items: a = draw_text(a, items, (x + cw / 2, y + ch / 2), s.get('fx'))
     elif s.get('grid') and s.get('tt') == -1 and s.get('lines'):   # collage text dragged off the tiles: exactly where it was left
-        items, anchor = free_text(s['lines'], size, W, H, s.get('x'), s.get('y'), s.get('w'), ls=s.get('ls'))
+        items, anchor = free_text(s['lines'], size, W, H, s.get('x'), s.get('y'), s.get('w'), ls=s.get('ls'), fx=s.get('fx'))
         a = draw_text(a, items, anchor, s.get('fx'))
     else:
-        items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'))
+        items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'), lh=lh_of(s.get('fx')))
         if items:
             y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
             a = draw_text(a, items, (W / 2, H * y), s.get('fx'))
