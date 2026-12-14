@@ -388,6 +388,7 @@ function renderItem(it) {
   if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Deel naar Instagram</button></div>
     <p class="subtle">Kies Instagram in het deelmenu, dan ${reel ? 'Reel' : 'Bericht'}. De caption staat al op je klembord: plakken, ${reel ? 'geluid toevoegen, ' : ''}posten of inplannen.</p>
     <div class="actions">${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Bewerken</button>` : ''}${it.publish?.status !== 'posted' ? `<button class="btn" id="posted">${CHECK_IC}Staat erop</button>` : ''}</div>`;
+  if (has && it.old_look) h += `<div class="state"><p>Gemaakt in een oudere look dan je huislook.</p><button class="btn small" id="relook">Zet in huislook</button></div>`;
   const src = it.ref?.url || it.request?.urls?.[0];
   if (src) h += `<div class="sec"><h3>Origineel</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Kopieer</button></div></div>`;
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
@@ -518,6 +519,7 @@ function bindItem(it) {
     if (it.kind === 'reel') { $('#pv')?.pause(); openEditor(it); }
     else openCarousel(it);
   });
+  on('#relook', async () => { try { await post(`/api/items/${it.id}/relook`); toast('Opnieuw maken in je huislook…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   on('#retry', async () => { await post(`/api/items/${it.id}/retry`); refreshOpen(true); });
   on('#delItem', async () => { if (await deleteItem(it.id)) $('#sheetBack').click(); });
   on('#archItem', async () => { $('#sheetBack').click(); setArchived(it.id, !it.archived); });
@@ -1069,8 +1071,20 @@ async function loadLook() {
   const r = await api('/api/brand/look').catch(() => ({look: {}}));
   LOOK = r.look || {}; LOOK_SAVED = JSON.stringify(LOOK);
   LOOK_STYLES = r.styles || []; LOOK_ST = LOOK_ST_SAVED = r.style || 'retro';
-  drawStyles(); drawLook(); lookPreview();
+  drawStyles(); drawLook(); lookPreview(); relookCount();
 }
+async function relookCount() {   // posts made before the current look: one button brings them all into it
+  const r = await api('/api/brand/look/relook').catch(() => ({n: 0}));
+  $('#relookRow').classList.toggle('hidden', !r.n);
+  $('#relookTxt').textContent = r.n === 1 ? '1 post is nog in een oudere look gemaakt.' : `${r.n} posts zijn nog in een oudere look gemaakt.`;
+}
+$('#relookAll').onclick = async () => {
+  if (LOOK_DIRTY()) return toast('Bewaar eerst je look.');
+  if (!confirm('Al je oude posts opnieuw maken in deze huislook? Teksten en clips blijven hetzelfde; de oude versies worden vervangen.')) return;
+  try { const r = await post('/api/brand/look/relook'); toast(`${r.n} posts worden opnieuw gemaakt. Dat gaat één voor één op de achtergrond.`); relookCount(); loadItems(); }
+  catch (e) { toast(e.message); }
+};
+const LOOK_DIRTY = () => JSON.stringify(LOOK) !== LOOK_SAVED || LOOK_ST !== LOOK_ST_SAVED;
 function drawStyles() {
   const cur = LOOK_STYLES.find(x => x.id === LOOK_ST);
   $('#lookSt').innerHTML = LOOK_STYLES.map(x => `<button type="button" data-st="${x.id}" class="${x.id === LOOK_ST ? 'on' : ''}">${esc(x.name)}</button>`).join('');
@@ -1134,7 +1148,7 @@ function lookPreview() {
 $('#lookSave').onclick = async () => {
   try {
     await put('/api/brand/look', {look: LOOK, style: LOOK_ST}); LOOK_SAVED = JSON.stringify(LOOK); LOOK_ST_SAVED = LOOK_ST; lookDirty();
-    toast('Bewaard. Je volgende content krijgt deze stijl; je library wordt op de achtergrond bijgewerkt.');
+    toast('Bewaard. Je volgende content krijgt deze stijl; je library wordt op de achtergrond bijgewerkt.'); relookCount();
   } catch (e) { toast(e.message); }
 };
 $('#lookReset').onclick = () => { LOOK = {}; LOOK_ST = 'retro'; drawStyles(); drawLook(); lookPreview(); };

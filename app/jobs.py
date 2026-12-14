@@ -597,18 +597,20 @@ def _beat_backfill(item_id, it):
     log(item_id, 'Cuts op de beat gezet')
     return db.update('items', item_id, plan=p)
 
-def do_render(item_id, **_):
+def do_render(item_id, relook=False, **_):
+    """relook: only bring the post into the current house look; its plan (clips, cuts, texts) stays exactly as it is."""
     it = db.get('items', item_id)
     try:
-        if it.get('kind') == 'reel' and it.get('ref') and not it.get('edited'):   # the example's cuts, measured with today's detector
+        if relook: pass
+        elif it.get('kind') == 'reel' and it.get('ref') and not it.get('edited'):   # the example's cuts, measured with today's detector
             try:
                 r2 = refs.fresh_cuts(it['ref'])
                 if r2 is not it['ref']:
                     p0 = dict(it.get('plan') or {}); p0['beat_v'] = 0   # a reel on its sound is timed again on the full set of cuts
                     it = db.update('items', item_id, ref=r2, plan=p0); log(item_id, f'Cuts van het voorbeeld opnieuw gemeten: {len(r2["analysis"]["cuts"])}')
             except Exception: traceback.print_exc()
-        it = _beat_backfill(item_id, it)
-        if it.get('kind') == 'reel' and not it.get('edited') and it.get('plan'):   # older plans too: nothing missing, nothing left out
+        if not relook: it = _beat_backfill(item_id, it)
+        if not relook and it.get('kind') == 'reel' and not it.get('edited') and it.get('plan'):   # older plans too: nothing missing, nothing left out
             try:
                 p = it['plan']; n0 = len(p.get('shots') or []); ids0 = [x.get('clip_id') for x in p.get('shots') or []]
                 _whole_plan(p, it.get('ref'), (it.get('request') or {}).get('mode') == 'remake')
@@ -620,10 +622,10 @@ def do_render(item_id, **_):
                     p['start_v'] = START_V
                     log(item_id, f'Plan aangevuld: {n0} -> {len(p["shots"])} shots'); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
-        if (it.get('request') or {}).get('effect') == 'silhouette' and it.get('plan') and ((it['plan'].get('effect') or {}).get('v') or 1) < FX_V:
+        if not relook and (it.get('request') or {}).get('effect') == 'silhouette' and it.get('plan') and ((it['plan'].get('effect') or {}).get('v') or 1) < FX_V:
             try: p = it['plan']; _pick_matte(item_id, p); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
-        db.update('items', item_id, status='rendering')
+        db.update('items', item_id, status='rendering'); lk = render.look.tag()
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
         ep = engine_plan(it); L = lambda m: log(item_id, m)
         if it['kind'] == 'reel':
@@ -656,7 +658,7 @@ def do_render(item_id, **_):
                     ps[x['pi']]['tt'] = x['tt']; got = True
             if got: it = db.update('items', item_id, plan=it['plan'])
         # write back the text positions the engine chose, so the editor shows them
-        db.update('items', item_id, status='ready', version=v, outputs=out, engine=ep, error=None)
+        db.update('items', item_id, status='ready', version=v, outputs=out, engine=ep, error=None, look=lk)
         L('Klaar')
         if it['kind'] == 'reel':
             from . import diag; threading.Thread(target=diag.base_report, args=(item_id,), daemon=True).start()

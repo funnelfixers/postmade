@@ -13,7 +13,7 @@ v1 targeted this; v2 is the bright retro film look below (see the targets).
 Everything is a per-pixel colour transform, so per clip it is baked into one 3D LUT (.cube) together with the
 light correction and the film LUT: rendering costs the same single lut3d as before.
 """
-import json, os, threading
+import hashlib, json, os, threading
 import numpy as np
 
 LOOK_V = 3           # bump when the grade changes: every clip is measured and graded again
@@ -102,6 +102,12 @@ def grain():
     """Grain strength (1 = the retro style's): the Grain slider when set (0 = none), else the style's own.
     Not part of the cube: grain is added in the finish pass, so changing it needs no regrade."""
     g = grain_slider(); return 0.0 if g is None else g * GRAIN_MAX   # Raoul: no grain unless he sets it himself
+
+def tag():
+    """Short id of the whole current look (version, style, sliders, grain): stored on a post when it renders,
+    so the app can tell which posts were made in an older look."""
+    if not ON: return 'off'
+    return hashlib.md5(json.dumps([LOOK_V, style_key(), feed(), grain_slider()], sort_keys=True).encode()).hexdigest()[:8]
 
 # ---------- feed adjustment (Merk > Huislook) ----------
 # Raoul's own taste on top of the house look, ONE setting for the whole feed (2026-12-14: per-post sliders gave every post its
