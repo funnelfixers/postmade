@@ -133,6 +133,37 @@ def font_file():
     if not p: raise HTTPException(404, 'Geen eigen lettertype')
     return FileResponse(p, media_type='font/otf' if p.endswith('otf') else 'font/ttf', headers={'Cache-Control': 'private, max-age=31536000'})
 
+# ---------- Merk > Huislook: one colour setting for the whole feed (look.feed) ----------
+@app.get('/api/brand/look')
+def look_get():
+    from .engine import look
+    return {'look': look.feed()}
+
+_regrade = [None]
+@app.put('/api/brand/look')
+async def look_put(req: Request):
+    from .engine import look
+    import threading
+    f = look.set_feed((await req.json()).get('look') or {})
+    # every library clip is regraded with the new setting in the background (renders before that grade on the fly, same look)
+    if not (_regrade[0] and _regrade[0].is_alive()):
+        _regrade[0] = threading.Thread(target=jobs.grade_backlog, daemon=True); _regrade[0].start()
+    return {'look': f}
+
+@app.get('/api/brand/look/preview.jpg')
+def look_preview(b: float = 0, c: float = 0, s: float = 0, w: float = 0):
+    """Six recent library videos through the house look with these (unsaved) slider values, as a small feed grid."""
+    from PIL import Image
+    import numpy as np
+    clips = [x['file'] for x in sorted(db.all('library'), key=lambda x: -(x.get('created') or 0))
+             if x.get('status') == 'ready' and x.get('kind') != 'photo' and x.get('file') and os.path.exists(x['file'])][:6]
+    if not clips: raise HTTPException(404, 'Nog geen video\'s in je library')
+    f = {k: max(-1.0, min(1.0, v)) for k, v in (('b', b), ('c', c), ('s', s), ('w', w)) if v}
+    a = render.feed_preview(clips, f)
+    import io
+    buf = io.BytesIO(); Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(buf, 'JPEG', quality=86)
+    return Response(buf.getvalue(), media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=600'})
+
 @app.get('/api/brand/voice')
 def voice_status():
     return {'edits': voice.edit_count()}

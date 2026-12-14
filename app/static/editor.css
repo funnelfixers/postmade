@@ -121,3 +121,5 @@ body.editing .toast{bottom:auto;top:calc(env(safe-area-inset-top) + 60px)}
 .tp-r svg{width:1.25em;height:1.25em;display:block}.tp-like{display:flex;align-items:center;gap:.25em;color:#FF3040}.tp-in{margin-left:auto}
 /* own uploaded font (body.pc): as designed, no extra tightening */
 body.pc .ed-blk:not(.tp),body.pc .ed-texted textarea{letter-spacing:0}
+
+.ed-note{font-size:12px;color:#8F8F8F;margin:8px 2px 0}

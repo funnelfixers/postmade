@@ -65,8 +65,9 @@ def _line_w(line, size, track):
     return sum(_word_w(w, size, track) for w in line) + sp * max(0, len(line) - 1)
 
 class Canvas:
-    def __init__(self, W, H, bg=PAPER):
-        self.W, self.H = W, H; self.im = Image.new('RGB', (W, H), bg); self.text_on = True
+    def __init__(self, W, H, bg=None):
+        # paper in the feed's light: same fade and warm cast as the footage (and the Merk setting), not a clean screen white
+        self.W, self.H = W, H; self.im = Image.new('RGB', (W, H), bg or render.look.paper(PAPER, render.LUT_VIDEO)); self.text_on = True
 
     def rect(self, box, col):
         ImageDraw.Draw(self.im).rectangle([round(v) for v in box], fill=col)

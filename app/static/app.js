@@ -769,7 +769,7 @@ async function loadBrand() {
   $$('#tab-brand > label [data-b]').forEach(t => { t.value = BRAND[t.dataset.b] || ''; }); growAll($('#tab-brand'));
   $$('[data-b]').forEach(t => t.oninput = () => brandDirty(true));
   $('#igHandle').value = BRAND.ig_handle || '';
-  voiceEdits();
+  voiceEdits(); loadLook();
 }
 async function voiceEdits() {
   const v = await api('/api/brand/voice').catch(() => ({edits: 0}));
@@ -815,6 +815,35 @@ $('#fontFile').onchange = async e => {
   catch (err) { toast(err.message); }
 };
 $('#fontDel').onclick = async () => { if (!confirm('Terug naar Noto Serif Condensed?')) return; await api('/api/brand/font', {method: 'DELETE'}); loadFont(); };
+
+// Merk > Huislook: one colour setting for the whole feed (render: look.feed, baked into every clip's grade)
+const LOOK_K = [['b', 'Helderheid'], ['c', 'Contrast'], ['s', 'Kleur'], ['w', 'Warmte']];
+let LOOK = {}, LOOK_SAVED = '{}', lookT;
+async function loadLook() {
+  const r = await api('/api/brand/look').catch(() => ({look: {}}));
+  LOOK = r.look || {}; LOOK_SAVED = JSON.stringify(LOOK); drawLook(); lookPreview();
+}
+function drawLook() {
+  $('#lookSl').innerHTML = LOOK_K.map(([k, l]) => { const v = Math.round((LOOK[k] || 0) * 100);
+    return `<label class="lk-sl"><span>${l}</span><input type="range" min="-100" max="100" step="1" value="${v}" data-lk="${k}"><b>${v}</b></label>`; }).join('');
+  $$('[data-lk]').forEach(r => r.oninput = () => {
+    const v = Math.abs(+r.value) < 4 ? 0 : +r.value / 100;
+    if (v) LOOK[r.dataset.lk] = v; else delete LOOK[r.dataset.lk];
+    r.nextElementSibling.textContent = Math.round(v * 100); lookDirty(); clearTimeout(lookT); lookT = setTimeout(lookPreview, 350);
+  });
+  lookDirty();
+}
+function lookDirty() { $('#lookSave').disabled = JSON.stringify(LOOK) === LOOK_SAVED; }
+function lookPreview() {
+  const q = LOOK_K.map(([k]) => `${k}=${LOOK[k] || 0}`).join('&'), im = $('#lookPrev');
+  im.classList.add('busy'); im.onload = im.onerror = () => im.classList.remove('busy');
+  im.src = `/api/brand/look/preview.jpg?${q}`;
+}
+$('#lookSave').onclick = async () => {
+  try { await put('/api/brand/look', {look: LOOK}); LOOK_SAVED = JSON.stringify(LOOK); lookDirty(); toast('Bewaard. Nieuwe renders krijgen deze look, je library wordt op de achtergrond bijgewerkt.'); }
+  catch (e) { toast(e.message); }
+};
+$('#lookReset').onclick = () => { LOOK = {}; drawLook(); lookPreview(); };
 
 async function loadStatus() {
   STATUS = await api('/api/status'); const k = STATUS.keys, all = k.claude && k.whisper && k.apify;
