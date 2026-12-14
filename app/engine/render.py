@@ -733,17 +733,21 @@ def photo(clip, t, W, H, s=None, fin=True):
     return finish(a, seed=int(t * 100) % 997) if look.ON else film_finish(a, seed=int(t * 100) % 997)
 
 # ---------- Merk > Huislook preview ----------
-def feed_preview(clips, f, cols=3, rows=2, tw=240, th=320):
-    """A small feed grid of library clips through the house look with feed adjustment f (not saved yet)."""
-    g = np.full((rows * th + (rows - 1) * 4, cols * tw + (cols - 1) * 4, 3), 1.0, np.float32)
-    for k, clip in enumerate(clips[:cols * rows]):
+_tiles = {}
+def feed_preview(entries, cols=3, rows=3, tw=240, th=320):
+    """Raoul's feed as a grid: one tile per post (clip, time), graded with the house look but WITHOUT the Merk feed
+    setting: the Merk page applies the sliders on top in the browser (look.adjust, same maths), so dragging is instant."""
+    g = np.full((rows * th + (rows - 1) * 4, cols * tw + (cols - 1) * 4, 3), 0.04, np.float32)   # the app's dark background
+    for k, (clip, t) in enumerate(entries[:cols * rows]):
         try:
-            d = light._dur(clip); t = min(0.5, d / 2) if d <= 4.05 else d * 0.4
-            raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{t:.2f}', '-i', clip, '-frames:v', '1', '-vf',
-                                  f'scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
-                                 capture_output=True).stdout
-            a = np.frombuffer(raw, np.uint8).reshape(th, tw, 3).astype(np.float32) / 255
-            a = finish(look.preview(clip, LUT_VIDEO, a, f), seed=k)
+            key = (clip, round(t, 2), os.path.getmtime(clip), look.LOOK_V, tw, th)
+            if key not in _tiles:
+                raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{max(0.0, t):.2f}', '-i', clip, '-frames:v', '1', '-vf',
+                                      f'scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                                     capture_output=True).stdout
+                a = np.frombuffer(raw, np.uint8).reshape(th, tw, 3).astype(np.float32) / 255
+                _tiles[key] = finish(look.preview(clip, LUT_VIDEO, a, {}), seed=k)
+            a = _tiles[key]
         except Exception as e:
             print('feed preview failed:', clip, e, flush=True); continue
         r, c = divmod(k, cols); g[r * (th + 4):r * (th + 4) + th, c * (tw + 4):c * (tw + 4) + tw] = a
