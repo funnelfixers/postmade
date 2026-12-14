@@ -336,7 +336,12 @@ async def new_items(req: Request):
     fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost') and mode != 'concept' else None
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
-    if fx == 'textpost': fmt, mode, urls = 'carousel', 'make', []   # Tekstpost: his words on one photo, with profile picture and @handle
+    if fx == 'textpost':   # Tekstpost: his words on one photo, with profile picture and @handle
+        fmt, mode, urls = 'carousel', 'make', []
+        h = (b.get('ig_handle') or '').strip()
+        if h:   # typed on Maak: becomes his Instagram name in Merk too (the profile picture is fetched for it)
+            br = jobs.brand()
+            if h.lstrip('@').lower() != (br.get('ig_handle') or '').strip().lstrip('@').lower(): br['ig_handle'] = '@' + h.lstrip('@'); br.pop('id', None); db.put('settings', 'brand', br)
     for u in urls:
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
@@ -453,6 +458,9 @@ async def edit_slides(iid: str, req: Request):
     slides = []
     for s in (b.get('slides') or [])[:20]:
         sl = {'lines': [l for l in (s.get('lines') or []) if l.strip()], 'y': s.get('y')}
+        try:   # Tekstpost: where the card sits across (0..1, centre)
+            if s.get('x') is not None: sl['x'] = round(max(0.0, min(1.0, float(s['x']))), 4)
+        except (TypeError, ValueError): pass
         if s.get('size'): sl['size'] = s['size']
         if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
         for k in ('sc', 'px', 'py'):   # framing: zoom and which part of the photo shows

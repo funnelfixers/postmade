@@ -109,7 +109,7 @@ def own_profile(handle, max_age=14 * 86400):
     import json
     h = (handle or '').strip().lstrip('@').split('instagram.com/')[-1].strip('/').split('/')[0].split('?')[0]
     out = {'handle': h, 'name': '', 'avatar': None}
-    if not h: return out
+    if not h: print('profile picture: no Instagram name in Merk (ig_handle)', flush=True); return out
     d = os.path.join(config.DATA, 'brand'); os.makedirs(d, exist_ok=True)
     meta_p, pic = os.path.join(d, 'profile.json'), os.path.join(d, 'avatar.jpg')
     try: meta = json.load(open(meta_p))
@@ -122,9 +122,12 @@ def own_profile(handle, max_age=14 * 86400):
         r = httpx.post('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items',
                        params={'token': config.APIFY_TOKEN, 'timeout': 120}, timeout=180,
                        json={'directUrls': [f'https://www.instagram.com/{h}/'], 'resultsType': 'details', 'resultsLimit': 1})
-        it = (r.json() or [{}])[0] if r.status_code < 300 else {}
+        if r.status_code >= 300: raise apify_error(r.status_code, r.text)
+        it = (r.json() or [{}])[0]
         url = it.get('profilePicUrlHD') or it.get('profilePicUrl')
-        if url: download(url, pic + '.tmp'); os.replace(pic + '.tmp', pic)
+        if not url: raise IGError(f'no profile picture in the answer: {str(it)[:200]}')
+        download(url, pic + '.tmp'); os.replace(pic + '.tmp', pic)
+        print(f'profile picture of @{h} fetched', flush=True)
         meta = {'handle': h, 'name': (it.get('fullName') or '').strip(), 'at': time.time()}
         json.dump(meta, open(meta_p, 'w'))
     except Exception as e:

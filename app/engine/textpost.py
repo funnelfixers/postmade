@@ -149,7 +149,10 @@ def render_textpost(plan, out_dir, W=1080, H=1440, log=print, clean=None):
     c = card(plan, s.get('lines') or [], W)
     if c.height > H * 0.9:   # very long text: smaller card text would be unreadable, so the card is scaled to fit
         k = H * 0.9 / c.height; c = c.resize((round(c.width * k), round(c.height * k)), Image.LANCZOS)
-    x, y = (W - c.width) // 2, round(H * 0.5 - c.height / 2)
+    # where he dragged it in the editor (centre, 0..1), kept inside the frame; default dead centre
+    cx = float(s['x']) if s.get('x') is not None else 0.5; cy = float(s['y']) if s.get('y') is not None else 0.5
+    m = round(W * 0.03)
+    x = int(min(max(m, W * cx - c.width / 2), W - m - c.width)); y = int(min(max(m, H * cy - c.height / 2), H - m - c.height))
     al = np.zeros((H, W), np.float32); al[y:y + c.height, x:x + c.width] = np.asarray(c.getchannel('A'), np.float32) / 255
     sh = np.asarray(Image.fromarray((al * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(W * 0.02)), np.float32)[..., None] / 255 * 0.35
     out = Image.fromarray(np.clip(np.asarray(bg, np.float32) * (1 - sh), 0, 255).astype(np.uint8))

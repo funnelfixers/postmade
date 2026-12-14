@@ -635,7 +635,8 @@ const lookUrl = (id, t, w, h) => ED.lib[id] ? `/api/library/${id}/look.jpg?t=${(
 
 async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, tile: null, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
-  CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, size: s.size ?? null, ls: s.ls ?? null,
+  CS.tp = it.plan.template === 'textpost' ? {handle: (typeof BRAND !== 'undefined' && BRAND.ig_handle) || it.plan.handle || '', name: it.plan.name || '', avatar: '/media/brand/avatar.jpg?v=' + Math.floor(Date.now() / 60000)} : null;
+  CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
                                              sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null,
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
@@ -672,7 +673,31 @@ function cPreview() {
   }
   if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); }
   const W = $('#cFrame').clientWidth, px = (s.size || C_SIZE[CS.size]) * W / 1080;
+  if (CS.tp) return tpPreview(s, W);
   $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${rowsHtml(s)}</div>` : '';
+}
+/* Tekstpost: the Threads card as it will be rendered (textpost.py: 71% wide, same proportions), dragged anywhere on the photo */
+function tpPreview(s, W) {
+  const h = (CS.tp.handle || '').replace(/^@/, '') || CS.tp.name || 'jij', u = W / 1080;
+  const ini = `<i>${esc((h[0] || 'P').toUpperCase())}</i>`;
+  const av = CS.tp.avatar ? `<img src="${CS.tp.avatar}" alt="" onerror="CS.tp.avatar='';this.outerHTML='${ini.replace(/'/g, '')}'">` : ini;
+  $('#cText').innerHTML = `<div class="ed-blk tp ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;left:${(s.x ?? 0.5) * 100}%;font-size:${28.6 * u}px">
+    <div class="tp-h">${av}<b>${esc(h)}</b><span>1d</span><em>···</em></div><div class="tp-t">${s.lines.filter(l => l.trim()).map(l => `<p>${lime(l)}</p>`).join('')}</div>
+    <div class="tp-r">${TP_ICONS}</div></div>`;
+  tpClamp();
+}
+const tpSvg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${d}</svg>`;
+const TP_ICONS = `<span class="tp-like"><svg viewBox="0 0 24 24" fill="#FF3040"><path d="M12 21s-8-5.2-8-11a4.5 4.5 0 018-2.8A4.5 4.5 0 0120 10c0 5.8-8 11-8 11z"/></svg>1</span>`
+  + tpSvg('<path d="M20.5 12a8.5 8.5 0 01-12.3 7.6L3.5 20.5l1-4.4A8.5 8.5 0 1120.5 12z"/>')
+  + tpSvg('<path d="M4 11V9a3 3 0 013-3h12l-3-3M20 13v2a3 3 0 01-3 3H5l3 3"/>')
+  + tpSvg('<path d="M21 3L3 10.5l7 3 3 7.5L21 3zM10 13.5L21 3"/>')
+  + tpSvg('<path d="M6 3h12v18l-6-4.5L6 21z"/>')
+  + `<span class="tp-in">${tpSvg('<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 16v-4M12 16V8M16 16v-6"/>')}</span>`;
+function tpClamp() {   // keep the card inside the frame, like the render does
+  const el = $('#cText .tp'); if (!el) return; const fr = $('#cFrame'), W = fr.clientWidth, H = fr.clientHeight, m = W * 0.03;
+  const s = CS.slides[CS.i], w = el.offsetWidth, h = el.offsetHeight;
+  const cx = Math.min(Math.max(m + w / 2, W * (s.x ?? 0.5)), W - m - w / 2), cy = Math.min(Math.max(m + h / 2, H * (s.y ?? 0.5)), H - m - h / 2);
+  el.style.left = cx + 'px'; el.style.top = cy + 'px';
 }
 /* framing: the photo covers the 3:4 slide by default; pinch to zoom (in, or out until the whole photo shows), drag to move.
    Same maths as render.cover_vf, so the preview is the slide. */
@@ -789,11 +814,16 @@ function cTool(k) {
 /* drag the text up or down on the slide, tap it to type */
 $('#cText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
-  e.preventDefault(); const s = CS.slides[CS.i], fr = $('#cFrame').getBoundingClientRect(), y0 = e.clientY, by0 = s.y ?? 0.5; let moved = false;
+  e.preventDefault(); const s = CS.slides[CS.i], fr = $('#cFrame').getBoundingClientRect(), y0 = e.clientY, by0 = s.y ?? 0.5, x0 = e.clientX, bx0 = s.x ?? 0.5; let moved = false;
   if (!CS.tsel) { CS.tsel = true; cPreview(); }
   const mv = ev => {
-    if (!moved && Math.abs(ev.clientY - y0) < 5) return;
+    if (!moved && Math.abs(ev.clientY - y0) < 5 && Math.abs(ev.clientX - x0) < 5) return;
     if (!moved) { moved = true; cPush(); }
+    if (CS.tp) {   // Tekstpost: the card goes anywhere; the render keeps it inside the frame the same way
+      const el = $('#cText .tp'), hw = el ? el.offsetWidth / 2 / fr.width : 0.36, hh = el ? el.offsetHeight / 2 / fr.height : 0.1, m = 0.03 * fr.width / fr.height;
+      s.x = +clamp(bx0 + (ev.clientX - x0) / fr.width, 0.03 + hw, 0.97 - hw).toFixed(3); s.y = +clamp(by0 + (ev.clientY - y0) / fr.height, m + hh, 1 - m - hh).toFixed(3);
+      return cPreview();
+    }
     const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;
     s.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); cPreview();
   };
@@ -814,7 +844,7 @@ $('#cDone').onclick = async () => {
   $('#cDone').disabled = true;
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
+      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, lines: s.lines, y: s.y, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
     CS.dirty = false; closeCarousel(true); toast('Opslaan en opnieuw maken…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   $('#cDone').disabled = false;
