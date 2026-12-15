@@ -490,7 +490,8 @@ $('#sheetBack').onclick = () => {
   const from = $('#pv') || $('#sBody .slides img'), to = tileOf(id);
   const hide = () => { $('#sheet').classList.add('hidden'); };
   const seen = !$('#tab-content').classList.contains('hidden') || !$('#tab-plan').classList.contains('hidden');
-  if (from && to && seen && canVT()) swap(hide, from, () => tileOf(id));
+  if (window.swipedBack && swipedBack()) hide();   // swiped away: it already left the screen
+  else if (from && to && seen && canVT()) swap(hide, from, () => tileOf(id));
   else { $('#sheet').classList.add('out'); setTimeout(() => { $('#sheet').classList.remove('out'); hide(); }, 200); }
   loadItems();
 };

@@ -150,3 +150,8 @@
   .rv-media,.rv-bot,.rv-badge{transition:opacity var(--t-mid)!important;transform:none!important}
   :where(.btn,.card,.ft,.mic,.tpl button):active{transform:none!important}
 }
+/* swipe back (swipeback.js): the screen you drag casts a shadow on the one underneath */
+.sb-drag{animation:none!important;box-shadow:-12px 0 32px rgba(0,0,0,.45);will-change:transform}
+.spage.sb-drag{position:relative;z-index:2;background:var(--bg)}
+#setRoot.sb-under{z-index:1}
+.sb-swiped .sheet,.sb-swiped .sheet.out{animation:none!important}
