@@ -711,9 +711,21 @@ def do_render(item_id, relook=False, **_):
             from . import diag; threading.Thread(target=diag.base_report, args=(item_id,), daemon=True).start()
         if it['kind'] == 'reel':   # same reel without text (vignette and grain stay), for your own or Instagram's captions
             try:
-                clean = render.render_reel({**ep, 'blocks': []}, os.path.join(folder, 'reel-zonder-tekst.mp4'), voice_snd, log=lambda m: None, base=base)
+                # Text-only edits can share the clean export on this volume.
+                clean = os.path.join(folder, 'reel-zonder-tekst.mp4')
+                previous = (it.get('outputs') or {}).get('clean')
+                stamp = [key, lk, ep.get('vig', 1), os.stat(base).st_mtime_ns]
+                reused = False
+                if not th and previous and it.get('clean_stamp') == stamp:
+                    try:
+                        os.link(previous, clean)
+                        reused = True
+                    except OSError: pass
+                if not reused:
+                    if os.path.exists(clean): os.unlink(clean)
+                    clean = render.render_reel({**ep, 'blocks': []}, clean, voice_snd, log=lambda m: None, base=base)
                 cur = db.get('items', item_id)
-                if cur and cur.get('version') == v: db.update('items', item_id, outputs={**(cur.get('outputs') or {}), 'clean': clean})
+                if cur and cur.get('version') == v: db.update('items', item_id, clean_stamp=None if th else stamp, outputs={**(cur.get('outputs') or {}), 'clean': clean})
             except Exception: traceback.print_exc()
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout bij renderen: ' + str(e)[:300]); traceback.print_exc()

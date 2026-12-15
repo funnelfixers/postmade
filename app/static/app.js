@@ -68,30 +68,7 @@ function seg(id, cb) { $$(`#${id} button`).forEach(b => b.onclick = () => { $$(`
 const segVal = id => $(`#${id} button.on`).dataset.v;
 
 /* ---------- voice ---------- */
-function recorder(btn, target, hint) {
-  let rec = null, chunks = [];
-  btn.onclick = async () => {
-    if (btn.classList.contains('busy')) return;
-    if (rec && rec.state === 'recording') { rec.stop(); return; }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
-      const type = ['audio/webm', 'audio/mp4', 'audio/aac'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
-      rec = new MediaRecorder(stream, type ? {mimeType: type} : {}); chunks = [];
-      const meter = listenLevel(stream, btn, hint);
-      rec.ondataavailable = e => e.data.size && chunks.push(e.data);
-      rec.onstop = async () => {
-        meter(); stream.getTracks().forEach(t => t.stop()); btn.classList.remove('on'); btn.classList.add('busy'); pim('scan'); haptic('light');
-        if (hint) hint.textContent = 'Omzetten naar tekst…';
-        const ext = (rec.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
-        const fd = new FormData(); fd.append('audio', new Blob(chunks, {type: rec.mimeType}), 'voice.' + ext);
-        try { const r = await api('/api/transcribe', {method: 'POST', body: fd}); target.value = (target.value ? target.value.trim() + '\n' : '') + r.text; target.dispatchEvent(new Event('input')); if (hint) hint.textContent = 'Klaar. Tik om verder in te spreken'; pim('done'); }
-        catch (e) { pim('error'); if (hint) hint.textContent = e.message; else toast(e.message); }
-        btn.classList.remove('busy');
-      };
-      rec.start(); btn.classList.add('on'); pim('listen'); if (hint) hint.textContent = '0:00 · tik om te stoppen';
-    } catch (e) { toast('Geen toegang tot de microfoon'); }
-  };
-}
+const recorder = capture.bind;
 
 /* the mic button breathes with your voice, and the hint counts the seconds */
 function listenLevel(stream, btn, hint) {
@@ -116,21 +93,29 @@ const MODE_HINT = {concept: 'Een uitgewerkt idee: hook, teksten, shots. Laten ma
 const MODE_GO = {concept: 'Maak concept', make: 'Maak het', remake: 'Maak na'};
 function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
+  if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
   $('#mkGo').disabled = segVal('mkFx') === 'talkinghead' ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
+  $('#options').classList.toggle('hidden',v!=='make');
+  if(v!=='make') $('#mkFx button[data-v=""]').click();
   $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
-  $('#urlLbl').textContent = v === 'remake' ? 'Welke posts wil je namaken? Eén link per regel' : 'Instagram-links, één per regel';
+  $('#urlLbl').textContent = v === 'remake' ? 'Welke posts wil je namaken? Eén link per regel' : 'Eén Instagram-link als voorbeeld';
   if (v === 'remake') showUrls(true); else if (!$('#mkUrls').value.trim()) showUrls(false);
   $('#mkText').placeholder = v === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
   mkState();
 });
-seg('mkFmt'); seg('mkFx', v => {
+function formatLabel(){
+  const fx=segVal('mkFx'), fmt=segVal('mkFmt');
+  $('#formatSummary').textContent=fx ? $('#mkFx button.on span').textContent : fmt==='auto'?'Automatisch':$('#mkFmt button.on').textContent;
+}
+seg('mkFmt',formatLabel); seg('mkFx', v => {
+  formatLabel();
   if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || v === 'talkinghead') $('#mkFmt button[data-v=reel]').click();
   $('#mkVid').classList.toggle('hidden', v !== 'talkinghead');
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Tekstpost: one image
-  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (v === 'talkinghead') { showUrls(false); }
+  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (v === 'talkinghead' && !$('#mkUrls').value) { showUrls(false); }
   if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || v === 'talkinghead' || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'Wat gebeurde er deze week? Werk, bouwen, gezin, training… Ik pak de beelden van deze week uit je library.'
     : v === 'talkinghead' ? 'Optioneel: iets voor de caption of de montage, bijv. waar je het over hebt of wat eruit moet.'
@@ -188,10 +173,33 @@ function prefetchRefs(now) {
   }, now ? 0 : 600);
 }
 $('#mkUrls').addEventListener('input', () => prefetchRefs());
-recorder($('#recBtn'), $('#mkText'), $('#recHint'));
+function saveDraft() {
+  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx')})); }
+  catch { toast('Concept kan niet op dit apparaat worden opgeslagen.'); }
+}
+function restoreDraft(){
+  try {
+    const d=JSON.parse(localStorage.getItem('pmDraft'));
+    if(d){
+      $('#mkText').value=d.text; $('#mkUrls').value=d.urls;
+      for(const [id,value] of [['mkMode',d.mode],['mkFx',d.fx],['mkFmt',d.fmt]]) {
+        const choice=$$('#'+id+' button').find(b=>b.dataset.v===value);
+        if(choice) choice.click();
+      }
+      if(d.urls)showUrls(true);
+      grow($('#mkText')); mkState();
+    }
+  } catch {}
+  for(const id of ['mkText','mkUrls']) $('#'+id).addEventListener('input',saveDraft);
+  for(const id of ['mkMode','mkFx','mkFmt']) $('#'+id).addEventListener('click',saveDraft);
+  recorder($('#recBtn'), $('#mkText'), $('#recHint'));
+}
 $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
   const urls = igLinks();
+  if($('#mkUrls').value.trim() && urls.length!==$('#mkUrls').value.trim().split(/\s+/).length) return $('#mkErr').textContent='Controleer je Instagram-link.';
+  if(urls.length>1 && segVal('mkMode')!=='remake') return $('#mkErr').textContent='Kies één voorbeeld of kies Namaken voor een post per link.';
+  if(urls.length && ['btb','textpost','talkinghead'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Kies Vrij om een voorbeeld te gebruiken of verwijder de link.';
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx')};
   if (body.effect === 'talkinghead') { body.urls = []; body.clip = MK_VID; body.format = 'reel'; }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
@@ -199,6 +207,7 @@ $('#mkGo').onclick = async () => {
   try {
     const r = await post('/api/items', body);
     $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; MK_VID = null; $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    try { localStorage.removeItem('pmDraft'); } catch {}
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
     tab('content'); if (r.ids.length === 1) setTimeout(() => openItem(r.ids[0]), 300);
   } catch (e) { $('#mkErr').textContent = e.message; pim('error'); }
@@ -210,7 +219,7 @@ seg('flt', () => { OPEN_ROW = null; renderList(true); });
 let SEEN_BUSY = null;
 async function loadItems() {
   try {
-    ITEMS = await api('/api/items');
+    ITEMS = await api('/api/items?compact=true');
     // something you started finished while you were elsewhere in the app: say so, with a way to see it
     const now = new Set(ITEMS.filter(i => BUSY.includes(i.status)).map(i => i.id));
     if (SEEN_BUSY) for (const id of SEEN_BUSY) {
@@ -395,6 +404,12 @@ const CHECK_IC = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></s
 function renderItem(it) {
   const b = $('#sBody'), busy = BUSY.includes(it.status); let h = '';
   if (busy) h += makingOf(it);
+  if (!busy && it.usage?.models && Object.keys(it.usage.models).length) {
+    const models=Object.values(it.usage.models);
+    const total=k=>models.reduce((n,row)=>n+(row[k]||0),0);
+    const usd=it.usage.estimated_model_usd;
+    h+=`<details class="more"><summary>AI-verbruik van deze post</summary><p class="hint">${total('calls')} aanvragen · ${total('input_tokens')} tokens in · ${total('output_tokens')} uit · ${total('minutes').toFixed(1)} min transcriptie</p><p class="hint">${usd==null?'Tarieven ontbreken of verbruik is onvolledig.':'Geschatte modelkosten $'+usd.toFixed(4)} Exclusief inspreken, voorbeeldanalyse, beeldbank, hosting en Instagram-data.</p></details>`;
+  }
   if (it.status === 'error') h += `<div class="pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
@@ -547,9 +562,14 @@ function bindItem(it) {
     await put('/api/items/' + it.id, {texts, ys, text_size: segVal('tsize'), caption: $('#cap')?.value, hashtags: tags(), render: true});
     toast('Opnieuw maken…'); refreshOpen(true);
   });
-  if ($('#fbRec')) recorder($('#fbRec'), $('#fb'));
+  if ($('#fbRec')) {
+    recorder($('#fbRec'), $('#fb'));
+    try { $('#fb').value=localStorage.getItem('feedback:'+it.id)||''; } catch {}
+    $('#sendFb').disabled=!$('#fb').value.trim();
+    $('#fb').addEventListener('input',()=>{try{localStorage.setItem('feedback:'+it.id,$('#fb').value);}catch{}});
+  }
   $('#fb')?.addEventListener('input', () => $('#sendFb').disabled = !$('#fb').value.trim());
-  on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); toast('Feedback verwerken…'); refreshOpen(true); } catch (e) { toast(e.message); } });
+  on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); try {localStorage.removeItem('feedback:'+it.id);}catch{} toast('Feedback verwerken…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('change', () => saveCap().catch(e => toast(e.message))));
   const capText = () => ($('#cap')?.value || '').trim() + (($('#tags')?.value || '').trim() ? '\n\n' + $('#tags').value.trim() : '');
   on('#copySrc', async () => { const u = it.ref?.url || it.request?.urls?.[0]; try { await navigator.clipboard.writeText(u); toast('Link gekopieerd'); } catch (e) { toast(u); } });
@@ -964,7 +984,7 @@ function openInspo(code) {
       <p class="hint" style="margin-bottom:0">Postmade maakt je reel zonder muziek. Dit geluid zet je erbij in Instagram.</p></div></div>` : ''}
     ${p.caption ? `<details class="more"><summary>Caption</summary><div class="box"><p style="white-space:pre-wrap">${esc(p.caption)}</p></div></details>` : ''}
     <div class="sec"><h3>Gebruik als inspiratie</h3><div class="useacts">
-      <button class="btn primary" data-use="remake">Precies namaken<span>Zelfde cuts, timing en layout, met jouw verhaal</span></button>
+      <button class="btn primary" data-use="remake">Precies namaken<span>Zelfde timing en tekst. Geef je wijzigingen mee.</span></button>
       <button class="btn" data-use="make">Maak mijn versie<span>Zelfde soort post, vrijer ingevuld</span></button>
       <button class="btn" data-use="concept">Schrijf een concept<span>Eerst het idee, maken kan later</span></button></div></div>`;
   $('#inSheet').classList.remove('hidden'); $('#inSheet').scrollTop = 0;
@@ -977,7 +997,7 @@ function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
   $(`#mkMode button[data-v=${mode}]`).click();
   if (mode === 'make') $(`#mkFmt button[data-v=${p.kind === 'reel' || p.kind === 'carousel' ? p.kind : 'auto'}]`).click();   // a photo post stays a post
-  $('#mkUrls').value = p.url; showUrls(true); mkState(); prefetchRefs(true);
+  $('#mkUrls').value = p.url; saveDraft(); showUrls(true); mkState(); prefetchRefs(true);
   scrollTo({top: 0, behavior: 'smooth'});
   setTimeout(() => $('#mkText').focus({preventScroll: true}), 350);
   toast(mode === 'remake' ? 'Staat klaar. Zelfde vorm en tekst, tenzij je hier iets anders vraagt' : 'Voorbeeld staat klaar');
@@ -1164,6 +1184,13 @@ async function loadStatus() {
 async function boot() {
   try { await loadStatus(); } catch (e) { return; }
   if (!STATUS.authed) return showLogin();
-  $('#app').classList.remove('hidden'); loadItems(); loadInspo(); loadFont();
+  $('#app').classList.remove('hidden');
+  restoreDraft();
+  const free=STATUS.storage?.free;
+  if(STATUS.stage || free<500e6){
+    $('#stageNote').textContent=[STATUS.stage?'Testomgeving':'',STATUS.stage && !Object.values(STATUS.keys).every(Boolean)?'AI-koppelingen onvolledig':'',free<500e6?'Minder dan 500 MB vrij':''].filter(Boolean).join(' · ');
+    $('#stageNote').classList.remove('hidden');
+  }
+  loadItems(); loadInspo(); loadFont();
 }
 boot();

@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=20">
+<link rel="stylesheet" href="/static/app.css?v=21">
 <link rel="stylesheet" href="/static/editor.css?v=17">
 <link rel="stylesheet" href="/static/feel.css?v=1">
 </head>
@@ -30,22 +30,25 @@
 
   <!-- MAAK -->
   <section id="tab-make" class="tab">
-    <header class="top"><h1>Wat wil je maken?</h1></header>
-    <div class="seg" id="mkMode">
-      <button data-v="make" class="on">Maken</button><button data-v="concept">Concept</button><button data-v="remake">Namaken</button>
-    </div>
-    <p class="hint" id="modeHint">Meteen een reel of carousel. Een link gebruik ik als voorbeeld.</p>
+    <p id="stageNote" class="hidden hint"></p>
+    <header class="top"><h1>Wat houdt je bezig?</h1></header>
     <div class="mkhero">
       <button id="recBtn" class="mic hero" type="button" aria-label="Inspreken"><i class="lvl"></i><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
-      <p id="recHint" class="hint">Tik en vertel het, of typ hieronder</p>
+      <p aria-live="polite" id="recHint" class="hint">Tik en vertel het, of typ hieronder</p>
     </div>
     <div class="composer">
       <textarea id="mkText" class="auto" rows="3" placeholder="Waar gaat het over? Bijv. mijn ochtendritueel en de school run"></textarea>
     </div>
+    <div class="seg" id="mkMode">
+      <button data-v="make" class="on">Maken</button><button data-v="concept">Concept</button><button data-v="remake">Namaken</button>
+    </div>
+    <p class="hint" id="modeHint">Meteen een reel of carousel. Een link gebruik ik als voorbeeld.</p>
+    <details id="options"><summary>Vorm en stijl <span id="formatSummary">Automatisch</span></summary>
     <div class="tplw" id="mkFx"><p class="lbl2">Kies een vorm</p><div class="tpl">
       <button data-v="" class="on"><i class="tim" data-fx=""></i><span>Vrij</span></button><button data-v="silhouette"><i class="tim" data-fx="silhouette"></i><span>Silhouet</span></button><button data-v="btb"><i class="tim" data-fx="btb"></i><span>Behind the build</span></button><button data-v="textpost"><i class="tim" data-fx="textpost"></i><span>Tekstpost</span></button><button data-v="talkinghead"><i class="tim" data-fx="talkinghead"></i><span>Talking head</span></button>
     </div></div>
     <div class="chips small" id="mkFmt"><button data-v="auto" class="on">Laat mij kiezen</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
+    </details>
     <label class="field hidden" id="mkIgW"><span>Je Instagram-naam · voor je profielfoto en @handle</span><input id="mkIg" placeholder="@jouwnaam" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
     <button id="mkBg" class="bgpick hidden" type="button"><i id="mkBgTh"></i><span id="mkBgLbl">Kies achtergrondfoto</span></button>
     <button id="mkVid" class="bgpick hidden" type="button"><i id="mkVidTh"></i><span id="mkVidLbl">Kies de video waarin je praat</span></button>
@@ -229,7 +232,8 @@
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
 <script src="/static/feel.js?v=1"></script>
-<script src="/static/app.js?v=31"></script>
+<script src="/static/capture.js?v=1"></script>
+<script src="/static/app.js?v=32"></script>
 <script src="/static/editor.js?v=22"></script>
 </body>
 </html>

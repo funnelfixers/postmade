@@ -486,7 +486,7 @@ def items(compact: bool=False):
 def item(iid: str):
     it = db.get('items', iid)
     if not it: raise HTTPException(404)
-    return _item_view(it)
+    return {**_item_view(it), 'usage':studio.costs(iid)}
 
 @app.post('/api/items')
 async def new_items(req: Request):
@@ -494,6 +494,8 @@ async def new_items(req: Request):
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
     fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead') and mode != 'concept' else None
+    if fx in ('textpost','talkinghead','btb') and urls:
+        raise HTTPException(400, 'Dit sjabloon ondersteunt geen voorbeeldlink.')
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
     if fx == 'textpost':   # Tekstpost: his words on one photo, with profile picture and @handle
@@ -690,6 +692,9 @@ async def edit_slides(iid: str, req: Request):
 async def feedback(iid: str, req: Request):
     b = await req.json()
     if not (b.get('text') or '').strip(): raise HTTPException(400, 'Lege feedback')
+    it = db.get('items', iid)
+    if not it or not it.get('plan'): raise HTTPException(404, 'Geen bewerkbare post')
+    if it.get('status') in ('queued','working','rendering'): raise HTTPException(409, 'Nog bezig')
     jobs.enqueue('revise', iid, feedback=b['text']); return {'ok': True}
 
 def _relookable(it):
