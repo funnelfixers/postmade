@@ -182,6 +182,7 @@ def busy():
 
 def maybe_refresh():
     if not config.APIFY_TOKEN: return
+    from . import sounds; sounds.maybe_trending()   # Instagram's trending sounds, once a day
     if accounts() and not busy() and time.time() - (state().get('at') or 0) > STALE_H * 3600: refresh_bg()
     if terms() and not _dlock.locked():
         if time.time() - (dstate().get('at') or 0) > DISCOVER_STALE_H * 3600: discover_bg()
@@ -404,6 +405,9 @@ def discover(only=None):
         _set_dstate(step='Accounts uit jouw niche kiezen')
         tri = _triage(owner_caps)
         relevant = [o for o in owner_tag if tri.get(o, 10) >= MIN_TRIAGE]
+        try:   # the sounds these niche makers use: Maak > Kies je geluid
+            from . import sounds; sounds.tally(items, relevant)
+        except Exception: traceback.print_exc()
         _set_dstate(step='Volgers checken')
         prof = _profiles(relevant)
         small = [o for o in relevant if (prof.get(o) or {}).get('followers') and not prof[o].get('private') and prof[o]['followers'] <= MAX_FOLLOWERS]
@@ -412,7 +416,11 @@ def discover(only=None):
         own = {}   # maker -> views of their own latest reels, to tell a real outlier from their normal
         if deep:
             _set_dstate(step=f'Reels van {len(deep)} kleine accounts bekijken')
-            for it in _apify([f'https://www.instagram.com/{o}/' for o in deep], 'posts', DEEP_PER_ACCOUNT):
+            deep_items = _apify([f'https://www.instagram.com/{o}/' for o in deep], 'posts', DEEP_PER_ACCOUNT)
+            try:
+                from . import sounds; sounds.tally(deep_items, deep)
+            except Exception: traceback.print_exc()
+            for it in deep_items:
                 if it.get('error'): continue
                 o = _input_user(it)
                 if o in owner_tag and (it.get('ownerUsername') or '').lower() == o:

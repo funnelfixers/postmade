@@ -443,3 +443,4 @@ a.scell.mem{text-decoration:none}
 .sndc .why.err{color:var(--mute)!important}
 .sndgo{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 12px);display:flex;flex-direction:column;gap:6px;padding:14px 0 4px;margin-top:8px;background:linear-gradient(transparent,var(--bg) 30%)}
 .sndc .sm>*{white-space:normal;overflow:visible;text-overflow:clip}
+.sndc .sm .kv.tr{color:var(--lime)}
