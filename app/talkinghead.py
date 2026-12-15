@@ -15,7 +15,7 @@ import numpy as np, cv2
 from . import ai, config, db, planner
 from .engine import render, safezone
 
-TH_V = 1
+TH_V = 2   # v2: captions low on a close-up (were over his mouth), skin-first grade
 PAD0, PAD1 = 0.06, 0.16   # sound kept before the first and after the last word of a run
 GAP = 0.45                # a pause longer than this is cut out
 FACE_Y = 0.40             # where his face sits in the 9:16 frame (a bit above the middle, room for captions below)
@@ -112,12 +112,14 @@ Return ONE JSON object:
 """
 
 def _ask(b, words, lib, note):
+    who = ' '.join(x for x in ((b.get('name') or '').strip(), (b.get('ig_handle') or '').strip()) if x)
     lines = []
     for i, w in enumerate(words):
         gap = w['s'] - words[i - 1]['e'] if i else w['s']
         lines.append(f'{"  (pause %.1fs)" % gap + chr(10) if gap > GAP else ""}{i}: {w["w"]} [{w["s"]:.2f}-{w["e"]:.2f}]')
     libtxt = '\n'.join(f'- {c["id"]}: {c.get("desc", "")[:160]} (tags: {", ".join(c.get("tags") or [])[:100]}; {c.get("dur")}s)' for c in lib[:60]) or '(none)'
     parts = [f'WORDS:\n' + '\n'.join(lines), f'LIBRARY VIDEOS FOR B-ROLL:\n{libtxt}']
+    if who: parts.append(f'HIS NAME / HANDLE (spell it exactly like this when he says it): {who}. The app is called Postmade.')
     if note: parts.append(f'NOTE FROM RAOUL: {note}')
     return ai.claude_json(EDIT + '\n' + planner.writer(b), parts, max_tokens=8000)
 
@@ -285,7 +287,8 @@ def after_edit(old, shots):
     return runs_of(shots)
 
 def caption_y(clip, shots, size):
-    """One height for every caption (jumping captions are tiring to read): centred, or the smallest step off his face."""
+    """One height for every caption (jumping captions are tiring to read): centred, or the smallest step off his face.
+    A close-up fills the frame with his face: then low, over his chin and chest (never over his mouth, 2026-12-15)."""
     face = None
     for s in [x for x in shots if x.get('sync')][:6]:
         es = {'clip': clip, 'start': s['start'], 't0': s['t0'], 't1': s['t1'], **{k: s[k] for k in ('fit', 'sc', 'px', 'py') if k in s}}
@@ -293,7 +296,12 @@ def caption_y(clip, shots, size):
         except Exception: traceback.print_exc(); continue
         face = c if face is None else np.maximum(face, c)
     if face is None: return 0.62
-    return safezone.center_or_dodge(face, W * 0.7, size * 1.3 * 2)
+    tw, th = W * 0.7, size * 1.3 * 2
+    rows = (face[:, int((W - tw) / 2):int((W + tw) / 2)] >= 10).any(1)
+    for yc in [0.5] + [round(0.5 + d, 2) for d in np.arange(0.01, 0.29, 0.01)] + [round(0.5 - d, 2) for d in np.arange(0.01, 0.26, 0.01)]:
+        a, b2 = int(yc * H - th / 2 - 40), int(yc * H + th / 2 + 40)
+        if a >= 0 and b2 <= H and not rows[a:b2].any(): return yc
+    return 0.76
 
 def media_dur(f):
     r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', f], capture_output=True, text=True)
@@ -304,11 +312,13 @@ def transcript(clip):
     """Whisper words of the clip, cached next to its sound."""
     snd = clip.get('audio')
     if not snd or not os.path.exists(snd): return None
-    cache = os.path.splitext(snd)[0] + '.words.json'
+    cache = os.path.splitext(snd)[0] + '.words2.json'   # v2: with the name hint (v1 heard 'van der Mooilen')
     try:
         if os.path.getmtime(cache) >= os.path.getmtime(snd):
             with open(cache) as fh: return json.load(fh)
     except (OSError, ValueError): pass
-    w = ai.transcribe_words(snd)
+    from . import jobs
+    b = jobs.brand(); hint = ', '.join(x for x in ((b.get('name') or '').strip(), 'Postmade') if x)
+    w = ai.transcribe_words(snd, hint=hint)
     with open(cache, 'w') as fh: json.dump(w, fh)
     return w
