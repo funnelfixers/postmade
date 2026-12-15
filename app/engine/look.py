@@ -16,7 +16,7 @@ light correction and the film LUT: rendering costs the same single lut3d as befo
 import hashlib, json, os, threading
 import numpy as np
 
-LOOK_V = 4           # bump when the grade changes: every clip is measured and graded again
+LOOK_V = 5           # bump when the grade changes: every clip is measured and graded again
 ON = os.environ.get('HOUSE_LOOK', '1') != '0'
 
 # target, as fractions (0-1) of luma after the look. v2 (2026-12-13): Raoul found v1 (median 51/255, modelled on
@@ -44,15 +44,16 @@ Y = np.array([0.2126, 0.7152, 0.0722], np.float32)
 # A style is a full look: film LUT, target (exposure, contrast, colour, split tone), and finish (grain, vignette, lens fringe).
 # The module constants above are the default style (retro); a style overrides some of them. Every clip's cube carries the
 # style in its stamp, so switching regrades every clip on its next use.
-_RETRO = dict(LIGHT_K=1.0, T_FADE=T_FADE, T_MID=T_MID, KNEE=KNEE, TOP=TOP, T_SAT=T_SAT, WARM_HI=WARM_HI, WARM_SH=WARM_SH, W_MILD=W_MILD,
+_RETRO = dict(LIGHT_K=1.0, DARKEN=0.0, G_MAX=9.0, T_FADE=T_FADE, T_MID=T_MID, KNEE=KNEE, TOP=TOP, T_SAT=T_SAT, WARM_HI=WARM_HI, WARM_SH=WARM_SH, W_MILD=W_MILD,
               W_STRONG=W_STRONG, K_LO=K_LO, K_HI=K_HI, TOE=TOE, SAT_LO=SAT_LO, CEIL=CEIL, CEIL_K=CEIL_K,
               FILM='cine', GRAIN=1.0, VIG=1.0, FRINGE=True, C_L=(7.0, 47.0, 80.0), C_AB=(2.5, 8.0), C_CHROMA=9.0)
 STYLES = {
     'retro': dict(name='Kodak retro', desc='Licht, warm en zacht, als een wegwerpcamera. Kodak Portra.'),
     'dark': dict(name='Dark aesthetic', desc='Donker en stil, echt zwart, gedempte kleur, warm licht van lampen.',
-                 T_MID=0.20, T_FADE=0.0, TOE=0.0, T_SAT=0.20, K_LO=0.35, K_HI=2.2, KNEE=0.55, TOP=0.92,
+                 T_MID=0.20, T_FADE=0.0, TOE=0.0, T_SAT=0.30, K_LO=0.35, K_HI=2.2, KNEE=0.55, TOP=0.92,
                  WARM_HI=np.array([0.014, 0.005, -0.012], np.float32), WARM_SH=np.array([0.0, 0.0, 0.002], np.float32),
-                 GRAIN=1.2, VIG=1.6, FRINGE=False, LIGHT_K=0.2, C_L=(2.0, 24.0, 62.0), C_AB=(1.5, 4.0), C_CHROMA=7.0),
+                 GRAIN=1.2, VIG=1.6, FRINGE=False, LIGHT_K=0.2, DARKEN=0.6, G_MAX=2.0, W_MILD=0.3, W_STRONG=0.2,
+                 SAT_LO=0.55, CEIL=0.5, C_L=(2.0, 24.0, 62.0), C_AB=(1.5, 4.0), C_CHROMA=7.0),
     'clean': dict(name='Helder & clean', desc='Licht en natuurlijk, zonder filmfilter. Weinig grain, geen vignet.',
                   FILM='none', T_MID=0.48, T_FADE=0.0, TOE=0.1, T_SAT=0.30, SAT_LO=0.4, CEIL=0.5,
                   WARM_HI=np.array([0.004, 0.002, -0.004], np.float32), WARM_SH=np.array([0.006, 0.002, -0.004], np.float32),
@@ -238,10 +239,13 @@ def measure(a):
     lo, mid = (float(np.percentile(yy, q)) for q in (1, 50))
     bp = min(lo, 0.035) * 0.85                                   # hazy blacks -> real black (not more than that)
     mid0 = max((mid - bp) / (1 - bp), 1e-3)
-    k = float(np.clip(S.T_MID / mid0, S.K_LO, S.K_HI))   # a night clip gets brighter but stays a night clip
+    # DARKEN: a bright clip is pulled down at most to this share of its own middle, so a sunny beach in a dark style
+    # reads as a moody day, not as night (Raoul 2026-12-15: daylight photos turned into murky brown night shots)
+    t_mid = max(S.T_MID, mid0 * S.DARKEN) if S.DARKEN else S.T_MID
+    k = float(np.clip(t_mid / mid0, S.K_LO, S.K_HI))   # a night clip gets brighter but stays a night clip
     xs = np.array([0, 0.01, 0.02, 0.04, 0.07, 0.1, 0.15, 0.2, 0.27, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 1.0])
     # darker: a gamma (whites stay bright: low key with bright practicals, like the reference); brighter: a gain
-    g = float(np.log(S.T_MID) / np.log(mid0)) if k < 1 else 1.0
+    g = min(float(np.log(t_mid) / np.log(mid0)), S.G_MAX) if k < 1 else 1.0
     f = (lambda v: v ** g) if k < 1 else (lambda v: v * k)
     # toe lift: shadows and low mids opened up (softer contrast, like a print from a cheap film camera)
     ys = [_shoulder((lambda v: v + S.TOE * v * (1 - v) ** 2)(f(max(0.0, (x - bp) / (1 - bp))))) for x in xs]
