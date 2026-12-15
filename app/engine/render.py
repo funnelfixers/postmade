@@ -16,7 +16,7 @@ Carousel plan:
 import os, re, subprocess, tempfile, threading, time
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from . import safezone, light, look
+from . import safezone, light, look, thlook
 
 E = os.path.dirname(os.path.abspath(__file__))
 LUT_VIDEO = os.path.join(E, 'luts', 'Raoul-Kodak-Portra-Cine.cube')
@@ -513,7 +513,7 @@ _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging)
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
-    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect')], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect'), any(x.get('th') for x in plan['shots']) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
@@ -589,8 +589,9 @@ def _render_shot(s, n, W, H, fps, path):
     24 fps reel plays at 0.8x, smooth). A shot in which nothing moves gets a slow push-in, so it never looks like the video froze."""
     g = graded(s['clip'])
     if s.get('sync'):   # talking head: every frame at its own time, in step with his voice (no repeat removal, no shifted start, no push-in)
-        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.4f}", '-t', f'{n / fps + 0.5:.3f}', '-i', g or s['clip'],
-               '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=not g, tag=0, fps=fps, dec=False)}[v]',
+        # from the ungraded clip: a talking head gets its own skin-first grade (thlook), not the house look
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.4f}", '-t', f'{n / fps + 0.5:.3f}', '-i', s['clip'],
+               '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=True, tag=0, fps=fps, dec=False)}[v]',
                '-map', '[v]', '-frames:v', str(n), '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode == 0 and os.path.exists(path): return path
@@ -657,7 +658,7 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         N = int(round(dur * fps))
         cmd = ['ffmpeg', '-v', 'error', '-y', '-i', base]; graph = []; k = 1
         # vignette + text: one overlay stream, each image converted once and repeated for its stretch of frames
-        ovs = _overlays(laid, N, W, H, tmp, fps)
+        ovs = _overlays(laid, N, W, H, tmp, fps, vig=float(plan.get('vig', 1)))
         for j, (f0, f1, png) in enumerate(ovs):
             cmd += ['-i', png]
             graph.append(f'[{k}:v]format=yuva420p,loop=loop={f1 - f0 - 1}:size=1:start=0,setpts=N/{fps}/TB[o{j}]'); k += 1
@@ -732,7 +733,7 @@ def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True, keep=None):
         f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if dec and nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
     if s.get('speed') and n > 1: f += _speed_filters(s, n, fps)
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
-    if lut: f.append(look.vf(s['clip'], LUT_VIDEO))
+    if lut: f.append(thlook.vf(s['clip']) if s.get('th') else look.vf(s['clip'], LUT_VIDEO))
     f += [adjust_vf(s)]
     if s.get('th'): f.append(th_vf(s['th'], W, H))
     z = s.get('zoom')
@@ -752,14 +753,14 @@ def th_vf(pos, W, H):
     try: x, y = float(pos[0]), float(pos[1])
     except (TypeError, ValueError, IndexError): x, y = 0.5, 0.4
     x, y = min(max(x, 0.1), 0.9), min(max(y, 0.15), 0.75)
-    return (f'hqdn3d=1.2:1.0:3.5:3.0,unsharp=5:5:0.45:5:5:0.0,'
-            f'vignette=angle=0.42:x0={x * W:.0f}:y0={y * H + 0.08 * H:.0f}:mode=forward:eval=init')
+    # (v1 also had a face-centred vignette: with the house vignette on top the corners went far too dark, 2026-12-15)
+    return 'hqdn3d=1.2:1.0:3.5:3.0,unsharp=5:5:0.45:5:5:0.0'
 
-def _overlays(laid, N, W, H, tmp, fps=FPS):
+def _overlays(laid, N, W, H, tmp, fps=FPS, vig=1.0):
     """Vignette + text as one straight-alpha RGBA image per stretch of frames with the same text.
     Vignette and draw_text are affine per pixel (out = in*K + C), so 'over' with alpha = 1-K and colour = C/alpha is exact."""
     yy, xx = np.mgrid[0:H, 0:W]
-    vig = (1 - 0.35 * (look.style().VIG if look.ON else 1) * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2)[..., None].astype(np.float32)
+    vig = (1 - 0.35 * vig * (look.style().VIG if look.ON else 1) * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2)[..., None].astype(np.float32)
     span = [(int(round(x[0]['t0'] * fps)), int(round(x[0]['t1'] * fps))) for x in laid]
     cuts = sorted({0, N} | {max(0, min(N, x)) for sp in span for x in sp})
     segs = []

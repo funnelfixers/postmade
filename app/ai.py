@@ -84,7 +84,7 @@ def transcribe(path, filename='voice.webm'):
         raise AIError(f'Whisper {r.status_code}: {r.text[:300]}')
     return r.json().get('text', '')
 
-def transcribe_words(path, filename='voice.m4a'):
+def transcribe_words(path, filename='voice.m4a', hint=''):
     """Whisper with a timestamp per word (talking-head captions and cuts): {'text', 'words': [{'w', 's', 'e'}], 'lang'}.
     Always whisper-1: the newer transcribe models give no word timestamps."""
     if not config.OPENAI_API_KEY:
@@ -92,6 +92,7 @@ def transcribe_words(path, filename='voice.m4a'):
     data = dict(transcribe_params(), model='whisper-1', response_format='verbose_json')
     data.pop('language', None); data.pop('prompt', None)   # he may talk English in a video: let Whisper hear which language it is
     data['timestamp_granularities[]'] = ['word', 'segment']
+    if hint: data['prompt'] = hint + '.'   # names Whisper otherwise mishears ('van der Mooilen'); no language words, so it still hears which language
     with open(path, 'rb') as f:
         r = httpx.post('https://api.openai.com/v1/audio/transcriptions', timeout=600,
                        headers={'Authorization': f'Bearer {config.OPENAI_API_KEY}'},

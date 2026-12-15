@@ -560,6 +560,7 @@ def engine_plan(it):
             if rf in (24, 25, 30): fps = rf
         if p.get('template') == 'talkinghead' and p.get('fps'): fps = int(p['fps'])   # the clip's own rate: every frame in step with his voice
         out = {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
+        if p.get('template') == 'talkinghead': out['vig'] = 0.5   # a close-up face: half the house vignette (dark corners looked heavy)
         fx = p.get('effect') or {}
         if fx.get('kind') == 'silhouette':
             ms = [{'clip': c['file'], 'start': float(m.get('start') or 0)} for m in (fx.get('mattes') or [fx]) for c in [_clip(m.get('clip_id'))] if c]
@@ -665,6 +666,13 @@ def do_render(item_id, relook=False, **_):
             voice_snd = None
             if th:
                 from . import talkinghead
+                p0 = it['plan']
+                if (p0.get('th') or {}).get('v', 1) < 2 and p0.get('blocks'):   # made before captions dodged a close-up face: one height again
+                    try:
+                        y = talkinghead.caption_y(ep['shots'][0]['clip'], [s for s in p0['shots'] if s.get('sync')], 64)
+                        for bl in p0['blocks']: bl['y'] = y
+                        p0['th']['v'] = 2; it = db.update('items', item_id, plan=p0); ep = engine_plan(it)
+                    except Exception: traceback.print_exc()
                 voice_snd = talkinghead.audio_for(item_id, it['plan'])
                 if not voice_snd: L('Geluid van de video niet gevonden: reel zonder stem')
             silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), voice_snd, log=lambda m: None, base=base)
