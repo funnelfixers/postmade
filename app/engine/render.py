@@ -57,15 +57,53 @@ def font(size, name=None):
     k = (name, size)
     if k not in _fonts:
         path = os.path.join(E, 'fonts', {'Serif': 'NotoSerifCondensed-Regular.ttf', 'SerifMedium': 'NotoSerifCondensed-Medium.ttf',
+                                         'Fallback': 'NotoSerifCondensed-Medium.ttf',
                                          'Instrument': 'InstrumentSerif-Regular.ttf'}.get(name, f'InterTight-{name}.ttf'))
         _fonts[k] = ImageFont.truetype(path, size)
     return _fonts[k]
 
-def _adv(f, txt, tr):
-    return [f.getlength(txt[i:i + 2]) - f.getlength(txt[i + 1]) + tr if i + 1 < len(txt) else f.getlength(ch) for i, ch in enumerate(txt)]
+# An uploaded font can miss characters (Raoul 2026-12-15: the free Advercase demo has ~74, no curly quotes), which
+# rendered as boxes. Missing quotes/dashes become their plain version when the font has that; anything still missing
+# is drawn in Noto Serif Condensed, so a word never gets a box.
+SUBST = {'’': "'", '‘': "'", '“': '"', '”': '"', '„': '"', '–': '-', '—': '-', '…': '...', '\u00a0': ' ', '‹': '<', '›': '>'}
+_cover = {}
+def coverage(path):
+    """Code points the font file has a glyph for (None: unknown, treat as complete)."""
+    k = (path, os.path.getmtime(path))
+    if k not in _cover:
+        try:
+            from fontTools.ttLib import TTFont
+            _cover[k] = set(TTFont(path, lazy=True).getBestCmap() or {})
+        except Exception as e:
+            print('font coverage unknown:', e); _cover[k] = None
+    return _cover[k]
+
+def fit_chars(t):
+    """Swap characters the uploaded font lacks for a plain one it has (’ -> ') before layout."""
+    cp = custom_font(); cov = coverage(cp) if cp else None
+    if not cov: return t
+    out = []
+    for ch in t:
+        if ch in '* ' or ord(ch) in cov: out.append(ch); continue
+        r = SUBST.get(ch)
+        out.append(r if r and all(ord(c) in cov for c in r) else ch)
+    return ''.join(out)
+
+def _fonts_for(txt, size):
+    """(main font, font per character): the fallback serif for characters the main font has no glyph for."""
+    f = font(size); cp = custom_font(); cov = coverage(cp) if cp else None
+    if not cov: return f, [f] * len(txt)
+    fb = font(size, 'Fallback')
+    return f, [f if ch == ' ' or ord(ch) in cov else fb for ch in txt]
+
+def _adv(fs, txt, tr):
+    """Advance per character, with kerning between neighbours drawn in the same font."""
+    if not isinstance(fs, list): fs = [fs] * len(txt)
+    return [fs[i].getlength(txt[i:i + 2]) - fs[i].getlength(txt[i + 1]) + tr if i + 1 < len(txt) and fs[i] is fs[i + 1]
+            else fs[i].getlength(ch) + (tr if i + 1 < len(txt) else 0) for i, ch in enumerate(txt)]
 
 def text_width(t, size):
-    f = font(size); return sum(_adv(f, t, track() * size))
+    _, fs = _fonts_for(t, size); return sum(_adv(fs, t, track() * size))
 
 def segments(line):
     """'Walking *without my phone*.' -> [('Walking ', white), ('without my phone', lime), ('.', white)]"""
@@ -109,7 +147,7 @@ def layout(lines, size, maxw, lh=1.28, ls=None):
     """Text items (dx, dy relative to the block anchor) for a block of lines.
     ls: optional scale per line (a remake whose rows have different sizes, e.g. a small 'he is' above a big 'DISCIPLINED.')."""
     rows = []
-    lines = [curly(ln) for ln in lines]
+    lines = [fit_chars(curly(ln)) for ln in lines]
     for i, ln in enumerate(lines):
         sz = int(round(size * (ls[i] if ls and i < len(ls) else 1)))
         rows += [(w, sz) for w in wrap(ln, sz, maxw)]
@@ -152,10 +190,10 @@ def draw_text(a, items, anchor, fx=None):
         m = Image.new('L', (W, H), 0)
         for it in items:
             if it['color'] != col: continue
-            f = font(it['size']); txt = it['text']; adv = _adv(f, txt, track() * it['size'])
+            txt = it['text']; f, fs = _fonts_for(txt, it['size']); adv = _adv(fs, txt, track() * it['size'])
             asc, desc = f.getmetrics(); x = cx + it['dx'] - sum(adv) / 2; y = cy + it['dy'] - (asc + desc) / 2
             d = ImageDraw.Draw(m)
-            for ch, ad in zip(txt, adv): d.text((x, y), ch, font=f, fill=255); x += ad
+            for ch, fc, ad in zip(txt, fs, adv): d.text((x, y + asc), ch, font=fc, fill=255, anchor='ls'); x += ad   # shared baseline
         if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
         M = np.asarray(m, np.float32)[..., None] / 255
         # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)

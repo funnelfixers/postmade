@@ -1274,10 +1274,11 @@ $('#keyWarn').onclick = () => { tab('brand'); openPage('keys'); };
 async function loadFont() {
   const r = await api('/api/brand/font').catch(() => ({font: null}));
   $('#fontName').textContent = r.font || 'Noto Serif Condensed';
-  $('#fontNote').textContent = r.font ? 'eigen lettertype' : 'standaard';
+  $('#fontNote').textContent = r.font ? (r.missing ? `eigen lettertype, mist ${r.missing.length} tekens (die komen uit Noto)` : 'eigen lettertype') : 'standaard';
   $('#svFont').textContent = r.font || 'Standaard';
   $('#fontDel').classList.toggle('hidden', !r.font);
   let st = $('#pcFace'); if (!st) { st = document.createElement('style'); st.id = 'pcFace'; document.head.appendChild(st); }
+  window.FONT_SUBST = r.subst || null;
   st.textContent = r.font ? `@font-face{font-family:PC;src:url(/api/brand/font/file?v=${r.v});font-display:swap}` : '';
   document.body.classList.toggle('pc', !!r.font);
 }
