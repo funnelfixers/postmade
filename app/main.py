@@ -94,7 +94,11 @@ def _font_info():
     if not p: return {'font': None}
     from PIL import ImageFont
     fam, sty = ImageFont.truetype(p, 20).getname()
-    return {'font': f'{fam} {sty}'.replace(' Regular', '').strip(), 'v': int(os.path.getmtime(p))}
+    cov = render.coverage(p) or set()
+    missing = sorted({c for c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?\'"’‘“”–—…éëèêáàäóöüïçÉËÈ' if cov and ord(c) not in cov})
+    return {'font': f'{fam} {sty}'.replace(' Regular', '').strip(), 'v': int(os.path.getmtime(p)),
+            'subst': {c: r for c in missing if (r := render.SUBST.get(c)) and all(ord(x) in cov for x in r)},   # ’ -> ' like the render
+            'missing': ''.join(c for c in missing if c not in render.SUBST)}   # drawn in the fallback serif
 
 @app.get('/api/brand/font')
 def font_info():

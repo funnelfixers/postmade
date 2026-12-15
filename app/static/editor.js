@@ -148,7 +148,9 @@ function showAt(T) {   // show the frame at timeline time T without moving the p
 const rowSc = b => { const L = b.lines.filter(l => l.trim()); return Array.isArray(b.ls) && b.ls.length === L.length ? b.ls : null; };
 // typographic quotes like the render (render.curly): I'm -> I’m
 const curly = t => t.replace(/(^|[\s(])(\*?)'(?!\d{2}s?\b)/g, '$1$2‘').replace(/'/g, '’').replace(/(^|[\s(])(\*?)"/g, '$1$2“').replace(/"/g, '”');
-const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()).map((l, k) => `<div${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(curly(l))}</div>`).join(''); };
+// characters the uploaded font lacks become their plain version, like render.fit_chars (window.FONT_SUBST from Merk's font info)
+const fontPlain = t => window.FONT_SUBST ? [...t].map(c => window.FONT_SUBST[c] ?? c).join('') : t;
+const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()).map((l, k) => `<div${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(fontPlain(curly(l)))}</div>`).join(''); };
 
 /* ---------- more texts: extra texts ("layers") anywhere on the frame, magnets, fisheye ----------
    A layer is {lines, x, y, size?, w?, fx?}: x/y = its centre as a share of the frame, w = wrap width (share of the width).
