@@ -1,6 +1,6 @@
 """Claude (writing, vision, planning) and Whisper (voice) over plain HTTP."""
 import base64, json, re, httpx
-from . import config
+from . import config, studio
 
 class AIError(Exception):
     pass
@@ -34,7 +34,9 @@ def _claude(system, parts, max_tokens=6000, model=None):
                          'messages': [{'role': 'user', 'content': content}]})
     if r.status_code != 200:
         raise AIError(f'Claude API {r.status_code}: {r.text[:400]}')
-    j = r.json(); txt = ''.join(b.get('text', '') for b in j.get('content') or [])
+    j = r.json()
+    studio.meter(model or config.CLAUDE_MODEL, j.get('usage') or {})
+    txt = ''.join(b.get('text', '') for b in j.get('content') or [])
     if j.get('stop_reason') not in ('end_turn', 'stop_sequence') or not txt.strip():
         print(f'claude: stop_reason={j.get("stop_reason")} text={len(txt)} chars, usage={j.get("usage")}', flush=True)
     return txt, j.get('stop_reason')
@@ -100,5 +102,6 @@ def transcribe_words(path, filename='voice.m4a', hint=''):
     if r.status_code != 200:
         raise AIError(f'Whisper {r.status_code}: {r.text[:300]}')
     j = r.json()
+    studio.meter('whisper-1', {'minutes':float(j.get('duration') or 0)/60})
     words = [{'w': (x.get('word') or '').strip(), 's': float(x['start']), 'e': float(x['end'])} for x in j.get('words') or [] if (x.get('word') or '').strip()]
     return {'text': j.get('text', ''), 'words': words, 'lang': j.get('language', ''), 'segments': [{'s': float(x['start']), 'e': float(x['end']), 't': x.get('text', '').strip()} for x in j.get('segments') or []]}

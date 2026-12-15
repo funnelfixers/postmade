@@ -1,0 +1,62 @@
+"""Small, testable policies for the single-user studio."""
+import os, re, time, shutil, threading, json
+from . import config, db
+
+def format_for(text, library, reference=None):
+    if re.search(r'\b(carrou?sel|carousel|slides?|dia.s)\b', text, re.I):
+        return 'carousel'
+    if re.search(r'\b(reels?|video)\b', text, re.I):
+        return 'reel'
+    if library and all(c.get('type') == 'photo' for c in library):
+        return 'carousel'
+    if reference:
+        return 'reel' if reference == 'reel' else 'carousel'
+    teaching = r'\b(stappen(plan)?|lessen|lessons|steps|checklist|tips|fouten|mistakes|handleiding|guide|vergelijking|lijstje|uitleg)\b'
+    return 'carousel' if re.search(teaching, text, re.I) else 'reel'
+
+def matches(lines, source):
+    def tokens(rows):
+        return re.findall(r"\w+|[^\w\s]", ' '.join(rows).replace('*',''))
+    return tokens(lines) == tokens(source)
+
+def resume(item):
+    job = item.get('pending') or {}
+    if job.get('kind') in ('create', 'render', 'revise'):
+        return job['kind'], job.get('args', {})
+    return ('render' if item.get('plan') else 'create'), {}
+
+def prune(item_id, current):
+    # Only superseded exports. Never touch source media, the current or previous version.
+    days = int(os.getenv('RENDER_RETENTION_DAYS', '0'))
+    if days <= 0: return
+    root = os.path.join(config.OUT, item_id)
+    for entry in os.scandir(root):
+        if not re.fullmatch(r'v[0-9]+', entry.name) or not entry.is_dir(follow_symlinks=False): continue
+        if int(entry.name[1:]) < current - 1 and entry.stat().st_mtime < time.time() - days*86400:
+            shutil.rmtree(entry.path)
+
+local = threading.local()
+
+def meter(model, counts):
+    """Provider usage only. Optional USD rates per million tokens or per minute."""
+    iid = getattr(local, 'item', None)
+    if not iid: return
+    try:
+        usage = db.get('usage', iid) or {}
+        row = usage.setdefault('models', {}).setdefault(model, {})
+        for key in ('input_tokens','output_tokens','cache_creation_input_tokens','cache_read_input_tokens','minutes'):
+            if counts.get(key): row[key] = row.get(key, 0) + counts[key]
+        row['calls'] = row.get('calls', 0) + 1
+        db.put('usage', iid, usage)
+    except Exception:
+        print('usage write failed', flush=True)
+
+def costs(iid):
+    models = (db.get('usage', iid) or {}).get('models', {})
+    try:
+        rates = json.loads(os.getenv('MODEL_USD_RATES','{}'))
+        usd = sum(n*rates[m][k]/(1 if k=='minutes' else 1e6)
+                  for m,row in models.items() for k,n in row.items() if k != 'calls')
+        if not models or any(len(row)==1 for row in models.values()): usd = None
+    except (ValueError, KeyError, TypeError): usd = None
+    return {'models':models, 'estimated_model_usd':usd}

@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import ai, config, db, inspo, instagram, jobs, refs, voice
+from . import studio, ai, config, db, inspo, instagram, jobs, refs, voice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -36,6 +36,7 @@ async def login(password: str = Form(...)):
 def _safe(path):
     path = os.path.realpath(path)
     if not path.startswith(os.path.realpath(config.DATA) + os.sep): raise HTTPException(404)
+    if os.path.relpath(path, os.path.realpath(config.DATA)).split(os.sep)[0] in ("snapshots", "postmade.db"): raise HTTPException(404)
     if not os.path.exists(path): raise HTTPException(404)
     return path
 
@@ -49,15 +50,16 @@ def get_media(rel: str):
 # ---------- status ----------
 @app.get('/api/status')
 def status(req: Request):
-    return {'authed': authed(req), 'keys': {'claude': bool(config.ANTHROPIC_API_KEY), 'whisper': bool(config.OPENAI_API_KEY),
+    disk = shutil.disk_usage(config.DATA)
+    return {'stage':bool(os.environ.get('POSTMADE_STAGE')), 'storage':{'free':disk.free,'total':disk.total}, 'authed': authed(req), 'keys': {'claude': bool(config.ANTHROPIC_API_KEY), 'whisper': bool(config.OPENAI_API_KEY),
             'apify': bool(config.APIFY_TOKEN)},
             'queue': jobs.Q.qsize(), 'model': config.CLAUDE_MODEL}
 
 # ---------- voice ----------
 @app.post('/api/transcribe')
-async def transcribe(audio: UploadFile = File(...)):
+def transcribe(audio: UploadFile = File(...)):
     ext = os.path.splitext(audio.filename or '')[1] or '.webm'
-    p = os.path.join(config.UP, f'voice-{int(time.time() * 1000)}{ext}')
+    p = os.path.join(config.UP, f'voice-{db.new_id()}{ext}')
     with open(p, 'wb') as f: shutil.copyfileobj(audio.file, f)
     mp3 = p.rsplit('.', 1)[0] + '.mp3'
     try:
@@ -454,7 +456,7 @@ def _clean_slides(o):
     return [media_url(os.path.join(d, f)) for f in sorted(os.listdir(d)) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
 
 def _item_view(it):
-    it = dict(it); o = it.get('outputs') or {}
+    it = dict(it); it.pop('pending', None); o = it.get('outputs') or {}
     it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
     ra = (it.get('ref') or {}).get('audio')
@@ -472,8 +474,13 @@ def _item_view(it):
     return it
 
 @app.get('/api/items')
-def items():
-    return [_item_view(i) for i in db.all('items')]
+def items(compact: bool=False):
+    views = [_item_view(i) for i in db.all('items')]
+    if compact:
+        for view in views:
+            for field in ('engine','log','feedback'):
+                view.pop(field,None)
+    return views
 
 @app.get('/api/items/{iid}')
 def item(iid: str):
@@ -504,7 +511,9 @@ async def new_items(req: Request):
         except instagram.IGError as e: raise HTTPException(400, str(e))
     if mode == 'remake' and not urls: raise HTTPException(400, 'Plak minstens één Instagram-link om na te maken')
     if not text.strip() and not urls: raise HTTPException(400, 'Spreek iets in of plak een link')
-    batches = [[u] for u in urls] if mode == 'remake' else [urls[:1]]
+    if len(urls)>1 and mode!='remake':
+        raise HTTPException(400, 'Kies één voorbeeld of kies Namaken voor een post per link.')
+    batches = [[u] for u in urls] if mode == 'remake' else [urls]
     ids = []
     for bu in batches:
         iid = db.new_id()
@@ -557,7 +566,7 @@ async def edit_item(iid: str, req: Request):
         upd['plan'] = p
     voice.learn(db.update('items', iid, **upd))
     if b.get('render') and it.get('plan'):
-        db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
+        jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
 
 def _layers(x):
@@ -623,7 +632,7 @@ async def edit_timeline(iid: str, req: Request):
     if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True))
     if b.get('render'):
-        db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
+        jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
 
 @app.put('/api/items/{iid}/slides')
@@ -674,14 +683,14 @@ async def edit_slides(iid: str, req: Request):
     if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True))
     if b.get('render'):
-        db.update('items', iid, status='queued'); jobs.enqueue('render', iid)
+        jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
 
 @app.post('/api/items/{iid}/feedback')
 async def feedback(iid: str, req: Request):
     b = await req.json()
     if not (b.get('text') or '').strip(): raise HTTPException(400, 'Lege feedback')
-    db.update('items', iid, status='queued'); jobs.enqueue('revise', iid, feedback=b['text']); return {'ok': True}
+    jobs.enqueue('revise', iid, feedback=b['text']); return {'ok': True}
 
 def _relookable(it):
     return bool(it and it.get('plan') and it.get('kind') in ('reel', 'carousel') and it.get('status') == 'ready')
@@ -690,12 +699,20 @@ def _relookable(it):
 def relook(iid: str):
     it = db.get('items', iid)
     if not _relookable(it): raise HTTPException(400, 'Deze post kan nu niet opnieuw gemaakt worden')
-    db.update('items', iid, status='queued'); jobs.enqueue('render', iid, relook=True); return {'ok': True}
+    jobs.enqueue('render', iid, relook=True); return {'ok': True}
 
 @app.post('/api/items/{iid}/retry')
 def retry(iid: str):
-    it = db.get('items', iid); db.update('items', iid, status='queued', error=None)
-    jobs.enqueue('render' if it.get('plan') else 'create', iid); return {'ok': True}
+    it = db.get('items', iid)
+    if not it: raise HTTPException(404, 'Post niet gevonden')
+    if it.get('status') in ('queued','working','rendering'): raise HTTPException(409, 'Nog bezig')
+    action, args = studio.resume(it) if it.get('status') == 'error' else ('render' if it.get('plan') else 'create', {})
+    jobs.enqueue(action, iid, **args)
+    return {'ok': True}
+
+@app.get('/api/items/{iid}/usage')
+def usage(iid: str):
+    return studio.costs(iid)
 
 @app.delete('/api/items/{iid}')
 def del_item(iid: str):
@@ -782,7 +799,7 @@ def _start():
         if f.endswith(('.part', '.got')) and time.time() - os.path.getmtime(fp) > 2 * 86400:
             try: os.remove(fp)
             except OSError: pass
-    jobs.brand(); jobs.start()
+    jobs.brand(); db.schedule_snapshots(); jobs.start()
     from . import diag; diag.start()   # one-off playback measurements in the deploy logs
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
         from .engine import look

@@ -35,3 +35,32 @@ def all(coll):
 def delete(coll, id):
     with _lock:
         _db.execute('delete from docs where coll=? and id=?', (coll, id)); _db.commit()
+
+def snapshot():
+    """Atomic daily SQLite snapshot on the volume, including WAL, retain seven days."""
+    from pathlib import Path
+    root = Path(DATA) / 'snapshots'
+    root.mkdir(exist_ok=True)
+    name = root / time.strftime('%Y-%m-%d.sqlite')
+    if name.exists(): return
+    temp = name.with_suffix('.partial')
+    dest = sqlite3.connect(temp)
+    try:
+        with _lock: _db.backup(dest)
+        if dest.execute('pragma quick_check').fetchone()[0] != 'ok':
+            raise RuntimeError('SQLite snapshot check failed')
+    finally:
+        dest.close()
+    temp.replace(name)
+    for old in sorted(root.glob('????-??-??.sqlite'))[:-7]:
+        old.unlink()
+
+def schedule_snapshots():
+    def run():
+        while True:
+            try: snapshot()
+            except Exception:
+                import traceback
+                traceback.print_exc()
+            time.sleep(3600)
+    threading.Thread(target=run, daemon=True).start()
