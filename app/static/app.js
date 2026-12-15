@@ -96,10 +96,66 @@ function mkState() {
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
   $('#mkGo').disabled = segVal('mkFx') === 'talkinghead' ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
+
+/* ---------- content partner: one sharp question while the idea is vague, several posts from one long story ---------- */
+let ASKED = 0, ASKING = false, IDEAS = [];
+const partnerFits = () => ['make', 'concept'].includes(segVal('mkMode')) && ['', 'silhouette'].includes(segVal('mkFx')) && !$('#mkUrls').value.trim();
+function partnerState() {
+  const t = $('#mkText').value.trim();
+  if (!t) { ASKED = 0; $('#mkAsk').classList.add('hidden'); $('#mkIdeasBox').classList.add('hidden'); }
+  if (!partnerFits()) $('#mkAsk').classList.add('hidden');
+  $('#mkIdeas').classList.toggle('hidden', !(segVal('mkMode') === 'make' && segVal('mkFx') === '' && !$('#mkUrls').value.trim() && t.length >= 200));
+}
+function resetPartner() { ASKED = 0; IDEAS = []; $('#mkAsk').classList.add('hidden'); $('#mkIdeasBox').classList.add('hidden'); $('#mkIdeasBox').innerHTML = ''; partnerState(); }
+async function askPartner() {
+  const t = $('#mkText').value.trim(), box = $('#mkAsk');
+  if (!partnerFits() || ASKING || ASKED >= 2 || t.length < 12) return;
+  ASKING = true; box.className = 'partner'; box.innerHTML = `${PIM('scan')}<p class="hint">Even meedenken…</p>`;
+  try {
+    const r = await post('/api/partner/ask', {text: t});
+    if ($('#mkText').value.trim() !== t) { box.classList.add('hidden'); return; }   // he kept going: ask again after the next take
+    if (r.ready) {
+      box.innerHTML = `${PIM('done')}<div><p class="hint">Daar zit een post in. Ik zou openen met:</p><p class="hk">${lime(r.hook)}</p></div>`;
+      box.classList.toggle('hidden', !r.hook);
+    } else {
+      ASKED++;
+      box.innerHTML = `${PIM('idle')}<div><p class="q">${esc(r.question)}</p><p class="hint">Tik op de microfoon en vertel het. Of druk gewoon op ${esc($('#mkGo').textContent)}.</p></div><button type="button" class="x" aria-label="Sluiten">×</button>`;
+      box.querySelector('.x').onclick = () => box.classList.add('hidden');
+      haptic('light');
+    }
+  } catch (e) { box.classList.add('hidden'); }
+  finally { ASKING = false; }
+}
+$('#mkText').addEventListener('spoken', askPartner);
+$('#mkText').addEventListener('input', partnerState); $('#mkUrls').addEventListener('input', partnerState);
+$('#mkIdeas').onclick = async () => {
+  const box = $('#mkIdeasBox'); $('#mkIdeas').disabled = true; $('#mkAsk').classList.add('hidden');
+  box.className = 'ideas'; box.innerHTML = `<div class="partner">${PIM('scan')}<p class="hint">Ik zoek de posts in je verhaal…</p></div>`; pim('scan');
+  try { IDEAS = (await post('/api/partner/ideas', {text: $('#mkText').value})).ideas; renderIdeas(); pim('done'); haptic('success'); }
+  catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; pim('error'); }
+  $('#mkIdeas').disabled = false;
+};
+function renderIdeas() {
+  const box = $('#mkIdeasBox');
+  box.innerHTML = `<p class="lbl2">${IDEAS.length} posts in je verhaal</p>` + IDEAS.map((x, i) => `<label class="idea"><input type="checkbox" data-i="${i}" ${i < 3 ? 'checked' : ''}><div><p class="t"><span class="fmt">${x.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${esc(x.title)}</p><p class="hk">${lime(x.hook)}</p><p class="hint">${esc(x.brief)}</p></div></label>`).join('') +
+    '<button class="btn primary wide" id="mkIdeasGo" type="button"></button>';
+  const go = $('#mkIdeasGo'), upd = () => { const n = $$('#mkIdeasBox input:checked').length; go.textContent = n ? `Maak ${n} ${n === 1 ? 'post' : 'posts'}` : 'Kies een idee'; go.disabled = !n; };
+  $$('#mkIdeasBox input').forEach(c => c.onchange = () => { haptic('light'); upd(); }); upd();
+  go.onclick = async () => {
+    const chosen = $$('#mkIdeasBox input:checked').map(c => IDEAS[+c.dataset.i]); go.disabled = true; pim('scan');
+    try {
+      const r = await post('/api/partner/make', {text: $('#mkText').value, ideas: chosen});
+      $('#mkText').value = ''; saveDraft();
+      growAll($('#tab-make')); resetPartner(); mkState();
+      toast(`${r.ids.length} posts gestart`); tab('content');
+    } catch (e) { toast(e.message); pim('error'); go.disabled = false; }
+  };
+}
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
   $('#options').classList.toggle('hidden',v==='concept');
   if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
+  partnerState();
   $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
   $('#urlLbl').textContent = v === 'remake' ? 'Welke posts wil je namaken? Eén link per regel' : 'Eén Instagram-link als voorbeeld';
   if (v === 'remake') showUrls(true); else if (!$('#mkUrls').value.trim()) showUrls(false);
@@ -111,7 +167,7 @@ function formatLabel(){
   $('#formatSummary').textContent=fx ? $('#mkFx button.on span').textContent : fmt==='auto'?'Automatisch':$('#mkFmt button.on').textContent;
 }
 seg('mkFmt',formatLabel); seg('mkFx', v => {
-  formatLabel();
+  formatLabel(); partnerState();
   if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || v === 'talkinghead') $('#mkFmt button[data-v=reel]').click();
   $('#mkVid').classList.toggle('hidden', v !== 'talkinghead');
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Tekstpost: one image
@@ -208,6 +264,7 @@ $('#mkGo').onclick = async () => {
     const r = await post('/api/items', body);
     $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; MK_VID = null; $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     try { localStorage.removeItem('pmDraft'); } catch {}
+    resetPartner();
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
     tab('content'); if (r.ids.length === 1) setTimeout(() => openItem(r.ids[0]), 300);
   } catch (e) { $('#mkErr').textContent = e.message; pim('error'); }

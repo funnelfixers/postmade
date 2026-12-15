@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, refs, voice
+from . import studio, ai, config, db, inspo, instagram, jobs, partner, refs, voice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -523,6 +523,43 @@ async def new_items(req: Request):
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
                                           **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if fx == 'talkinghead' else {})}, 'log': []})
+        jobs.enqueue('create', iid); ids.append(iid)
+    return {'ids': ids}
+
+# ---------- content partner: one follow-up question, many posts from one braindump ----------
+def _partner_text(b):
+    t = (b.get('text') or '').strip()
+    if not t: raise HTTPException(400, 'Spreek eerst iets in')
+    return t[:12000]
+
+@app.post('/api/partner/ask')
+async def partner_ask(req: Request):
+    t = _partner_text(await req.json())
+    try: return await asyncio.to_thread(partner.ask, jobs.brand(), t)
+    except ai.AIError as e: raise HTTPException(502, str(e))
+
+@app.post('/api/partner/ideas')
+async def partner_ideas(req: Request):
+    t = _partner_text(await req.json())
+    try: ideas = await asyncio.to_thread(partner.ideas, jobs.brand(), t)
+    except ai.AIError as e: raise HTTPException(502, str(e))
+    if not ideas: raise HTTPException(422, 'Ik haal hier maar één post uit. Maak hem gewoon met Maak het.')
+    return {'ideas': ideas}
+
+@app.post('/api/partner/make')
+async def partner_make(req: Request):
+    """{text: the braindump, ideas: [chosen {title, format, hook, brief}]}: one normal post per idea."""
+    b = await req.json(); dump = _partner_text(b)
+    chosen = [x for x in (b.get('ideas') or []) if isinstance(x, dict) and str(x.get('brief') or '').strip()][:6]
+    if not chosen: raise HTTPException(400, 'Kies minstens één idee')
+    ids = []
+    for x in chosen:
+        x = {'title': str(x.get('title') or 'Idee')[:60], 'format': x.get('format') if x.get('format') in ('reel', 'carousel') else 'reel',
+             'hook': str(x.get('hook') or ''), 'brief': str(x['brief'])}
+        iid = db.new_id()
+        db.put('items', iid, {'title': x['title'], 'status': 'queued', 'kind': x['format'],
+                              'request': {'text': partner.request_text(x, dump), 'urls': [], 'mode': 'make', 'format': x['format'], 'effect': None,
+                                          'session': {'title': x['title'], 'hook': x['hook']}}, 'log': []})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
 

@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=21">
+<link rel="stylesheet" href="/static/app.css?v=22">
 <link rel="stylesheet" href="/static/editor.css?v=17">
 <link rel="stylesheet" href="/static/feel.css?v=1">
 </head>
@@ -39,6 +39,9 @@
     <div class="composer">
       <textarea id="mkText" class="auto" rows="3" placeholder="Waar gaat het over? Bijv. mijn ochtendritueel en de school run"></textarea>
     </div>
+    <div id="mkAsk" class="partner hidden" aria-live="polite"></div>
+    <button id="mkIdeas" class="addlink hidden" type="button"><span>✦</span> Haal er meerdere posts uit</button>
+    <div id="mkIdeasBox" class="ideas hidden"></div>
     <div class="seg" id="mkMode">
       <button data-v="make" class="on">Maken</button><button data-v="concept">Concept</button><button data-v="remake">Namaken</button>
     </div>
@@ -232,8 +235,8 @@
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
 <script src="/static/feel.js?v=1"></script>
-<script src="/static/capture.js?v=1"></script>
-<script src="/static/app.js?v=32"></script>
+<script src="/static/capture.js?v=2"></script>
+<script src="/static/app.js?v=33"></script>
 <script src="/static/editor.js?v=22"></script>
 </body>
 </html>

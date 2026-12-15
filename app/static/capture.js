@@ -54,7 +54,7 @@ const capture = (() => {
         if (!text?.trim()) throw new Error('Geen spraak herkend.');
         if (!target.isConnected) throw new Error('Open je post opnieuw om de opname te herstellen.');
         target.value=[target.value.trim(),text.trim()].filter(Boolean).join('\n');
-        target.dispatchEvent(new Event('input',{bubbles:true}));
+        target.dispatchEvent(new Event('input',{bubbles:true})); target.dispatchEvent(new CustomEvent('spoken'));
         if(!main) { try { localStorage.setItem(key,target.value); } catch {} }
         await audio(key,null).catch(()=>{});
         display(null); pim('done');

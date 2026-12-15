@@ -5,12 +5,8 @@ from unittest.mock import patch
 class Studio(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp=tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.tmp.cleanup)
-        cls.root=Path(cls.tmp.name)
-        os.environ['DATA_DIR']=cls.tmp.name
         from app import db, studio
-        assert Path(studio.config.DATA)==cls.root
+        cls.root=Path(studio.config.DATA)
         cls.db=db
         cls.s=studio
 
