@@ -96,10 +96,66 @@ function mkState() {
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
   $('#mkGo').disabled = segVal('mkFx') === 'talkinghead' ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
+
+/* ---------- content partner: one sharp question while the idea is vague, several posts from one long story ---------- */
+let ASKED = 0, ASKING = false, IDEAS = [];
+const partnerFits = () => ['make', 'concept'].includes(segVal('mkMode')) && ['', 'silhouette'].includes(segVal('mkFx')) && !$('#mkUrls').value.trim();
+function partnerState() {
+  const t = $('#mkText').value.trim();
+  if (!t) { ASKED = 0; $('#mkAsk').classList.add('hidden'); $('#mkIdeasBox').classList.add('hidden'); }
+  if (!partnerFits()) $('#mkAsk').classList.add('hidden');
+  $('#mkIdeas').classList.toggle('hidden', !(segVal('mkMode') === 'make' && segVal('mkFx') === '' && !$('#mkUrls').value.trim() && t.length >= 200));
+}
+function resetPartner() { ASKED = 0; IDEAS = []; $('#mkAsk').classList.add('hidden'); $('#mkIdeasBox').classList.add('hidden'); $('#mkIdeasBox').innerHTML = ''; partnerState(); }
+async function askPartner() {
+  const t = $('#mkText').value.trim(), box = $('#mkAsk');
+  if (!partnerFits() || ASKING || ASKED >= 2 || t.length < 12) return;
+  ASKING = true; box.className = 'partner'; box.innerHTML = `${PIM('scan')}<p class="hint">Even meedenken…</p>`;
+  try {
+    const r = await post('/api/partner/ask', {text: t});
+    if ($('#mkText').value.trim() !== t) { box.classList.add('hidden'); return; }   // he kept going: ask again after the next take
+    if (r.ready) {
+      box.innerHTML = `${PIM('done')}<div><p class="hint">Daar zit een post in. Ik zou openen met:</p><p class="hk">${lime(r.hook)}</p></div>`;
+      box.classList.toggle('hidden', !r.hook);
+    } else {
+      ASKED++;
+      box.innerHTML = `${PIM('idle')}<div><p class="q">${esc(r.question)}</p><p class="hint">Tik op de microfoon en vertel het. Of druk gewoon op ${esc($('#mkGo').textContent)}.</p></div><button type="button" class="x" aria-label="Sluiten">×</button>`;
+      box.querySelector('.x').onclick = () => box.classList.add('hidden');
+      haptic('light');
+    }
+  } catch (e) { box.classList.add('hidden'); }
+  finally { ASKING = false; }
+}
+$('#mkText').addEventListener('spoken', askPartner);
+$('#mkText').addEventListener('input', partnerState); $('#mkUrls').addEventListener('input', partnerState);
+$('#mkIdeas').onclick = async () => {
+  const box = $('#mkIdeasBox'); $('#mkIdeas').disabled = true; $('#mkAsk').classList.add('hidden');
+  box.className = 'ideas'; box.innerHTML = `<div class="partner">${PIM('scan')}<p class="hint">Ik zoek de posts in je verhaal…</p></div>`; pim('scan');
+  try { IDEAS = (await post('/api/partner/ideas', {text: $('#mkText').value})).ideas; renderIdeas(); pim('done'); haptic('success'); }
+  catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; pim('error'); }
+  $('#mkIdeas').disabled = false;
+};
+function renderIdeas() {
+  const box = $('#mkIdeasBox');
+  box.innerHTML = `<p class="lbl2">${IDEAS.length} posts in je verhaal</p>` + IDEAS.map((x, i) => `<label class="idea"><input type="checkbox" data-i="${i}" ${i < 3 ? 'checked' : ''}><div><p class="t"><span class="fmt">${x.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${esc(x.title)}</p><p class="hk">${lime(x.hook)}</p><p class="hint">${esc(x.brief)}</p></div></label>`).join('') +
+    '<button class="btn primary wide" id="mkIdeasGo" type="button"></button>';
+  const go = $('#mkIdeasGo'), upd = () => { const n = $$('#mkIdeasBox input:checked').length; go.textContent = n ? `Maak ${n} ${n === 1 ? 'post' : 'posts'}` : 'Kies een idee'; go.disabled = !n; };
+  $$('#mkIdeasBox input').forEach(c => c.onchange = () => { haptic('light'); upd(); }); upd();
+  go.onclick = async () => {
+    const chosen = $$('#mkIdeasBox input:checked').map(c => IDEAS[+c.dataset.i]); go.disabled = true; pim('scan');
+    try {
+      const r = await post('/api/partner/make', {text: $('#mkText').value, ideas: chosen});
+      $('#mkText').value = ''; saveDraft();
+      growAll($('#tab-make')); resetPartner(); mkState();
+      toast(`${r.ids.length} posts gestart`); tab('content');
+    } catch (e) { toast(e.message); pim('error'); go.disabled = false; }
+  };
+}
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
   $('#options').classList.toggle('hidden',v==='concept');
   if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
+  partnerState();
   $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
   $('#urlLbl').textContent = v === 'remake' ? 'Welke posts wil je namaken? Eén link per regel' : 'Eén Instagram-link als voorbeeld';
   if (v === 'remake') showUrls(true); else if (!$('#mkUrls').value.trim()) showUrls(false);
@@ -111,7 +167,7 @@ function formatLabel(){
   $('#formatSummary').textContent=fx ? $('#mkFx button.on span').textContent : fmt==='auto'?'Automatisch':$('#mkFmt button.on').textContent;
 }
 seg('mkFmt',formatLabel); seg('mkFx', v => {
-  formatLabel();
+  formatLabel(); partnerState();
   if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || v === 'talkinghead') $('#mkFmt button[data-v=reel]').click();
   $('#mkVid').classList.toggle('hidden', v !== 'talkinghead');
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Tekstpost: one image
@@ -208,6 +264,7 @@ $('#mkGo').onclick = async () => {
     const r = await post('/api/items', body);
     $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; MK_VID = null; $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     try { localStorage.removeItem('pmDraft'); } catch {}
+    resetPartner();
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
     tab('content'); if (r.ids.length === 1) setTimeout(() => openItem(r.ids[0]), 300);
   } catch (e) { $('#mkErr').textContent = e.message; pim('error'); }
@@ -1005,8 +1062,8 @@ function useInspo(p, mode) {
 
 /* ---------- merk ---------- */
 // Over jou, in iOS-style groups; the hint is the placeholder, so the screen stays short
-const BF = [['Basis', [['lang', 'Taal', 'English of Nederlands'], ['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid']]],
-  ['Schrijven', [['tone', 'Toon', 'Bijv. droog, eerlijk, kort'], ['style', 'Stijl', 'Bijv. korte zinnen'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', '']]],
+const BF = [['Basis', [['lang', 'Taal', 'English of Nederlands'], ['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie'], ['audience', 'Doelgroep', 'Voor wie je post, bijv. vaders die een bedrijf bouwen'], ['values', 'Kernwaarden', 'Bijv. vrijheid, gezin, gezondheid'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid']]],
+  ['Schrijven', [['tone', 'Toon', 'Bijv. droog, eerlijk, kort'], ['style', 'Stijl', 'Bijv. korte zinnen'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', ''], ['private', 'Nooit gebruiken', 'Namen, plekken of onderwerpen die privé blijven']]],
   ['Onderwerpen', [['pillars', 'Pijlers', 'Waar je over post'], ['hashtags', 'Vaste hashtags', '#zo']]]];
 const BF_KEYS = BF.flatMap(([, f]) => f.map(x => x[0]));
 let BRAND = {};
@@ -1028,8 +1085,70 @@ async function loadBrand() {
   $$('[data-b]').forEach(t => t.oninput = () => brandDirty(true));
   $('#igHandle').value = BRAND.ig_handle || ''; $('#igHandle').oninput = () => brandDirty(true);
   brandSummary();
-  voiceEdits(); loadLook();
+  voiceEdits(); loadLook(); loadMemory(); loadResults();
 }
+
+/* Maak > Voor vandaag: three ideas from his memory, pillars and what works; a tap starts the idea in the Maak box */
+async function loadToday(fresh) {
+  const box = $('#today'), list = $('#todayList');
+  if (fresh) { list.innerHTML = `<div class="partner">${PIM('scan')}<p class="hint">Nieuwe ideeën bedenken…</p></div>`; $('#todayNew').disabled = true; }
+  try {
+    const r = await api('/api/partner/today' + (fresh ? '?new=1' : ''));
+    const xs = r.ideas || [];
+    box.classList.toggle('hidden', !xs.length);
+    list.innerHTML = xs.map((x, i) => `<button class="idea tdy" type="button" data-i="${i}"><div><p class="t"><span class="fmt">${x.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${esc(x.title)}</p><p class="hint">${esc(x.ask || x.start)}</p></div></button>`).join('');
+    $$('#todayList [data-i]').forEach(b => b.onclick = () => {
+      const x = xs[+b.dataset.i];
+      if (segVal('mkMode') !== 'make') $('#mkMode button[data-v=make]').click();
+      if (segVal('mkFx')) $('#mkFx button[data-v=""]').click();
+      $(`#mkFmt button[data-v=${x.format}]`)?.click();
+      $('#mkText').value = x.start; grow($('#mkText')); $('#mkText').dispatchEvent(new Event('input', {bubbles: true}));
+      if (x.ask) { const a = $('#mkAsk'); ASKED = 1; a.className = 'partner'; a.innerHTML = `${PIM('idle')}<div><p class="q">${esc(x.ask)}</p><p class="hint">Tik op de microfoon en vertel het.</p></div><button type="button" class="x" aria-label="Sluiten">×</button>`; a.querySelector('.x').onclick = () => a.classList.add('hidden'); }
+      haptic('light'); scrollTo({top: 0, behavior: 'smooth'});
+    });
+  } catch (e) { if (fresh) toast(e.message); else box.classList.add('hidden'); }
+  $('#todayNew').disabled = false;
+}
+$('#todayNew').onclick = () => loadToday(true);
+/* Merk > Wat werkt: his own posts against his own median, and what to do more or less of */
+const kfmt = n => n == null ? '' : n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '') + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1).replace('.0', '') + 'K' : String(n);
+function renderResults(r) {
+  const posts = (r.posts || []).filter(p => p.x != null).sort((a, b) => b.x - a.x);
+  $('#svResults').textContent = r.at ? (posts[0] ? `beste ${posts[0].x}×` : 'opgehaald') : 'Ophalen';
+  if (!r.at) { $('#resBody').innerHTML = ''; return; }
+  const list = (h, xs) => xs?.length ? `<h3 class="shead">${h}</h3><div class="sgroup">${xs.map(x => `<div class="scell mem"><span class="sl">${esc(x)}</span></div>`).join('')}</div>` : '';
+  const row = p => `<a class="scell mem" href="${esc(p.url)}" target="_blank" rel="noopener"><span class="sl">${esc((p.caption || '(geen caption)').split('\n')[0].slice(0, 90))}<small>${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Foto'} · ${kfmt(p[p.metric])} ${p.metric === 'views' ? 'views' : 'likes'}${p.item ? ' · gemaakt met Postmade' : ''}</small></span><span class="sv ${p.x >= 1.5 ? 'up' : p.x < 0.7 ? 'warn' : ''}">${p.x}×</span></a>`;
+  $('#resBody').innerHTML = (r.summary ? `<p class="resum">${esc(r.summary)}</p>` : '') + list('Meer hiervan', r.more) + list('Minder hiervan', r.less) +
+    (posts.length ? `<h3 class="shead">Je posts tegen je normaal</h3><div class="sgroup">${posts.slice(0, 5).map(row).join('')}${posts.length > 8 ? '<div class="scell"><span class="sl"><small>…</small></span></div>' + posts.slice(-3).map(row).join('') : posts.slice(5).map(row).join('')}</div>` : '');
+  $('#resFoot').textContent = `Opgehaald ${new Date(r.at * 1000).toLocaleDateString('nl-NL', {day: 'numeric', month: 'long'})} van @${r.handle}. 1× is normaal voor jou. Wat werkt, neem ik mee in je volgende ideeën en posts. Elke keer ophalen is één Apify-run.`;
+}
+async function loadResults() { try { renderResults(await api('/api/results')); } catch (e) {} }
+$('#resGo').onclick = async () => {
+  const b = $('#resGo'); b.disabled = true; b.textContent = 'Ophalen en lezen… (± 1 min)'; pim('scan');
+  try { renderResults(await post('/api/results/refresh')); pim('done'); haptic('success'); }
+  catch (e) { toast(e.message); pim('error'); }
+  b.disabled = false; b.textContent = 'Ververs mijn resultaten';
+};
+
+/* Merk > Geheugen: suggestions from what he spoke (keep or drop), what is kept (forget), and his own additions */
+let MEM = [];
+async function loadMemory() {
+  try { MEM = await api('/api/memory'); } catch (e) { return; }
+  const nw = MEM.filter(m => m.status === 'pending'), kept = MEM.filter(m => m.status === 'saved');
+  $('#svMemory').textContent = nw.length ? `${nw.length} nieuw` : kept.length ? `${kept.length} dingen` : 'Leeg';
+  $('#svMemory').classList.toggle('warn', !!nw.length);
+  $('#memNewW').classList.toggle('hidden', !nw.length);
+  $('#memNew').innerHTML = nw.map(m => `<div class="scell mem"><span class="sl">${esc(m.text)}</span><span class="sbtns"><button class="btn small ghost" data-drop="${m.id}" type="button">Niet</button><button class="btn small" data-keep="${m.id}" type="button">Onthoud</button></span></div>`).join('');
+  $('#memList').innerHTML = kept.length ? kept.map(m => `<div class="scell mem"><span class="sl">${esc(m.text)}<small>${esc(m.when || '')}</small></span><button class="btn small ghost" data-drop="${m.id}" type="button">Vergeet</button></div>`).join('')
+    : '<div class="scell"><span class="sl"><small>Nog niks. Spreek een idee in of voeg zelf iets toe.</small></span></div>';
+  $$('#tab-brand [data-keep]').forEach(b => b.onclick = async () => { b.disabled = true; try { await api('/api/memory/' + b.dataset.keep, {method: 'PATCH', body: JSON.stringify({status: 'saved'})}); haptic('light'); } catch (e) { toast(e.message); } loadMemory(); });
+  $$('#tab-brand [data-drop]').forEach(b => b.onclick = async () => { b.disabled = true; try { await api('/api/memory/' + b.dataset.drop, {method: 'DELETE'}); } catch (e) { toast(e.message); } loadMemory(); });
+}
+$('#memAdd').onsubmit = async e => {
+  e.preventDefault(); const t = $('#memIn').value.trim(); if (!t) return;
+  try { await post('/api/memory', {text: t}); $('#memIn').value = ''; haptic('light'); loadMemory(); } catch (err) { toast(err.message); }
+};
+
 // Merk is a short iOS-style list; each row opens its own screen. Leaving a screen saves text changes, like iOS Settings.
 function brandSummary() {
   $('#svVoice').textContent = BRAND.ig_handle || (BRAND.voice ? 'Stemkaart klaar' : 'Instellen');
@@ -1040,6 +1159,7 @@ function setPage(name) {
   $('#setRoot').classList.toggle('hidden', !!name);
   $$('#tab-brand .spage').forEach(p => p.classList.toggle('hidden', p.dataset.page !== name));
   if (name) growAll($(`#tab-brand [data-page="${name}"]`));
+  if (name === 'memory') loadMemory();
   scrollTo(0, 0);
 }
 function openPage(name) { setPage(name); history.pushState({sp: name}, ''); }
@@ -1191,6 +1311,6 @@ async function boot() {
     $('#stageNote').textContent=[STATUS.stage?'Testomgeving':'',STATUS.stage && !Object.values(STATUS.keys).every(Boolean)?'AI-koppelingen onvolledig':'',free<500e6?'Minder dan 500 MB vrij':''].filter(Boolean).join(' · ');
     $('#stageNote').classList.remove('hidden');
   }
-  loadItems(); loadInspo(); loadFont();
+  loadItems(); loadInspo(); loadFont(); loadToday();
 }
 boot();

@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, refs, voice
+from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, results, voice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -526,6 +526,88 @@ async def new_items(req: Request):
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
 
+# ---------- content partner: one follow-up question, many posts from one braindump ----------
+def _partner_text(b):
+    t = (b.get('text') or '').strip()
+    if not t: raise HTTPException(400, 'Spreek eerst iets in')
+    return t[:12000]
+
+@app.post('/api/partner/ask')
+async def partner_ask(req: Request):
+    t = _partner_text(await req.json())
+    try: return await asyncio.to_thread(partner.ask, jobs.brand(), t)
+    except ai.AIError as e: raise HTTPException(502, str(e))
+
+@app.post('/api/partner/ideas')
+async def partner_ideas(req: Request):
+    t = _partner_text(await req.json())
+    try: ideas = await asyncio.to_thread(partner.ideas, jobs.brand(), t)
+    except ai.AIError as e: raise HTTPException(502, str(e))
+    if not ideas: raise HTTPException(422, 'Ik haal hier maar één post uit. Maak hem gewoon met Maak het.')
+    return {'ideas': ideas}
+
+@app.get('/api/partner/today')
+async def partner_today(new: bool = False):
+    """Three ideas for today, made once a day (or again with ?new=1) and kept, so opening Maak costs nothing."""
+    day = time.strftime('%Y-%m-%d'); have = db.get('settings', 'today') or {}
+    if have.get('day') == day and have.get('ideas') and not new: return have
+    recent = [it.get('title') or '' for it in db.all('items')[:15]]
+    try: ideas = await asyncio.to_thread(partner.today, jobs.brand(), recent)
+    except ai.AIError as e: raise HTTPException(502, str(e))
+    return db.put('settings', 'today', {'day': day, 'ideas': ideas})
+
+@app.post('/api/partner/make')
+async def partner_make(req: Request):
+    """{text: the braindump, ideas: [chosen {title, format, hook, brief}]}: one normal post per idea."""
+    b = await req.json(); dump = _partner_text(b)
+    chosen = [x for x in (b.get('ideas') or []) if isinstance(x, dict) and str(x.get('brief') or '').strip()][:6]
+    if not chosen: raise HTTPException(400, 'Kies minstens één idee')
+    ids = []
+    for x in chosen:
+        x = {'title': str(x.get('title') or 'Idee')[:60], 'format': x.get('format') if x.get('format') in ('reel', 'carousel') else 'reel',
+             'hook': str(x.get('hook') or ''), 'brief': str(x['brief'])}
+        iid = db.new_id()
+        db.put('items', iid, {'title': x['title'], 'status': 'queued', 'kind': x['format'],
+                              'request': {'text': partner.request_text(x, dump), 'urls': [], 'mode': 'make', 'format': x['format'], 'effect': None,
+                                          'session': {'title': x['title'], 'hook': x['hook']}}, 'log': []})
+        jobs.enqueue('create', iid); ids.append(iid)
+    memory.suggest_later(dump)
+    return {'ids': ids}
+
+# ---------- what works for him: his own Instagram results (Merk > Wat werkt) ----------
+@app.get('/api/results')
+def results_get():
+    return results.get()
+
+@app.post('/api/results/refresh')
+async def results_refresh():
+    try: return await asyncio.to_thread(results.refresh, jobs.brand())
+    except ai.AIError as e: raise HTTPException(400, str(e))
+
+# ---------- memory: what Postmade may remember about his life (Merk > Geheugen) ----------
+@app.get('/api/memory')
+def memory_list():
+    return [m for m in db.all('memory') if m.get('status') in ('pending', 'saved')]
+
+@app.post('/api/memory')
+async def memory_add(req: Request):
+    t = ((await req.json()).get('text') or '').strip()
+    if not t: raise HTTPException(400, 'Lege herinnering')
+    return db.put('memory', db.new_id(), {'text': t[:300], 'status': 'saved', 'when': time.strftime('%Y-%m-%d')})
+
+@app.patch('/api/memory/{mid}')
+async def memory_edit(mid: str, req: Request):
+    m = db.get('memory', mid)
+    if not m: raise HTTPException(404)
+    b = await req.json(); up = {}
+    if b.get('status') in ('saved', 'pending'): up['status'] = b['status']
+    if isinstance(b.get('text'), str) and b['text'].strip(): up['text'] = b['text'].strip()[:300]
+    return db.update('memory', mid, **up)
+
+@app.delete('/api/memory/{mid}')
+def memory_forget(mid: str):
+    db.delete('memory', mid); return {'ok': True}
+
 @app.post('/api/refs/prefetch')
 async def refs_prefetch(req: Request):
     """{urls: [...]} pasted in Maak: fetch and analyse the examples now, so 'Maak' does not wait for it.
@@ -542,7 +624,7 @@ async def make_from_concept(iid: str, req: Request):
     con = c.get('concept') or {}
     text = (c['request'].get('text', '') + '\n\nAPPROVED CONCEPT:\n' + json.dumps(con, ensure_ascii=False))
     nid = db.new_id(); fmt = b.get('format') or con.get('format') or 'reel'
-    db.put('items', nid, {'title': con.get('title', 'Nieuw'), 'status': 'queued', 'kind': fmt,
+    db.put('items', nid, {'title': con.get('title', 'Nieuw'), 'status': 'queued', 'kind': fmt, 'memo': True,
                           'request': {'text': text, 'urls': c['request'].get('urls', [])[:1], 'mode': 'make', 'format': fmt}, 'log': [], 'from_concept': iid})
     jobs.enqueue('create', nid); return {'id': nid}
 
