@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=25">
+<link rel="stylesheet" href="/static/app.css?v=26">
 <link rel="stylesheet" href="/static/editor.css?v=17">
 <link rel="stylesheet" href="/static/feel.css?v=1">
 </head>
@@ -201,6 +201,10 @@
 </div>
 
 <!-- INSPIRATIE POST -->
+<div id="sndSheet" class="sheet hidden" style="z-index:11">
+  <header class="sheet-top"><button id="sndBack" class="back" aria-label="Terug">←</button><h2>Kies je geluid</h2></header>
+  <div id="sndBody" class="sheet-body"></div>
+</div>
 <div id="inSheet" class="sheet hidden">
   <header class="sheet-top"><button id="inBack" class="back" aria-label="Terug">←</button><h2 id="inTitle"></h2></header>
   <div id="inBody" class="sheet-body"></div>
@@ -254,7 +258,7 @@
 </div>
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/capture.js?v=2"></script>
-<script src="/static/app.js?v=36"></script>
+<script src="/static/app.js?v=37"></script>
 <script src="/static/editor.js?v=22"></script>
 </body>
 </html>

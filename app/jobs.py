@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, voice
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice
 from .engine import render
 
 Q = queue.Queue()
@@ -289,6 +289,23 @@ def _fresh_clips(p):
         used.add(cid); starts.setdefault(cid, []).append(float(s.get('start') or 0)); last[cid] = n; prev_id = cid
     p['shots'] = shots; p['start_v'] = START_V
 
+def _trim(p, dur):
+    """The plan cut back to dur seconds (a reel on a sound never runs past the end of the music)."""
+    dur = round(float(dur), 3); p['dur'] = dur
+    p['shots'] = [s for s in p.get('shots') or [] if float(s['t0']) < dur - 0.1]
+    if p['shots']: p['shots'][-1]['t1'] = dur
+    p['blocks'] = [b for b in p.get('blocks') or [] if float(b['t0']) < dur - 0.5]
+    for b in p['blocks']: b['t1'] = min(float(b['t1']), dur)
+
+def music_of(it):
+    """The music a reel was cut on: the trending sound he picked, else the example's sound. Path or None."""
+    sd = it.get('sound')
+    if sd and it.get('kind') == 'reel':
+        a = sounds.ready(sd.get('id'))
+        if a: return a
+    ra = (it.get('ref') or {}).get('audio')
+    return ra if ra and os.path.exists(ra) else None
+
 def _beat_timing(p, audio, cuts=None):
     """Reel made to the example's sound (not an exact remake): put every cut and every text change on the music.
     With the example's own cuts (cuts), every shot boundary goes to one of them (the example's pacing on this sound) and from
@@ -397,8 +414,19 @@ def create(item_id, **_):
                 log(item_id, 'Automatisch gekozen: ' + kind)
         post = kind == 'carousel' and rk == 'photo'   # one image, like the example: an Instagram post, not a carousel
         db.update('items', item_id, kind=kind, ref=ref, post=post)
+        snd, sinfo = None, None
+        if req.get('sound') and kind == 'reel' and not ref:   # a trending sound he picked on Maak: the reel is cut on that music
+            try:
+                log(item_id, f'Geluid ophalen: {req["sound"].get("song") or "trending sound"}')
+                snd = sounds.audio_for(req['sound'], log=lambda m: print(m, flush=True))
+                if snd: sinfo = sounds.info(snd) | {'song': req['sound'].get('song'), 'artist': req['sound'].get('artist')}
+                else: log(item_id, 'Geluid niet gevonden: reel zonder muziek-timing (kies het geluid zelf in Instagram)')
+            except Exception as e: traceback.print_exc(); log(item_id, 'Geluid niet opgehaald: ' + str(e)[:160])
         log(item_id, f'Plan maken ({kind})')
-        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post)
+        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=sinfo)
+        if req.get('sound'):
+            nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
+            p['sound'] = nm + (f' · {ar}' if ar else '')
         if post: p['slides'] = (p.get('slides') or [])[:1]
         _prog(item_id, p)
         if exact and ref and kind == 'reel':
@@ -410,6 +438,10 @@ def create(item_id, **_):
             except Exception: traceback.print_exc()
         elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
             try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
+            except Exception: traceback.print_exc()
+        elif kind == 'reel' and snd:
+            if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])   # never longer than the sound
+            try: _beat_timing(p, snd); log(item_id, f'Cuts op de beat van het geluid ({sinfo.get("bpm") or "?"} BPM)')
             except Exception: traceback.print_exc()
         if kind == 'reel':
             try: _whole_plan(p, ref, exact)
@@ -626,8 +658,9 @@ def _beat_backfill(item_id, it):
     Only when he has not moved shots in the editor himself; an exact remake keeps the example's measured cuts."""
     p = it.get('plan') or {}; ref = it.get('ref') or {}
     if it.get('kind') != 'reel' or (p.get('beat_v') or 0) >= BEAT_V or it.get('edited') or (it.get('request') or {}).get('mode') == 'remake': return it
-    if not (ref.get('audio') and os.path.exists(ref['audio'])): return it
-    try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
+    mus = music_of(it)
+    if not mus: return it
+    try: _beat_timing(p, mus, _ref_cuts(ref) if mus == ref.get('audio') else None)
     except Exception: traceback.print_exc(); return it
     log(item_id, 'Cuts op de beat gezet')
     return db.update('items', item_id, plan=p)
@@ -683,10 +716,11 @@ def do_render(item_id, relook=False, **_):
             silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), voice_snd, log=lambda m: None, base=base)
             out = {'video': silent}
             ref = _ensure_ref_audio(item_id, it) if not th else {}
+            mus = None if th else music_of(it if not ref.get('audio') else dict(it, ref=ref))
             if voice_snd: out['preview'] = silent; out['voice'] = True   # his voice is in the reel itself
-            elif ref.get('audio') and os.path.exists(ref['audio']):
+            elif mus:
                 prev = os.path.join(folder, 'reel-preview.mp4')
-                os.system(f"ffmpeg -v error -y -i '{silent}' -i '{ref['audio']}' -map 0:v -map 1:a -c:v copy -c:a aac -shortest '{prev}'")
+                os.system(f"ffmpeg -v error -y -i '{silent}' -i '{mus}' -map 0:v -map 1:a -c:v copy -c:a aac -shortest '{prev}'")
                 if os.path.exists(prev): out['preview'] = prev
         else:
             L(f'Carousel renderen (v{v})')

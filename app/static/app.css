@@ -426,3 +426,20 @@ a.scell.mem{text-decoration:none}
 .today{margin-top:26px}
 .idea.tdy{width:100%;text-align:left;color:var(--text);font:inherit}
 .idea.tdy .hint{font-size:14px}
+/* trending sound picker (Maak, before a reel is made) */
+.sndc{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px;margin-top:10px;cursor:pointer}
+.sndc.on{border-color:var(--text)}
+.sndp{flex:none;width:56px;height:56px;border-radius:12px;background:var(--card2) center/cover;display:grid;place-items:center;position:relative;color:#fff;border:0}
+.sndp::before{content:"";position:absolute;inset:0;border-radius:inherit;background:rgba(0,0,0,.35)}
+.sndp svg{position:relative;width:20px;height:20px;fill:#fff}
+.sndp .pa,.sndc.play .sndp .pl{display:none}
+.sndc.play .sndp .pa{display:inline}
+.sndp i.spin{position:relative;display:block;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:spin 1s linear infinite}
+.sndp b{position:relative}
+.sndc .sm{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sndc .sm>span{color:var(--mute);font-size:14px}
+.sndc .sm .kv{font-size:12px}
+.sndc .why{color:var(--text)!important;font-size:13px!important;margin-top:4px;text-align:left;font-weight:400}
+.sndc .why.err{color:var(--mute)!important}
+.sndgo{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 12px);display:flex;flex-direction:column;gap:6px;padding:14px 0 4px;margin-top:8px;background:linear-gradient(transparent,var(--bg) 30%)}
+.sndc .sm>*{white-space:normal;overflow:visible;text-overflow:clip}

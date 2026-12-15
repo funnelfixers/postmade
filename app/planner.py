@@ -148,7 +148,7 @@ def _ref_text(ref):
     a = ref.get('analysis', {})
     return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
 
-def plan(brand, kind, request, ref=None, exact=False, post=False):
+def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None):
     lib = catalog()
     if kind == 'reel':   # Raoul 2026-12-13: a reel only ever shows video, never a photo
         lib = [c for c in lib if c.get('type') != 'photo']
@@ -174,6 +174,13 @@ def plan(brand, kind, request, ref=None, exact=False, post=False):
                       f'The example\'s measured cuts, which sit exactly on the beats of its sound: {cuts}. Every shot boundary and every text '
                       'change MUST be one of these times, never a time in between. Follow the example\'s pacing: where it cuts fast, cut on '
                       'each of those cuts; where it holds, hold. You may skip a cut to keep a shot longer.')
+        elif sound and sound.get('dur'):   # no example, but a trending sound he picked: cut on that music
+            sd = sound['dur']; hits = [h for h in sound.get('hits') or [] if h <= min(sd, 16)]
+            timing = (f'The reel is cut on the music "{sound.get("song") or "trending sound"}"' + (f' by {sound["artist"]}' if sound.get('artist') else '') +
+                      f' ({sound.get("bpm") or "?"} BPM, one beat every {sound.get("spb") or "?"}s). Duration: 8-16s and at most {round(sd, 2)}s (the length of the sound). '
+                      f'Clear hits in the music (s): {hits[:60]}. Beats (s): {[b for b in sound.get("beats") or [] if b <= 16][:64]}. '
+                      'Every shot boundary and every text change MUST be one of these times (a hit where there is one, else a beat). '
+                      'Cut fast where the hits come quickly, hold a shot where the music is calm. Text blocks stay at least 2 beats.')
         else: timing = 'Duration 8-16s. Cut on a 120 BPM grid: shot boundaries on multiples of 0.5s, mostly 1.0-2.0s shots, text blocks change on multiples of 2.0s.'
         ask = ('Return {"title", "kind": "reel", "dur": seconds, '
                '"shots": [{"t0", "t1", "clip_id": id from LIBRARY, "start": second inside that clip (inside a good segment), "speed": optional whole-number speed-up 2 or 3, or a ramp like [3, 1] for movement (whole numbers only and never below 1: 1.5x or 0.85x plays as a stutter)}], '
