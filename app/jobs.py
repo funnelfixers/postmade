@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, planner, refs, voice
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, voice
 from .engine import render
 
 Q = queue.Queue()
@@ -366,6 +366,8 @@ def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
         db.update('items', item_id, status='working', prog=None)   # a new making-of: no clips from an earlier run
+        if not req.get('session') and not it.get('memo'):   # lasting facts from his idea become suggestions in Merk > Geheugen (once per item)
+            db.update('items', item_id, memo=True); memory.suggest_later(req.get('text'), item_id)
         b = brand()
         if req['mode'] == 'concept':
             ref, ex = None, ''

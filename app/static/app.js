@@ -1062,8 +1062,8 @@ function useInspo(p, mode) {
 
 /* ---------- merk ---------- */
 // Over jou, in iOS-style groups; the hint is the placeholder, so the screen stays short
-const BF = [['Basis', [['lang', 'Taal', 'English of Nederlands'], ['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid']]],
-  ['Schrijven', [['tone', 'Toon', 'Bijv. droog, eerlijk, kort'], ['style', 'Stijl', 'Bijv. korte zinnen'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', '']]],
+const BF = [['Basis', [['lang', 'Taal', 'English of Nederlands'], ['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie'], ['audience', 'Doelgroep', 'Voor wie je post, bijv. vaders die een bedrijf bouwen'], ['values', 'Kernwaarden', 'Bijv. vrijheid, gezin, gezondheid'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid']]],
+  ['Schrijven', [['tone', 'Toon', 'Bijv. droog, eerlijk, kort'], ['style', 'Stijl', 'Bijv. korte zinnen'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', ''], ['private', 'Nooit gebruiken', 'Namen, plekken of onderwerpen die privé blijven']]],
   ['Onderwerpen', [['pillars', 'Pijlers', 'Waar je over post'], ['hashtags', 'Vaste hashtags', '#zo']]]];
 const BF_KEYS = BF.flatMap(([, f]) => f.map(x => x[0]));
 let BRAND = {};
@@ -1085,8 +1085,27 @@ async function loadBrand() {
   $$('[data-b]').forEach(t => t.oninput = () => brandDirty(true));
   $('#igHandle').value = BRAND.ig_handle || ''; $('#igHandle').oninput = () => brandDirty(true);
   brandSummary();
-  voiceEdits(); loadLook();
+  voiceEdits(); loadLook(); loadMemory();
 }
+/* Merk > Geheugen: suggestions from what he spoke (keep or drop), what is kept (forget), and his own additions */
+let MEM = [];
+async function loadMemory() {
+  try { MEM = await api('/api/memory'); } catch (e) { return; }
+  const nw = MEM.filter(m => m.status === 'pending'), kept = MEM.filter(m => m.status === 'saved');
+  $('#svMemory').textContent = nw.length ? `${nw.length} nieuw` : kept.length ? `${kept.length} dingen` : 'Leeg';
+  $('#svMemory').classList.toggle('warn', !!nw.length);
+  $('#memNewW').classList.toggle('hidden', !nw.length);
+  $('#memNew').innerHTML = nw.map(m => `<div class="scell mem"><span class="sl">${esc(m.text)}</span><span class="sbtns"><button class="btn small ghost" data-drop="${m.id}" type="button">Niet</button><button class="btn small" data-keep="${m.id}" type="button">Onthoud</button></span></div>`).join('');
+  $('#memList').innerHTML = kept.length ? kept.map(m => `<div class="scell mem"><span class="sl">${esc(m.text)}<small>${esc(m.when || '')}</small></span><button class="btn small ghost" data-drop="${m.id}" type="button">Vergeet</button></div>`).join('')
+    : '<div class="scell"><span class="sl"><small>Nog niks. Spreek een idee in of voeg zelf iets toe.</small></span></div>';
+  $$('#tab-brand [data-keep]').forEach(b => b.onclick = async () => { b.disabled = true; try { await api('/api/memory/' + b.dataset.keep, {method: 'PATCH', body: JSON.stringify({status: 'saved'})}); haptic('light'); } catch (e) { toast(e.message); } loadMemory(); });
+  $$('#tab-brand [data-drop]').forEach(b => b.onclick = async () => { b.disabled = true; try { await api('/api/memory/' + b.dataset.drop, {method: 'DELETE'}); } catch (e) { toast(e.message); } loadMemory(); });
+}
+$('#memAdd').onsubmit = async e => {
+  e.preventDefault(); const t = $('#memIn').value.trim(); if (!t) return;
+  try { await post('/api/memory', {text: t}); $('#memIn').value = ''; haptic('light'); loadMemory(); } catch (err) { toast(err.message); }
+};
+
 // Merk is a short iOS-style list; each row opens its own screen. Leaving a screen saves text changes, like iOS Settings.
 function brandSummary() {
   $('#svVoice').textContent = BRAND.ig_handle || (BRAND.voice ? 'Stemkaart klaar' : 'Instellen');
@@ -1097,6 +1116,7 @@ function setPage(name) {
   $('#setRoot').classList.toggle('hidden', !!name);
   $$('#tab-brand .spage').forEach(p => p.classList.toggle('hidden', p.dataset.page !== name));
   if (name) growAll($(`#tab-brand [data-page="${name}"]`));
+  if (name === 'memory') loadMemory();
   scrollTo(0, 0);
 }
 function openPage(name) { setPage(name); history.pushState({sp: name}, ''); }

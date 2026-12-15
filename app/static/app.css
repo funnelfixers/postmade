@@ -416,3 +416,6 @@ details.more>.hint:first-of-type{margin-top:0}
 .idea .fmt{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin-right:8px}
 .idea .hint{margin-top:6px;font-size:13px}
 .ideas .btn{margin-top:6px}
+.scell.mem{align-items:flex-start}
+.scell.mem .sl{font-size:15px;line-height:1.35;padding-top:5px}
+#memList .scell+.scell,#memNew .scell+.scell{border-top:1px solid var(--line)}

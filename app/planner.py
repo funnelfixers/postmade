@@ -1,6 +1,6 @@
 """All the thinking: clip analysis, reference analysis, concepts, plans, revisions."""
 import json, os
-from . import ai, config, db, media, voice
+from . import ai, config, db, media, memory, voice
 
 RULES = """WRITING RULES (strict):
 - Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
@@ -26,8 +26,11 @@ HOUSE = """HOUSE STYLE (one look for the whole feed, so every post looks like th
   {"clip_id", "t", "lines": ["Others take years."]}], "cols": 1, "rows": 2, "lines": []}: one photo on top, one below, each its own sentence."""
 
 def brand_text(b):
-    keys = ['concept', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
+    keys = ['concept', 'audience', 'values', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
     out = [f'BRAND LANGUAGE: {b.get("lang") or "English"}'] + [f'{k.upper()}:\n{b.get(k, "")}' for k in keys if b.get(k)]
+    m = memory.text_for_writer()
+    if m: out.append(m)
+    if b.get('private'): out.append('NEVER USE IN CONTENT (names, places, topics he keeps private; never mention them, not even indirectly):\n' + b['private'])
     return '\n\n'.join(out)
 
 def writer(b):

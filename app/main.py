@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, partner, refs, voice
+from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, voice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -561,7 +561,32 @@ async def partner_make(req: Request):
                               'request': {'text': partner.request_text(x, dump), 'urls': [], 'mode': 'make', 'format': x['format'], 'effect': None,
                                           'session': {'title': x['title'], 'hook': x['hook']}}, 'log': []})
         jobs.enqueue('create', iid); ids.append(iid)
+    memory.suggest_later(dump)
     return {'ids': ids}
+
+# ---------- memory: what Postmade may remember about his life (Merk > Geheugen) ----------
+@app.get('/api/memory')
+def memory_list():
+    return [m for m in db.all('memory') if m.get('status') in ('pending', 'saved')]
+
+@app.post('/api/memory')
+async def memory_add(req: Request):
+    t = ((await req.json()).get('text') or '').strip()
+    if not t: raise HTTPException(400, 'Lege herinnering')
+    return db.put('memory', db.new_id(), {'text': t[:300], 'status': 'saved', 'when': time.strftime('%Y-%m-%d')})
+
+@app.patch('/api/memory/{mid}')
+async def memory_edit(mid: str, req: Request):
+    m = db.get('memory', mid)
+    if not m: raise HTTPException(404)
+    b = await req.json(); up = {}
+    if b.get('status') in ('saved', 'pending'): up['status'] = b['status']
+    if isinstance(b.get('text'), str) and b['text'].strip(): up['text'] = b['text'].strip()[:300]
+    return db.update('memory', mid, **up)
+
+@app.delete('/api/memory/{mid}')
+def memory_forget(mid: str):
+    db.delete('memory', mid); return {'ok': True}
 
 @app.post('/api/refs/prefetch')
 async def refs_prefetch(req: Request):
@@ -579,7 +604,7 @@ async def make_from_concept(iid: str, req: Request):
     con = c.get('concept') or {}
     text = (c['request'].get('text', '') + '\n\nAPPROVED CONCEPT:\n' + json.dumps(con, ensure_ascii=False))
     nid = db.new_id(); fmt = b.get('format') or con.get('format') or 'reel'
-    db.put('items', nid, {'title': con.get('title', 'Nieuw'), 'status': 'queued', 'kind': fmt,
+    db.put('items', nid, {'title': con.get('title', 'Nieuw'), 'status': 'queued', 'kind': fmt, 'memo': True,
                           'request': {'text': text, 'urls': c['request'].get('urls', [])[:1], 'mode': 'make', 'format': fmt}, 'log': [], 'from_concept': iid})
     jobs.enqueue('create', nid); return {'id': nid}
 
