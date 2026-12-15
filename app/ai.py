@@ -83,3 +83,21 @@ def transcribe(path, filename='voice.webm'):
     if r.status_code != 200:
         raise AIError(f'Whisper {r.status_code}: {r.text[:300]}')
     return r.json().get('text', '')
+
+def transcribe_words(path, filename='voice.m4a'):
+    """Whisper with a timestamp per word (talking-head captions and cuts): {'text', 'words': [{'w', 's', 'e'}], 'lang'}.
+    Always whisper-1: the newer transcribe models give no word timestamps."""
+    if not config.OPENAI_API_KEY:
+        raise AIError('OPENAI_API_KEY ontbreekt in Railway Variables (nodig voor de ondertiteling)')
+    data = dict(transcribe_params(), model='whisper-1', response_format='verbose_json')
+    data.pop('language', None); data.pop('prompt', None)   # he may talk English in a video: let Whisper hear which language it is
+    data['timestamp_granularities[]'] = ['word', 'segment']
+    with open(path, 'rb') as f:
+        r = httpx.post('https://api.openai.com/v1/audio/transcriptions', timeout=600,
+                       headers={'Authorization': f'Bearer {config.OPENAI_API_KEY}'},
+                       files={'file': (filename, f)}, data=data)
+    if r.status_code != 200:
+        raise AIError(f'Whisper {r.status_code}: {r.text[:300]}')
+    j = r.json()
+    words = [{'w': (x.get('word') or '').strip(), 's': float(x['start']), 'e': float(x['end'])} for x in j.get('words') or [] if (x.get('word') or '').strip()]
+    return {'text': j.get('text', ''), 'words': words, 'lang': j.get('language', ''), 'segments': [{'s': float(x['start']), 'e': float(x['end']), 't': x.get('text', '').strip()} for x in j.get('segments') or []]}

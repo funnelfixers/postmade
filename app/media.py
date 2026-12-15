@@ -62,6 +62,21 @@ def normalize(src, dst):
     if r.returncode != 0 or not os.path.exists(dst): raise RuntimeError('ffmpeg: ' + r.stderr[-400:])
     return kind
 
+def extract_audio(src, dst):
+    """The sound of an uploaded video, kept next to the (silent) library clip: a talking head needs his voice.
+    Returns dst, or None when the video has no sound (or only silence)."""
+    r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', src], capture_output=True, text=True)
+    if 'audio' not in r.stdout: return None
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '48000', '-c:a', 'aac', '-b:a', '160k', dst],
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(dst):
+        print('extract_audio failed:', r.stderr[-300:], flush=True); return None
+    v = subprocess.run(['ffmpeg', '-v', 'info', '-i', dst, '-af', 'volumedetect', '-f', 'null', '-'], capture_output=True, text=True).stderr
+    try:
+        if float(v.split('max_volume:')[1].split('dB')[0]) < -50: os.remove(dst); return None   # a silent track (screen recording, muted phone)
+    except (IndexError, ValueError): pass
+    return dst
+
 HDR_TRC = ('arib-std-b67', 'smpte2084')   # HLG (iPhone), PQ (Dolby Vision/HDR10)
 TONEMAP_VF = 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv'
 BT709 = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']

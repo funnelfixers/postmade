@@ -116,7 +116,7 @@ const MODE_HINT = {concept: 'Een uitgewerkt idee: hook, teksten, shots. Laten ma
 const MODE_GO = {concept: 'Maak concept', make: 'Maak het', remake: 'Maak na'};
 function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
-  $('#mkGo').disabled = m === 'remake' ? !urls : !(txt || urls);
+  $('#mkGo').disabled = segVal('mkFx') === 'talkinghead' ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
@@ -127,13 +127,16 @@ seg('mkMode', v => {
   mkState();
 });
 seg('mkFmt'); seg('mkFx', v => {
-  if (v === 'silhouette' && segVal('mkFmt') === 'carousel') $('#mkFmt button[data-v=reel]').click();
+  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || v === 'talkinghead') $('#mkFmt button[data-v=reel]').click();
+  $('#mkVid').classList.toggle('hidden', v !== 'talkinghead');
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Tekstpost: one image
-  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost');
-  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || !$('#urlWrap').classList.contains('hidden'));
+  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (v === 'talkinghead') { showUrls(false); }
+  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || v === 'talkinghead' || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'Wat gebeurde er deze week? Werk, bouwen, gezin, training… Ik pak de beelden van deze week uit je library.'
+    : v === 'talkinghead' ? 'Optioneel: iets voor de caption of de montage, bijv. waar je het over hebt of wat eruit moet.'
     : v === 'textpost' ? 'Typ je tekst. Hij komt als Threads-post op je foto, met je profielfoto en @naam. *Zo* maak je een woord lime.'
     : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
+  mkState();
 });
 /* the template tiles show your own latest post in that form; until there is one, a drawn preview (CSS) */
 function tplThumbs() {
@@ -152,6 +155,18 @@ $('#mkBg').onclick = async () => {
     MK_BG = {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0)};
     $('#mkBgTh').style.backgroundImage = `url('${c.thumb || ''}')`; $('#mkBgLbl').textContent = 'Achtergrondfoto gekozen · tik om te wisselen';
   }, MK_BG?.clip_id, {multi: false, title: 'Kies een achtergrondfoto'});
+};
+/* Talking head: a video of him talking, from the library or straight from the phone (with sound) */
+let MK_VID = null;
+$('#mkVid').onclick = async () => {
+  if (!LIB.length) { try { LIB = await api('/api/library'); } catch (e) {} }
+  LIB.forEach(c => { ED.lib[c.id] = c; });
+  pickClip(c => {
+    MK_VID = {clip_id: c.id};
+    $('#mkVidTh').style.backgroundImage = `url('${c.thumb || ''}')`;
+    $('#mkVidLbl').textContent = c.sound === false ? 'Deze video heeft geen geluid · upload hem opnieuw' : 'Video gekozen · tik om te wisselen';
+    mkState();
+  }, MK_VID?.clip_id, {multi: false, video: true, title: 'Kies de video waarin je praat'});
 };
 $('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
 $('#mkText').addEventListener('input', mkState); $('#mkUrls').addEventListener('input', mkState);
@@ -178,11 +193,12 @@ $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
   const urls = igLinks();
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx')};
+  if (body.effect === 'talkinghead') { body.urls = []; body.clip = MK_VID; body.format = 'reel'; }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; MK_VID = null; $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
     tab('content'); if (r.ids.length === 1) setTimeout(() => openItem(r.ids[0]), 300);
   } catch (e) { $('#mkErr').textContent = e.message; pim('error'); }
@@ -382,7 +398,7 @@ function renderItem(it) {
   if (it.status === 'error') h += `<div class="pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
-  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
+  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.voice ? '<p class="subtle">Met je eigen stem, die zit ook in de download.</p>' : it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
   if (has && reel) h += checkView(it);
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
   if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Deel naar Instagram</button></div>

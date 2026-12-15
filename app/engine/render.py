@@ -588,6 +588,13 @@ def _render_shot(s, n, W, H, fps, path):
     Every output frame is a new picture of the clip: repeated frames are left out and the rest play one per frame (a 30 fps clip in a
     24 fps reel plays at 0.8x, smooth). A shot in which nothing moves gets a slow push-in, so it never looks like the video froze."""
     g = graded(s['clip'])
+    if s.get('sync'):   # talking head: every frame at its own time, in step with his voice (no repeat removal, no shifted start, no push-in)
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.4f}", '-t', f'{n / fps + 0.5:.3f}', '-i', g or s['clip'],
+               '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=not g, tag=0, fps=fps, dec=False)}[v]',
+               '-map', '[v]', '-frames:v', str(n), '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode == 0 and os.path.exists(path): return path
+        raise RuntimeError(_ff_error(f'ffmpeg render (talking head op {float(s["t0"]):.2f}s)', r))
     try:
         keep, still, st = _keep(s['clip'], s.get('start', 0), _src_need(s, n))
         if st != s.get('start', 0): s = dict(s, start=st)
@@ -727,6 +734,7 @@ def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True, keep=None):
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
     if lut: f.append(look.vf(s['clip'], LUT_VIDEO))
     f += [adjust_vf(s)]
+    if s.get('th'): f.append(th_vf(s['th'], W, H))
     z = s.get('zoom')
     if z:
         z0, z1 = (z, z) if isinstance(z, (int, float)) else z
@@ -736,6 +744,16 @@ def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True, keep=None):
         f += [f"scale=w='2*ceil({W}*{Z}/2)':h='2*ceil({H}*{Z}/2)':eval=frame:flags=bicubic", f'crop={W}:{H}']
     f += ['setsar=1', 'format=yuv420p']
     return ','.join(f)
+
+def th_vf(pos, W, H):
+    """Talking-head finish, as if shot on a better camera with a key light on him: phone noise out (light, temporal), a touch of
+    sharpening, and light that falls off away from his face (the background a little darker, so he stands out). Only adjusts pixels
+    that are there: his face stays his face."""
+    try: x, y = float(pos[0]), float(pos[1])
+    except (TypeError, ValueError, IndexError): x, y = 0.5, 0.4
+    x, y = min(max(x, 0.1), 0.9), min(max(y, 0.15), 0.75)
+    return (f'hqdn3d=1.2:1.0:3.5:3.0,unsharp=5:5:0.45:5:5:0.0,'
+            f'vignette=angle=0.42:x0={x * W:.0f}:y0={y * H + 0.08 * H:.0f}:mode=forward:eval=init')
 
 def _overlays(laid, N, W, H, tmp, fps=FPS):
     """Vignette + text as one straight-alpha RGBA image per stretch of frames with the same text.
