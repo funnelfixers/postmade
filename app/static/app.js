@@ -1087,6 +1087,29 @@ async function loadBrand() {
   brandSummary();
   voiceEdits(); loadLook(); loadMemory(); loadResults();
 }
+
+/* Maak > Voor vandaag: three ideas from his memory, pillars and what works; a tap starts the idea in the Maak box */
+async function loadToday(fresh) {
+  const box = $('#today'), list = $('#todayList');
+  if (fresh) { list.innerHTML = `<div class="partner">${PIM('scan')}<p class="hint">Nieuwe ideeën bedenken…</p></div>`; $('#todayNew').disabled = true; }
+  try {
+    const r = await api('/api/partner/today' + (fresh ? '?new=1' : ''));
+    const xs = r.ideas || [];
+    box.classList.toggle('hidden', !xs.length);
+    list.innerHTML = xs.map((x, i) => `<button class="idea tdy" type="button" data-i="${i}"><div><p class="t"><span class="fmt">${x.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${esc(x.title)}</p><p class="hint">${esc(x.ask || x.start)}</p></div></button>`).join('');
+    $$('#todayList [data-i]').forEach(b => b.onclick = () => {
+      const x = xs[+b.dataset.i];
+      if (segVal('mkMode') !== 'make') $('#mkMode button[data-v=make]').click();
+      if (segVal('mkFx')) $('#mkFx button[data-v=""]').click();
+      $(`#mkFmt button[data-v=${x.format}]`)?.click();
+      $('#mkText').value = x.start; grow($('#mkText')); $('#mkText').dispatchEvent(new Event('input', {bubbles: true}));
+      if (x.ask) { const a = $('#mkAsk'); ASKED = 1; a.className = 'partner'; a.innerHTML = `${PIM('idle')}<div><p class="q">${esc(x.ask)}</p><p class="hint">Tik op de microfoon en vertel het.</p></div><button type="button" class="x" aria-label="Sluiten">×</button>`; a.querySelector('.x').onclick = () => a.classList.add('hidden'); }
+      haptic('light'); scrollTo({top: 0, behavior: 'smooth'});
+    });
+  } catch (e) { if (fresh) toast(e.message); else box.classList.add('hidden'); }
+  $('#todayNew').disabled = false;
+}
+$('#todayNew').onclick = () => loadToday(true);
 /* Merk > Wat werkt: his own posts against his own median, and what to do more or less of */
 const kfmt = n => n == null ? '' : n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '') + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1).replace('.0', '') + 'K' : String(n);
 function renderResults(r) {
@@ -1288,6 +1311,6 @@ async function boot() {
     $('#stageNote').textContent=[STATUS.stage?'Testomgeving':'',STATUS.stage && !Object.values(STATUS.keys).every(Boolean)?'AI-koppelingen onvolledig':'',free<500e6?'Minder dan 500 MB vrij':''].filter(Boolean).join(' · ');
     $('#stageNote').classList.remove('hidden');
   }
-  loadItems(); loadInspo(); loadFont();
+  loadItems(); loadInspo(); loadFont(); loadToday();
 }
 boot();

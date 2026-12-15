@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=24">
+<link rel="stylesheet" href="/static/app.css?v=25">
 <link rel="stylesheet" href="/static/editor.css?v=17">
 <link rel="stylesheet" href="/static/feel.css?v=1">
 </head>
@@ -62,6 +62,10 @@
     <p class="err" id="mkErr"></p>
     <div class="dock"><button id="mkGo" class="btn primary wide" disabled>Maak het</button></div>
 
+    <div class="today hidden" id="today">
+      <div class="insp-head"><h2>Voor vandaag</h2><button id="todayNew" class="refresh" type="button">Andere</button></div>
+      <div id="todayList"></div>
+    </div>
     <div class="insp" id="insp">
       <div class="insp-head"><h2>Inspiratie</h2><button id="inRefresh" class="refresh" type="button">Ververs</button></div>
       <div class="seg insrc" id="inSrc"><button data-v="disc" class="on">Ontdekt</button><button data-v="mine">Mijn accounts</button></div>
@@ -250,7 +254,7 @@
 </div>
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/capture.js?v=2"></script>
-<script src="/static/app.js?v=35"></script>
+<script src="/static/app.js?v=36"></script>
 <script src="/static/editor.js?v=22"></script>
 </body>
 </html>

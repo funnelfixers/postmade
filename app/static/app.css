@@ -423,3 +423,6 @@ details.more>.hint:first-of-type{margin-top:0}
 .sv.up{color:var(--lime)}
 a.scell.mem{text-decoration:none}
 #resBody .sgroup .scell+.scell{border-top:1px solid var(--line)}
+.today{margin-top:26px}
+.idea.tdy{width:100%;text-align:left;color:var(--text);font:inherit}
+.idea.tdy .hint{font-size:14px}

@@ -57,3 +57,27 @@ def request_text(idea, dump):
     """What one chosen idea asks the post writer for: the angle first, the full braindump as the source of facts."""
     return (f'{idea["brief"]}\nOpen with (or close to): {idea["hook"]}\n\n'
             f'SOURCE: my full braindump. Use only the part above; the rest is for other posts.\n{dump}')
+
+TODAY = """You are Raoul's content partner. Suggest 3 posts he could make today. Each one starts from something real:
+a saved MEMORY, a FACT, one of his PILLARS, or WHAT WORKS FOR HIM. Never invent events; an idea is an invitation for him
+to tell a true moment, so phrase it as what to tell or show, not as something that happened. Vary the pillars and
+formats, and avoid the topics of his RECENT POSTS. Lean towards what works for him when that is known.
+- title: 2-5 words in Dutch.
+- format: "reel" (a moment, shown with his footage) or "carousel" (a list, a lesson, a comparison).
+- start: one Dutch sentence in his own first person that starts the idea in the Maak box, e.g.
+  "Een reel over het moment dat ik om 4 uur mijn laptop dichtklap." (he adds the details by voice).
+- ask: one short Dutch question that pulls the concrete moment out of him."""
+
+def today(brand, recent):
+    import time as _t
+    r = ai.claude_json(TODAY + '\n\n' + _brand(brand), [
+        f'TODAY: {_t.strftime("%A %d %B %Y")}',
+        'RECENT POSTS (titles):\n' + ('\n'.join('- ' + t for t in recent[:15]) or '-'),
+        'Return {"ideas": [{"title", "format": "reel|carousel", "start", "ask"}]}'],
+        max_tokens=1500, model=config.CLAUDE_MODEL)
+    out = []
+    for x in r.get('ideas') or []:
+        if not isinstance(x, dict) or not str(x.get('start') or '').strip(): continue
+        out.append({'title': str(x.get('title') or 'Idee').strip()[:60], 'format': x.get('format') if x.get('format') in ('reel', 'carousel') else 'reel',
+                    'start': str(x['start']).strip(), 'ask': str(x.get('ask') or '').strip()})
+    return out[:3]

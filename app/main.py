@@ -546,6 +546,16 @@ async def partner_ideas(req: Request):
     if not ideas: raise HTTPException(422, 'Ik haal hier maar één post uit. Maak hem gewoon met Maak het.')
     return {'ideas': ideas}
 
+@app.get('/api/partner/today')
+async def partner_today(new: bool = False):
+    """Three ideas for today, made once a day (or again with ?new=1) and kept, so opening Maak costs nothing."""
+    day = time.strftime('%Y-%m-%d'); have = db.get('settings', 'today') or {}
+    if have.get('day') == day and have.get('ideas') and not new: return have
+    recent = [it.get('title') or '' for it in db.all('items')[:15]]
+    try: ideas = await asyncio.to_thread(partner.today, jobs.brand(), recent)
+    except ai.AIError as e: raise HTTPException(502, str(e))
+    return db.put('settings', 'today', {'day': day, 'ideas': ideas})
+
 @app.post('/api/partner/make')
 async def partner_make(req: Request):
     """{text: the braindump, ideas: [chosen {title, format, hook, brief}]}: one normal post per idea."""
