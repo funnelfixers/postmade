@@ -45,6 +45,16 @@ class Studio(unittest.TestCase):
         with patch.dict(os.environ,RENDER_RETENTION_DAYS='7'): self.s.prune('demo',3)
         self.assertEqual(sorted(x.name for x in root.iterdir()),['original','v2','v3','v4'])
 
+    def test_reference_rates(self):
+        self.s.local.item='rates'
+        with patch.dict(os.environ,MODEL_USD_RATES='{}'):
+            self.s.meter('claude-sonnet-5-5',{'input_tokens':830, 'output_tokens':1179})
+            self.assertAlmostEqual(self.s.costs('rates')['estimated_model_usd'],.01345)
+            self.s.meter('whisper-1', {'minutes':1})
+            self.assertAlmostEqual(self.s.costs('rates')['estimated_model_usd'],.01945)
+            self.s.meter('unlisted',{'input_tokens':250})
+            self.assertIsNone(self.s.costs('rates')['estimated_model_usd'])
+
     def test_usage(self):
         self.s.local.item='demo'
         self.s.meter('example',{'input_tokens':500})

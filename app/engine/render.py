@@ -17,6 +17,7 @@ import os, re, subprocess, tempfile, threading, time
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from . import safezone, light, look, thlook
+from .framecheck import _has_frames
 
 E = os.path.dirname(os.path.abspath(__file__))
 LUT_VIDEO = os.path.join(E, 'luts', 'Raoul-Kodak-Portra-Cine.cube')
@@ -553,14 +554,6 @@ def render_base(plan, out, W=1080, H=1920):
         print(f'effect silhouette: {nf} frames in {time.time() - t:.1f}s', flush=True)
     os.replace(tmp, out)
     return out
-
-def _has_frames(path, n):
-    try:
-        r = subprocess.run(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=nb_frames',
-                            '-of','csv=p=0',path], timeout=8, capture_output=True, text=True)
-        return r.returncode == 0 and int(r.stdout.strip()) == n
-    except (ValueError, OSError, subprocess.TimeoutExpired):
-        return False
 
 def _join_exact(parts, counts, W, H, fps, dst):
     """Join the shot files into one video of exactly sum(counts) frames: every shot decoded and fed as raw frames to one encoder,

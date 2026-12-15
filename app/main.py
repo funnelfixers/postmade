@@ -805,13 +805,6 @@ def _start():
             try: os.remove(fp)
             except OSError: pass
     jobs.brand(); db.schedule_snapshots(); jobs.start()
-    if os.getenv('POSTMADE_STAGE') == '1' and os.getenv('RAILWAY_ENVIRONMENT_NAME')=='staging':
-        from pathlib import Path
-        import sys
-        marker=Path(config.DATA)/'.qa2'
-        if not marker.exists():
-            marker.touch()
-            subprocess.Popen([sys.executable,'-m','app.stage_check'])
     from . import diag; diag.start()   # one-off playback measurements in the deploy logs
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
         from .engine import look
