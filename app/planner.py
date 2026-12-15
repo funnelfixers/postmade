@@ -11,6 +11,8 @@ RULES = """WRITING RULES (strict):
 - On-screen text is short: one sentence per block or slide, max ~7 words, ending with a period (e.g. 'he's focused again.'). Lowercase is fine and suits series.
 - Lime is his accent colour: every block or slide gets exactly one short span in lime, marked with *asterisks*, on the word (or two) that carries the point (e.g. 'Walking *without my phone*.'). Never more than one span.
 - Never copy another creator's wording, except when the request explicitly says to keep the original text.
+- Open on the most specific true moment, quote or surprising detail in the request. Preserve numbers and negations. Never invent dialogue.
+- Use the caption to add a detail or reflection beyond the on-screen text. Skip generic summaries and empty calls to action.
 - Caption: line 1 is its own hook, then 2-5 short lines in his voice. Max 3 hashtags (prefer the brand's own)."""
 
 HOUSE = """HOUSE STYLE (one look for the whole feed, so every post looks like the same person made it):

@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, threading, time, traceback, zipfile
-from . import ai, config, db, instagram, media, planner, refs, voice
+from . import studio, ai, config, db, instagram, media, planner, refs, voice
 from .engine import render
 
 Q = queue.Queue()
@@ -35,6 +35,8 @@ def auto_fit(c, W=1080, H=1920):
     return render.auto_fit(w, h, W, H)
 
 def enqueue(kind, id, **kw):
+    if kind != 'ingest':
+        db.update('items', id, status='queued', error=None, pending={'kind':kind, 'args':kw})
     (IQ if kind == 'ingest' else Q).put((kind, id, kw))
 
 # ---------- library ----------
@@ -116,15 +118,12 @@ def _snap(t, cands, tol):
     best = min(cands, key=lambda c: abs(c - t), default=None)
     return best if best is not None and abs(best - t) <= tol else t
 
-def _words(lines):
-    return [w for w in re.findall(r"[\w%']+", ' '.join(lines).replace('*', '').lower())]
-
 def _ref_blocks(p, ref):
     """Exact reel remake with the example's own words: take its text blocks as they are (every word-by-word reveal, on its own
     timing), only adding his lime accent on the words the plan marked. The planner tends to merge 8 quick reveals into 4 blocks,
     and then the words no longer change on the beat."""
     src = (ref.get('analysis') or {}).get('text_blocks') or []; blocks = p.get('blocks') or []
-    if not src or not blocks or set(_words([l for b in blocks for l in b.get('lines') or []])) != set(_words([l for b in src for l in b.get('lines') or []])):
+    if not src or not blocks or not studio.matches([l for b in blocks for l in b.get('lines') or []], [l for b in src for l in b.get('lines') or []]):
         return
     lime = [w.lower() for b in blocks for l in b.get('lines') or [] for w in re.findall(r'\*([^*]+)\*', l)][::-1]   # newest first: in 'in this / lifetime' the new word wins
     out = []
@@ -271,7 +270,9 @@ def _fresh_clips(p):
             free = [c for c in lib if c['id'] not in used and float(c.get('dur') or 0) >= ln + 0.2]
             if free:
                 def fit(c):
-                    return (len(want & _words(c.get('desc'), c.get('tags'))) + 2 * (c.get('people') == was.get('people'))
+                    return (len(want & _words(c.get('desc'), c.get('tags'), c.get('note')))
+                            + 3 * any(end-start >= ln for start,end in c.get('good', []))
+                            + 2 * bool(was.get('people') and c.get('people') == was.get('people'))
                             + (c.get('light') == was.get('light')) - 0.5 * min(4, c.get('used') or 0))
                 c = max(free, key=fit)
                 for k in ('sc', 'px', 'py', 'flip', 'adj', 'fit', 'framing'): s.pop(k, None)
@@ -375,7 +376,7 @@ def create(item_id, **_):
             if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
             c = voice.polish(b, 'concept', c, req.get('text', ''))
             c['caption'], c['hashtags'] = split_tags(c.get('caption'), c.get('hashtags'))
-            db.update('items', item_id, status='ready', kind='concept', concept=c, ref=ref, title=c.get('title', 'Concept'),
+            db.update('items', item_id, status='ready', pending=None, kind='concept', concept=c, ref=ref, title=c.get('title', 'Concept'),
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
             log(item_id, 'Concept klaar'); return
         if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
@@ -388,8 +389,10 @@ def create(item_id, **_):
             except Exception: traceback.print_exc()
         if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
         else:
-            kind = req.get('format') or ('reel' if rk == 'reel' else 'carousel' if rk in ('carousel', 'photo') else None)
-            if kind in (None, 'auto'): kind = 'carousel' if 'carousel' in (req.get('text') or '').lower() else 'reel'
+            kind = req.get('format')
+            if kind in (None, 'auto'):
+                kind = studio.format_for(req.get('text') or '', planner.catalog(), rk)
+                log(item_id, 'Automatisch gekozen: ' + kind)
         post = kind == 'carousel' and rk == 'photo'   # one image, like the example: an Instagram post, not a carousel
         db.update('items', item_id, kind=kind, ref=ref, post=post)
         log(item_id, f'Plan maken ({kind})')
@@ -422,7 +425,7 @@ def create(item_id, **_):
         if pre: pre.join()
         p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
         voice.remember_draft(item_id, kind, p)
-        db.update('items', item_id, plan=p, title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
+        db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
         do_render(item_id)
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
@@ -442,7 +445,7 @@ def _create_btb(item_id, b, req):
     p = voice.polish(b, 'carousel', p, req.get('text', ''))
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     voice.remember_draft(item_id, 'carousel', p)
-    db.update('items', item_id, plan=p, title=p.get('title') or f'Behind the build: week {w}', caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
+    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, title=p.get('title') or f'Behind the build: week {w}', caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
     do_render(item_id)
 
 def _create_textpost(item_id, b, req):
@@ -464,7 +467,7 @@ def _create_textpost(item_id, b, req):
          'name': prof.get('name') or (b.get('name') or '').strip() or prof.get('handle', ''), 'handle': '@' + prof['handle'] if prof.get('handle') else '',
          'avatar': prof.get('avatar'), 'slides': [{'clip_id': c['id'], 't': t, 'lines': paras}]}
     p['caption'], p['hashtags'] = split_tags(cap.get('caption'), cap.get('hashtags'))
-    db.update('items', item_id, plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
+    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
     do_render(item_id)
 
 def _create_talkinghead(item_id, b, req):
@@ -485,7 +488,7 @@ def _create_talkinghead(item_id, b, req):
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m))
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
-    db.update('items', item_id, plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
+    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
     do_render(item_id)
 
 FX_V = 2   # silhouette v2: several people from the library take turns as the window, on the cuts (like the example)
@@ -702,7 +705,7 @@ def do_render(item_id, relook=False, **_):
                     ps[x['pi']]['tt'] = x['tt']; got = True
             if got: it = db.update('items', item_id, plan=it['plan'])
         # write back the text positions the engine chose, so the editor shows them
-        db.update('items', item_id, status='ready', version=v, outputs=out, engine=ep, error=None, look=lk)
+        db.update('items', item_id, status='ready', pending=None, version=v, outputs=out, engine=ep, error=None, look=lk)
         L('Klaar')
         if it['kind'] == 'reel':
             from . import diag; threading.Thread(target=diag.base_report, args=(item_id,), daemon=True).start()
@@ -729,7 +732,7 @@ def do_revise(item_id, feedback='', **_):
             p = {**old, 'blocks': blocks, **{k: p[k] for k in ('caption', 'hashtags', 'title') if p.get(k)}}
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))
         voice.remember_draft(item_id, it['kind'], p)   # his feedback shaped this version; only his own typing after it counts as a correction
-        db.update('items', item_id, plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
+        db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
                   feedback=(it.get('feedback') or []) + [feedback])
         do_render(item_id)
     except Exception as e:
@@ -756,17 +759,34 @@ HANDLERS = {'ingest': ingest, 'create': create, 'render': do_render, 'revise': d
 def worker(q=Q):
     while True:
         kind, id, kw = q.get()
-        try: HANDLERS[kind](id, **kw)
-        except Exception: traceback.print_exc()
-        finally: q.task_done()
+        try:
+            if kind != 'ingest':
+                if not db.get('items', id): continue
+                studio.local.item = id
+            started = time.monotonic()
+            HANDLERS[kind](id, **kw)
+            if kind != 'ingest':
+                it = db.get('items', id)
+                if it and it.get('status') == 'ready' and it.get('version'):
+                    try: studio.prune(id, it['version'])
+                    except Exception: traceback.print_exc()
+                print(f'job={kind} item={id} seconds={time.monotonic()-started:.2f}', flush=True)
+        except Exception:
+            traceback.print_exc()
+            if kind != 'ingest' and db.get('items', id):
+                db.update('items', id, status='error', error='Verwerking onderbroken. Probeer opnieuw.')
+        finally:
+            studio.local.item = None
+            q.task_done()
 
 def start():
     # resume unfinished work after a restart
     for c in db.all('library'):
         if c.get('status') in ('queued', 'working', 'analysing') and c.get('upload') and os.path.exists(c['upload']): enqueue('ingest', c['id'])
     for it in db.all('items'):
-        if it.get('status') in ('queued', 'working'): enqueue('create', it['id'])
-        elif it.get('status') == 'rendering': enqueue('render', it['id'])
+        if it.get('status') in ('queued', 'working', 'rendering'):
+            action, args = studio.resume(it)
+            enqueue(action, it['id'], **args)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=worker, args=(IQ,), daemon=True).start()
     threading.Thread(target=grade_backlog, daemon=True).start()
