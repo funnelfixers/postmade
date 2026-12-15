@@ -221,6 +221,7 @@ def voice_forget():
 def _lib_view(c):
     c = dict(c); th = os.path.join(config.LIB, f'{c["id"]}.thumb.jpg'); c['thumb'] = media_url(th) if os.path.exists(th) else None
     c['url'] = media_url(c.get('file')) if c.get('file') else None
+    c['sound'] = bool(c.get('audio') and os.path.exists(c['audio'])); c.pop('audio', None)   # has his voice (talking head)
     g = render.graded(c['file']) if c.get('file') else None
     # version of the clip's grade in every URL: the browser cached the old look under the same URL (editor showed the pre-huislook colours)
     v = int(os.path.getmtime(g)) if g else (render.look.LOOK_V if render.look.ON else 0)
@@ -424,7 +425,7 @@ async def patch_lib(lid: str, req: Request):
 @app.delete('/api/library/{lid}')
 def del_lib(lid: str):
     c = db.get('library', lid) or {}
-    for f in [c.get('file'), c.get('sheet'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg'),
+    for f in [c.get('file'), c.get('sheet'), c.get('audio'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg'),
               os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file']), render.edit_name(c['file']), render.light.json_name(c['file']), render.look.cube_name(c['file']), os.path.splitext(c['file'])[0] + '.motion.npy', os.path.splitext(c['file'])[0] + '.nfps'] if c.get('file') else []) + \
              [os.path.join(config.LIB, 'look', x) for x in (os.listdir(os.path.join(config.LIB, 'look')) if os.path.isdir(os.path.join(config.LIB, 'look')) else []) if x.startswith(lid + '-')]:
         try: os.remove(f or '')
@@ -454,7 +455,7 @@ def _clean_slides(o):
 
 def _item_view(it):
     it = dict(it); o = it.get('outputs') or {}
-    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
+    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
     ra = (it.get('ref') or {}).get('audio')
     it['media']['audio'] = media_url(ra) if ra and os.path.exists(ra) else None
@@ -485,7 +486,7 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
-    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost') and mode != 'concept' else None
+    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead') and mode != 'concept' else None
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
     if fx == 'textpost':   # Tekstpost: his words on one photo, with profile picture and @handle
@@ -494,6 +495,10 @@ async def new_items(req: Request):
         if h:   # typed on Maak: becomes his Instagram name in Merk too (the profile picture is fetched for it)
             br = jobs.brand()
             if h.lstrip('@').lower() != (br.get('ig_handle') or '').strip().lstrip('@').lower(): br['ig_handle'] = '@' + h.lstrip('@'); br.pop('id', None); db.put('settings', 'brand', br)
+    if fx == 'talkinghead':   # his own video where he talks: captions, cuts and zooms on that one clip, his voice stays
+        fmt, mode, urls = 'reel', 'make', []
+        if not isinstance(b.get('clip'), dict) or not b['clip'].get('clip_id'): raise HTTPException(400, 'Kies de video waarin je praat')
+        if not text.strip(): text = 'Talking head'
     for u in urls:
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
@@ -505,7 +510,8 @@ async def new_items(req: Request):
         iid = db.new_id()
         db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
-                                          **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {})}, 'log': []})
+                                          **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
+                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if fx == 'talkinghead' else {})}, 'log': []})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
 
@@ -593,6 +599,10 @@ async def edit_timeline(iid: str, req: Request):
         if a: sh['adj'] = a
         shots.append(sh); t += ln
     if not shots: raise HTTPException(400, 'Zet minstens één shot in je tijdlijn')
+    th = None
+    if (it['plan'] or {}).get('template') == 'talkinghead':   # his voice follows the edited cuts
+        from . import talkinghead
+        th = dict(it['plan'].get('th') or {}, runs=talkinghead.after_edit(it['plan'], shots))
     dur = round(t, 3); blocks = []
     for x in b.get('blocks') or []:
         lines = [l for l in (x.get('lines') or []) if l.strip()]
@@ -609,6 +619,7 @@ async def edit_timeline(iid: str, req: Request):
         if flat: bl['t0'] = max(bl['t0'], flat[-1]['t1'])
         if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
+    if th: p['th'] = th
     if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True))
     if b.get('render'):

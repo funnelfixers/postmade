@@ -46,12 +46,16 @@ def ingest(lib_id, **_):
         db.update('library', lib_id, status='working')
         dst = os.path.join(config.LIB, f'{lib_id}.mp4')
         kind = media.normalize(c['upload'], dst)
+        snd = None
+        if kind != 'photo':   # the library clip is silent; the sound is kept next to it (talking heads, his voice)
+            try: snd = media.extract_audio(c['upload'], os.path.join(config.LIB, f'{lib_id}.m4a'))
+            except Exception: traceback.print_exc()
         d = media.duration(dst); w, h = media.dims(dst)
         media.frame_jpg(dst, min(d / 2, 1.0) if kind == 'photo' else d * 0.3, os.path.join(config.LIB, f'{lib_id}.thumb.jpg'))
         for f in (c['upload'], c['upload'] + '.jpg'):
             try: os.remove(f)
             except OSError: pass
-        db.update('library', lib_id, file=dst, kind=kind, dur=d, w=w, h=h, status='analysing')
+        db.update('library', lib_id, file=dst, kind=kind, dur=d, w=w, h=h, status='analysing', audio=snd)
         try: render.motion(dst)
         except Exception: traceback.print_exc()
         try: render.grade(dst)   # LUT once now, so every render of this clip skips it (until then renders grade on the fly)
@@ -376,6 +380,7 @@ def create(item_id, **_):
             log(item_id, 'Concept klaar'); return
         if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
         if req.get('effect') == 'textpost': return _create_textpost(item_id, b, req)
+        if req.get('effect') == 'talkinghead': return _create_talkinghead(item_id, b, req)
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
@@ -462,6 +467,27 @@ def _create_textpost(item_id, b, req):
     db.update('items', item_id, plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
     do_render(item_id)
 
+def _create_talkinghead(item_id, b, req):
+    """Talking head: his own video where he talks, with his voice, cut tight, captions word for word, punch-ins and b-roll from his library."""
+    from . import talkinghead
+    db.update('items', item_id, kind='reel')
+    c = _clip((req.get('clip') or {}).get('clip_id'))
+    if not c: raise ai.AIError('De gekozen video staat niet meer in je library')
+    if c.get('kind') == 'photo': raise ai.AIError('Kies een video, geen foto')
+    if not (c.get('audio') and os.path.exists(c['audio'])):
+        raise ai.AIError('Deze video heeft geen geluid in je library. Upload hem opnieuw: sinds vandaag bewaar ik het geluid van nieuwe uploads.')
+    _prog(item_id, {'shots': [{'clip_id': c['id']}]})
+    log(item_id, 'Luisteren wat je zegt (Whisper)')
+    tr = talkinghead.transcript(c)
+    if not tr or not tr.get('words'): raise ai.AIError('Ik hoor geen woorden in deze video')
+    log(item_id, f'Montage maken: stiltes en dubbele takes eruit, ondertiteling, zooms ({len(tr["words"])} woorden)')
+    note = (req.get('text') or '').strip(); note = '' if note == 'Talking head' else note
+    p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m))
+    p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
+    _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
+    db.update('items', item_id, plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
+    do_render(item_id)
+
 FX_V = 2   # silhouette v2: several people from the library take turns as the window, on the cuts (like the example)
 
 def _pick_matte(item_id, p):
@@ -511,8 +537,10 @@ def engine_plan(it):
                 print(f'engine_plan: {len(raw) - i} shots after the end ({dur}s) left out', flush=True); break
             if t1 - t0 < 0.03: continue   # was < 0.1: a 3-frame shot of the example (0.733 - 0.633 = 0.0999...) was dropped, so fast cuts went missing
             sp = s.get('speed'); fac = ((render._q(sp[0]) + render._q(sp[1])) / 2 if isinstance(sp, list) and len(sp) == 2 else render._q(sp or 1))
-            start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac * 1.3 - 0.2)))   # room for the frames a 24 fps clip skips
+            if s.get('sync'): start = max(0.0, float(s.get('start', 0)))   # talking head: picture and voice stay in step, never shifted
+            else: start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac * 1.3 - 0.2)))   # room for the frames a 24 fps clip skips
             e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}
+            if s.get('sync') and s.get('clip_id') == c['id']: e['sync'] = True; e['th'] = s.get('th') or [0.5, 0.4]
             if sp: e['speed'] = sp
             if s.get('zoom'): e['zoom'] = s['zoom']
             for k in FRAMING:
@@ -530,6 +558,7 @@ def engine_plan(it):
         if ref.get('kind') == 'reel' and len(a.get('cuts') or []) >= 3 and ((it.get('request') or {}).get('mode') == 'remake' or p.get('beat_v')):
             rf = int(round(float(a.get('fps') or 30)))
             if rf in (24, 25, 30): fps = rf
+        if p.get('template') == 'talkinghead' and p.get('fps'): fps = int(p['fps'])   # the clip's own rate: every frame in step with his voice
         out = {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
         fx = p.get('effect') or {}
         if fx.get('kind') == 'silhouette':
@@ -610,7 +639,8 @@ def do_render(item_id, relook=False, **_):
                     it = db.update('items', item_id, ref=r2, plan=p0); log(item_id, f'Cuts van het voorbeeld opnieuw gemeten: {len(r2["analysis"]["cuts"])}')
             except Exception: traceback.print_exc()
         if not relook: it = _beat_backfill(item_id, it)
-        if not relook and it.get('kind') == 'reel' and not it.get('edited') and it.get('plan'):   # older plans too: nothing missing, nothing left out
+        th = (it.get('plan') or {}).get('template') == 'talkinghead'
+        if not relook and not th and it.get('kind') == 'reel' and not it.get('edited') and it.get('plan'):   # older plans too: nothing missing, nothing left out
             try:
                 p = it['plan']; n0 = len(p.get('shots') or []); ids0 = [x.get('clip_id') for x in p.get('shots') or []]
                 _whole_plan(p, it.get('ref'), (it.get('request') or {}).get('mode') == 'remake')
@@ -632,10 +662,16 @@ def do_render(item_id, relook=False, **_):
             key = render.base_key(ep); have = os.path.exists(os.path.join(config.OUT, item_id, f'base-{key}.mp4'))
             L(f'Tekst over de beelden (v{v})' if have else f'Reel renderen (v{v})')
             base = ensure_base(item_id, ep)
-            silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), None, log=lambda m: None, base=base)
+            voice_snd = None
+            if th:
+                from . import talkinghead
+                voice_snd = talkinghead.audio_for(item_id, it['plan'])
+                if not voice_snd: L('Geluid van de video niet gevonden: reel zonder stem')
+            silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), voice_snd, log=lambda m: None, base=base)
             out = {'video': silent}
-            ref = _ensure_ref_audio(item_id, it)
-            if ref.get('audio') and os.path.exists(ref['audio']):
+            ref = _ensure_ref_audio(item_id, it) if not th else {}
+            if voice_snd: out['preview'] = silent; out['voice'] = True   # his voice is in the reel itself
+            elif ref.get('audio') and os.path.exists(ref['audio']):
                 prev = os.path.join(folder, 'reel-preview.mp4')
                 os.system(f"ffmpeg -v error -y -i '{silent}' -i '{ref['audio']}' -map 0:v -map 1:a -c:v copy -c:a aac -shortest '{prev}'")
                 if os.path.exists(prev): out['preview'] = prev
@@ -664,7 +700,7 @@ def do_render(item_id, relook=False, **_):
             from . import diag; threading.Thread(target=diag.base_report, args=(item_id,), daemon=True).start()
         if it['kind'] == 'reel':   # same reel without text (vignette and grain stay), for your own or Instagram's captions
             try:
-                clean = render.render_reel({**ep, 'blocks': []}, os.path.join(folder, 'reel-zonder-tekst.mp4'), None, log=lambda m: None, base=base)
+                clean = render.render_reel({**ep, 'blocks': []}, os.path.join(folder, 'reel-zonder-tekst.mp4'), voice_snd, log=lambda m: None, base=base)
                 cur = db.get('items', item_id)
                 if cur and cur.get('version') == v: db.update('items', item_id, outputs={**(cur.get('outputs') or {}), 'clean': clean})
             except Exception: traceback.print_exc()
@@ -679,6 +715,10 @@ def do_revise(item_id, feedback='', **_):
         old = it.get('plan') or {}
         if old.get('template') == 'textpost':   # the template, profile picture and @handle are not Claude's to drop
             p.update({k: old[k] for k in ('template', 'name', 'handle', 'avatar') if k in old}); p['slides'] = (p.get('slides') or old.get('slides') or [])[:1]
+        if old.get('template') == 'talkinghead':   # the cuts follow his voice: only caption words and the caption may change
+            nb = p.get('blocks') or []; ob = old.get('blocks') or []
+            blocks = [dict(o, lines=n.get('lines') or o.get('lines')) for o, n in zip(ob, nb)] if len(nb) == len(ob) else ob
+            p = {**old, 'blocks': blocks, **{k: p[k] for k in ('caption', 'hashtags', 'title') if p.get(k)}}
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))
         voice.remember_draft(item_id, it['kind'], p)   # his feedback shaped this version; only his own typing after it counts as a correction
         db.update('items', item_id, plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
