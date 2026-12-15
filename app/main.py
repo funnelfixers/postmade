@@ -808,7 +808,7 @@ def _start():
     if os.getenv('POSTMADE_STAGE') == '1' and os.getenv('RAILWAY_ENVIRONMENT_NAME')=='staging':
         from pathlib import Path
         import sys
-        marker=Path(config.DATA)/'.qa1'
+        marker=Path(config.DATA)/'.qa2'
         if not marker.exists():
             marker.touch()
             subprocess.Popen([sys.executable,'-m','app.stage_check'])

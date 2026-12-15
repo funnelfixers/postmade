@@ -8,29 +8,29 @@ def check():
     with tempfile.TemporaryDirectory() as d:
         os.environ['DATA_DIR']=d
         os.environ['BRAND_JSON']='{"lang":"English"}'
-        from . import config, planner, studio, db, jobs
+        from . import config, planner, studio, db, jobs, media, main
         import httpx
         from PIL import Image
         def report(name,*data):
-            print('QA1', name, *data, flush=True)
-        for label,url,auth in [
-            ('transcribe_model','https://api.openai.com/v1/models/'+config.TRANSCRIBE_MODEL,{'Authorization':'Bearer '+config.OPENAI_API_KEY}),
-            ('apify','https://api.apify.com/v2/users/me',{'Authorization':'Bearer '+config.APIFY_TOKEN}),
-            ('writer','https://api.anthropic.com/v1/models/'+config.WRITER_MODEL,{'x-api-key':config.ANTHROPIC_API_KEY,'anthropic-version':'2023-06-01'})]:
-            try: report(label,httpx.get(url,headers=auth,timeout=12).status_code)
-            except Exception as e: report(label,type(e).__name__)
-        hook='A walk after work'
+            print('QA2', name, *data, flush=True)
+        hook='Closed my laptop at *4 pm*.'
         try:
-            studio.local.item='qa'
-            c=planner.concept({'lang':'English'},'Test case. Ik heb vandaag om vier uur mijn laptop dichtgeklapt en ben tien minuten zonder telefoon gaan wandelen. Schrijf in het Engels.')
-            hook=c['hook']
-            report('concept',c.get('format'),bool(c.get('caption')),str(hook)[:120],studio.costs('qa'))
-        except Exception as e: report('concept_error',type(e).__name__,str(e).split(':')[0][:35])
+            from fastapi import UploadFile
+            wav=d+'/speech.wav'
+            subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','flite=text=I closed my laptop at four and went for a walk',wav],check=True)
+            config.TRANSCRIBE_LANGUAGE='en'
+            with open(wav,'rb') as src:
+                transcript=main.transcribe(UploadFile(src,filename='test.wav'))['text']
+            report('voice',transcript[:90])
+        except Exception as e: report('speech_error',type(e).__name__)
         sample=d+'/sample.mp4'
         subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','testsrc2=size=540x960:rate=24:duration=4','-pix_fmt','yuv420p',sample],check=True)
+        original=sample
+        sample=d+'/normalized.mp4'
+        media.normalize(original,sample)
         db.put('library','sample',dict(status='ready',kind='video',file=sample,dur=4,w=540,h=960))
         for kind,plan in [
-            ('carousel',{'slides':[{'clip_id':'sample','t':i,'lines':[t]} for i,t in enumerate([hook,'Ten minutes *outside*'])]}),
+
             ('reel',{'dur':3,'shots':[{'clip_id':'sample','start':0,'t0':0,'t1':3}],'blocks':[{'t0':0,'t1':3,'lines':[hook]}]})]:
             try:
                 db.put('items',kind,dict(plan=plan,kind=kind,status='queued',request={},edited=True))
@@ -47,6 +47,10 @@ def check():
                     else:
                         v=subprocess.check_output(['ffprobe','-v','error','-select_streams','v','-show_entries','stream=width,height,nb_frames,duration','-of','json',out['video']])
                         report('video',json.loads(v)['streams'],os.stat(out['clean']).st_nlink)
+                        frames=subprocess.check_output(['ffmpeg','-v','error','-i',out['video'],'-vf','scale=54:96,format=gray','-f','rawvideo','-'])
+                        import numpy as np
+                        diffs=np.abs(np.diff(np.frombuffer(frames,dtype=np.uint8).reshape(-1,54*96).astype(float),axis=0)).mean(axis=1)
+                        report('last_frames_motion',float(diffs[-10:].mean()))
             except Exception as e: report('render_error',kind,type(e).__name__)
         report('finished')
 

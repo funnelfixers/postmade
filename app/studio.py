@@ -54,7 +54,11 @@ def meter(model, counts):
 def costs(iid):
     models = (db.get('usage', iid) or {}).get('models', {})
     try:
-        rates = json.loads(os.getenv('MODEL_USD_RATES','{}'))
+        # Standard public rates checked 2026-12-15. Overrides may include contract rates.
+        rates = {'claude-sonnet-5-5': {'input_tokens':2, 'output_tokens':10},
+                 'claude-opus-5-5': {'input_tokens':4, 'output_tokens':20},
+                 'whisper-1': {'minutes':0.006}}
+        rates.update(json.loads(os.getenv('MODEL_USD_RATES','{}')))
         usd = sum(n*rates[m][k]/(1 if k=='minutes' else 1e6)
                   for m,row in models.items() for k,n in row.items() if k != 'calls')
         if not models or any(len(row)==1 for row in models.values()): usd = None

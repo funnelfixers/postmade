@@ -345,7 +345,7 @@ def native_fps(clip):
     except OSError: pass
     return nf
 
-BASE_V = 2     # bump when the way shots are cut changes, so old bases are not reused
+BASE_V = 3     # bump when the way shots are cut changes, so old bases are not reused
 # retro camera finish (v2 house look): red and blue a few pixels apart, the colour fringe of a cheap plastic lens. Applied
 # after the text, so the words get the same fringe as the picture (as if filmed through the same lens).
 # The finished reel is what gets downloaded and posted, so it is encoded for quality, not size: constant quality (crf 17) instead of
@@ -534,7 +534,12 @@ def render_base(plan, out, W=1080, H=1920):
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as td:
         with ThreadPoolExecutor(3) as ex: parts = list(ex.map(lambda j: _render_shot(j[1], j[2], W, H, fps, os.path.join(td, f'{j[0]:03d}.mp4')), jobs))
         tmp = out + '.part.mp4'
-        _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp)
+        # A single complete shot is already H.264 with the requested geometry and rate.
+        # Avoid a redundant decode + encode, but still repair incomplete shots.
+        if len(parts) == 1 and _has_frames(parts[0], jobs[0][2]):
+            os.replace(parts[0], tmp)
+        else:
+            _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp)
     nf = sum(j[2] for j in jobs)
     print(f'base: {len(jobs)} shots, {nf} frames at {fps} fps ({dur:.2f}s)', flush=True)
     fx = plan.get('effect')
@@ -548,6 +553,14 @@ def render_base(plan, out, W=1080, H=1920):
         print(f'effect silhouette: {nf} frames in {time.time() - t:.1f}s', flush=True)
     os.replace(tmp, out)
     return out
+
+def _has_frames(path, n):
+    try:
+        r = subprocess.run(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=nb_frames',
+                            '-of','csv=p=0',path], timeout=8, capture_output=True, text=True)
+        return r.returncode == 0 and int(r.stdout.strip()) == n
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        return False
 
 def _join_exact(parts, counts, W, H, fps, dst):
     """Join the shot files into one video of exactly sum(counts) frames: every shot decoded and fed as raw frames to one encoder,
