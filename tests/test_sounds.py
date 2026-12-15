@@ -19,7 +19,7 @@ class Sounds(unittest.TestCase):
     def setUpClass(cls):
         from app import db, inspo, jobs, planner, sounds
         cls.db, cls.inspo, cls.jobs, cls.planner, cls.s = db, inspo, jobs, planner, sounds
-        for c in ('accounts', 'inspo', 'sounds'):
+        for c in ('accounts', 'inspo', 'sounds', 'trend', 'niche_snd'):
             for d in db.all(c): db.delete(c, d['id'])
         for u in ('anna', 'bram', 'cas'): db.put('accounts', u, {'username': u, 'followers': 5000})
         ps = []
@@ -88,6 +88,26 @@ class Sounds(unittest.TestCase):
         it = {'kind': 'reel', 'sound': {'id': '900'}, 'ref': None}
         self.assertEqual(self.jobs.music_of(it), a)
         self.assertIsNone(self.jobs.music_of({'kind': 'carousel', 'sound': {'id': '900'}}))
+
+    def test_trending_and_niche_tally(self):
+        now = time.time()
+        self.db.put('trend', 'NL', {'at': now, 'items': [
+            self.s._trend_item({'audioId': '777', 'title': 'Viral', 'artist': 'X', 'isTrending': True, 'reelsCount': 200000, 'reelsGrowthPerDay': 9000,
+                                'creatorsInSample': 15, 'topReels': [{'reelUrl': 'https://www.instagram.com/reel/TOP1/', 'reelAuthor': 'zz'}]}),
+            self.s._trend_item({'audioId': '778', 'title': 'Original audio', 'artist': 'someone', 'isOriginalAudio': True, 'reelsCount': 1, 'reelsGrowthPerDay': -5})]})
+        ts = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(now - 86400))
+        items = [{'ownerUsername': f'maker{i}', 'shortCode': f'h{i}', 'timestamp': ts, 'videoPlayCount': 500,
+                  'musicInfo': {'audio_id': '901', 'song_name': 'Calm Song', 'artist_name': 'Pianist'}} for i in range(4)]
+        items.append({'ownerUsername': 'offniche', 'shortCode': 'h9', 'timestamp': ts, 'musicInfo': {'audio_id': '901'}})
+        self.assertEqual(self.s.tally(items, [f'maker{i}' for i in range(4)]), 4)
+        with patch.object(self.s, 'countries', return_value=['NL']):
+            c = {x['id']: x for x in self.s.candidates()}
+        self.assertIn('777', c); self.assertNotIn('778', c)
+        self.assertEqual(c['777']['posts'][0][1], 'TOP1')
+        self.assertEqual(c['901']['niche'], 5)   # cas from the feed + 4 hashtag makers, not the off-niche one
+        v = self.s.view(c['777']); self.assertEqual(v['trend'], {'country': 'NL', 'reels': 200000, 'per_day': 9000})
+        for k in ('trend', 'niche_snd'):
+            for d in self.db.all(k): self.db.delete(k, d['id'])
 
     def test_chosen_is_clean(self):
         self.assertIsNone(self.s.chosen({'song': 'x'}))

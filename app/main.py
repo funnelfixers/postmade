@@ -536,9 +536,7 @@ async def sounds_suggest(req: Request):
     b = await req.json()
     try: out = await asyncio.to_thread(sounds.suggest, jobs.brand(), (b.get('text') or '')[:4000])
     except inspo.InspoError as e: raise HTTPException(400, str(e))
-    feed_n = len(inspo.accounts()) + len(inspo.terms())
-    return {'sounds': out, 'empty': None if out else ('Volg eerst een paar accounts of hashtags bij Inspiratie, dan zie ik welke geluiden in jouw niche trending zijn.'
-                                                      if not feed_n else 'In je niche gebruikt nu niemand een geluid dat vaker terugkomt. Ververs Inspiratie of maak hem zonder muziek.')}
+    return {'sounds': out, 'empty': None if out else 'Ik haal de trending geluiden van vandaag nu op. Probeer het over een paar minuten opnieuw, of maak hem zonder muziek.'}
 
 @app.get('/api/sounds/audio')
 def sounds_audio(ids: str = ''):

@@ -283,7 +283,7 @@ function closeSounds() { sndStop(); clearTimeout(SND.poll); $('#sndSheet').class
 async function openSounds(body) {
   SND = {body, list: [], pick: null, poll: null, tries: 0};
   $('#sndSheet').classList.remove('hidden'); $('#sndSheet').scrollTop = 0;
-  $('#sndBody').innerHTML = `<div class="partner">${PIM('scan')}<p class="hint">Ik kijk wat nu trending is in jouw niche…</p></div>`; pim('scan');
+  $('#sndBody').innerHTML = `<div class="partner">${PIM('scan')}<p class="hint">Ik kijk wat nu trending is op Instagram en in jouw niche…</p></div>`; pim('scan');
   try {
     const r = await post('/api/sounds/suggest', {text: body.text});
     SND.list = r.sounds || []; SND.empty = r.empty; SND.pick = SND.list.length ? 0 : null;
@@ -293,11 +293,12 @@ async function openSounds(body) {
 function fmtAge(d) { return d < 1 ? 'vandaag' : d < 2 ? 'gisteren' : `${Math.round(d)} dagen geleden`; }
 function renderSounds() {
   const L = SND.list;
-  let h = L.length ? `<p class="hint">Wat nu rondgaat in jouw niche. Ik knip je reel op de beat van het geluid dat je kiest. In Instagram zet je daarna hetzelfde geluid eronder.</p>` +
+  let h = L.length ? `<p class="hint">Wat nu viraal gaat op Instagram en in jouw niche, gekozen bij jouw idee. Ik knip je reel op de beat van het geluid dat je kiest. In Instagram zet je daarna hetzelfde geluid eronder.</p>` +
     L.map((s, i) => `<div class="sndc ${SND.pick === i ? 'on' : ''}" data-i="${i}">
       <button class="sndp ${s.audio ? '' : 'wait'}" data-i="${i}" aria-label="Luister" style="${s.thumb ? `background-image:url('${s.thumb}')` : ''}">${s.audio ? '<svg viewBox="0 0 24 24"><path class="pl" d="M8 5v14l11-7z"/><path class="pa" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>' : s.error ? '<b>!</b>' : '<i class="spin"></i>'}</button>
       <div class="sm"><b>${esc(s.original ? 'Origineel geluid' : s.song || 'Geluid')}</b><span>${esc(s.artist || '')}</span>
-        <span class="kv">${s.n_accounts} ${s.n_accounts === 1 ? 'account' : 'accounts'} · ${s.uses}× gebruikt${s.lift && s.lift >= 1.5 ? ` · beste reel ${String(s.lift).replace('.', ',')}× normaal` : ''} · ${fmtAge(s.age_d)}</span>
+        ${s.trend ? `<span class="kv tr">Trending in ${esc(s.trend.country)} · ${kfmt(s.trend.reels)} reels${s.trend.per_day > 0 ? ` · +${kfmt(s.trend.per_day)} per dag` : ''}</span>` : ''}
+        ${s.n_accounts ? `<span class="kv">In je niche: ${s.n_accounts} ${s.n_accounts === 1 ? 'account' : 'accounts'} · ${s.uses}× gebruikt${s.lift && s.lift >= 1.5 ? ` · beste reel ${String(s.lift).replace('.', ',')}× normaal` : ''}${s.age_d != null ? ' · ' + fmtAge(s.age_d) : ''}</span>` : ''}
         ${s.why ? `<span class="why">${esc(s.why)}</span>` : ''}${!s.audio && s.error ? `<span class="why err">Kon het geluid niet ophalen. Kies je deze, dan probeer ik het opnieuw.</span>` : ''}</div></div>`).join('')
     : `<div class="partner">${PIM('idle')}<p class="hint">${esc(SND.empty || 'Geen trending geluiden gevonden.')}</p></div>`;
   h += `<div class="sndgo">${L.length ? `<button class="btn primary wide" id="sndGo">Maak met dit geluid</button>` : ''}<button class="btn wide ${L.length ? 'ghost' : 'primary'}" id="sndNone">Zonder muziek maken</button></div>`;
@@ -333,7 +334,7 @@ function pollSounds() {
 $('#sndBack').onclick = closeSounds;
 function itemSound(it) {
   const s = it.sound;
-  return `<div class="sec"><h3>Geluid</h3><div class="box sndbox"><p><b>${esc(s.original ? 'Origineel geluid' : s.song)}</b><br><span class="kv">${esc(s.artist || '')}${s.from ? ` · trending in je niche, o.a. bij @${esc(s.from)}` : ''}</span></p>
+  return `<div class="sec"><h3>Geluid</h3><div class="box sndbox"><p><b>${esc(s.original ? 'Origineel geluid' : s.song)}</b><br><span class="kv">${esc(s.artist || '')}${s.from ? ` · o.a. gebruikt door @${esc(s.from)}` : ''}</span></p>
     <div class="row"><button class="btn small" id="itCopySnd">Kopieer naam</button>${s.link ? `<a class="btn small ghost" href="${esc(s.link)}" target="_blank" rel="noopener">Open geluid in Instagram</a>` : ''}</div>
     <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? 'De reel is op dit geluid geknipt. Kies het in Instagram onder je video; het stuk dat de meeste mensen gebruiken staat daar meestal al klaar.' : 'Zet dit geluid onder je carousel in Instagram.'}</p></div></div>`;
 }

@@ -1,19 +1,28 @@
-"""Trending sounds in his niche: suggested before a reel is made, and the chosen sound's audio to cut the reel on.
+"""Trending sounds: suggested before a reel is made, and the chosen sound's audio to cut the reel on.
 
-Where the sounds come from: the Inspiratie feed (accounts he follows + small niche accounts found via his hashtags), the
-last 30 days. A sound ranks higher when more niche accounts use it, when the reels on it outperform, and when it is fresh.
-The audio itself is taken from one reel that uses it (Apify gives that reel's sound track) and kept in DATA/sounds.
-The reel he downloads stays silent: he adds the same sound in Instagram, so the post counts for that sound there."""
-import hashlib, os, threading, time, traceback
+Three sources, merged per sound:
+- Instagram's own trending list per country (the sounds with the trending arrow in the app): how many reels use the sound
+  and how many come in per day. Fetched once a day via Apify (s_actors/instagram-trending-audio), kept in db 'trend'.
+- His niche: every reel the hashtag search (Inspiratie > Ontdekt) reads from makers that fit his niche, tallied per sound
+  in db 'niche_snd' (not only the few reels that make it into the feed).
+- The Inspiratie feed itself (accounts he follows + discoveries).
+The audio is taken from one reel that uses the sound (Apify gives that reel's sound track: the part people actually use)
+and kept in DATA/sounds. The reel he downloads stays silent: he adds the same sound in Instagram, so it counts there."""
+import hashlib, math, os, re, threading, time, traceback
 from concurrent.futures import ThreadPoolExecutor
+import httpx
 from . import config, db, inspo, instagram, media
 
 DIR = os.path.join(config.DATA, 'sounds')
 os.makedirs(DIR, exist_ok=True)
-DAYS = 30            # a sound counts as trending when niche reels used it this recently
-SUGGEST = 4          # sounds shown before a reel is made
+DAYS = 30            # a niche reel counts for its sound this long
+SUGGEST = 6          # sounds shown before a reel is made
+COUNTRIES = ['US']   # Instagram's trending list of these countries (settings 'sounds'.countries overrides)
+TREND_TTL = 20 * 3600
+TREND_ACTOR = 'https://api.apify.com/v2/acts/s_actors~instagram-trending-audio/runs'
 _locks = {}
 _pool = ThreadPoolExecutor(max_workers=3)
+_tlock = threading.Lock()
 
 def key(sid):
     """File-safe name for a sound id (Instagram's audio id, or 'song|artist' when there is none)."""
@@ -26,73 +35,190 @@ def path(sid):
 def ready(sid):
     p = path(sid); return p if os.path.exists(p) and os.path.getsize(p) > 2000 else None
 
+def countries():
+    c = (db.get('settings', 'sounds') or {}).get('countries')
+    return [x for x in c if re.fullmatch(r'[A-Z]{2}', x)] if isinstance(c, list) and c else COUNTRIES
+
+def _code(url):
+    m = re.search(r'/(?:reel|reels|p)/([\w-]+)', url or ''); return m.group(1) if m else None
+
+# ---------- Instagram's trending list per country ----------
+def _trend_item(x):
+    sid = str(x.get('audioId') or '')
+    if not sid: return None
+    posts = []
+    for r in x.get('topReels') or []:
+        c = _code(r.get('reelUrl'))
+        if c: posts.append((0, c, r['reelUrl'], r.get('reelAuthor'), None, None))
+    if not posts and _code(x.get('topReelUrl')): posts.append((0, _code(x['topReelUrl']), x['topReelUrl'], None, None, None))
+    return {'id': sid, 'song': x.get('title') or '', 'artist': x.get('artist') or '', 'original': bool(x.get('isOriginalAudio')),
+            'trending': bool(x.get('isTrending')), 'reels': x.get('reelsCount') or 0, 'per_day': x.get('reelsGrowthPerDay') or 0,
+            'creators': x.get('creatorsInSample') or 0, 'pos': x.get('position'), 'dur': x.get('durationSeconds'), 'posts': posts,
+            'cover': x.get('coverUrl')}
+
+def _run_trend(c):
+    """One country's list. A fresh list (no shared one built yet today) takes a few minutes, longer than Apify's
+    run-sync wait, so: start the run, wait for it, read its dataset."""
+    tok = {'token': config.APIFY_TOKEN}
+    r = httpx.post(TREND_ACTOR, params=tok | {'timeout': 900, 'maxTotalChargeUsd': 1}, timeout=60,
+                   json={'countries': [c], 'maxSounds': 40, 'topReels': 3, 'soundType': 'all', 'trendingOnly': True})
+    if r.status_code >= 300: raise instagram.apify_error(r.status_code, r.text)
+    run = r.json()['data']; t0 = time.time()
+    while run.get('status') in ('READY', 'RUNNING') and time.time() - t0 < 960:
+        run = httpx.get(f'https://api.apify.com/v2/actor-runs/{run["id"]}', params=tok | {'waitForFinish': 60}, timeout=90).json()['data']
+    if run.get('status') != 'SUCCEEDED': raise RuntimeError(f'run {run.get("status")}: {run.get("statusMessage")}')
+    r = httpx.get(f'https://api.apify.com/v2/datasets/{run["defaultDatasetId"]}/items', params=tok | {'clean': 1}, timeout=60)
+    return r.json() or []
+
+def refresh_trending(force=False):
+    """Today's trending sounds per country. A country that fails keeps its last list."""
+    if not config.APIFY_TOKEN or not _tlock.acquire(blocking=False): return
+    try:
+        for c in countries():
+            have = db.get('trend', c) or {}
+            if not force and time.time() - (have.get('at') or 0) < TREND_TTL: continue
+            if not force and time.time() - (have.get('tried') or 0) < 6 * 3600: continue   # failed a moment ago (a fresh NL list fails now and then)
+            db.put('trend', c, dict(have, tried=time.time()))
+            try:
+                raw = _run_trend(c)
+                items = [t for t in (_trend_item(x) for x in raw if not x.get('error')) if t]
+                if not items: raise RuntimeError('lege lijst')
+                for t in items:
+                    th = os.path.join(DIR, key(t['id']) + '.jpg')
+                    cov = t.pop('cover', None)
+                    if cov and not os.path.exists(th):
+                        try: instagram.download(cov, th)
+                        except Exception: pass
+                db.put('trend', c, {'at': time.time(), 'items': items})
+                print(f'trending sounds {c}: {len(items)}', flush=True)
+            except Exception as e:
+                print(f'trending sounds {c} failed: {str(e)[:200]}', flush=True)
+        prefetch()
+    finally:
+        _tlock.release()
+
+def maybe_trending():
+    if any(time.time() - ((db.get('trend', c) or {}).get('at') or 0) > TREND_TTL for c in countries()):
+        threading.Thread(target=refresh_trending, daemon=True).start()
+
+# ---------- his niche: every fitting reel the hashtag search reads ----------
+def tally(items, owners):
+    """Count the sounds of hashtag reels whose makers fit his niche (owners). Called by inspo.discover."""
+    now = time.time(); owners = set(owners); n = 0
+    for it in items:
+        o = (it.get('ownerUsername') or '').lower(); mi = it.get('musicInfo') or {}
+        sid = str(mi.get('audio_id') or '') or (mi.get('song_name') and f'{mi.get("song_name")}|{mi.get("artist_name") or ""}')
+        if not o or o not in owners or not sid or not it.get('shortCode'): continue
+        ts = inspo._ts(it.get('timestamp'))
+        if not ts or now - ts > DAYS * 86400: continue
+        d = db.get('niche_snd', key(sid)) or {'sid': sid, 'song': mi.get('song_name') or '', 'artist': mi.get('artist_name') or '',
+                                              'original': bool(mi.get('uses_original_audio')), 'uses': {}}
+        d['uses'][it['shortCode']] = [o, ts, it.get('videoPlayCount') or it.get('igPlayCount') or 0, it.get('videoDuration')]
+        d['uses'] = {k: v for k, v in d['uses'].items() if now - v[1] <= DAYS * 86400}
+        db.put('niche_snd', key(sid), d); n += 1
+    return n
+
+# ---------- merged and ranked ----------
 def candidates(now=None):
-    """Sounds used by reels in his niche feed in the last DAYS, best first. Each: {id, song, artist, original, uses, accounts,
-    lift (best views vs normal of a reel on it), newest, posts: [codes, best first], thumb, link}."""
-    now = now or time.time()
-    posts = [p for p in inspo.feed()['posts'] if p.get('kind') == 'reel' and p.get('music') and now - (p.get('ts') or 0) <= DAYS * 86400]
-    g = {}
-    for p in posts:
-        mu = p['music']
-        if not (mu.get('id') or mu.get('song')): continue
-        sid = mu.get('id') or (mu.get('song', '') + '|' + mu.get('artist', ''))
-        s = g.setdefault(sid, {'id': sid, 'song': mu.get('song') or '', 'artist': mu.get('artist') or '', 'original': bool(mu.get('original')),
-                               'uses': 0, 'accounts': set(), 'newest': 0, 'lift': 0.0, 'views': 0, 'posts': [], 'thumb': None, 'fit': []})
-        lift = p.get('x') if p.get('followed') else p.get('vf')
-        lift = min(float(lift or 1), 20.0)
+    """All sounds worth suggesting, best first. Each: {id, song, artist, original, accounts (niche makers), uses, lift,
+    newest, posts: [(lift, code, url, owner, dur, thumb)] best first, thumb, link, trend: {country: {...}}, score}."""
+    now = now or time.time(); g = {}
+    def get(sid, song, artist, original):
+        return g.setdefault(sid, {'id': sid, 'song': song or '', 'artist': artist or '', 'original': bool(original), 'uses': 0,
+                                  'accounts': set(), 'newest': 0, 'lift': 0.0, 'posts': [], 'thumb': None, 'trend': {}})
+    try: feed = inspo.feed()['posts']
+    except Exception: traceback.print_exc(); feed = []
+    seen = set()
+    for p in feed:   # the Inspiratie feed: followed accounts and discoveries
+        mu = p.get('music') or {}
+        if p.get('kind') != 'reel' or not (mu.get('id') or mu.get('song')) or now - (p.get('ts') or 0) > DAYS * 86400: continue
+        s = get(mu.get('id') or f'{mu.get("song", "")}|{mu.get("artist", "")}', mu.get('song'), mu.get('artist'), mu.get('original'))
+        lift = min(float((p.get('x') if p.get('followed') else p.get('vf')) or 1), 20.0)
         s['uses'] += 1; s['accounts'].add(p.get('owner') or p.get('account') or ''); s['newest'] = max(s['newest'], p['ts'])
-        s['views'] += p.get('views') or 0
-        if p.get('fit') is not None: s['fit'].append(p['fit'])
-        s['posts'].append((lift, p['code'], p.get('url'), p.get('owner'), p.get('dur'), p.get('thumb')))
-        s['lift'] = max(s['lift'], lift)
+        s['lift'] = max(s['lift'], lift); s['posts'].append((lift, p['code'], p.get('url'), p.get('owner'), p.get('dur'), p.get('thumb'))); seen.add(p['code'])
+    for d in db.all('niche_snd'):   # every fitting reel from his hashtags
+        uses = {c: u for c, u in (d.get('uses') or {}).items() if now - u[1] <= DAYS * 86400}
+        if not uses: continue
+        s = get(d['sid'], d.get('song'), d.get('artist'), d.get('original'))
+        for c, (o, ts, views, dur) in uses.items():
+            if c in seen: continue
+            s['uses'] += 1; s['accounts'].add(o); s['newest'] = max(s['newest'], ts)
+            s['posts'].append((0.5, c, f'https://www.instagram.com/reel/{c}/', o, dur, None))
+    for c in countries():   # Instagram's own trending list
+        for t in (db.get('trend', c) or {}).get('items') or []:
+            if t['original'] and (t['reels'] < 500 or t['per_day'] <= 0): continue   # one person's voice-over, not a sound
+            s = get(t['id'], t['song'], t['artist'], t['original'])
+            s['trend'][c] = {k: t[k] for k in ('reels', 'per_day', 'creators', 'pos', 'trending')}
+            s['newest'] = max(s['newest'], now - 86400)
+            s['posts'] += [x for x in t['posts'] if x[1] not in {p[1] for p in s['posts']}]
     out = []
     for s in g.values():
-        # someone's own voice-over is not a sound for him, until other people start using it
-        if s['original'] and (len(s['accounts']) < 2 or (s['artist'] or '').lower() in s['accounts']): continue
-        s['posts'].sort(key=lambda x: (-((x[4] or 0) >= 6), -x[0]))   # a reel long enough to carry a whole reel of his, then the best one
-        s['thumb'] = s['posts'][0][5]
+        acc = {a for a in s['accounts'] if a}
+        if not s['trend'] and s['original'] and (len(acc) < 2 or (s['artist'] or '').lower() in acc): continue   # someone's own voice-over
+        s['posts'].sort(key=lambda x: (-((x[4] or 0) >= 6), -x[0]))
+        th = os.path.join(DIR, key(s['id']) + '.jpg')
+        s['thumb'] = next((x[5] for x in s['posts'] if x[5]), None) or ('/media/' + os.path.relpath(th, config.DATA) if os.path.exists(th) else None)
         age_d = (now - s['newest']) / 86400
-        s['score'] = round((len(s['accounts']) + 0.5 * (s['uses'] - 1) + min(s['lift'], 10) / 3) / (1 + age_d / 7), 3)
-        s['accounts'] = sorted(a for a in s['accounts'] if a)
-        s['fit'] = round(sum(s['fit']) / len(s['fit']), 1) if s['fit'] else None
+        niche = (len(acc) + 0.5 * max(0, s['uses'] - 1) + min(s['lift'], 10) / 3) / (1 + age_d / 7)
+        best = max(s['trend'].values(), key=lambda t: t['per_day'], default=None)
+        trend = (math.log10(max(best['per_day'], 0) + 10) + best['creators'] / 8) if best else 0
+        s['score'] = round(niche * 1.5 + trend, 3)
+        s['accounts'] = sorted(acc); s['niche'] = len(acc)
         s['link'] = f'https://www.instagram.com/reels/audio/{s["id"]}/' if str(s['id']).isdigit() else None
         out.append(s)
     out.sort(key=lambda s: -s['score'])
     return out
 
+def _trend_best(s):
+    if not s.get('trend'): return None
+    c, t = max(s['trend'].items(), key=lambda kv: kv[1]['per_day'])
+    return {'country': c, 'reels': t['reels'], 'per_day': t['per_day']}
+
 def view(s, why=None):
     """What the app shows of one sound."""
     a = ready(s['id']); m = db.get('sounds', key(s['id'])) or {}
     return {'id': s['id'], 'song': s['song'], 'artist': s['artist'], 'original': s['original'], 'uses': s['uses'],
-            'accounts': s['accounts'][:4], 'n_accounts': len(s['accounts']), 'lift': round(s['lift'], 1) if s['lift'] else None,
-            'age_d': round((time.time() - s['newest']) / 86400, 1), 'thumb': s.get('thumb'), 'link': s.get('link'),
+            'accounts': s['accounts'][:4], 'n_accounts': len(s['accounts']), 'lift': round(s['lift'], 1) if s['lift'] > 1 else None,
+            'age_d': round((time.time() - s['newest']) / 86400, 1) if s['accounts'] else None, 'trend': _trend_best(s),
+            'thumb': s.get('thumb'), 'link': s.get('link'),
             'from': s['posts'][0][3] if s['posts'] else None, 'code': s['posts'][0][1] if s['posts'] else None,
             'audio': '/media/' + os.path.relpath(a, config.DATA) if a else None, 'dur': m.get('dur'),
             'error': m.get('error') if not a else None, 'why': why}
 
+def _line(i, s):
+    t = _trend_best(s)
+    bits = []
+    if t: bits.append(f'trending in {t["country"]}: {t["reels"]} reels total, +{t["per_day"]} per day')
+    if s['accounts']: bits.append(f'used by {len(s["accounts"])} accounts in his niche ({s["uses"]} reels' + (f', best {s["lift"]:.1f}x normal views)' if s['lift'] > 1 else ')'))
+    return f'{i}. "{s["song"] or "original audio"}" by {s["artist"] or "?"}' + (' [original audio]' if s['original'] else '') + ': ' + '; '.join(bits)
+
 def suggest(brand, text, n=SUGGEST):
-    """The n sounds that fit this idea best, from what is trending in his niche. Claude picks (mood, energy, language) when
-    there are more than n; without Claude the best-ranked ones. Starts fetching their audio so he can listen."""
+    """The n sounds that fit this idea best, out of what trends on Instagram and in his niche now. Claude picks (mood,
+    energy, fit with his brand); without Claude the best-ranked ones. Starts fetching their audio so he can listen."""
+    maybe_trending()
     cands = candidates()
     if not cands: return []
     picks = [(s, None) for s in cands[:n]]
     if len(cands) > n and (text or '').strip():
         from . import ai, planner
         try:
-            lst = '\n'.join(f'{i}. "{s["song"] or "original audio"}" by {s["artist"] or "?"}: {len(s["accounts"])} niche accounts, '
-                            f'{s["uses"]} reels, best reel {s["lift"]:.1f}x normal views, newest {((time.time() - s["newest"]) / 86400):.0f} days ago'
-                            for i, s in enumerate(cands[:14]))
+            pool = []   # both kinds in the pool: Instagram's country list would otherwise crowd out his niche (and the other way round)
+            for x in [c for c in cands if c['niche']][:16] + [c for c in cands if c['trend']][:16]:
+                if x not in pool: pool.append(x)
+            pool = sorted(pool, key=lambda c: -c['score'])[:30]
             r = ai.claude_json('You pick music for Instagram reels. You know songs, their mood and energy, and what trends on Instagram.', [
                 planner.brand_text(brand), f'The reel he is about to make (his own words):\n{text[:2000]}',
-                f'Sounds trending right now in his niche (ranked by how much they are used and how well those reels do):\n{lst}\n\n'
-                f'Pick the {n} that fit THIS reel best: its mood and energy, and his brand. Prefer sounds that are clearly trending '
-                '(used by several niche accounts, fresh). For each, one short reason in Dutch (max 12 words, plain, no hype). '
-                'Return {"picks": [{"i": index, "why": "..."}]} best first.'], max_tokens=600)
+                'Sounds trending right now on Instagram and in his niche:\n' + '\n'.join(_line(i, s) for i, s in enumerate(pool)) + '\n\n'
+                f'Pick the {n} that fit THIS reel best: its mood and energy, and his brand. Only sounds that are clearly viral now: '
+                'growing fast on Instagram, or used by several accounts in his niche; a sound with both is best. '
+                'Seasonal songs (Christmas etc.) only when the reel is about that season or moment. Give a mix, not six of the same mood. '
+                'For each, one short reason in Dutch (max 12 words, plain, no hype). Return {"picks": [{"i": index, "why": "..."}]} best first.'],
+                max_tokens=800)
             got = []
             for x in r.get('picks') or []:
                 try: i = int(x.get('i'))
                 except Exception: continue
-                if 0 <= i < len(cands) and all(cands[i] is not g[0] for g in got): got.append((cands[i], str(x.get('why') or '')[:120]))
+                if 0 <= i < len(pool) and all(pool[i] is not g[0] for g in got): got.append((pool[i], str(x.get('why') or '')[:120]))
             if got: picks = got[:n]
         except Exception: traceback.print_exc()
     for s, _ in picks: fetch_bg(s)
