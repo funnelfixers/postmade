@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=23">
+<link rel="stylesheet" href="/static/app.css?v=24">
 <link rel="stylesheet" href="/static/editor.css?v=17">
 <link rel="stylesheet" href="/static/feel.css?v=1">
 </head>
@@ -117,7 +117,7 @@
     <div id="setRoot">
     <header class="top"><h1>Merk</h1></header>
     <p class="sfoot" style="margin:-6px 4px 18px">Dit gebruik ik bij alles wat ik maak.</p>
-    <div class="sgroup"><button class="srow" data-go="voice" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2"/></svg></i><span class="sl">Jouw stem</span><span class="sv" id="svVoice"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="about" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></i><span class="sl">Over jou</span><span class="sv" id="svAbout"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="memory" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 4a6 6 0 00-6 6c0 2.5 1.5 3.8 2.5 5v3h7v-3c1-1.2 2.5-2.5 2.5-5a6 6 0 00-6-6zM9.5 21h5"/></svg></i><span class="sl">Geheugen</span><span class="sv" id="svMemory"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <div class="sgroup"><button class="srow" data-go="voice" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2"/></svg></i><span class="sl">Jouw stem</span><span class="sv" id="svVoice"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="about" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></i><span class="sl">Over jou</span><span class="sv" id="svAbout"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="memory" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 4a6 6 0 00-6 6c0 2.5 1.5 3.8 2.5 5v3h7v-3c1-1.2 2.5-2.5 2.5-5a6 6 0 00-6-6zM9.5 21h5"/></svg></i><span class="sl">Geheugen</span><span class="sv" id="svMemory"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="results" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 19h16M7 16v-4M12 16V8M17 16v-7"/></svg></i><span class="sl">Wat werkt</span><span class="sv" id="svResults"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
     <div class="sgroup"><button class="srow" data-go="look" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 000 16z" fill="currentColor"/></svg></i><span class="sl">Huislook</span><span class="sv" id="svLook"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="font" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M5 19L11 5h2l6 14M8 14h8"/></svg></i><span class="sl">Lettertype</span><span class="sv" id="svFont"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
     <div class="sgroup"><button class="srow" data-go="share" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg></i><span class="sl">Uploaden via Delen</span><span class="sv" id="svShare"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="keys" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M9 15l6-6M10 6l1-1a4 4 0 016 6l-1 1M14 18l-1 1a4 4 0 01-6-6l1-1"/></svg></i><span class="sl">Verbindingen</span><span class="sv" id="svKeys"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
     </div>
@@ -145,6 +145,12 @@
       <div class="sgroup"><div id="memList"></div>
         <form id="memAdd" class="scell when"><input id="memIn" placeholder="Bijv. Raoul bouwt Pinscale." autocomplete="off" aria-label="Iets om te onthouden"><button class="btn small" type="submit">Voeg toe</button></form></div>
       <p class="sfoot">Uit wat je inspreekt stel ik dingen voor om te onthouden. Ik gebruik alleen wat je bewaart, en alleen als het bij een post past. Wat bij Over jou onder Nooit gebruiken staat, komt nooit in je content.</p>
+    </div>
+    <div class="spage hidden" data-page="results">
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Wat werkt</h2></div>
+      <div id="resBody"></div>
+      <div class="sgroup"><button class="srow sact" id="resGo" type="button">Haal mijn resultaten op</button></div>
+      <p class="sfoot" id="resFoot">Ik haal je laatste 30 posts op en vergelijk elke post met wat normaal is voor jou. Wat werkt, neem ik mee in je volgende ideeën en posts. Elke keer ophalen is één Apify-run.</p>
     </div>
     <div class="spage hidden" data-page="look">
       <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Huislook</h2></div>
@@ -244,7 +250,7 @@
 </div>
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/capture.js?v=2"></script>
-<script src="/static/app.js?v=34"></script>
+<script src="/static/app.js?v=35"></script>
 <script src="/static/editor.js?v=22"></script>
 </body>
 </html>

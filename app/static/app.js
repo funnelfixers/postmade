@@ -1085,8 +1085,28 @@ async function loadBrand() {
   $$('[data-b]').forEach(t => t.oninput = () => brandDirty(true));
   $('#igHandle').value = BRAND.ig_handle || ''; $('#igHandle').oninput = () => brandDirty(true);
   brandSummary();
-  voiceEdits(); loadLook(); loadMemory();
+  voiceEdits(); loadLook(); loadMemory(); loadResults();
 }
+/* Merk > Wat werkt: his own posts against his own median, and what to do more or less of */
+const kfmt = n => n == null ? '' : n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '') + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1).replace('.0', '') + 'K' : String(n);
+function renderResults(r) {
+  const posts = (r.posts || []).filter(p => p.x != null).sort((a, b) => b.x - a.x);
+  $('#svResults').textContent = r.at ? (posts[0] ? `beste ${posts[0].x}×` : 'opgehaald') : 'Ophalen';
+  if (!r.at) { $('#resBody').innerHTML = ''; return; }
+  const list = (h, xs) => xs?.length ? `<h3 class="shead">${h}</h3><div class="sgroup">${xs.map(x => `<div class="scell mem"><span class="sl">${esc(x)}</span></div>`).join('')}</div>` : '';
+  const row = p => `<a class="scell mem" href="${esc(p.url)}" target="_blank" rel="noopener"><span class="sl">${esc((p.caption || '(geen caption)').split('\n')[0].slice(0, 90))}<small>${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Foto'} · ${kfmt(p[p.metric])} ${p.metric === 'views' ? 'views' : 'likes'}${p.item ? ' · gemaakt met Postmade' : ''}</small></span><span class="sv ${p.x >= 1.5 ? 'up' : p.x < 0.7 ? 'warn' : ''}">${p.x}×</span></a>`;
+  $('#resBody').innerHTML = (r.summary ? `<p class="resum">${esc(r.summary)}</p>` : '') + list('Meer hiervan', r.more) + list('Minder hiervan', r.less) +
+    (posts.length ? `<h3 class="shead">Je posts tegen je normaal</h3><div class="sgroup">${posts.slice(0, 5).map(row).join('')}${posts.length > 8 ? '<div class="scell"><span class="sl"><small>…</small></span></div>' + posts.slice(-3).map(row).join('') : posts.slice(5).map(row).join('')}</div>` : '');
+  $('#resFoot').textContent = `Opgehaald ${new Date(r.at * 1000).toLocaleDateString('nl-NL', {day: 'numeric', month: 'long'})} van @${r.handle}. 1× is normaal voor jou. Wat werkt, neem ik mee in je volgende ideeën en posts. Elke keer ophalen is één Apify-run.`;
+}
+async function loadResults() { try { renderResults(await api('/api/results')); } catch (e) {} }
+$('#resGo').onclick = async () => {
+  const b = $('#resGo'); b.disabled = true; b.textContent = 'Ophalen en lezen… (± 1 min)'; pim('scan');
+  try { renderResults(await post('/api/results/refresh')); pim('done'); haptic('success'); }
+  catch (e) { toast(e.message); pim('error'); }
+  b.disabled = false; b.textContent = 'Ververs mijn resultaten';
+};
+
 /* Merk > Geheugen: suggestions from what he spoke (keep or drop), what is kept (forget), and his own additions */
 let MEM = [];
 async function loadMemory() {

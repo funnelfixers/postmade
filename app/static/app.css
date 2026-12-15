@@ -419,3 +419,7 @@ details.more>.hint:first-of-type{margin-top:0}
 .scell.mem{align-items:flex-start}
 .scell.mem .sl{font-size:15px;line-height:1.35;padding-top:5px}
 #memList .scell+.scell,#memNew .scell+.scell{border-top:1px solid var(--line)}
+.resum{font-size:16px;line-height:1.45;margin:4px 4px 6px}
+.sv.up{color:var(--lime)}
+a.scell.mem{text-decoration:none}
+#resBody .sgroup .scell+.scell{border-top:1px solid var(--line)}

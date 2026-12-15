@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, voice
+from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, results, voice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -563,6 +563,16 @@ async def partner_make(req: Request):
         jobs.enqueue('create', iid); ids.append(iid)
     memory.suggest_later(dump)
     return {'ids': ids}
+
+# ---------- what works for him: his own Instagram results (Merk > Wat werkt) ----------
+@app.get('/api/results')
+def results_get():
+    return results.get()
+
+@app.post('/api/results/refresh')
+async def results_refresh():
+    try: return await asyncio.to_thread(results.refresh, jobs.brand())
+    except ai.AIError as e: raise HTTPException(400, str(e))
 
 # ---------- memory: what Postmade may remember about his life (Merk > Geheugen) ----------
 @app.get('/api/memory')
