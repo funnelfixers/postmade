@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, results, voice
+from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, results, sounds, voice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -459,8 +459,8 @@ def _item_view(it):
     it = dict(it); it.pop('pending', None); o = it.get('outputs') or {}
     it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
-    ra = (it.get('ref') or {}).get('audio')
-    it['media']['audio'] = media_url(ra) if ra and os.path.exists(ra) else None
+    ra = jobs.music_of(it)
+    it['media']['audio'] = media_url(ra) if ra else None
     if it.get('ref'):
         r = it['ref']; it['ref'] = {'url': r.get('url'), 'owner': r.get('owner'), 'kind': r.get('kind'), 'plays': r.get('plays'), 'likes': r.get('likes'),
                                      'summary': (r.get('analysis') or {}).get('summary')}
@@ -515,6 +515,7 @@ async def new_items(req: Request):
     if not text.strip() and not urls: raise HTTPException(400, 'Spreek iets in of plak een link')
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Kies één voorbeeld of kies Namaken voor een post per link.')
+    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and fx in (None, 'silhouette') and fmt != 'carousel' else None
     batches = [[u] for u in urls] if mode == 'remake' else [urls]
     ids = []
     for bu in batches:
@@ -522,9 +523,31 @@ async def new_items(req: Request):
         db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
-                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if fx == 'talkinghead' else {})}, 'log': []})
+                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if fx == 'talkinghead' else {}),
+                                          **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
+
+# ---------- trending sounds in his niche, suggested before a reel is made ----------
+@app.post('/api/sounds/suggest')
+async def sounds_suggest(req: Request):
+    """{text}: the sounds that fit this idea best, out of what is trending in his niche now. Their audio is fetched in the
+    background; /api/sounds/audio says when it is there."""
+    b = await req.json()
+    try: out = await asyncio.to_thread(sounds.suggest, jobs.brand(), (b.get('text') or '')[:4000])
+    except inspo.InspoError as e: raise HTTPException(400, str(e))
+    feed_n = len(inspo.accounts()) + len(inspo.terms())
+    return {'sounds': out, 'empty': None if out else ('Volg eerst een paar accounts of hashtags bij Inspiratie, dan zie ik welke geluiden in jouw niche trending zijn.'
+                                                      if not feed_n else 'In je niche gebruikt nu niemand een geluid dat vaker terugkomt. Ververs Inspiratie of maak hem zonder muziek.')}
+
+@app.get('/api/sounds/audio')
+def sounds_audio(ids: str = ''):
+    """{id: audio url | null, ...} for the given comma-separated sound ids, plus errors."""
+    out = {}
+    for sid in [x for x in ids.split(',') if x][:8]:
+        a = sounds.ready(sid); m = db.get('sounds', sounds.key(sid)) or {}
+        out[sid] = {'audio': media_url(a) if a else None, 'error': None if a else m.get('error'), 'dur': m.get('dur')}
+    return out
 
 # ---------- content partner: one follow-up question, many posts from one braindump ----------
 def _partner_text(b):

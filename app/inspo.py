@@ -167,6 +167,7 @@ def refresh(only=None):
             if now - p.get('ts', 0) > KEEP_DAYS * 86400 or (not p.get('tags') and not db.get('accounts', p.get('account') or '')): _drop(p)
         _set_state(status='idle', at=now if not only else state().get('at') or now, error=None)
         explain_hot()
+        from . import sounds; sounds.prefetch()   # trending sounds ready to play on Maak
         return True
     except Exception as e:
         traceback.print_exc(); _set_state(status='error', error=str(e)[:300]); return False
@@ -447,6 +448,7 @@ def discover(only=None):
         _set_dstate(status='idle', at=now if not only else dstate().get('at') or now, error=None, step=None,
                     funnel={'reels': n_items, 'owners': len(owner_tag), 'relevant': len(relevant), 'scored': len(cand), 'small': len(small), 'accounts': len(by_owner), 'deep': len(deep), 'hits': len(hits), 'fit': fits},
                     last_hits=len(hits), last_seen=len(cand))
+        from . import sounds; sounds.prefetch()
         return True
     except Exception as e:
         traceback.print_exc(); _set_dstate(status='error', error=str(e)[:300], step=None); return False
