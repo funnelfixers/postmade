@@ -556,36 +556,52 @@ a.scell.mem{text-decoration:none}
 @keyframes frameSignal{from{opacity:.55}to{opacity:1}}
 @media(min-width:900px){#app>.brand #pimTop{left:18px;top:24px}#app>.brand>b{left:60px;top:31px}}
 
-/* Pim — the interactive voice companion built from the Postmade Frame. */
+/* Pim — rendered Fusion head. Keep capture state and motion separate from recording logic. */
 #recBtn.hero.dot-mascot{
-  --lvl:0;position:relative;isolation:isolate;width:124px;height:124px;
-  background:radial-gradient(circle at 50% 42%,#24291d 0%,#191c17 73%);
-  border:1px solid #D4F95B42;border-radius:50%;
-  box-shadow:0 0 0 7px #D4F95B0a,0 8px 26px #0003;
-  color:var(--brand-lime);animation:none;transition:box-shadow .2s,border-color .2s,transform .15s,background .2s;
+  --lvl:0;position:relative;isolation:isolate;width:152px;height:136px;
+  background:transparent;border:0;border-radius:22px;box-shadow:none;
+  color:var(--brand-lime);animation:none;transition:transform .15s,opacity .2s;
 }
-#recBtn.hero.dot-mascot:not(:disabled):hover{border-color:#D4F95B85;box-shadow:0 0 0 8px #D4F95B12,0 8px 26px #0003}
+#recBtn.hero.dot-mascot::before{
+  content:"";position:absolute;left:22%;right:22%;bottom:3px;height:9px;
+  background:radial-gradient(ellipse,#0005 0%,transparent 72%);z-index:-1;
+  pointer-events:none;animation:fusionShadow 4.8s ease-in-out infinite;
+}
+#recBtn.hero.dot-mascot .dot-art{
+  display:block;width:140px;height:auto;max-width:100%;object-fit:contain;pointer-events:none;
+  transform-origin:center;animation:fusionFloat 4.8s ease-in-out infinite;
+  filter:drop-shadow(0 8px 10px #0003);
+}
+#recBtn.hero.dot-mascot:not(:disabled):hover .dot-art{filter:drop-shadow(0 9px 13px #d4f95b16)}
 #recBtn.hero.dot-mascot:not(:disabled):active{transform:scale(.97)}
-#recBtn.hero.dot-mascot:focus-visible{outline:2px solid var(--brand-lime);outline-offset:6px}
-#recBtn.hero.dot-mascot .dot-art{width:96px;height:96px;stroke:none;fill:none;overflow:visible;pointer-events:none}
-#recBtn.hero.dot-mascot .dot-body{fill:var(--brand-lime);transform-box:fill-box;transform-origin:center}
-#recBtn.hero.dot-mascot .dot-eyes{fill:#F5F5F0;transform-box:fill-box;transform-origin:center;animation:dotBlink 5.4s infinite}
-#recBtn.hero.dot-mascot .dot-pupils{fill:var(--brand-charcoal);transform-box:fill-box;transform-origin:center}
-#recBtn.hero.dot-mascot .dot-stop{display:none;position:absolute;right:1px;bottom:1px;width:29px;height:29px;border:2px solid var(--card);border-radius:50%;background:var(--live);place-items:center;pointer-events:none}
+#recBtn.hero.dot-mascot:focus-visible{outline:2px solid var(--brand-lime);outline-offset:3px}
+#recBtn.hero.dot-mascot .dot-stop{
+  display:none;position:absolute;right:4px;bottom:4px;width:29px;height:29px;
+  border:2px solid var(--card);border-radius:50%;background:var(--live);place-items:center;pointer-events:none;
+}
 #recBtn.hero.dot-mascot .dot-stop i{display:block;width:10px;height:10px;border-radius:2px;background:#fff}
-#recBtn.hero.dot-mascot .lvl{display:none;position:absolute;inset:-9px;border:2px solid #FF453A;opacity:.5;border-radius:50%;pointer-events:none}
-#recBtn.hero.dot-mascot.on{animation:none;background:radial-gradient(circle at 50% 42%,#24291d 0%,#191c17 73%);color:var(--brand-lime);border-color:#FF453A;box-shadow:0 0 0 7px #FF453A12}
-#recBtn.hero.dot-mascot.on .dot-body{transform:scale(calc(1 + var(--lvl)*.065))}
-#recBtn.hero.dot-mascot.on .dot-eyes{animation:none;transform:scaleY(calc(1 + var(--lvl)*.16))}
-#recBtn.hero.dot-mascot.on .lvl{display:block;transform:scale(calc(1 + var(--lvl)*.12));opacity:calc(.35 + var(--lvl)*.5)}
+#recBtn.hero.dot-mascot .lvl{
+  display:none;position:absolute;inset:10% 12%;border-radius:50%;pointer-events:none;z-index:-1;
+  background:radial-gradient(ellipse,#ff453a19 15%,#ff453a0b 45%,transparent 78%);
+}
+#recBtn.hero.dot-mascot.on{
+  animation:none;background:transparent;color:var(--brand-lime);border:0;box-shadow:none;
+}
+#recBtn.hero.dot-mascot.on .dot-art{
+  animation:none;transform:scale(calc(1 + var(--lvl)*.065)) translateY(-2px);
+  filter:drop-shadow(0 6px 12px #d4f95b22);
+}
+#recBtn.hero.dot-mascot.on .lvl{display:block;transform:scale(calc(1 + var(--lvl)*.28));opacity:calc(.5 + var(--lvl)*.5)}
 #recBtn.hero.dot-mascot.on .dot-stop{display:grid}
-#recBtn.hero.dot-mascot.busy:not(.on){opacity:1;border-color:#D4F95B85;cursor:progress;box-shadow:0 0 0 7px #D4F95B12}
-#recBtn.hero.dot-mascot.busy:not(.on) .dot-eyes{animation:dotThink 1.05s ease-in-out infinite alternate}
+#recBtn.hero.dot-mascot.on::before{animation:none}
+#recBtn.hero.dot-mascot.busy:not(.on){opacity:1;cursor:progress;box-shadow:none}
+#recBtn.hero.dot-mascot.busy:not(.on) .dot-art{animation:fusionThink 1.65s ease-in-out infinite}
 #recBtn.hero.dot-mascot:disabled:not(.busy){opacity:.6;cursor:default}
-#recBtn.hero.dot-mascot:disabled:not(.busy) .dot-eyes{animation:none}
-@keyframes dotBlink{0%,44%,47%,94%,97%,100%{transform:scaleY(1)}45.5%,95.5%{transform:scaleY(.08)}}
-@keyframes dotThink{0%{transform:translateX(-6px) scaleY(.86)}100%{transform:translateX(6px) scaleY(1)}}
+#recBtn.hero.dot-mascot:disabled:not(.busy) .dot-art{animation:none}
+@keyframes fusionFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+@keyframes fusionShadow{0%,100%{transform:scaleX(1);opacity:.7}50%{transform:scaleX(.88);opacity:.4}}
+@keyframes fusionThink{0%,100%{transform:translateY(-2px) rotate(-2deg)}50%{transform:translateY(-4px) rotate(2deg)}}
 @media(prefers-reduced-motion:reduce){
-  #recBtn.hero.dot-mascot,#recBtn.hero.dot-mascot *{animation:none!important;transition:none!important}
-  #recBtn.hero.dot-mascot.on .dot-body,#recBtn.hero.dot-mascot.on .dot-eyes,#recBtn.hero.dot-mascot.on .lvl{transform:none}
+  #recBtn.hero.dot-mascot,#recBtn.hero.dot-mascot::before,#recBtn.hero.dot-mascot *{animation:none!important;transition:none!important}
+  #recBtn.hero.dot-mascot.on .dot-art,#recBtn.hero.dot-mascot.on .lvl{transform:none}
 }
