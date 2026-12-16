@@ -10,7 +10,14 @@ os.makedirs(DIR, exist_ok=True)
 DAYS = 30            # a niche reel counts for its sound this long
 SUGGEST = 6          # sounds shown before a reel is made
 COUNTRIES = ['US']   # legacy lookup only; no global chart refresh
-NICHE_SOURCES = ('ddaan.ct', 'danieldalen', 'jun_yuh', 'gregisenberg')
+# Four high-fit anchors daily; sixteen adjacent makers in two balanced groups.
+NICHE_ANCHORS = ('ddaan.ct', 'danieldalen', 'noahafterwork', 'jun_yuh')
+NICHE_ROTATION = (
+    ('niklas.christl', 'lifeofriza', 'mattdavella', 'realrileybrown', 'gregisenberg', 'jordanwelch', 'nathanieldrew_', 'sahilbloom'),
+    ('joeyschweitzer', 'aliabdaal', 'chase.h.ai', 'arjay_the_dev', 'danmartell', 'thedankoe', 'tomfrankly', 'chriswillx'),
+)
+NICHE_SOURCES = NICHE_ANCHORS + tuple(u for batch in NICHE_ROTATION for u in batch)
+NICHE_POSTS_PER_ACCOUNT = 4  # 12 accounts × 4 posts = 48 maximum per daily scan
 NICHE_SCAN = 'niche_sound_scan_v1'
 TREND_TTL = 24 * 3600
 TOP_SOUNDS = 50
@@ -67,6 +74,11 @@ def _run_trend(c):
     r = httpx.get(f'https://api.apify.com/v2/datasets/{run["defaultDatasetId"]}/items', params=tok | {'clean': 1}, timeout=60)
     return r.json() or []
 
+def niche_batch(snapshot):
+    """The next daily source set; the persisted cursor survives deployments."""
+    idx = int(snapshot.get('next_batch') or 0) % len(NICHE_ROTATION)
+    return NICHE_ANCHORS + NICHE_ROTATION[idx], (idx + 1) % len(NICHE_ROTATION)
+
 def refresh_trending(force=False):
     """Replace the generic chart with a daily, budget-capped niche creator scan."""
     if not config.APIFY_TOKEN or not _tlock.acquire(blocking=False): return
@@ -74,17 +86,19 @@ def refresh_trending(force=False):
         have = db.get('settings', NICHE_SCAN) or {}
         now = time.time()
         if now - max(have.get('at') or 0, have.get('tried') or 0) < TREND_TTL: return
-        db.put('settings', NICHE_SCAN, dict(have, tried=now, error=None))
+        batch, next_batch = niche_batch(have)
+        state = dict(have, tried=now, error=None, next_batch=next_batch, last_batch=list(batch))
+        db.put('settings', NICHE_SCAN, state)
         try:
             r = httpx.post(inspo.ACTOR, params={'token': config.APIFY_TOKEN, 'timeout': 280, 'maxTotalChargeUsd': 0.20},
-                           timeout=300, json={'directUrls': [f'https://www.instagram.com/{u}/' for u in NICHE_SOURCES],
-                                              'resultsType': 'posts', 'resultsLimit': 12, 'addParentData': False})
+                           timeout=300, json={'directUrls': [f'https://www.instagram.com/{u}/' for u in batch],
+                                              'resultsType': 'posts', 'resultsLimit': NICHE_POSTS_PER_ACCOUNT, 'addParentData': False})
             if r.status_code >= 300: raise RuntimeError(f'Apify HTTP {r.status_code}')
             rows = {}
             for it in r.json():
                 owner = (it.get('ownerUsername') or '').lower()
                 code = it.get('shortCode'); ts = inspo._ts(it.get('timestamp')); mi = it.get('musicInfo') or {}
-                if owner not in NICHE_SOURCES or not code or not ts or not (0 <= now-ts <= DAYS*86400): continue
+                if owner not in batch or not code or not ts or not (0 <= now-ts <= DAYS*86400): continue
                 if it.get('type') != 'Video' and it.get('productType') != 'clips': continue
                 views = it.get('videoPlayCount') or it.get('igPlayCount') or it.get('videoViewCount') or 0
                 rows[code] = {'owner': owner, 'code': code, 'ts': ts, 'views': views, 'dur': it.get('videoDuration'),
@@ -94,12 +108,12 @@ def refresh_trending(force=False):
             # Keep recent evidence from earlier scans when a source temporarily disappears.
             old = {x['code']: x for x in have.get('items', []) if 0 <= now-x['ts'] <= DAYS*86400}
             old.update(rows)
-            db.put('settings', NICHE_SCAN, {'at': time.time(), 'tried': now, 'items': list(old.values()), 'error': None})
+            db.put('settings', NICHE_SCAN, dict(state, at=time.time(), items=list(old.values())))
             ranked = candidates()
             classify_bg(ranked[:TOP_SOUNDS])
             print(f'niche sounds: {len(rows)} reels from {len({x["owner"] for x in rows.values()})} creators, {len(ranked)} qualifying sounds', flush=True)
         except Exception as e:
-            db.put('settings', NICHE_SCAN, dict(have, tried=now, error=str(e)[:160]))
+            db.put('settings', NICHE_SCAN, dict(state, error=str(e)[:160]))
             print(f'niche sounds failed: {str(e)[:160]}', flush=True)
     finally:
         _tlock.release()
@@ -190,7 +204,7 @@ def candidates(now=None):
         s['lift'] = max(s['lift'], lift); s['best_views'] = max(s['best_views'],views); s['viral_reels'] += int(viral)
         age = (now-p['ts'])/86400
         # Prefer credible high-reach recent niche clips, and the reference creators.
-        weight = (math.log10(views) + min(lift,10)*0.15 + (0.6 if owner in NICHE_SOURCES else 0))/(1+age/14)
+        weight = (math.log10(views) + min(lift,10)*0.15 + (0.9 if owner in NICHE_ANCHORS else 0.6 if owner in NICHE_SOURCES else 0))/(1+age/14)
         thumb = p.get('thumb')
         if thumb and not str(thumb).startswith('/media/'):
             thumb = '/media/' + os.path.relpath(thumb,config.DATA) if os.path.isfile(thumb) else None
@@ -329,7 +343,7 @@ def library():
     by_id = {x['id']:x for x in out}
     favorites = [by_id.get(d['sound']['id']) or view(d['sound']) for d in db.all('sound_favs') if d.get('sound')]
     return {'sounds':out,'niche':out,'favorites':favorites,'updated':snapshot.get('at'),'genres':GENRES,'moods':MOODS,
-            'sources':NICHE_SOURCES,'scan_error':snapshot.get('error'),
+            'sources':NICHE_SOURCES,'last_batch':snapshot.get('last_batch', []),'scan_error':snapshot.get('error'),
             'scanning':_tlock.locked()}
 
 def set_favorite(sid, enabled):

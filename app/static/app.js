@@ -332,7 +332,7 @@ async function loadChart(session) {
     const r = await api('/api/sounds/library');
     if (!sndActive(session)) return;
     SND.chart = r.sounds || []; SND.niche = r.niche || []; SND.favorites = r.favorites || []; SND.genres = r.genres || []; SND.moods = r.moods || [];
-    SND.updated = r.updated; SND.chartLoading = !!r.scanning; SND.chartError = r.scan_error ? 'De creator-scan kon niet worden afgerond. We tonen alleen beschikbare niche-data.' : '';
+    SND.sources = r.sources || []; SND.updated = r.updated; SND.chartLoading = !!r.scanning; SND.chartError = r.scan_error ? 'De creator-scan kon niet worden afgerond. We tonen alleen beschikbare niche-data.' : '';
     if (!SND.selected && SND.tab === 'chart') SND.selected = filteredSounds()[0] || null;
     if (!SND_AU && !$('#sndQuery')?.matches(':focus')) renderSounds();
     if ((r.scanning || !SND.updated || SND.chart.some(s => !s.genre)) && SND.chartTries++ < 24)
@@ -363,7 +363,7 @@ function renderSounds() {
       '<div class="sndfiltergrid"><select id="sndGenre" aria-label="Genre">'+sndOptions(SND.genres,SND.genre,'Alle genres')+'</select><select id="sndMood" aria-label="Mood">'+sndOptions(SND.moods,SND.mood,'Alle moods')+'</select>'+
       '<select id="sndBpm" aria-label="BPM">'+[['','Alle BPM'],['slow','Onder 90 BPM'],['mid','90–120 BPM'],['fast','Boven 120 BPM'],['unknown','Nog niet gemeten']].map(([v,t])=>'<option value="'+v+'"'+(SND.bpm===v?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
       '<select id="sndSort" aria-label="Sortering">'+[['rank','Niche ranking'],['rising','Meest recent'],['growth','Meeste creators'],['popular','Meeste views']].map(([v,t])=>'<option value="'+v+'"'+(SND.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
-    if(SND.tab==='chart') h += '<p class="hint">Tot 50 sounds van recente viral reels van @ddaan.ct, @danieldalen, @jun_yuh, @gregisenberg en passende ontdekte creators. Geen algemene hitlijst.</p>';
+    if(SND.tab==='chart') h += '<p class="hint">Tot 50 sounds uit recente viral reels. @ddaan.ct, @danieldalen, @noahafterwork en @jun_yuh dagelijks, plus 16 andere niche-creators in rotatie.</p>';
     h += '<p class="hint sndmeta">'+(SND.updated?'Bijgewerkt '+new Date(SND.updated*1000).toLocaleString('nl-NL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · ':'')+L.length+' geluiden · genre/mood geschat · BPM na beluisteren</p>';
   } else h += '<p class="hint">'+(SND.body.source === 'speech' ? 'Je stem blijft leidend. Het geluid voeg je in Instagram toe.' : 'Passende trending sounds voor jouw idee. Ik knip je reel op de beat van je keuze.')+'</p>';
   h += L.map((s,i) => {
