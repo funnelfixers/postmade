@@ -278,7 +278,7 @@ function restoreDraft(){
         const choice=$$('#'+id+' button').find(b=>b.dataset.v===value);
         if(choice) choice.click();
       }
-      if(d.narration_voice && ['cedar','marin','ash'].includes(d.narration_voice)) $('#mkNarrationVoice').value=d.narration_voice;
+      if(d.narration_voice && ['cedar','ash'].includes(d.narration_voice)) $('#mkNarrationVoice').value=d.narration_voice;
       if(d.urls)showUrls(true);
       grow($('#mkText')); mkState();
     }

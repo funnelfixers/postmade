@@ -6,9 +6,16 @@ VOICES = ('cedar', 'marin', 'ash')
 MAX_CHARS = 1000
 MODEL = os.getenv('OPENAI_NARRATION_MODEL', 'gpt-realtime-2.1-mini')
 _preview_lock = threading.Lock()
-INSTRUCTIONS = ("You are recording a cinematic motivational narration. Speak the user's provided script verbatim, "
-                "in its original language, without adding, removing, translating or explaining anything. "
-                "Natural and intimate, grounded confidence, reflective, not a radio announcer. Use gentle pauses.")
+STYLE_VERSION = 'wise-man-cinematic-v2'
+INSTRUCTIONS = ("Record a cinematic, intimate narration for a short motivational film, with the presence of a wise, "
+                "mature man who has lived a full life and is sharing hard-earned perspective. Speak in a naturally low, "
+                "warm, resonant chest voice, with a subtle weathered texture, quiet authority and emotional restraint. "
+                "Unhurried, deliberate pacing, approximately 115-130 words per minute; allow meaningful pauses between "
+                "thoughts and slightly longer silence after the most profound lines. Close-mic delivery, thoughtful, "
+                "human and understated, with natural breathing and soft emphasis. Never shout, sound like an advert, "
+                "a radio presenter, a movie-trailer parody, or a theatrical motivational speaker. No music, sound effects, "
+                "whispering or artificial pitch effects. Speak the user's script verbatim, in its original language, "
+                "without adding, removing, translating or explaining any words.")
 
 def clean(text):
     return str(text or '').replace('*', '').strip()
@@ -68,7 +75,7 @@ def _generate(script, voice, path):
 def prepare(item_id, text, voice):
     script = clean(text); validate(script, voice)
     root = os.path.join(config.OUT,item_id); os.makedirs(root,exist_ok=True)
-    tag = hashlib.sha256((MODEL+'|'+voice+'|'+script).encode()).hexdigest()[:20]
+    tag = hashlib.sha256((MODEL+'|'+STYLE_VERSION+'|'+voice+'|'+script).encode()).hexdigest()[:20]
     path = os.path.join(root,'narration-'+tag+'.wav'); meta = path+'.json'
     if not os.path.isfile(path): _generate(script,voice,path)
     dur = float(media.duration(path) or 0)
@@ -118,10 +125,10 @@ def fit_plan(p, narration, style):
     return p
 
 def preview(voice):
-    script = 'You do not need to have it all figured out. Just keep showing up.'
+    script = 'One day you will realize that the things that mattered most were never the things you could buy. Slow down. Be present. Build a life you do not need to escape from.'
     validate(script, voice)
     root = os.path.join(config.DATA,'narration-previews'); os.makedirs(root,exist_ok=True)
-    tag = hashlib.sha256((MODEL+'|'+voice+'|'+script).encode()).hexdigest()[:20]
+    tag = hashlib.sha256((MODEL+'|'+STYLE_VERSION+'|'+voice+'|'+script).encode()).hexdigest()[:20]
     path = os.path.join(root,tag+'.wav')
     with _preview_lock:
         if not os.path.isfile(path): _generate(script,voice,path)
