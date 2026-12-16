@@ -32,15 +32,64 @@ FONT = 'SerifMedium'; TRACK = -0.02   # Medium: Regular's hairlines got lost at 
 FPS = 30
 
 # Raoul's own licensed font (Advercase, 2026-12-14), uploaded on Merk to the volume, never in the (public) repo.
-# When present it replaces the content serif; Noto Serif Condensed stays the fallback.
+# Saved fonts stay on the private volume. Legacy content.otf/ttf is retained.
 CUSTOM = os.path.join(os.environ.get('DATA_DIR', '/data'), 'brand', 'fonts')
 
-def custom_font():
-    """Path of the uploaded content font, or None."""
+def font_paths():
+    """Stable identifiers of available content fonts; never accept arbitrary paths."""
+    out = {}
+    for weight in ('Regular', 'Medium', 'SemiBold', 'Bold'):
+        path = os.path.join(E, 'fonts', f'InterTight-{weight}.ttf')
+        if os.path.isfile(path): out[f'inter-tight-{weight.lower()}'] = path
     for ext in ('otf', 'ttf'):
         p = os.path.join(CUSTOM, f'content.{ext}')
-        if os.path.exists(p): return p
+        if os.path.isfile(p):
+            out['legacy'] = p
+            break
+    try:
+        for name in sorted(os.listdir(CUSTOM)):
+            if re.fullmatch(r'[0-9a-f]{64}\.(otf|ttf)', name):
+                p = os.path.join(CUSTOM, name)
+                if os.path.isfile(p): out.setdefault(name.split('.')[0], p)
+    except FileNotFoundError:
+        pass
+    return out
+
+def selected_font_id():
+    paths = font_paths()
+    try:
+        with open(os.path.join(CUSTOM, 'active.json')) as fh:
+            key = json.load(fh)
+        return key if isinstance(key, str) and key in paths else 'default'
+    except (OSError, ValueError):
+        return 'legacy' if 'legacy' in paths else 'default'
+
+def select_font(key):
+    if key != 'default' and key not in font_paths():
+        raise ValueError('Onbekend lettertype')
+    os.makedirs(CUSTOM, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=CUSTOM, prefix='active-', delete=False) as fh:
+        tmp = fh.name
+        json.dump(key, fh)
+    try: os.replace(tmp, os.path.join(CUSTOM, 'active.json'))
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+
+CAPTION_STYLES = ('cinematic-bold', 'cinematic-film')
+_CAPTION = threading.local()
+
+def preset_font(style):
+    if style == 'cinematic-bold':
+        paths = font_paths()
+        return paths.get('fbe825cbfc749317f57a1433d3905aa9d3f388732fd29b8e8a36f34845e3bc3e') or paths.get('inter-tight-bold')
+    if style == 'cinematic-film':
+        return os.path.join(E, 'fonts', 'NotoSerifCondensed-Regular.ttf')
     return None
+
+def custom_font():
+    """Path of the selected content font, or None for Noto."""
+    style = getattr(_CAPTION, 'style', None)
+    return preset_font(style) if style in CAPTION_STYLES else font_paths().get(selected_font_id())
 
 def track():
     """Letter spacing of content text: the uploaded font as designed, the Noto fallback a bit tighter."""
@@ -229,7 +278,15 @@ def layers(a, ls, size, W, H):
         a = draw_text(a, items, anchor)
     return a
 
-def text_png(lines, size, w=None, fx=None, ls=None, W=1080):
+def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None):
+    prev = getattr(_CAPTION, 'style', None)
+    try:
+        _CAPTION.style = caption_style
+        return _text_png(lines, size, w, fx, ls, W)
+    finally:
+        _CAPTION.style = prev
+
+def _text_png(lines, size, w=None, fx=None, ls=None, W=1080):
     """Editor preview of a text with an effect: transparent PNG, W wide, the text's anchor in the middle.
     Same layout + draw_text as the render, so the preview is exactly what the slide/reel gets."""
     items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx))
@@ -293,6 +350,9 @@ def slide_vf(s, clip, W, H):
 def frame_vf(s, W, H, tag=''):
     """Put a clip in the WxH frame like the editor: 'fill' covers the frame (crops), 'fit' shows the whole clip on a blurred copy of itself.
     sc zooms in, px/py (0..1) choose which part shows, flip mirrors."""
+    if s.get('cinema'):
+        h = min(H, (W * 3 // 4) // 2 * 2)
+        return frame_vf(dict(s, cinema=False, fit='fill'), W, h, tag) + f",pad={W}:{H}:0:(oh-ih)/2:black"
     z = _f(s.get('sc'), 1, 1, 4); px = _f(s.get('px'), .5, 0, 1); py = _f(s.get('py'), .5, 0, 1)
     fl = 'hflip,' if s.get('flip') else ''
     if s.get('fit') == 'fit':
@@ -682,7 +742,7 @@ def _render_shot(s, n, W, H, fps, path):
         keep, still, st = _keep(s['clip'], s.get('start', 0), _src_need(s, n))
         if st != s.get('start', 0): s = dict(s, start=st)
     except Exception as e: print(f'motion {os.path.basename(s["clip"])}: {e}', flush=True); keep, still = None, 1.0
-    if keep is not None and not s.get('zoom') and still < 0.3: s = dict(s, zoom=[1.0, round(1.0 + min(0.12, max(0.03, 3.0 * n / H)), 3)])
+    if keep is not None and not s.get('cinema') and not s.get('zoom') and still < 0.3: s = dict(s, zoom=[1.0, round(1.0 + min(0.12, max(0.03, 3.0 * n / H)), 3)])
     # A cached stream may become unusable during a regrade or fail to decode.
     # Retry from the original with the current LUT, preserving this shot's timing.
     for source, needs_lut in ([(g, False)] if g else []) + [(s['clip'], True)]:
@@ -718,6 +778,14 @@ def warm_faces(plan, W=1080, H=1920):
     with ThreadPoolExecutor(4) as ex: list(ex.map(lambda s: _shot_faces(s, W, H), plan['shots']))
 
 def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
+    prev = getattr(_CAPTION, 'style', None)
+    try:
+        _CAPTION.style = plan.get('caption_style')
+        return _render_reel(plan, out, audio, W, H, log, base)
+    finally:
+        _CAPTION.style = prev
+
+def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
     """base: a ready render_base() of these shots (else made here first)."""
     blocks = plan.get('blocks', []); dur = float(plan['dur']); shots = plan['shots']; fps = plan.get('fps') or FPS
     maxw = W * 0.82
@@ -752,7 +820,11 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
             cmd += ['-i', png]
             graph.append(f'[{k}:v]format=yuva420p,loop=loop={f1 - f0 - 1}:size=1:start=0,setpts=N/{fps}/TB[o{j}]'); k += 1
         graph.append(''.join(f'[o{j}]' for j in range(len(ovs))) + f'concat=n={len(ovs)}:v=1:a=0[ov]')
-        graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS[v0]')
+        matte = ''
+        if plan.get('caption_style') == 'cinematic-film':
+            h = min(H, (W * 3 // 4) // 2 * 2)
+            matte = f',crop={W}:{h}:0:(ih-oh)/2,pad={W}:{H}:0:(oh-ih)/2:black'
+        graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS{matte}[v0]')
         graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
         gr = max(0, round(4 * look.grain())) if look.ON else 4   # grain: style x Grain slider on Merk

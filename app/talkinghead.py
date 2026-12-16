@@ -132,13 +132,14 @@ def _ranges(xs, n):
         except (TypeError, ValueError, IndexError): pass
     return out
 
-def make_plan(b, clip, words, note='', log=print):
+def make_plan(b, clip, words, note='', log=print, caption_style=None):
     """Reel plan from the clip (library record) and Whisper's words."""
     f = clip['file']; dur = float(clip.get('dur') or media_dur(f)); n = len(words)
     fps = render.native_fps(f) or 30
     lib = [c for c in planner.catalog() if c.get('type') != 'photo' and c['id'] != clip['id'] and c.get('dur', 0) >= 1.5]
     try: e = _ask(b, words, lib, note)
     except Exception as ex: traceback.print_exc(); log(f'Montage-advies mislukt, ik knip alleen de stiltes: {str(ex)[:120]}'); e = {}
+    cinema = caption_style in render.CAPTION_STYLES
     drop = _ranges(e.get('drop'), n)
     if len(drop) > 0.6 * n: drop = set()   # never throw most of what he said away
     keep = [i for i in range(n) if i not in drop]
@@ -181,6 +182,7 @@ def make_plan(b, clip, words, note='', log=print):
         if i in run_of and i > 0:
             ri = run_of[i]; t0 = at(i); t1 = snap(min(T[ri] + src[ri][1] - src[ri][0], at(i, 'e') + 1.0))
             if t1 - t0 >= 0.4 and (not emph or t0 >= emph[-1][1] + 1.5): emph.append((t0, t1))
+    if cinema: emph = []  # calmer, footage-led cuts instead of digital punch-ins
     broll = []; used = set(); libd = {c['id']: c for c in lib}
     for x in e.get('broll') or []:
         try: a, b2, cid = int(x['a']), int(x['b']), str(x['clip_id'])
@@ -210,7 +212,7 @@ def make_plan(b, clip, words, note='', log=print):
             sh = {'clip_id': br[2], 'start': round(br[3] + (t0 - br[0]), 3), 't0': t0, 't1': t1, 'broll': True, 'vo': [vo]}
             if shots and shots[-1].get('broll') and shots[-1]['clip_id'] == br[2]: shots[-1]['t1'] = t1; shots[-1]['vo'].append(vo); continue
         else:
-            z = EMPH if any(a <= m < b2 for a, b2 in emph) else (PUNCH if ri % 2 else 1.0)
+            z = 1.0 if cinema else EMPH if any(a <= m < b2 for a, b2 in emph) else (PUNCH if ri % 2 else 1.0)
             fr, fpos = frame_for(f, face, z0 * z)
             sh = {'clip_id': clip['id'], 'start': vo[0], 't0': t0, 't1': t1, 'sync': True, 'th': list(fpos), **fr}
             prev = shots[-1] if shots else None
@@ -243,15 +245,54 @@ def make_plan(b, clip, words, note='', log=print):
         bl.pop('e'); bl.pop('a')
     blocks = [bl for bl in blocks if bl['t1'] - bl['t0'] >= 0.12]
 
-    size = 64   # 'large': captions are read while he talks
-    y = caption_y(f, shots, size)
-    for bl in blocks: bl['y'] = y
+    if cinema:
+        blocks = cinematic_blocks(blocks, keep, words, at, run_of, total, caption_style)
+        if caption_style == 'cinematic-film':
+            for sh in shots: sh.update(fit='fill', sc=1.0, px=0.5, py=0.5)
+    size = 80 if caption_style == 'cinematic-bold' else 48 if caption_style == 'cinematic-film' else 64   # caption pixels at 1080w
+    y = 0.5 if caption_style == 'cinematic-film' else caption_y(f, shots, size)
+    for bl in blocks:
+        bl['y'] = y
+        if cinema: bl['size'] = size
 
     p = {'template': 'talkinghead', 'kind': 'reel', 'dur': round(total, 3), 'fps': fps, 'shots': shots, 'blocks': blocks, 'text_size': 'large',
          'title': e.get('title') or 'Talking head', 'caption': e.get('caption', ''), 'hashtags': e.get('hashtags') or [],
          'th': {'v': TH_V, 'clip_id': clip['id'], 'runs': runs_of(shots), 'face': face, 'dropped': sorted(drop)}}
+    if cinema: p['caption_style'] = caption_style
     log(f'Talking head: {len(words)} woorden, {len(drop)} eruit, {len(runs)} stukken, {len(emph)} punch-ins, {len(broll)} b-roll, {total:.1f}s van {dur:.1f}s')
     return p
+
+def cinematic_blocks(old, keep, words, at, run_of, total, style):
+    """Short phrase captions, revealed in steps from actual word timestamps.
+    Keep all retained spoken words; no emphasis colour or generated phrases."""
+    groups = []
+    cur = []
+    for i in keep:
+        txt = words[i]['w'].strip().replace('*', '')
+        if not txt: continue
+        if cur and (run_of[i] != run_of[cur[-1]] or len(cur) >= 4
+                    or len(' '.join(words[k]['w'] for k in cur) + ' ' + txt) > 24
+                    or words[cur[-1]]['w'].strip().endswith(('.', '?', '!'))):
+            groups.append(cur); cur = []
+        cur.append(i)
+    if cur: groups.append(cur)
+    out = []
+    for gi, group in enumerate(groups):
+        end = min(total, at(groups[gi + 1][0]) if gi + 1 < len(groups) else total,
+                  at(group[-1], 'e') + 0.35)
+        # At most two states per phrase: fewer full-HD overlay inputs and no flicker on rapid words.
+        start = at(group[0]); last = at(group[-1])
+        states = [(start, end, len(group))]
+        if len(group) > 1 and last - start >= 0.28 and end - last >= 0.15:
+            states = [(start, last, 1), (last, end, len(group))]
+        for t0, t1, count in states:
+            if t1 - t0 < 0.12: continue
+            phrase = ' '.join(words[j]['w'].strip().replace('*', '') for j in group[:count])
+            phrase = phrase.rstrip('.,;:').lower()
+            if phrase:
+                out.append({'t0': round(t0, 3), 't1': round(t1, 3), 'lines': [phrase]})
+    return out or old
+
 
 def runs_of(shots):
     """His voice as source runs [[a, b], ...] in play order, from the shots (each says which part of the voice plays under it)."""

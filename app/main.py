@@ -90,15 +90,25 @@ async def put_brand(req: Request):
 
 # ---------- own content font (a licensed font file stays on the volume, never in the public repo) ----------
 def _font_info():
-    p = render.custom_font()
-    if not p: return {'font': None}
     from PIL import ImageFont
+    paths = render.font_paths()
+    active = render.selected_font_id()
+    choices = [{'id': 'default', 'name': 'Noto Serif Condensed'}]
+    for key, path in paths.items():
+        try:
+            fam, sty = ImageFont.truetype(path, 20).getname()
+            choices.append({'id': key, 'name': f'{fam} {sty}'.replace(' Regular', '').strip()})
+        except (OSError, ValueError):
+            continue
+    p = paths.get(active)
+    if not p: return {'font': None, 'active': 'default', 'fonts': choices}
     fam, sty = ImageFont.truetype(p, 20).getname()
     cov = render.coverage(p) or set()
     missing = sorted({c for c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?\'"’‘“”–—…éëèêáàäóöüïçÉËÈ' if cov and ord(c) not in cov})
-    return {'font': f'{fam} {sty}'.replace(' Regular', '').strip(), 'v': int(os.path.getmtime(p)),
-            'subst': {c: r for c in missing if (r := render.SUBST.get(c)) and all(ord(x) in cov for x in r)},   # ’ -> ' like the render
-            'missing': ''.join(c for c in missing if c not in render.SUBST)}   # drawn in the fallback serif
+    return {'font': f'{fam} {sty}'.replace(' Regular', '').strip(), 'v': f'{active}-{os.stat(p).st_mtime_ns}',
+            'active': active, 'fonts': choices,
+            'subst': {c: r for c in missing if (r := render.SUBST.get(c)) and all(ord(x) in cov for x in r)},
+            'missing': ''.join(c for c in missing if c not in render.SUBST)}
 
 @app.get('/api/brand/font')
 def font_info():
@@ -108,34 +118,47 @@ def font_info():
 async def font_upload(file: UploadFile = File(...)):
     ext = (file.filename or '').rsplit('.', 1)[-1].lower()
     if ext not in ('otf', 'ttf'): raise HTTPException(400, 'Kies een .otf- of .ttf-bestand')
-    data = await file.read()
+    data = await file.read(8_000_001)
     if len(data) > 8_000_000: raise HTTPException(400, 'Bestand te groot')
     os.makedirs(render.CUSTOM, exist_ok=True)
-    tmp = os.path.join(render.CUSTOM, f'upload.{ext}')
-    with open(tmp, 'wb') as f: f.write(data)
+    import tempfile
+    key = hashlib.sha256(data).hexdigest()
+    with tempfile.NamedTemporaryFile(dir=render.CUSTOM, suffix='.' + ext, delete=False) as fh:
+        tmp = fh.name
+        fh.write(data)
     try:
         from PIL import ImageFont
         f = ImageFont.truetype(tmp, 40)
         if f.getlength('Sorry. I’m busy.') <= 0: raise ValueError
+        f.getname()
     except Exception:
         os.remove(tmp); raise HTTPException(400, 'Dit is geen bruikbaar lettertype')
-    for e in ('otf', 'ttf'):
-        old = os.path.join(render.CUSTOM, f'content.{e}')
-        if os.path.exists(old): os.remove(old)
-    os.replace(tmp, os.path.join(render.CUSTOM, f'content.{ext}'))
+    try:
+        if key not in render.font_paths():
+            os.replace(tmp, os.path.join(render.CUSTOM, f'{key}.{ext}'))
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+    return _font_info()
+
+@app.put('/api/brand/font')
+async def font_select(req: Request):
+    b = await req.json()
+    key = b.get('id') if isinstance(b, dict) else None
+    if not isinstance(key, str): raise HTTPException(400, 'Kies een lettertype')
+    try: render.select_font(key)
+    except ValueError: raise HTTPException(400, 'Onbekend lettertype')
     return _font_info()
 
 @app.delete('/api/brand/font')
 def font_delete():
-    for e in ('otf', 'ttf'):
-        p = os.path.join(render.CUSTOM, f'content.{e}')
-        if os.path.exists(p): os.remove(p)
-    return {'font': None}
+    # Keep uploaded fonts; revert only the active selection.
+    render.select_font('default')
+    return _font_info()
 
 @app.get('/api/brand/font/file')
-def font_file():
+def font_file(preset: str = ''):
     """The uploaded font for the editor preview (behind the login, like everything under /api)."""
-    p = render.custom_font()
+    p = render.preset_font(preset) if preset in render.CAPTION_STYLES else render.custom_font()
     if not p: raise HTTPException(404, 'Geen eigen lettertype')
     return FileResponse(p, media_type='font/otf' if p.endswith('otf') else 'font/ttf', headers={'Cache-Control': 'private, max-age=31536000'})
 
@@ -280,7 +303,7 @@ async def textfx(t: str):
     if not lines: raise HTTPException(400)
     import io
     def make():
-        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls).save(b, 'PNG', compress_level=1); return b.getvalue()
+        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style')).save(b, 'PNG', compress_level=1); return b.getvalue()
     return Response(await asyncio.to_thread(make), media_type='image/png', headers={'Cache-Control': 'private, max-age=600'})
 
 @app.get('/api/library/{lid}/look.jpg')
@@ -497,8 +520,8 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
-    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead') and mode != 'concept' else None
-    if fx in ('textpost','talkinghead','btb') and urls:
+    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
+    if fx in ('textpost','talkinghead','btb','cinematic-bold','cinematic-film') and urls:
         raise HTTPException(400, 'Dit sjabloon ondersteunt geen voorbeeldlink.')
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
@@ -508,7 +531,7 @@ async def new_items(req: Request):
         if h:   # typed on Maak: becomes his Instagram name in Merk too (the profile picture is fetched for it)
             br = jobs.brand()
             if h.lstrip('@').lower() != (br.get('ig_handle') or '').strip().lstrip('@').lower(): br['ig_handle'] = '@' + h.lstrip('@'); br.pop('id', None); db.put('settings', 'brand', br)
-    if fx == 'talkinghead':   # his own video where he talks: captions, cuts and zooms on that one clip, his voice stays
+    if fx in ('talkinghead', 'cinematic-bold', 'cinematic-film'):   # his own video where he talks: captions, cuts and zooms on that one clip, his voice stays
         fmt, mode, urls = 'reel', 'make', []
         if not isinstance(b.get('clip'), dict) or not b['clip'].get('clip_id'): raise HTTPException(400, 'Kies de video waarin je praat')
         if not text.strip(): text = 'Talking head'
@@ -527,7 +550,7 @@ async def new_items(req: Request):
         db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
-                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if fx == 'talkinghead' else {}),
+                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if fx in ('talkinghead', 'cinematic-bold', 'cinematic-film') else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
