@@ -7,13 +7,13 @@
   "theme_color": "#141414",
   "icons": [
     {
-      "src": "/static/icon-creative-512.png",
+      "src": "/static/icon-frame-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/static/apple-touch-creative.png",
+      "src": "/static/apple-touch-frame.png",
       "sizes": "180x180",
       "type": "image/png"
     }

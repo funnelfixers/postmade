@@ -5,8 +5,8 @@ const BUSY = ['queued', 'working', 'rendering'];
 const ST = {queued: 'In de wachtrij', working: 'Bezig', rendering: 'Renderen', ready: 'Klaar', error: 'Fout'};
 let ITEMS = [], LIB = [], STATUS = {}, OPEN = null, poll = null;
 
-/* ---------- pim, the P character ---------- */
-const PIM = st => `<svg class="pim ${st || 'idle'}" viewBox="0 0 48 48" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M12 5H32L42 15V24L32 34H22L18 43H6Z"/><path class="pe" d="M21 13V27L33 20Z"/></g></svg>`;
+/* ---------- Pim: animated Postmade Frame mark ---------- */
+const PIM = st => `<svg class="pim ${st || 'idle'}" viewBox="-4 -15 243 239" aria-hidden="true"><g class="pb" fill="currentColor"><path d="M163.5 1.1 Q180 -4 180 13.5 V52 L68 90.5 Q56 94.5 56 106 V145 L16 158 Q0 163.5 0 146 V74 Q0 57 16 51 Z"/><path class="pf" d="M71.5 207.9 Q55 213 55 195.5 V157 L167 118.5 Q179 114.5 179 103 V64 L219 51 Q235 45.5 235 63 V135 Q235 152 219 158 Z"/></g></svg>`;
 let PIM_LOCK = 0;
 function pim(st, el) {
   const s = (el || document.getElementById('pimTop'))?.querySelector('.pim'); if (!s) return;
@@ -123,7 +123,7 @@ async function askPartner() {
       box.classList.toggle('hidden', !r.hook);
     } else {
       ASKED++;
-      box.innerHTML = `${PIM('idle')}<div><p class="q">${esc(r.question)}</p><p class="hint">Tik op de microfoon en vertel het. Of druk gewoon op ${esc($('#mkGo').textContent)}.</p></div><button type="button" class="x" aria-label="Sluiten">×</button>`;
+      box.innerHTML = `${PIM('idle')}<div><p class="q">${esc(r.question)}</p><p class="hint">Tik op Pim en vertel het. Of druk gewoon op ${esc($('#mkGo').textContent)}.</p></div><button type="button" class="x" aria-label="Sluiten">×</button>`;
       box.querySelector('.x').onclick = () => box.classList.add('hidden');
       haptic('light');
     }
