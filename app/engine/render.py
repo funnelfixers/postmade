@@ -38,6 +38,9 @@ CUSTOM = os.path.join(os.environ.get('DATA_DIR', '/data'), 'brand', 'fonts')
 def font_paths():
     """Stable identifiers of available content fonts; never accept arbitrary paths."""
     out = {}
+    for weight in ('Regular', 'Medium', 'SemiBold', 'Bold'):
+        path = os.path.join(E, 'fonts', f'InterTight-{weight}.ttf')
+        if os.path.isfile(path): out[f'inter-tight-{weight.lower()}'] = path
     for ext in ('otf', 'ttf'):
         p = os.path.join(CUSTOM, f'content.{ext}')
         if os.path.isfile(p):
