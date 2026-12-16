@@ -20,6 +20,7 @@ const IC = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   addt: '<path d="M4 6V4.5h11V6M9.5 4.5v13M7 17.5h5"/><path d="M18 13v8M14 17h8"/>',
   fish: '<circle cx="12" cy="12" r="8.5"/><path d="M8 9.5c2.5-1.3 5.5-1.3 8 0M8 14.5c2.5 1.3 5.5 1.3 8 0M9.5 8c-.9 2.6-.9 5.4 0 8M14.5 8c.9 2.6.9 5.4 0 8"/>',
+  moment: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2M4.5 4.5l-2 2M19.5 4.5l2 2"/>',
   frame: '<path d="M7 3v14h14"/><path d="M3 7h14v14"/>',
   adjust: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
@@ -29,6 +30,12 @@ const svg = p => `<svg viewBox="0 0 24 24">${p}</svg>`;
 const qz = v => v >= 0.75 ? Math.max(1, Math.round(v)) : 1 / Math.max(2, Math.round(1 / v));   // steady cadence, same as render._q
 const spd = s => s.speed == null ? 1 : Array.isArray(s.speed) ? s.speed : qz(s.speed);
 const avgSpeed = s => Array.isArray(spd(s)) ? (spd(s)[0] + spd(s)[1]) / 2 : spd(s);
+// A slip edit keeps the timeline length/ramp intact: only the source in-point moves.
+function momentRange(s, c) {
+  const duration = Number(c?.dur), span = s.len * avgSpeed(s);
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(span) || span <= 0 || c.kind === 'photo') return null;
+  return {span, max: Math.max(0, Math.floor((duration - span) * 100 + 1e-8) / 100)};
+}
 function edLayout() { let t = 0; ED.shots.forEach(s => { s.t0 = t; t += s.len; s.t1 = t; }); ED.dur = t; }
 function shotAt(T) { for (let k = 0; k < ED.shots.length; k++) if (T < ED.shots[k].t1) return k; return ED.shots.length - 1; }
 function srcTime(k, T) {   // position inside the source clip, same maths as the render engine (linear speed ramp)
@@ -479,7 +486,7 @@ $('#edTl').addEventListener('click', e => { if (!ED.justDragged && !e.target.clo
 function select(type, i, j) { ED.sel = type ? (type === 'layer' ? {type, i, j} : {type, i}) : null; closePanel(); drawTimeline(); drawTools(); drawText(); }
 const TOOLS = {
   none: [['add', 'Clip', IC.plus], ['text', 'Tekst', IC.text], ['size', 'Tekstgrootte', IC.size]],
-  shot: [['frame', 'Beeld', IC.frame], ['adjust', 'Aanpassen', IC.adjust], ['split', 'Knip', IC.split], ['speed', 'Snelheid', IC.speed], ['replace', 'Vervang', IC.swap], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
+  shot: [['moment', 'Moment', IC.moment], ['frame', 'Beeld', IC.frame], ['adjust', 'Aanpassen', IC.adjust], ['split', 'Knip', IC.split], ['speed', 'Snelheid', IC.speed], ['replace', 'Vervang', IC.swap], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
   block: [['edit', 'Bewerk', IC.edit], ['addl', 'Tekst +', IC.addt], ['bsmall', 'Kleiner', IC.size], ['bbig', 'Groter', IC.size], ['fx', 'Fisheye', IC.fish], ['center', 'Midden', IC.center], ['dup', 'Dupliceer', IC.dup], ['del', 'Verwijder', IC.del]],
   layer: [['edit', 'Bewerk', IC.edit], ['bsmall', 'Kleiner', IC.size], ['bbig', 'Groter', IC.size], ['center', 'Midden', IC.center], ['del', 'Verwijder', IC.del]]
 };
@@ -489,13 +496,13 @@ function drawTools() {
   $('#edContext').textContent = kind === 'shot' ? `Clip ${ED.sel.i + 1} · ${n1(ED.shots[ED.sel.i]?.len || 0)} s` : kind === 'block' ? `Tekst ${ED.sel.i + 1}` : kind === 'layer' ? 'Extra tekst' : 'Tik op een clip of tekst in de tijdlijn om te bewerken';
   const fxOn = (selLayer() || (kind === 'block' && ED.blocks[ED.sel.i]) || {}).fx;
   const blk = kind === 'block' ? ED.blocks[ED.sel.i] : null;
-  const items = TOOLS[kind].filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
+  const items = TOOLS[kind].filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
   $('#edTools').innerHTML = (ED.sel ? `<button class="bk" data-tool="back" aria-label="Terug">${svg(IC.back)}</button>` : '') + items;
   $$('#edTools [data-tool]').forEach(b => b.onclick = () => tool(b.dataset.tool));
 }
 function tool(k) {
   const sel = ED.sel, i = sel?.i, s = sel?.type === 'shot' ? ED.shots[i] : null, b = sel?.type === 'block' ? ED.blocks[i] : null;
-  if (!['speed', 'frame', 'adjust'].includes(k)) closePanel();
+  if (!['speed', 'frame', 'adjust', 'moment'].includes(k)) closePanel();
   if (k === 'back') return select(null);
   const L = selLayer();
   if (L) {   // an extra text
@@ -521,6 +528,7 @@ function tool(k) {
       if (Array.isArray(s.speed)) { nb.speed = [m, s.speed[1]]; s.speed = [s.speed[0], m]; nb.ramp = nb.speed; s.ramp = s.speed; }
       ED.shots.splice(i + 1, 0, nb); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(T);
     }
+    if (k === 'moment') return momentPanel(i);
     if (k === 'speed') return speedPanel(i);
     if (k === 'frame') return framePanel(i);
     if (k === 'adjust') return adjustPanel(i);
@@ -550,6 +558,39 @@ function tool(k) {
   }
 }
 function closePanel() { $('#edPanel').classList.add('hidden'); ED.panel = null; }
+function momentPanel(i) {
+  if (ED.panel === 'moment' && !$('#edPanel').classList.contains('hidden')) return closePanel();
+  const s = ED.shots[i], range = momentRange(s, clipOf(s));
+  if (!range) return;
+  const {span, max} = range;
+  edPause(); edSeek(s.t0); ED.panel = 'moment';
+  const panel = $('#edPanel');
+  const stamp = t => Math.max(0, t).toFixed(2).replace('.', ',') + ' s';
+  panel.innerHTML = `<label class="ed-sl" style="grid-template-columns:74px minmax(0,1fr) 58px"><span>Startpunt</span><input id="edMoment" type="range" min="0" max="${max}" step="0.01" value="${clamp(s.start, 0, max)}" aria-label="Startpunt bronvideo" ${max <= 0 ? 'disabled' : ''}><b id="edMomentValue">${stamp(s.start)}</b></label>
+    <div class="chips"><button id="edMomentPrev" aria-label="Een halve seconde eerder">− 0,5 s</button><button id="edMomentNext" aria-label="Een halve seconde later">+ 0,5 s</button></div>
+    <p class="ed-tip" id="edMomentTip"></p>`;
+  const slider = $('#edMoment'), prev = $('#edMomentPrev'), next = $('#edMomentNext');
+  let pushed = false;
+  const sync = () => {
+    $('#edMomentValue').textContent = stamp(s.start);
+    prev.disabled = max <= 0 || s.start <= 0; next.disabled = max <= 0 || s.start >= max;
+    $('#edMomentTip').textContent = max <= 0 ? 'Deze clip heeft geen ruimte om te verschuiven zonder hem korter te maken.' :
+      'Bron: ' + stamp(s.start) + ' – ' + stamp(s.start + span) + ' · Reel blijft ' + n1(ED.dur) + ' s';
+  };
+  const moveStart = v => {
+    if (ED.sel?.type !== 'shot' || ED.sel.i !== i || ED.shots[i] !== s || max <= 0 || !Number.isFinite(v)) return;
+    const start = +clamp(v, 0, max).toFixed(2);
+    if (Math.abs(s.start - start) < 0.0001) return;
+    if (!pushed) { edPush(); pushed = true; }
+    edPause(); s.start = start; slider.value = start;
+    posTimeline(); edSeek(s.t0); sync();
+  };
+  slider.onpointerdown = slider.onpointercancel = slider.onchange = () => { pushed = false; };
+  slider.oninput = () => moveStart(+slider.value);
+  const step = delta => { pushed = false; moveStart(s.start + delta); pushed = false; };
+  prev.onclick = () => step(-0.5); next.onclick = () => step(0.5);
+  sync(); panel.classList.remove('hidden');
+}
 function speedPanel(i) {
   if (ED.panel === 'speed' && !$('#edPanel').classList.contains('hidden')) return closePanel();
   ED.panel = 'speed';
