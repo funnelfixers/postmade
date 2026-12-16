@@ -16,7 +16,7 @@ light correction and the film LUT: rendering costs the same single lut3d as befo
 import hashlib, json, os, threading
 import numpy as np
 
-LOOK_V = 6           # bump when the grade changes: every clip is measured and graded again
+LOOK_V = 7           # bump when the grade changes: every clip is measured and graded again
 ON = os.environ.get('HOUSE_LOOK', '1') != '0'
 
 # target, as fractions (0-1) of luma after the look. v2 (2026-12-13): Raoul found v1 (median 51/255, modelled on
@@ -52,10 +52,10 @@ STYLES = {
     # Dark cinematic: neutral shadows, muted cool colours and restrained warm light.
     # No retro film LUT before the grade; that is a different aesthetic.
     'dark': dict(name='Dark aesthetic', desc='Cinematisch donker, neutrale schaduwen, warme lichtaccenten en natuurlijke huidtinten.',
-                 FILM='none', T_MID=0.215, T_FADE=0.003, TOE=0.13, T_SAT=0.27, K_LO=0.35, K_HI=1.75, KNEE=0.47, TOP=0.87,
+                 FILM='none', T_MID=0.215, T_FADE=0.003, TOE=0.13, T_SAT=0.31, K_LO=0.35, K_HI=1.75, KNEE=0.47, TOP=0.87,
                  WARM_HI=np.array([0.020, 0.006, -0.017], np.float32), WARM_SH=np.zeros(3, np.float32),
-                 GRAIN=1.0, VIG=0.9, FRINGE=False, LIGHT_K=0.25, DARKEN=0.52, G_MAX=2.2, W_MILD=0.85, W_STRONG=0.60,
-                 SAT_LO=0.38, CEIL=0.43, CEIL_K=2.8, C_L=(3.0, 28.0, 64.0), C_AB=(1.2, 3.5), C_CHROMA=6.5),
+                 GRAIN=1.0, VIG=0.9, FRINGE=False, LIGHT_K=0.25, DARKEN=0.52, G_MAX=2.2, W_MILD=0.55, W_STRONG=0.35,
+                 SAT_LO=0.55, CEIL=0.48, CEIL_K=2.0, C_L=(3.0, 28.0, 64.0), C_AB=(1.2, 3.5), C_CHROMA=6.5),
     'clean': dict(name='Helder & clean', desc='Licht en natuurlijk, zonder filmfilter. Weinig grain, geen vignet.',
                   FILM='none', T_MID=0.48, T_FADE=0.0, TOE=0.1, T_SAT=0.30, SAT_LO=0.4, CEIL=0.5,
                   WARM_HI=np.array([0.004, 0.002, -0.004], np.float32), WARM_SH=np.array([0.006, 0.002, -0.004], np.float32),
@@ -231,7 +231,7 @@ def measure(a):
         # white-balance reference. Use the least chromatic midtones where enough
         # near-neutral pixels exist; otherwise keep global correction conservative
         # and remove the cast selectively in grade().
-        neutral = _sat(samples) < 0.42 if S.key == 'dark' else None
+        neutral = _sat(samples) < 0.25 if S.key == 'dark' else None
         has_anchor = neutral is not None and neutral.mean() >= 0.12
         if has_anchor: samples = samples[neutral]
         c = samples.mean(0); g = c.mean() / np.maximum(c, 1e-3)
@@ -321,15 +321,21 @@ def grade(a, p):
         # Orange-red hues retain more chroma; near-neutral shadows keep no LED cast.
         cool = np.exp(-d(0.66) / 0.025) + np.exp(-d(0.80) / 0.018) + 0.85 * np.exp(-d(0.92) / 0.008)
         green = np.exp(-d(0.32) / 0.012)
-        mute = np.clip(0.57 * cool + 0.40 * green, 0, 0.75)
+        mute = np.clip(0.30 * cool + 0.24 * green, 0, 0.44)
         shadow = np.clip(1 - l[..., 0] / 0.24, 0, 1)
         # Keep subdued, natural skin and amber light instead of desaturating the whole image.
-        k = p['sat'] * (1 - mute * (1 - 0.55 * skin)) * (1 - shadow * (0.48 - 0.28 * skin))
+        k = p['sat'] * (1 - mute * (1 - 0.55 * skin)) * (1 - shadow * (0.21 - 0.12 * skin))
         k = k + (0.80 - k) * 0.45 * skin
     else:
         k = p['sat'] * (1 - 0.55 * np.clip(loud, 0, 1)) * (1 + 0.25 * skin)
     s = _sat(a)
     k = k / (1 + S.CEIL_K * np.maximum(s - S.CEIL, 0))   # saturated pixels are pulled harder: one colour ceiling for the whole feed
+    if S.key == 'dark':
+        # The white balance, global saturation, hue mute, shadow mute and
+        # highlight ceiling compound. Keep a meaningful share of the remaining
+        # chroma so a deliberately coloured room never becomes quasi-monochrome.
+        # Let the floor taper in very deep shadows to avoid amplifying noise.
+        k = np.maximum(k, 0.28 + 0.20 * np.clip(l[..., 0] / 0.16, 0, 1))
     a = l + (a - l) * k[..., None]
     # split tone: warm highlights, near-neutral shadows
     l = (a @ Y)[..., None]
