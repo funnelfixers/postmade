@@ -32,15 +32,49 @@ FONT = 'SerifMedium'; TRACK = -0.02   # Medium: Regular's hairlines got lost at 
 FPS = 30
 
 # Raoul's own licensed font (Advercase, 2026-12-14), uploaded on Merk to the volume, never in the (public) repo.
-# When present it replaces the content serif; Noto Serif Condensed stays the fallback.
+# Saved fonts stay on the private volume. Legacy content.otf/ttf is retained.
 CUSTOM = os.path.join(os.environ.get('DATA_DIR', '/data'), 'brand', 'fonts')
 
-def custom_font():
-    """Path of the uploaded content font, or None."""
+def font_paths():
+    """Stable identifiers of available content fonts; never accept arbitrary paths."""
+    out = {}
     for ext in ('otf', 'ttf'):
         p = os.path.join(CUSTOM, f'content.{ext}')
-        if os.path.exists(p): return p
-    return None
+        if os.path.isfile(p):
+            out['legacy'] = p
+            break
+    try:
+        for name in sorted(os.listdir(CUSTOM)):
+            if re.fullmatch(r'[0-9a-f]{64}\.(otf|ttf)', name):
+                p = os.path.join(CUSTOM, name)
+                if os.path.isfile(p): out.setdefault(name.split('.')[0], p)
+    except FileNotFoundError:
+        pass
+    return out
+
+def selected_font_id():
+    paths = font_paths()
+    try:
+        with open(os.path.join(CUSTOM, 'active.json')) as fh:
+            key = json.load(fh)
+        return key if isinstance(key, str) and key in paths else 'default'
+    except (OSError, ValueError):
+        return 'legacy' if 'legacy' in paths else 'default'
+
+def select_font(key):
+    if key != 'default' and key not in font_paths():
+        raise ValueError('Onbekend lettertype')
+    os.makedirs(CUSTOM, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=CUSTOM, prefix='active-', delete=False) as fh:
+        tmp = fh.name
+        json.dump(key, fh)
+    try: os.replace(tmp, os.path.join(CUSTOM, 'active.json'))
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+
+def custom_font():
+    """Path of the selected content font, or None for Noto."""
+    return font_paths().get(selected_font_id())
 
 def track():
     """Letter spacing of content text: the uploaded font as designed, the Noto fallback a bit tighter."""

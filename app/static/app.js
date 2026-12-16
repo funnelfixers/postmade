@@ -1286,7 +1286,22 @@ async function loadFont() {
   $('#fontName').textContent = r.font || 'Noto Serif Condensed';
   $('#fontNote').textContent = r.font ? (r.missing ? `eigen lettertype, mist ${r.missing.length} tekens (die komen uit Noto)` : 'eigen lettertype') : 'standaard';
   $('#svFont').textContent = r.font || 'Standaard';
-  $('#fontDel').classList.toggle('hidden', !r.font);
+  const list = $('#fontChoices');
+  const fonts = r.fonts || [{id: 'default', name: 'Noto Serif Condensed'}];
+  list.replaceChildren();
+  fonts.forEach(f => {
+    const row = document.createElement('button'); row.type = 'button'; row.className = 'srow';
+    row.setAttribute('aria-pressed', String(f.id === r.active));
+    const name = document.createElement('span'); name.className = 'sl'; name.textContent = f.name; row.append(name);
+    if (f.id === r.active) { const active = document.createElement('span'); active.className = 'sv'; active.textContent = 'Actief'; row.append(active); }
+    row.onclick = async () => {
+      if (f.id === r.active) return;
+      row.disabled = true;
+      try { await api('/api/brand/font', {method: 'PUT', body: JSON.stringify({id: f.id})}); await loadFont(); toast('Lettertype gekozen. Nieuwe renders gebruiken het.'); }
+      catch (err) { row.disabled = false; toast(err.message); }
+    };
+    list.append(row);
+  });
   let st = $('#pcFace'); if (!st) { st = document.createElement('style'); st.id = 'pcFace'; document.head.appendChild(st); }
   window.FONT_SUBST = r.subst || null;
   st.textContent = r.font ? `@font-face{font-family:PC;src:url(/api/brand/font/file?v=${r.v});font-display:swap}` : '';
@@ -1295,10 +1310,10 @@ async function loadFont() {
 $('#fontFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const fd = new FormData(); fd.append('file', f);
-  try { await api('/api/brand/font', {method: 'POST', body: fd}); await loadFont(); toast('Lettertype staat erin. Nieuwe renders gebruiken het.'); }
+  try { await api('/api/brand/font', {method: 'POST', body: fd}); await loadFont(); toast('Lettertype toegevoegd. Kies het in de lijst om het te gebruiken.'); }
   catch (err) { toast(err.message); }
 };
-$('#fontDel').onclick = async () => { if (!confirm('Terug naar Noto Serif Condensed?')) return; await api('/api/brand/font', {method: 'DELETE'}); loadFont(); };
+
 
 // Merk > Huislook: a style for the whole feed (look.STYLES: film LUT, target, grain, vignette) + sliders on top (look.feed)
 const LOOK_K = [['b', 'Helderheid'], ['c', 'Contrast'], ['s', 'Kleur'], ['w', 'Warmte'], ['gr', 'Grain']];
