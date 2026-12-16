@@ -388,8 +388,8 @@ function renderSounds() {
   const holiday=$('#sndSeasonal'); if(holiday) holiday.onchange=()=>{sndStop(); SND.includeSeasonal=holiday.checked; if(!holiday.checked && SND.selected?.seasonal) SND.selected=null; renderSounds();};
   for (const [id,k] of [['sndGenre','genre'],['sndMood','mood'],['sndBpm','bpm'],['sndSort','sort']]) { const el=$('#'+id); if(el) el.onchange=()=>{sndStop(); SND[k]=el.value;renderSounds();}; }
   const q=$('#sndQuery'); if(q) q.oninput=()=>{const pos=q.selectionStart; SND.query=q.value; sndStop(); renderSounds(); const n=$('#sndQuery'); n.focus(); n.setSelectionRange(pos,pos);};
-  $('#sndBody .sndSource').forEach(x=>x.onclick=e=>e.stopPropagation());
-  $('#sndBody .sndc').forEach(c=>c.onclick=()=>{sndStop();sndPick(L[+c.dataset.i]); renderSounds();});
+  $$('#sndBody .sndSource').forEach(x=>x.onclick=e=>e.stopPropagation());
+  $$('#sndBody .sndc').forEach(c=>c.onclick=()=>{sndStop();sndPick(L[+c.dataset.i]); renderSounds();});
   $$('#sndBody .sndp').forEach(b=>b.onclick=e=>{e.stopPropagation(); sndListen(L[+b.dataset.i],b);});
   $$('#sndBody .sndfav').forEach(b=>b.onclick=async e=>{e.stopPropagation(); const session=SND,s=L[+b.dataset.i],enabled=!SND.favorites.some(f=>f.id===s.id); b.disabled=true;
     try{await post('/api/sounds/favorite',{id:s.id,enabled}); if(!sndActive(session))return;
