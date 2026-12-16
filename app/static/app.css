@@ -557,54 +557,76 @@ a.scell.mem{text-decoration:none}
 @keyframes frameSignal{from{opacity:.55}to{opacity:1}}
 @media(min-width:900px){#app>.brand #pimTop{left:18px;top:24px}#app>.brand>b{left:60px;top:31px}}
 
-/* Pim — rendered Fusion head. Keep capture state and motion separate from recording logic. */
-#recBtn.hero.dot-mascot{
-  --lvl:0;position:relative;isolation:isolate;width:152px;height:136px;
-  background:transparent;border:0;border-radius:22px;box-shadow:none;
-  color:var(--brand-lime);animation:none;transition:transform .15s,opacity .2s;
+/* Pim — a fluid, brand-coloured voice orb. The recorder supplies --lvl, .on and .busy. */
+#recBtn.hero.voice-orb{
+  --lvl:0;--orb-speed:14s;--orb-inner-speed:11s;
+  position:relative;isolation:isolate;width:148px;height:136px;flex:none;
+  background:transparent;border:0;border-radius:50%;box-shadow:none;
+  color:var(--brand-lime);animation:none;transition:opacity .2s,transform .15s;
 }
-#recBtn.hero.dot-mascot::before{
-  content:"";position:absolute;left:22%;right:22%;bottom:3px;height:9px;
-  background:radial-gradient(ellipse,#0005 0%,transparent 72%);z-index:-1;
-  pointer-events:none;animation:fusionShadow 4.8s ease-in-out infinite;
+#recBtn.hero.voice-orb .lvl{
+  display:block;position:absolute;inset:5px 11px;border-radius:50%;z-index:-1;
+  background:radial-gradient(circle,#d4f95b1a 36%,#a7d85a0d 57%,transparent 73%);
+  opacity:.65;pointer-events:none;transform:scale(1.05);
 }
-#recBtn.hero.dot-mascot .dot-art{
-  display:block;width:140px;height:auto;max-width:100%;object-fit:contain;pointer-events:none;
-  transform-origin:center;animation:fusionFloat 4.8s ease-in-out infinite;
-  filter:drop-shadow(0 8px 10px #0003);
+#recBtn.hero.voice-orb .orb-sphere{
+  display:block;position:relative;isolation:isolate;overflow:hidden;
+  width:116px;height:116px;border-radius:50%;pointer-events:none;
+  background:#8cb438;
+  box-shadow:0 10px 24px #0005,0 0 30px #c5f25a18;
+  transform:scale(1);transition:transform .12s ease-out,box-shadow .3s;
 }
-#recBtn.hero.dot-mascot:not(:disabled):hover .dot-art{filter:drop-shadow(0 9px 13px #d4f95b16)}
-#recBtn.hero.dot-mascot:not(:disabled):active{transform:scale(.97)}
-#recBtn.hero.dot-mascot:focus-visible{outline:2px solid var(--brand-lime);outline-offset:3px}
-#recBtn.hero.dot-mascot .dot-stop{
-  display:none;position:absolute;right:4px;bottom:4px;width:29px;height:29px;
-  border:2px solid var(--card);border-radius:50%;background:var(--live);place-items:center;pointer-events:none;
+#recBtn.hero.voice-orb .orb-fluid{
+  position:absolute;inset:-36%;border-radius:50%;
+  background:
+    radial-gradient(ellipse at 29% 27%,#f3ffd3 0%,#dfff96 13%,#d0f863 27%,transparent 47%),
+    radial-gradient(ellipse at 73% 68%,#233d2a 0%,#476e29 18%,#739d36 32%,transparent 50%),
+    radial-gradient(ellipse at 69% 16%,#cfff77 0%,#8cba41 30%,transparent 54%),
+    linear-gradient(130deg,#a8d83e 5%,#d9fb76 47%,#436e36 95%);
+  filter:blur(8px);
+  animation:orbCurrent var(--orb-speed) linear infinite;
 }
-#recBtn.hero.dot-mascot .dot-stop i{display:block;width:10px;height:10px;border-radius:2px;background:#fff}
-#recBtn.hero.dot-mascot .lvl{
-  display:none;position:absolute;inset:10% 12%;border-radius:50%;pointer-events:none;z-index:-1;
-  background:radial-gradient(ellipse,#ff453a19 15%,#ff453a0b 45%,transparent 78%);
+#recBtn.hero.voice-orb .orb-fluid::after{
+  content:"";position:absolute;inset:-6%;border-radius:50%;
+  background:
+    radial-gradient(ellipse at 20% 65%,#f2ffc3b5 0%,#c8fa6c64 24%,transparent 47%),
+    radial-gradient(ellipse at 78% 25%,#386c3e99 0%,#679f4354 25%,transparent 48%),
+    radial-gradient(ellipse at 52% 80%,#beed4caa 0%,transparent 37%);
+  animation:orbEddy var(--orb-inner-speed) ease-in-out infinite alternate;
 }
-#recBtn.hero.dot-mascot.on{
-  animation:none;background:transparent;color:var(--brand-lime);border:0;box-shadow:none;
+#recBtn.hero.voice-orb .orb-sphere::after{
+  content:"";position:absolute;inset:0;border-radius:50%;
+  background:radial-gradient(ellipse at 30% 20%,#fffff135 0%,transparent 42%),
+    radial-gradient(ellipse at 42% 34%,transparent 36%,#15260c1a 75%,#1d321b6e 100%);
+  box-shadow:inset 0 0 2px #f4ffc565,inset 0 -7px 16px #132a171a;
+  pointer-events:none;
 }
-#recBtn.hero.dot-mascot.on .dot-art{
-  animation:none;transform:scale(calc(1 + var(--lvl)*.065)) translateY(-2px);
-  filter:drop-shadow(0 6px 12px #d4f95b22);
+#recBtn.hero.voice-orb:hover:not(:disabled) .orb-sphere{box-shadow:0 10px 26px #0005,0 0 38px #c5f25a30}
+#recBtn.hero.voice-orb:active:not(:disabled){transform:scale(.97)}
+#recBtn.hero.voice-orb:focus-visible{outline:2px solid var(--brand-lime);outline-offset:3px}
+#recBtn.hero.voice-orb .orb-stop{
+  display:none;position:absolute;right:9px;bottom:6px;width:29px;height:29px;
+  border:2px solid var(--card);border-radius:50%;background:#272c23;place-items:center;pointer-events:none;
 }
-#recBtn.hero.dot-mascot.on .lvl{display:block;transform:scale(calc(1 + var(--lvl)*.28));opacity:calc(.5 + var(--lvl)*.5)}
-#recBtn.hero.dot-mascot.on .dot-stop{display:grid}
-#recBtn.hero.dot-mascot.on::before{animation:none}
-#recBtn.hero.dot-mascot.busy:not(.on){opacity:1;cursor:progress;box-shadow:none}
-#recBtn.hero.dot-mascot.busy:not(.on) .dot-art{animation:fusionThink 1.65s ease-in-out infinite}
-#recBtn.hero.dot-mascot:disabled:not(.busy){opacity:.6;cursor:default}
-#recBtn.hero.dot-mascot:disabled:not(.busy) .dot-art{animation:none}
-@keyframes fusionFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
-@keyframes fusionShadow{0%,100%{transform:scaleX(1);opacity:.7}50%{transform:scaleX(.88);opacity:.4}}
-@keyframes fusionThink{0%,100%{transform:translateY(-2px) rotate(-2deg)}50%{transform:translateY(-4px) rotate(2deg)}}
+#recBtn.hero.voice-orb .orb-stop i{display:block;width:10px;height:10px;border-radius:2px;background:#fff}
+#recBtn.hero.voice-orb.on{
+  --orb-speed:5s;--orb-inner-speed:3.3s;
+  animation:none;background:transparent;color:var(--brand-lime);box-shadow:none;
+}
+#recBtn.hero.voice-orb.on .orb-sphere{transform:scale(calc(1.025 + var(--lvl)*.13));box-shadow:0 10px 24px #0004,0 0 34px #d4f95b38}
+#recBtn.hero.voice-orb.on .lvl{transform:scale(calc(1.12 + var(--lvl)*.48));opacity:calc(.68 + var(--lvl)*.32)}
+#recBtn.hero.voice-orb.on .orb-stop{display:grid}
+#recBtn.hero.voice-orb.busy:not(.on){--orb-speed:3.5s;--orb-inner-speed:2.1s;opacity:1;cursor:progress;box-shadow:none}
+#recBtn.hero.voice-orb.busy:not(.on) .orb-sphere{animation:orbThink 1.8s ease-in-out infinite}
+#recBtn.hero.voice-orb:disabled:not(.busy){opacity:.55;cursor:default}
+#recBtn.hero.voice-orb:disabled:not(.busy) .orb-fluid,#recBtn.hero.voice-orb:disabled:not(.busy) .orb-fluid::after{animation-play-state:paused}
+@keyframes orbCurrent{0%{transform:rotate(0deg) scale(1.08)}50%{transform:rotate(180deg) scale(1.22)}100%{transform:rotate(360deg) scale(1.08)}}
+@keyframes orbEddy{0%{transform:translate(-9%,-5%) rotate(-24deg) scale(.98)}100%{transform:translate(9%,5%) rotate(28deg) scale(1.12)}}
+@keyframes orbThink{0%,100%{transform:scale(.98)}50%{transform:scale(1.06)}}
 @media(prefers-reduced-motion:reduce){
-  #recBtn.hero.dot-mascot,#recBtn.hero.dot-mascot::before,#recBtn.hero.dot-mascot *{animation:none!important;transition:none!important}
-  #recBtn.hero.dot-mascot.on .dot-art,#recBtn.hero.dot-mascot.on .lvl{transform:none}
+  #recBtn.hero.voice-orb,#recBtn.hero.voice-orb *,#recBtn.hero.voice-orb *::after{animation:none!important;transition:none!important}
+  #recBtn.hero.voice-orb.on .orb-sphere,#recBtn.hero.voice-orb.on .lvl{transform:none}
+  #recBtn.hero.voice-orb.busy:not(.on) .orb-sphere{box-shadow:0 0 0 3px #d4f95b55}
 }
 
 /* Application headings use the Postmade brand's geometric typeface. */
