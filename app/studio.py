@@ -46,7 +46,7 @@ def meter(model, counts):
     try:
         usage = db.get('usage', iid) or {}
         row = usage.setdefault('models', {}).setdefault(model, {})
-        for key in ('input_tokens','output_tokens','cache_creation_input_tokens','cache_read_input_tokens','minutes'):
+        for key in ('input_tokens','output_tokens','cache_creation_input_tokens','cache_read_input_tokens','minutes','audio_input_tokens','audio_output_tokens'):
             if counts.get(key): row[key] = row.get(key, 0) + counts[key]
         row['calls'] = row.get('calls', 0) + 1
         db.put('usage', iid, usage)
@@ -59,7 +59,8 @@ def costs(iid):
         # Standard public rates checked 2026-12-15. Overrides may include contract rates.
         rates = {'claude-sonnet-5-5': {'input_tokens':2, 'output_tokens':10, 'cache_creation_input_tokens':2.5, 'cache_read_input_tokens':0.1},
                  'claude-opus-5-5': {'input_tokens':4, 'output_tokens':20, 'cache_creation_input_tokens':5, 'cache_read_input_tokens':0.2},
-                 'whisper-1': {'minutes':0.006}}
+                 'whisper-1': {'minutes':0.006},
+                 'gpt-realtime-2.1-mini': {'input_tokens':0.60, 'output_tokens':2.40,'audio_input_tokens':10.0,'audio_output_tokens':20.0}}
         rates.update(json.loads(os.getenv('MODEL_USD_RATES','{}')))
         usd = sum(n*rates[m][k]/(1 if k=='minutes' else 1e6)
                   for m,row in models.items() for k,n in row.items() if k != 'calls')

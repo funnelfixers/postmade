@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, subprocess, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration
 from .engine import render
 
 Q = queue.Queue()
@@ -416,6 +416,10 @@ def create(item_id, **_):
                 log(item_id, 'Automatisch gekozen: ' + kind)
         post = kind == 'carousel' and rk == 'photo'   # one image, like the example: an Instagram post, not a carousel
         db.update('items', item_id, kind=kind, ref=ref, post=post)
+        narr = None
+        if cinematic and req.get('source') == 'voiceover':
+            log(item_id, 'AI-voice-over maken en woorden timen')
+            narr = narration.prepare(item_id, req.get('text',''), req.get('narration_voice','cedar'))
         snd, sinfo = None, None
         if req.get('sound') and kind == 'reel' and not ref:   # a trending sound he picked on Maak: the reel is cut on that music
             try:
@@ -425,7 +429,8 @@ def create(item_id, **_):
                 else: log(item_id, 'Geluid niet gevonden: reel zonder muziek-timing (kies het geluid zelf in Instagram)')
             except Exception as e: traceback.print_exc(); log(item_id, 'Geluid niet opgehaald: ' + str(e)[:160])
         log(item_id, f'Plan maken ({kind})')
-        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=sinfo, caption_style=cinematic)
+        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None)
+        if narr: narration.fit_plan(p, narr, cinematic)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if req.get('sound'):
             nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
@@ -442,7 +447,7 @@ def create(item_id, **_):
         elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
             try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
             except Exception: traceback.print_exc()
-        elif kind == 'reel' and snd:
+        elif kind == 'reel' and snd and not narr:
             if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])   # never longer than the sound
             try: _beat_timing(p, snd); log(item_id, f'Cuts op de beat van het geluid ({sinfo.get("bpm") or "?"} BPM)')
             except Exception: traceback.print_exc()
@@ -456,7 +461,7 @@ def create(item_id, **_):
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
             try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
             except Exception: traceback.print_exc()
-        if not exact:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
+        if not exact and not narr:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
             if voice.has_voice(b): log(item_id, 'In jouw stem zetten' + (' (beelden renderen tegelijk)' if pre else ''))
             p = voice.polish(b, kind, p, req.get('text', ''))
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
@@ -679,7 +684,7 @@ def _beat_backfill(item_id, it):
     """A reel made to the example's sound before cuts were put on the beat (or before that ran at all): put them there now, once.
     Only when he has not moved shots in the editor himself; an exact remake keeps the example's measured cuts."""
     p = it.get('plan') or {}; ref = it.get('ref') or {}
-    if p.get('template') == 'talkinghead': return it  # never retime the speaker's words to music
+    if p.get('template') == 'talkinghead' or p.get('narration'): return it  # never retime the speaker's words to music
     if it.get('kind') != 'reel' or (p.get('beat_v') or 0) >= BEAT_V or it.get('edited') or (it.get('request') or {}).get('mode') == 'remake': return it
     mus = music_of(it)
     if not mus: return it
@@ -736,12 +741,15 @@ def do_render(item_id, relook=False, **_):
                     except Exception: traceback.print_exc()
                 voice_snd = talkinghead.audio_for(item_id, it['plan'])
                 if not voice_snd: L('Geluid van de video niet gevonden: reel zonder stem')
+            elif (it.get('plan') or {}).get('narration'):
+                voice_snd = it['plan']['narration'].get('file')
+                if not voice_snd or not os.path.isfile(voice_snd): raise ai.AIError('Voice-overbestand ontbreekt; maak de reel opnieuw')
             silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), voice_snd, log=lambda m: None, base=base)
             out = {'video': silent}
             ref = _ensure_ref_audio(item_id, it) if not th else {}
             mus = None if th else music_of(it if not ref.get('audio') else dict(it, ref=ref))
             if voice_snd:
-                out['preview'] = silent; out['voice'] = True   # download always contains the original voice, never the Instagram music
+                out['preview'] = silent; out['voice'] = True; out['ai_voice'] = bool(it['plan'].get('narration'))   # download always contains the original voice, never the Instagram music
                 if it.get('sound'):
                     try:
                         chosen = sounds.audio_for(it['sound'], log=lambda m: L(str(m)[:160]))
@@ -803,6 +811,11 @@ def do_revise(item_id, feedback='', **_):
             nb = p.get('blocks') or []; ob = old.get('blocks') or []
             blocks = [dict(o, lines=n.get('lines') or o.get('lines')) for o, n in zip(ob, nb)] if len(nb) == len(ob) else ob
             p = {**old, 'blocks': blocks, **{k: p[k] for k in ('caption', 'hashtags', 'title') if p.get(k)}}
+        if old.get('narration'):
+            # Keep the existing spoken script and its timings; only replace visual choices with the same shot count.
+            ns, os_ = p.get('shots') or [], old.get('shots') or []
+            shots = [dict(o, **{k:n[k] for k in ('clip_id','start','speed','fit') if k in n}) for o,n in zip(os_,ns)] if len(ns)==len(os_) else os_
+            p = {**old, 'shots':shots, **{k:p[k] for k in ('caption','hashtags','title') if p.get(k)}}
         if old.get('caption_style') in render.CAPTION_STYLES and old.get('template') != 'talkinghead':
             _cinematic_library_style(p, old['caption_style'], preserve_layout=True)
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))

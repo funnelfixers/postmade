@@ -98,6 +98,8 @@ const MODE_GO = {concept: 'Maak concept', make: 'Maak het', remake: 'Maak na'};
 const isCinematic = fx => ['cinematic-bold','cinematic-film'].includes(fx);
 let MK_SOUND = undefined; // undefined = not chosen; null = explicitly no music
 const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkSource') === 'speech');
+const usesVoiceover = fx => isCinematic(fx) && segVal('mkSource') === 'voiceover';
+const makeSource = fx => usesSpeech(fx) ? 'speech' : usesVoiceover(fx) ? 'voiceover' : 'library';
 function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
@@ -190,15 +192,29 @@ seg('mkFmt',formatLabel); seg('mkFx', v => {
   mkState();
 });
 function cinematicHint(fx) {
-  return usesSpeech(fx) ? 'Optioneel: geef aanwijzingen voor de montage. Je stem blijft in de reel.'
+  return usesVoiceover(fx) ? 'Typ letterlijk de tekst die de AI-stem moet uitspreken (max. 1000 tekens).'
+    : usesSpeech(fx) ? 'Optioneel: geef aanwijzingen voor de montage. Je stem blijft in de reel.'
     : 'Typ je idee of de tekst voor de reel. Ik kies passende beelden uit je library.';
 }
 function updateCinematicSource(fx) {
   $('#mkSourceWrap').classList.toggle('hidden', !isCinematic(fx));
   $('#mkVid').classList.toggle('hidden', !usesSpeech(fx));
+  $('#mkVoiceWrap').classList.toggle('hidden', !usesVoiceover(fx));
+  if (!usesVoiceover(fx)) $('#mkVoiceAudio').pause();
   if (isCinematic(fx)) $('#mkText').placeholder = cinematicHint(fx);
 }
 seg('mkSource', () => { updateCinematicSource(segVal('mkFx')); mkState(); });
+$('#mkNarrationVoice').addEventListener('change', () => { const player=$('#mkVoiceAudio'); player.pause(); player.removeAttribute('src'); player.classList.add('hidden'); $('#mkVoiceErr').textContent=''; });
+$('#mkVoicePreview').onclick = async () => {
+  const b=$('#mkVoicePreview'), v=$('#mkNarrationVoice').value, player=$('#mkVoiceAudio');
+  b.disabled=true; b.textContent='Stem ophalen…'; $('#mkVoiceErr').textContent='';
+  try {
+    const r=await post('/api/narration/preview',{voice:v});
+    if ($('#mkNarrationVoice').value!==v || !usesVoiceover(segVal('mkFx'))) return;
+    player.src=r.audio; player.classList.remove('hidden'); player.play().catch(()=>{});
+  } catch(e) { $('#mkVoiceErr').textContent=e.message; }
+  finally { b.disabled=false; b.textContent='Beluister stem'; }
+};
 /* the template tiles show your own latest post in that form; until there is one, a drawn preview (CSS) */
 function tplThumbs() {
   const img = it => it.kind === 'reel' ? it.media?.thumb : it.media?.slides?.[0];
@@ -250,7 +266,7 @@ function prefetchRefs(now) {
 }
 $('#mkUrls').addEventListener('input', () => prefetchRefs());
 function saveDraft() {
-  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx')})); }
+  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value})); }
   catch { toast('Concept kan niet op dit apparaat worden opgeslagen.'); }
 }
 function restoreDraft(){
@@ -258,16 +274,18 @@ function restoreDraft(){
     const d=JSON.parse(localStorage.getItem('pmDraft'));
     if(d){
       $('#mkText').value=d.text; $('#mkUrls').value=d.urls;
-      for(const [id,value] of [['mkMode',d.mode],['mkFx',d.fx],['mkFmt',d.fmt]]) {
+      for(const [id,value] of [['mkMode',d.mode],['mkFx',d.fx],['mkFmt',d.fmt],['mkSource',d.source]]) {
         const choice=$$('#'+id+' button').find(b=>b.dataset.v===value);
         if(choice) choice.click();
       }
+      if(d.narration_voice && ['cedar','marin','ash'].includes(d.narration_voice)) $('#mkNarrationVoice').value=d.narration_voice;
       if(d.urls)showUrls(true);
       grow($('#mkText')); mkState();
     }
   } catch {}
   for(const id of ['mkText','mkUrls']) $('#'+id).addEventListener('input',saveDraft);
-  for(const id of ['mkMode','mkFx','mkFmt']) $('#'+id).addEventListener('click',saveDraft);
+  for(const id of ['mkMode','mkFx','mkFmt','mkSource']) $('#'+id).addEventListener('click',saveDraft);
+  $('#mkNarrationVoice').addEventListener('change',saveDraft);
   recorder($('#recBtn'), $('#mkText'), $('#recHint'));
 }
 $('#mkGo').onclick = async () => {
@@ -278,7 +296,11 @@ $('#mkGo').onclick = async () => {
   if(urls.length && ['btb','textpost','talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Kies Vrij om een voorbeeld te gebruiken of verwijder de link.';
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx')};
   if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
-    body.urls = []; body.format = 'reel'; body.source = usesSpeech(body.effect) ? 'speech' : 'library';
+    body.urls = []; body.format = 'reel'; body.source = makeSource(body.effect);
+    if (body.source === 'voiceover') {
+      if (!body.text.trim() || body.text.trim().length > 1000) return $('#mkErr').textContent='Typ een voice-overtekst van maximaal 1000 tekens.';
+      body.narration_voice = $('#mkNarrationVoice').value;
+    }
     if (body.source === 'speech') body.clip = MK_VID;
   }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
@@ -306,7 +328,7 @@ let SND = {body:null, list:[], chart:[], niche:[], favorites:[], tab:'suggest', 
 const soundIcon = '<svg viewBox="0 0 24 24"><path class="pl" d="M8 5v14l11-7z"/><path class="pa" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
 function sndStop() { if (SND_AU) { SND_AU.pause(); SND_AU = null; } $$('#sndBody .sndc.play').forEach(x => x.classList.remove('play')); }
 function closeSounds() { sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll); $('#sndSheet').classList.add('hidden'); }
-$('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effect: segVal('mkFx'), source: usesSpeech(segVal('mkFx')) ? 'speech' : 'library'}, true);
+$('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effect: segVal('mkFx'), source: makeSource(segVal('mkFx'))}, true);
 function sndActive(session) { return session === SND && !$('#sndSheet').classList.contains('hidden'); }
 function allSounds() { return [...SND.chart, ...(SND.niche || []), ...SND.favorites, ...SND.list]; }
 function sndPick(s) { SND.selected = s; haptic('light'); }
@@ -320,7 +342,7 @@ async function openSounds(body, selectOnly = false) {
   renderSounds();
   loadChart(session);
   try {
-    const r = await post('/api/sounds/suggest', {text: body.text || (body.source === 'speech' ? 'Cinematic talking-head reel, rustige achtergrondmuziek bij de eigen stem' : 'Cinematic lifestyle reel, passende trending muziek')});
+    const r = await post('/api/sounds/suggest', {text: body.text || (['speech','voiceover'].includes(body.source) ? 'Cinematic reel, rustige achtergrondmuziek bij de stem' : 'Cinematic lifestyle reel, passende trending muziek')});
     if (!sndActive(session)) return;
     SND.list = r.sounds || []; SND.empty = r.empty; SND.loading = false;
     if (!SND.selected && SND.tab === 'suggest') SND.selected = SND.list[0] || null;
@@ -365,7 +387,7 @@ function renderSounds() {
       '<select id="sndSort" aria-label="Sortering">'+[['rank','Niche ranking'],['rising','Meest recent'],['growth','Meeste creators'],['popular','Meeste views']].map(([v,t])=>'<option value="'+v+'"'+(SND.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
     if(SND.tab==='chart') h += '<p class="hint">Tot 50 sounds uit recente viral reels. @ddaan.ct, @danieldalen, @noahafterwork en @jun_yuh dagelijks, plus 16 andere niche-creators in rotatie.</p>';
     h += '<p class="hint sndmeta">'+(SND.updated?'Bijgewerkt '+new Date(SND.updated*1000).toLocaleString('nl-NL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · ':'')+L.length+' geluiden · genre/mood geschat · BPM na beluisteren</p>';
-  } else h += '<p class="hint">'+(SND.body.source === 'speech' ? 'Je stem blijft leidend. Het geluid voeg je in Instagram toe.' : 'Passende trending sounds voor jouw idee. Ik knip je reel op de beat van je keuze.')+'</p>';
+  } else h += '<p class="hint">'+(['speech','voiceover'].includes(SND.body.source) ? 'De stem blijft leidend. Voeg de gekozen muziek zacht toe in Instagram.' : 'Passende trending sounds voor jouw idee. Ik knip je reel op de beat van je keuze.')+'</p>';
   h += L.map((s,i) => {
     const isFav = SND.favorites.some(f=>f.id===s.id), p = SND.pending.has(s.id);
     const title = s.song || (s.original?'Origineel geluid':'Geluid');
@@ -649,7 +671,7 @@ function renderItem(it) {
   }
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
-  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.voice ? `<p class="subtle">Met je eigen stem, die zit ook in de download.${it.sound ? ' Voeg de gekozen muziek in Instagram toe.' : ''}</p>` : it.sound && it.media.preview ? `<p class="subtle">Voorbeeld op ${esc(soundName(it.sound))}. Je download is stil: kies dit geluid in Instagram.</p>` : it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
+  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.voice ? `<p class="subtle">${it.media.ai_voice ? 'AI-voice-over zit ook in de download. Vermeld bij publicatie dat de stem AI-gegenereerd is.' : 'Met je eigen stem, die zit ook in de download.'}${it.sound ? ' Voeg de gekozen muziek in Instagram toe.' : ''}</p>` : it.sound && it.media.preview ? `<p class="subtle">Voorbeeld op ${esc(soundName(it.sound))}. Je download is stil: kies dit geluid in Instagram.</p>` : it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
   if (has && it.sound) h += itemSound(it);
   if (has && reel) h += checkView(it);
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;

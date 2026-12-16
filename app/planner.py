@@ -161,7 +161,7 @@ def _ref_text(ref):
     a = ref.get('analysis', {})
     return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
 
-def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None):
+def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None):
     lib = catalog()
     if kind == 'reel':   # Raoul 2026-12-13: a reel only ever shows video, never a photo
         lib = [c for c in lib if c.get('type') != 'photo']
@@ -181,7 +181,8 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
         a = (ref or {}).get('analysis', {})
         dur = a.get('duration')
         cuts = a.get('cuts') or []
-        if exact and dur: timing = f'Duration MUST be {dur}s. Use these measured cut times as shot boundaries: {cuts}.'
+        if narration_duration: timing = f'Duration MUST be {narration_duration:.3f}s to cover the existing voice-over. Plan contiguous moving b-roll throughout; use 1–3 second shots. Text timing will be generated from the spoken words.'
+        elif exact and dur: timing = f'Duration MUST be {dur}s. Use these measured cut times as shot boundaries: {cuts}.'
         elif dur and len(cuts) >= 3 and (ref or {}).get('kind') == 'reel':   # his own story on the example's sound: cut where its editor cut
             timing = (f'The reel uses the example\'s sound, so it must be cut on that sound. Duration: at most {dur}s (8-16s). '
                       f'The example\'s measured cuts, which sit exactly on the beats of its sound: {cuts}. Every shot boundary and every text '
@@ -211,7 +212,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
                (' This is a single-image POST like the example: return exactly ONE slide.' if post else ''))
         timing = ''
     if kind == 'reel' and caption_style in ('cinematic-bold', 'cinematic-film'):
-        mode += ('\nSPECIAL FORMAT overrides the small lime house typography: cinematic montage from his own video library, no talking head and no voiceover. '
+        mode += ('\nSPECIAL FORMAT overrides the small lime house typography: cinematic montage from his own video library, no talking head. ' + ('The request is an exact spoken script. Match the footage to its meaning; captions are supplied separately. ' if narration_duration else 'No voiceover. ') +
                  'Make a coherent sequence of natural 2-6 word phrases, each readable on its own. '
                  'When Raoul provides exact on-screen text, retain all of that wording in order, splitting at natural phrase boundaries. Do not invent dialogue. '
                  + ('Use a full-height frame, short conversational lowercase phrases, changing every 0.6-1.6 seconds (override the normal 2-second text grid). Let phrases start on shot cuts when practical. On roughly one in three phrases mark ONLY the final strong word with *asterisks* (e.g. having a lot of *passion*, wanted that *FREEDOM*). It appears on an oversized second row with contrast ink. Other phrases have NO marks. Avoid generic lime highlights.' if caption_style == 'cinematic-bold' else 'Use pure white captions without asterisks and a centered 4:3 film frame, favour wider compositions that can be cropped to 4:3, and small serif captions.'))

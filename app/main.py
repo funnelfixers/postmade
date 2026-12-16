@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, results, sounds, voice
+from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, results, sounds, voice, narration
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -484,10 +484,10 @@ def _clean_slides(o):
 
 def _item_view(it):
     it = dict(it); it.pop('pending', None); o = it.get('outputs') or {}
-    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
+    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'ai_voice': bool(o.get('ai_voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
     ra = jobs.music_of(it)
-    it['media']['audio'] = media_url(o.get('preview') or o.get('video')) if o.get('voice') and it.get('sound') else (media_url(ra) if ra else None)
+    it['media']['audio'] = media_url(o.get('preview') or o.get('video')) if o.get('voice') else (media_url(ra) if ra else None)
     if it.get('ref'):
         r = it['ref']; it['ref'] = {'url': r.get('url'), 'owner': r.get('owner'), 'kind': r.get('kind'), 'plays': r.get('plays'), 'likes': r.get('likes'),
                                      'summary': (r.get('analysis') or {}).get('summary')}
@@ -533,6 +533,10 @@ async def new_items(req: Request):
             if h.lstrip('@').lower() != (br.get('ig_handle') or '').strip().lstrip('@').lower(): br['ig_handle'] = '@' + h.lstrip('@'); br.pop('id', None); db.put('settings', 'brand', br)
     cinematic = fx in render.CAPTION_STYLES
     speech = fx == 'talkinghead' or (cinematic and (b.get('source') == 'speech' or (b.get('source') is None and bool(b.get('clip')))))
+    vo = cinematic and b.get('source') == 'voiceover'
+    if vo:
+        try: narration.validate(text, b.get('narration_voice','cedar'))
+        except ai.AIError as e: raise HTTPException(400,str(e))
     if speech or cinematic:
         fmt, mode, urls = 'reel', 'make', []
         if speech:
@@ -554,10 +558,21 @@ async def new_items(req: Request):
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
                                           **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if speech else {}),
-                                          **({'source': 'speech' if speech else 'library'} if cinematic else {}),
+                                          **({'source': 'speech' if speech else 'voiceover' if vo else 'library'} if cinematic else {}),
+                                          **({'narration_voice': b.get('narration_voice','cedar')} if vo else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
+
+@app.post('/api/narration/preview')
+async def narration_preview(req: Request):
+    b = await req.json()
+    try: path = await asyncio.to_thread(narration.preview,b.get('voice','cedar'))
+    except ai.AIError as e: raise HTTPException(400,str(e))
+    except Exception as e:
+        print('narration preview failed:',type(e).__name__,flush=True)
+        raise HTTPException(502,'AI-stem kon niet worden gegenereerd. Probeer straks opnieuw.')
+    return {'audio':media_url(path)}
 
 # ---------- trending sounds in his niche, suggested before a reel is made ----------
 @app.post('/api/sounds/suggest')
@@ -767,6 +782,8 @@ async def edit_timeline(iid: str, req: Request):
         from . import talkinghead
         th = dict(it['plan'].get('th') or {}, runs=talkinghead.after_edit(it['plan'], shots))
     dur = round(t, 3); blocks = []
+    nv = (it.get('plan') or {}).get('narration')
+    if nv and abs(dur-float(nv['dur']))>.12: raise HTTPException(400,'De voice-over bepaalt de lengte van deze reel. Houd de totale duur gelijk.')
     for x in b.get('blocks') or []:
         lines = [l for l in (x.get('lines') or []) if l.strip()]
         t0 = max(0.0, min(dur, float(x.get('t0', 0)))); t1 = max(0.0, min(dur, float(x.get('t1', dur))))
