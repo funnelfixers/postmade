@@ -95,10 +95,12 @@ function listenLevel(stream, btn, hint) {
 /* ---------- maak ---------- */
 const MODE_HINT = {concept: 'Een uitgewerkt idee: hook, teksten, shots. Laten maken kan later.', make: 'Meteen een reel of carousel. Een link gebruik ik als voorbeeld.', remake: 'Plak een of meer links. Ik maak ze precies na: zelfde vorm en tekst, met jouw beelden. Wil je andere tekst, zeg het hieronder.'};
 const MODE_GO = {concept: 'Maak concept', make: 'Maak het', remake: 'Maak na'};
+const isCinematic = fx => ['cinematic-bold','cinematic-film'].includes(fx);
+const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkSource') === 'speech');
 function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
-  $('#mkGo').disabled = ['talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
+  $('#mkGo').disabled = usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 
 /* ---------- content partner: one sharp question while the idea is vague, several posts from one long story ---------- */
@@ -173,18 +175,27 @@ function formatLabel(){
 seg('mkFmt',formatLabel); seg('mkFx', v => {
   formatLabel(); partnerState();
   if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
-  $('#mkVid').classList.toggle('hidden', !['talkinghead','cinematic-bold','cinematic-film'].includes(v));
+  updateCinematicSource(v);
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Tekstpost: one image
   $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
   if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'Wat gebeurde er deze week? Werk, bouwen, gezin, training… Ik pak de beelden van deze week uit je library.'
-    : v === 'cinematic-bold' ? 'Witte bold-ondertitels op het ritme van je stem. Kies je spreekvideo.'
-    : v === 'cinematic-film' ? 'Filmisch 4:3-kader met subtiele serif-ondertitels. Kies je spreekvideo.'
+    : isCinematic(v) ? cinematicHint(v)
     : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? 'Optioneel: iets voor de caption of de montage, bijv. waar je het over hebt of wat eruit moet.'
     : v === 'textpost' ? 'Typ je tekst. Hij komt als Threads-post op je foto, met je profielfoto en @naam. *Zo* maak je een woord lime.'
     : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Of schrijf hier je idee…';
   mkState();
 });
+function cinematicHint(fx) {
+  return usesSpeech(fx) ? 'Optioneel: geef aanwijzingen voor de montage. Je stem blijft in de reel.'
+    : 'Typ je idee of de tekst voor de reel. Ik kies passende beelden uit je library.';
+}
+function updateCinematicSource(fx) {
+  $('#mkSourceWrap').classList.toggle('hidden', !isCinematic(fx));
+  $('#mkVid').classList.toggle('hidden', !usesSpeech(fx));
+  if (isCinematic(fx)) $('#mkText').placeholder = cinematicHint(fx);
+}
+seg('mkSource', () => { updateCinematicSource(segVal('mkFx')); mkState(); });
 /* the template tiles show your own latest post in that form; until there is one, a drawn preview (CSS) */
 function tplThumbs() {
   const img = it => it.kind === 'reel' ? it.media?.thumb : it.media?.slides?.[0];
@@ -209,7 +220,7 @@ $('#mkVid').onclick = async () => {
   if (!LIB.length) { try { LIB = await api('/api/library'); } catch (e) {} }
   LIB.forEach(c => { ED.lib[c.id] = c; });
   pickClip(c => {
-    MK_VID = {clip_id: c.id};
+    MK_VID = c.sound === false ? null : {clip_id: c.id};
     $('#mkVidTh').style.backgroundImage = `url('${c.thumb || ''}')`;
     $('#mkVidLbl').textContent = c.sound === false ? 'Deze video heeft geen geluid · upload hem opnieuw' : 'Video gekozen · tik om te wisselen';
     mkState();
@@ -263,7 +274,10 @@ $('#mkGo').onclick = async () => {
   if(urls.length>1 && segVal('mkMode')!=='remake') return $('#mkErr').textContent='Kies één voorbeeld of kies Namaken voor een post per link.';
   if(urls.length && ['btb','textpost','talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Kies Vrij om een voorbeeld te gebruiken of verwijder de link.';
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx')};
-  if (['talkinghead','cinematic-bold','cinematic-film'].includes(body.effect)) { body.urls = []; body.clip = MK_VID; body.format = 'reel'; }
+  if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
+    body.urls = []; body.format = 'reel'; body.source = usesSpeech(body.effect) ? 'speech' : 'library';
+    if (body.source === 'speech') body.clip = MK_VID;
+  }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
   if (soundFits(body)) return openSounds(body);
   await startMake(body);
@@ -272,7 +286,7 @@ async function startMake(body) {
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; MK_VID = null; $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; MK_VID = null; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     try { localStorage.removeItem('pmDraft'); } catch {}
     resetPartner();
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
@@ -282,7 +296,7 @@ async function startMake(body) {
 }
 
 /* ---------- trending sound: before a reel is made he picks the music it is cut on ---------- */
-const soundFits = b => b.mode === 'make' && !b.urls.length && ['', 'silhouette'].includes(b.effect || '') && b.format !== 'carousel';
+const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette'].includes(b.effect || '') || (isCinematic(b.effect) && b.source === 'library')) && b.format !== 'carousel';
 let SND = {body: null, list: [], pick: null, poll: null, tries: 0}, SND_AU = null;
 function sndStop() { if (SND_AU) { SND_AU.pause(); SND_AU = null; } $$('#sndBody .sndc.play').forEach(x => x.classList.remove('play')); }
 function closeSounds() { sndStop(); clearTimeout(SND.poll); $('#sndSheet').classList.add('hidden'); }

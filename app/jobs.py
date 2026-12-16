@@ -400,7 +400,9 @@ def create(item_id, **_):
             log(item_id, 'Concept klaar'); return
         if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
         if req.get('effect') == 'textpost': return _create_textpost(item_id, b, req)
-        if req.get('effect') in ('talkinghead', 'cinematic-bold', 'cinematic-film'): return _create_talkinghead(item_id, b, req)
+        cinematic = req.get('effect') if req.get('effect') in render.CAPTION_STYLES else None
+        if req.get('effect') == 'talkinghead' or (cinematic and (req.get('source') == 'speech' or (req.get('source') is None and req.get('clip')))):
+            return _create_talkinghead(item_id, b, req)
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
@@ -423,7 +425,8 @@ def create(item_id, **_):
                 else: log(item_id, 'Geluid niet gevonden: reel zonder muziek-timing (kies het geluid zelf in Instagram)')
             except Exception as e: traceback.print_exc(); log(item_id, 'Geluid niet opgehaald: ' + str(e)[:160])
         log(item_id, f'Plan maken ({kind})')
-        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=sinfo)
+        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=sinfo, caption_style=cinematic)
+        if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if req.get('sound'):
             nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
             p['sound'] = nm + (f' · {ar}' if ar else '')
@@ -456,6 +459,7 @@ def create(item_id, **_):
         if not exact:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
             if voice.has_voice(b): log(item_id, 'In jouw stem zetten' + (' (beelden renderen tegelijk)' if pre else ''))
             p = voice.polish(b, kind, p, req.get('text', ''))
+        if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if pre: pre.join()
         p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
         voice.remember_draft(item_id, kind, p)
@@ -463,6 +467,21 @@ def create(item_id, **_):
         do_render(item_id)
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
+
+def _cinematic_library_style(p, style, preserve_layout=False):
+    """Style only: the normal library planner, music timing and editor remain in charge."""
+    p['caption_style'] = style
+    size = 80 if style == 'cinematic-bold' else 48
+    if not preserve_layout or not p.get('text_size'):
+        p['text_size'] = 'large' if style == 'cinematic-bold' else 'medium'
+    for block in p.get('blocks') or []:
+        block['lines'] = [str(line).replace('*', '') for line in (block.get('lines') or [])]
+        if not preserve_layout or not block.get('size'): block['size'] = size
+        if style == 'cinematic-film' and block.get('y') is None: block['y'] = 0.5
+    if style == 'cinematic-film':
+        for shot in p.get('shots') or []:
+            shot['fit'] = 'fill'
+
 
 def _create_btb(item_id, b, req):
     """Behind The Build: this week's issue as a magazine carousel (cover, chapters, outro). Links are not used."""
@@ -768,6 +787,8 @@ def do_revise(item_id, feedback='', **_):
             nb = p.get('blocks') or []; ob = old.get('blocks') or []
             blocks = [dict(o, lines=n.get('lines') or o.get('lines')) for o, n in zip(ob, nb)] if len(nb) == len(ob) else ob
             p = {**old, 'blocks': blocks, **{k: p[k] for k in ('caption', 'hashtags', 'title') if p.get(k)}}
+        if old.get('caption_style') in render.CAPTION_STYLES and old.get('template') != 'talkinghead':
+            _cinematic_library_style(p, old['caption_style'], preserve_layout=True)
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))
         voice.remember_draft(item_id, it['kind'], p)   # his feedback shaped this version; only his own typing after it counts as a correction
         db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),

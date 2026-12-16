@@ -161,7 +161,7 @@ def _ref_text(ref):
     a = ref.get('analysis', {})
     return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
 
-def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None):
+def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None):
     lib = catalog()
     if kind == 'reel':   # Raoul 2026-12-13: a reel only ever shows video, never a photo
         lib = [c for c in lib if c.get('type') != 'photo']
@@ -210,6 +210,11 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None):
                'never a near-black unreadable frame; purposeful low-key light is fine if the subject is visible, and pick t inside a good segment. Max 10 slides.' +
                (' This is a single-image POST like the example: return exactly ONE slide.' if post else ''))
         timing = ''
+    if kind == 'reel' and caption_style in ('cinematic-bold', 'cinematic-film'):
+        mode += ('\nSPECIAL FORMAT overrides the small lime house typography: cinematic montage from his own video library, no talking head and no voiceover. '
+                 'Use pure white short captions without asterisks; make a coherent sequence of natural 2-6 word phrases, each readable on its own. '
+                 'When Raoul provides exact on-screen text, retain all of that wording in order, splitting at natural phrase boundaries. Do not invent dialogue. '
+                 + ('Use a full-height frame and large bold captions.' if caption_style == 'cinematic-bold' else 'Use a centered 4:3 film frame, favour wider compositions that can be cropped to 4:3, and small serif captions.'))
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
                                  f'LIBRARY (his footage):\n{lib_txt}', ask], max_tokens=8000, temperature=0.5)
 
