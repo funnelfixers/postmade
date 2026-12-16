@@ -561,7 +561,8 @@ function renderItem(it) {
     const err = String(it.error || '');
     const msg = /ffmpeg|filtergraph|videostream/i.test(err)
       ? 'Een videofragment kon niet worden verwerkt. Probeer de render opnieuw.' : 'Deze post kon niet worden gemaakt. Je kunt het opnieuw proberen.';
-    h += `<div class="pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${msg}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button>${err ? '<details class="render-details"><summary>Technische details</summary><p class="err">' + esc(err) + '</p></details>' : ''}</div>`;
+    const libraryRetry = !it.plan && isCinematic(it.request?.effect) && !!it.request?.clip;
+    h += `<div class="pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${msg}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button>${libraryRetry ? '<button class="btn small" id="retryLibrary" style="margin-top:8px">Maak met librarybeelden</button>' : ''}${err ? '<details class="render-details"><summary>Technische details</summary><p class="err">' + esc(err) + '</p></details>' : ''}</div>`;
   }
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
@@ -705,6 +706,7 @@ function bindItem(it) {
   });
   on('#relook', async () => { try { await post(`/api/items/${it.id}/relook`); toast('Opnieuw maken in je huislook…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   on('#retry', async () => { await post(`/api/items/${it.id}/retry`); refreshOpen(true); });
+  on('#retryLibrary', async () => { try { await post(`/api/items/${it.id}/retry?source=library`); refreshOpen(true); } catch (e) { toast(e.message); } });
   on('#delItem', async () => { if (await deleteItem(it.id)) $('#sheetBack').click(); });
   on('#archItem', async () => { $('#sheetBack').click(); setArchived(it.id, !it.archived); });
   $$('[data-make]').forEach(b => b.onclick = async () => { const r = await post(`/api/items/${it.id}/make`, {format: b.dataset.make}); toast('Gestart'); openItem(r.id); });

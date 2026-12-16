@@ -841,10 +841,18 @@ def relook(iid: str):
     jobs.enqueue('render', iid, relook=True); return {'ok': True}
 
 @app.post('/api/items/{iid}/retry')
-def retry(iid: str):
+def retry(iid: str, source: str = ''):
     it = db.get('items', iid)
     if not it: raise HTTPException(404, 'Post niet gevonden')
     if it.get('status') in ('queued','working','rendering'): raise HTTPException(409, 'Nog bezig')
+    if source == 'library':
+        request = dict(it.get('request') or {})
+        if it.get('status') != 'error' or it.get('plan') or request.get('effect') not in render.CAPTION_STYLES:
+            raise HTTPException(400, 'Maak een nieuwe reel om de bron te wijzigen')
+        request.pop('clip', None); request['source'] = 'library'; request['format'] = 'reel'
+        db.update('items', iid, request=request)
+        jobs.enqueue('create', iid)
+        return {'ok': True}
     action, args = studio.resume(it) if it.get('status') == 'error' else ('render' if it.get('plan') else 'create', {})
     jobs.enqueue(action, iid, **args)
     return {'ok': True}
