@@ -1,5 +1,5 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
-import os, queue, re, shutil, threading, time, traceback, zipfile
+import os, queue, re, shutil, subprocess, threading, time, traceback, zipfile
 from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice
 from .engine import render
 
@@ -679,6 +679,7 @@ def _beat_backfill(item_id, it):
     """A reel made to the example's sound before cuts were put on the beat (or before that ran at all): put them there now, once.
     Only when he has not moved shots in the editor himself; an exact remake keeps the example's measured cuts."""
     p = it.get('plan') or {}; ref = it.get('ref') or {}
+    if p.get('template') == 'talkinghead': return it  # never retime the speaker's words to music
     if it.get('kind') != 'reel' or (p.get('beat_v') or 0) >= BEAT_V or it.get('edited') or (it.get('request') or {}).get('mode') == 'remake': return it
     mus = music_of(it)
     if not mus: return it
@@ -739,7 +740,21 @@ def do_render(item_id, relook=False, **_):
             out = {'video': silent}
             ref = _ensure_ref_audio(item_id, it) if not th else {}
             mus = None if th else music_of(it if not ref.get('audio') else dict(it, ref=ref))
-            if voice_snd: out['preview'] = silent; out['voice'] = True   # his voice is in the reel itself
+            if voice_snd:
+                out['preview'] = silent; out['voice'] = True   # download always contains the original voice, never the Instagram music
+                if it.get('sound'):
+                    try:
+                        chosen = sounds.audio_for(it['sound'], log=lambda m: L(str(m)[:160]))
+                        if chosen:
+                            prev = os.path.join(folder, 'reel-preview.mp4')
+                            result = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', silent, '-i', chosen,
+                                '-filter_complex', '[1:a]volume=0.15[m];[0:a][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]',
+                                '-map','0:v','-map','[a]','-c:v','copy','-c:a','aac','-b:a','192k','-shortest',prev],
+                                capture_output=True, timeout=120)
+                            if result.returncode == 0 and os.path.exists(prev): out['preview'] = prev
+                            else: L('Muziekvoorbeeld niet gelukt; je stem blijft beschikbaar')
+                        else: L('Geluid niet gevonden: voeg het toe in Instagram')
+                    except Exception: traceback.print_exc(); L('Muziekvoorbeeld niet beschikbaar; je stem blijft beschikbaar')
             elif mus:
                 prev = os.path.join(folder, 'reel-preview.mp4')
                 os.system(f"ffmpeg -v error -y -i '{silent}' -i '{mus}' -map 0:v -map 1:a -c:v copy -c:a aac -shortest '{prev}'")

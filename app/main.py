@@ -487,7 +487,7 @@ def _item_view(it):
     it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
     ra = jobs.music_of(it)
-    it['media']['audio'] = media_url(ra) if ra else None
+    it['media']['audio'] = media_url(o.get('preview') or o.get('video')) if o.get('voice') and it.get('sound') else (media_url(ra) if ra else None)
     if it.get('ref'):
         r = it['ref']; it['ref'] = {'url': r.get('url'), 'owner': r.get('owner'), 'kind': r.get('kind'), 'plays': r.get('plays'), 'likes': r.get('likes'),
                                      'summary': (r.get('analysis') or {}).get('summary')}
@@ -545,7 +545,7 @@ async def new_items(req: Request):
     if not text.strip() and not urls: raise HTTPException(400, 'Spreek iets in of plak een link')
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Kies één voorbeeld of kies Namaken voor een post per link.')
-    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or (cinematic and not speech)) and fmt != 'carousel' else None
+    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or cinematic) and fmt != 'carousel' else None
     batches = [[u] for u in urls] if mode == 'remake' else [urls]
     ids = []
     for bu in batches:

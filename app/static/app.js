@@ -96,10 +96,13 @@ function listenLevel(stream, btn, hint) {
 const MODE_HINT = {concept: 'Een uitgewerkt idee: hook, teksten, shots. Laten maken kan later.', make: 'Meteen een reel of carousel. Een link gebruik ik als voorbeeld.', remake: 'Plak een of meer links. Ik maak ze precies na: zelfde vorm en tekst, met jouw beelden. Wil je andere tekst, zeg het hieronder.'};
 const MODE_GO = {concept: 'Maak concept', make: 'Maak het', remake: 'Maak na'};
 const isCinematic = fx => ['cinematic-bold','cinematic-film'].includes(fx);
+let MK_SOUND = undefined; // undefined = not chosen; null = explicitly no music
 const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkSource') === 'speech');
 function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
+  $('#mkSound').classList.toggle('hidden', !isCinematic(segVal('mkFx')) || m !== 'make');
+  $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Origineel geluid', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'Zonder muziek · wijzig' : 'Kies een viral Instagram-sound';
   $('#mkGo').disabled = usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 
@@ -279,14 +282,16 @@ $('#mkGo').onclick = async () => {
     if (body.source === 'speech') body.clip = MK_VID;
   }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
-  if (soundFits(body)) return openSounds(body);
+  if (isCinematic(body.effect) && MK_SOUND !== undefined) {
+    if (MK_SOUND) body.sound = MK_SOUND;
+  } else if (soundFits(body)) return openSounds(body);
   await startMake(body);
 };
 async function startMake(body) {
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; MK_VID = null; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; MK_VID = null; MK_SOUND = undefined; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     try { localStorage.removeItem('pmDraft'); } catch {}
     resetPartner();
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
@@ -296,24 +301,29 @@ async function startMake(body) {
 }
 
 /* ---------- trending sound: before a reel is made he picks the music it is cut on ---------- */
-const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette'].includes(b.effect || '') || (isCinematic(b.effect) && b.source === 'library')) && b.format !== 'carousel';
+const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette'].includes(b.effect || '') || isCinematic(b.effect)) && b.format !== 'carousel';
 let SND = {body: null, list: [], pick: null, poll: null, tries: 0}, SND_AU = null;
 function sndStop() { if (SND_AU) { SND_AU.pause(); SND_AU = null; } $$('#sndBody .sndc.play').forEach(x => x.classList.remove('play')); }
 function closeSounds() { sndStop(); clearTimeout(SND.poll); $('#sndSheet').classList.add('hidden'); }
-async function openSounds(body) {
-  SND = {body, list: [], pick: null, poll: null, tries: 0};
+$('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effect: segVal('mkFx'), source: usesSpeech(segVal('mkFx')) ? 'speech' : 'library'}, true);
+async function openSounds(body, selectOnly = false) {
+  SND = {body, selectOnly, list: [], pick: null, poll: null, tries: 0};
+  const session = SND;
   $('#sndSheet').classList.remove('hidden'); $('#sndSheet').scrollTop = 0;
   $('#sndBody').innerHTML = `<div class="partner">${PIM('scan')}<p class="hint">Ik kijk wat nu trending is op Instagram en in jouw niche…</p></div>`; pim('scan');
   try {
-    const r = await post('/api/sounds/suggest', {text: body.text});
-    SND.list = r.sounds || []; SND.empty = r.empty; SND.pick = SND.list.length ? 0 : null;
+    const r = await post('/api/sounds/suggest', {text: body.text || (body.source === 'speech' ? 'Cinematic talking-head reel, rustige achtergrondmuziek bij de eigen stem' : 'Cinematic lifestyle reel, passende trending muziek')});
+    if (session !== SND || $('#sndSheet').classList.contains('hidden')) return;
+    SND.list = r.sounds || []; SND.empty = r.empty;
+    const selected = SND.list.findIndex(s => s.id === MK_SOUND?.id);
+    SND.pick = SND.list.length ? Math.max(0, selected) : null;
     renderSounds(); pollSounds(); pim('idle');
-  } catch (e) { SND.empty = e.message; renderSounds(); pim('error'); }
+  } catch (e) { if (session !== SND || $('#sndSheet').classList.contains('hidden')) return; SND.empty = e.message; renderSounds(); pim('error'); }
 }
 function fmtAge(d) { return d < 1 ? 'vandaag' : d < 2 ? 'gisteren' : `${Math.round(d)} dagen geleden`; }
 function renderSounds() {
   const L = SND.list;
-  let h = L.length ? `<p class="hint">Wat nu viraal gaat op Instagram en in jouw niche, gekozen bij jouw idee. Ik knip je reel op de beat van het geluid dat je kiest. In Instagram zet je daarna hetzelfde geluid eronder.</p>` +
+  let h = L.length ? `<p class="hint">Wat nu viraal gaat op Instagram en in jouw niche, gekozen bij jouw idee. ${SND.body.source === 'speech' ? 'Je stem blijft leidend; het gekozen geluid hoor je zacht in het voorbeeld en voeg je in Instagram toe.' : 'Ik knip je reel op de beat van het gekozen geluid. In Instagram zet je daarna hetzelfde geluid eronder.'}</p>` +
     L.map((s, i) => `<div class="sndc ${SND.pick === i ? 'on' : ''}" data-i="${i}">
       <button class="sndp ${s.audio ? '' : 'wait'}" data-i="${i}" aria-label="Luister" style="${s.thumb ? `background-image:url('${s.thumb}')` : ''}">${s.audio ? '<svg viewBox="0 0 24 24"><path class="pl" d="M8 5v14l11-7z"/><path class="pa" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>' : s.error ? '<b>!</b>' : '<i class="spin"></i>'}</button>
       <div class="sm"><b>${esc(s.original ? 'Origineel geluid' : s.song || 'Geluid')}</b><span>${esc(s.artist || '')}</span>
@@ -321,7 +331,7 @@ function renderSounds() {
         ${s.n_accounts ? `<span class="kv">In je niche: ${s.n_accounts} ${s.n_accounts === 1 ? 'account' : 'accounts'} · ${s.uses}× gebruikt${s.lift && s.lift >= 1.5 ? ` · beste reel ${String(s.lift).replace('.', ',')}× normaal` : ''}${s.age_d != null ? ' · ' + fmtAge(s.age_d) : ''}</span>` : ''}
         ${s.why ? `<span class="why">${esc(s.why)}</span>` : ''}${!s.audio && s.error ? `<span class="why err">Kon het geluid niet ophalen. Kies je deze, dan probeer ik het opnieuw.</span>` : ''}</div></div>`).join('')
     : `<div class="partner">${PIM('idle')}<p class="hint">${esc(SND.empty || 'Geen trending geluiden gevonden.')}</p></div>`;
-  h += `<div class="sndgo">${L.length ? `<button class="btn primary wide" id="sndGo">Maak met dit geluid</button>` : ''}<button class="btn wide ${L.length ? 'ghost' : 'primary'}" id="sndNone">Zonder muziek maken</button></div>`;
+  h += `<div class="sndgo">${L.length ? `<button class="btn primary wide" id="sndGo">${SND.selectOnly ? 'Kies dit geluid' : 'Maak met dit geluid'}</button>` : ''}<button class="btn wide ${L.length ? 'ghost' : 'primary'}" id="sndNone">${SND.selectOnly ? 'Geen muziek kiezen' : 'Zonder muziek maken'}</button></div>`;
   $('#sndBody').innerHTML = h;
   $$('#sndBody .sndc').forEach(c => c.onclick = () => { SND.pick = +c.dataset.i; haptic('light'); $$('#sndBody .sndc').forEach(x => x.classList.toggle('on', x === c)); });
   $$('#sndBody .sndp').forEach(b => b.onclick = () => {
@@ -334,7 +344,9 @@ function renderSounds() {
   $('#sndNone').onclick = () => go(null);
   function go(s) {
     const b = {...SND.body}; if (s) b.sound = {id: s.id, song: s.song, artist: s.artist, original: s.original, link: s.link, from: s.from, code: s.code};
-    closeSounds(); startMake(b);
+    closeSounds();
+    if (SND.selectOnly) { MK_SOUND = b.sound || null; mkState(); return; }
+    startMake(b);
   }
 }
 function pollSounds() {
@@ -356,7 +368,7 @@ function itemSound(it) {
   const s = it.sound;
   return `<div class="sec"><h3>Geluid</h3><div class="box sndbox"><p><b>${esc(s.original ? 'Origineel geluid' : s.song)}</b><br><span class="kv">${esc(s.artist || '')}${s.from ? ` · o.a. gebruikt door @${esc(s.from)}` : ''}</span></p>
     <div class="row"><button class="btn small" id="itCopySnd">Kopieer naam</button>${s.link ? `<a class="btn small ghost" href="${esc(s.link)}" target="_blank" rel="noopener">Open geluid in Instagram</a>` : ''}</div>
-    <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? 'De reel is op dit geluid geknipt. Kies het in Instagram onder je video; het stuk dat de meeste mensen gebruiken staat daar meestal al klaar.' : 'Zet dit geluid onder je carousel in Instagram.'}</p></div></div>`;
+    <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' ? 'Je stem blijft in de download. Voeg dit geluid in Instagram toe en zet de muziek zacht.' : 'De reel is op dit geluid geknipt. Kies het in Instagram onder je video; het stuk dat de meeste mensen gebruiken staat daar meestal al klaar.') : 'Zet dit geluid onder je carousel in Instagram.'}</p></div></div>`;
 }
 async function copySound(m) { const t = m.original ? `${m.artist} original audio` : `${m.song} ${m.artist}`; try { await navigator.clipboard.writeText(t.trim()); toast('Geluid gekopieerd'); } catch (e) { toast(t); } }
 
@@ -567,7 +579,7 @@ function renderItem(it) {
   }
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
-  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.voice ? '<p class="subtle">Met je eigen stem, die zit ook in de download.</p>' : it.sound && it.media.preview ? `<p class="subtle">Voorbeeld op ${esc(soundName(it.sound))}. Je download is stil: kies dit geluid in Instagram.</p>` : it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
+  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.voice ? `<p class="subtle">Met je eigen stem, die zit ook in de download.${it.sound ? ' Voeg de gekozen muziek in Instagram toe.' : ''}</p>` : it.sound && it.media.preview ? `<p class="subtle">Voorbeeld op ${esc(soundName(it.sound))}. Je download is stil: kies dit geluid in Instagram.</p>` : it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
   if (has && it.sound) h += itemSound(it);
   if (has && reel) h += checkView(it);
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
