@@ -71,7 +71,13 @@ function edPush() { ED.hist.push(snap()); if (ED.hist.length > 80) ED.hist.shift
 function edUndo() { const h = ED.hist.pop(); if (!h) return; ED.fut.push(snap()); restore(h); afterHistory(); }
 function edRedo() { const h = ED.fut.pop(); if (!h) return; ED.hist.push(snap()); restore(h); afterHistory(); }
 function afterHistory() { ED.sel = null; undoState(); closePanel(); redraw(); edSeek(Math.min(ED.T, ED.dur)); }
-function undoState() { $('#edUndo').disabled = !ED.hist.length; $('#edRedo').disabled = !ED.fut.length; }
+function undoState() {
+  const locked = ED.loading || ED.saving;
+  $('#edUndo').disabled = !!locked || !ED.hist.length; $('#edRedo').disabled = !!locked || !ED.fut.length;
+  $('#edDone').disabled = !!locked || !ED.dirty; $('#edAI').disabled = !!locked;
+  $('#edStatus').textContent = ED.loading ? 'Laden…' : ED.saving ? 'Opslaan…' : ED.dirty ? 'Niet-opgeslagen wijzigingen' : 'Opgeslagen';
+  $('#editor').classList.toggle('saving', !!locked);
+}
 function fitBlocks(oldDur) {   // keep text inside the reel when its length changes; a block that ran to the end keeps doing so
   edLayout();
   ED.blocks.forEach(b => { if (b.t1 >= oldDur - 0.05) b.t1 = ED.dur; b.t1 = Math.min(b.t1, ED.dur); b.t0 = Math.min(b.t0, Math.max(0, b.t1 - 0.3)); });
@@ -79,9 +85,11 @@ function fitBlocks(oldDur) {   // keep text inside the reel when its length chan
 
 /* ---------- open / close / save ---------- */
 async function openEditor(it) {
-  Object.assign(ED, {it, hist: [], fut: [], dirty: false, T: 0, sel: null, PX: 64});
-  $('#editor').classList.remove('hidden'); undoState(); closePanel();
+  const token = (ED.openToken || 0) + 1;
+  Object.assign(ED, {it, hist: [], fut: [], dirty: false, T: 0, sel: null, PX: 64, loading:true, saving:false, openToken:token});
+  $('#editor').classList.remove('hidden'); document.body.classList.add('editing'); undoState(); closePanel();
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
+  if (ED.openToken !== token || $('#editor').classList.contains('hidden')) return;
   const p = it.plan, raw = [...(p.shots || [])].sort((a, b) => a.t0 - b.t0), dur = +p.dur;
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: Math.max(0.2, (i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
@@ -91,7 +99,7 @@ async function openEditor(it) {
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
   const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
-  redraw(); edSeek(0); warmCopies();
+  ED.loading = false; undoState(); redraw(); edSeek(0); warmCopies();
 }
 async function warmCopies() {   // make sure every clip of this reel has its editor copy, in timeline order, before playback reaches it
   const seen = new Set();
@@ -102,14 +110,16 @@ async function warmCopies() {   // make sure every clip of this reel has its edi
   }
 }
 function closeEditor(force) {
+  if (!force && ED.saving) return;
   if (!force && ED.dirty && !confirm('Je wijzigingen weggooien?')) return;
-  edPause(); $('#editor').classList.add('hidden');
+  edPause(); $('#editor').classList.add('hidden'); document.body.classList.remove('editing'); ED.loading = false; ED.openToken++;
   ['#edA', '#edB', '#edAudio'].forEach(s => { const v = $(s); v.pause(); v.removeAttribute('src'); v.dataset.url = ''; v.load(); });
 }
 async function saveEditor() {
+  if (ED.loading || ED.saving || !ED.dirty) return;
   const bad = ED.shots.findIndex(s => !clipOf(s));
   if (bad >= 0) { select('shot', bad); return toast(`Clip ${bad + 1} staat niet meer in je library. Vervang hem.`); }
-  edPause(); $('#edDone').disabled = true;
+  edPause(); ED.saving = true; undoState();
   try {
     await put(`/api/items/${ED.it.id}/timeline`, {render: true, text_size: ED.size,
       shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
@@ -117,7 +127,7 @@ async function saveEditor() {
       blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, layers: layersOut(b.layers)}))});
     ED.dirty = false; closeEditor(true); toast('Opslaan en renderen…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
-  $('#edDone').disabled = false;
+  ED.saving = false; undoState();
 }
 
 /* ---------- preview ---------- */
@@ -476,6 +486,7 @@ const TOOLS = {
 const selLayer = () => ED.sel?.type === 'layer' ? ED.blocks[ED.sel.i]?.layers?.[ED.sel.j] : null;
 function drawTools() {
   const kind = ED.sel?.type || 'none';
+  $('#edContext').textContent = kind === 'shot' ? `Clip ${ED.sel.i + 1} · ${n1(ED.shots[ED.sel.i]?.len || 0)} s` : kind === 'block' ? `Tekst ${ED.sel.i + 1}` : kind === 'layer' ? 'Extra tekst' : 'Tik op een clip of tekst in de tijdlijn om te bewerken';
   const fxOn = (selLayer() || (kind === 'block' && ED.blocks[ED.sel.i]) || {}).fx;
   const blk = kind === 'block' ? ED.blocks[ED.sel.i] : null;
   const items = TOOLS[kind].filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
@@ -505,7 +516,7 @@ function tool(k) {
     edPush(); b.size = Math.max(16, Math.min(200, Math.round((b.size || ED_SIZE[ED.size]) * (k === 'bbig' ? 1.15 : 1 / 1.15)))); return drawText(); }
   if (s) {
     if (k === 'split') {
-      const T = ED.T; if (T <= s.t0 + 0.15 || T >= s.t1 - 0.15) return toast('Zet de witte lijn op het punt waar je wilt knippen');
+      const T = ED.T; if (T <= s.t0 + 0.15 || T >= s.t1 - 0.15) return toast('Zet de tijdlijnmarkering op het punt waar je wilt knippen');
       edPush(); const a = T - s.t0, m = rateAt(i, T), nb = {...s, start: srcTime(i, T), len: s.len - a}; s.len = a;
       if (Array.isArray(s.speed)) { nb.speed = [m, s.speed[1]]; s.speed = [s.speed[0], m]; nb.ramp = nb.speed; s.ramp = s.speed; }
       ED.shots.splice(i + 1, 0, nb); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(T);
@@ -791,8 +802,14 @@ const C_SIZE = {small: 30, medium: 34, large: 52, xl: 72, xxl: 96};   // jobs.SI
 const CS = {it: null, slides: [], size: 'medium', i: 0, hist: [], fut: [], dirty: false};
 const cSnap = () => JSON.stringify({slides: CS.slides, size: CS.size, i: CS.i});
 function cPush() { CS.hist.push(cSnap()); if (CS.hist.length > 80) CS.hist.shift(); CS.fut = []; CS.dirty = true; cUndoState(); }
-function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); CS.lsel = null; }
-function cUndoState() { $('#cUndo').disabled = !CS.hist.length; $('#cRedo').disabled = !CS.fut.length; }
+function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); CS.lsel = null; CS.tile = null; CS.tsel = false; }
+function cUndoState() {
+  const locked = CS.loading || CS.saving;
+  $('#cUndo').disabled = !!locked || !CS.hist.length; $('#cRedo').disabled = !!locked || !CS.fut.length;
+  $('#cDone').disabled = !!locked || !CS.dirty; $('#cAI').disabled = !!locked;
+  $('#cStatus').textContent = CS.loading ? 'Laden…' : CS.saving ? 'Opslaan…' : CS.dirty ? 'Niet-opgeslagen wijzigingen' : 'Opgeslagen';
+  $('#carEd').classList.toggle('saving', !!locked);
+}
 $('#cUndo').onclick = () => { const h = CS.hist.pop(); if (!h) return; CS.fut.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
 $('#cRedo').onclick = () => { const h = CS.fut.pop(); if (!h) return; CS.hist.push(cSnap()); cRestore(h); cUndoState(); cDraw(); };
 const cClip = s => ED.lib[s.grid ? s.grid[0]?.clip_id : s.clip_id];
@@ -819,26 +836,28 @@ function gTextTile(s) {
 }
 
 async function openCarousel(it) {
-  Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium'});
+  const token = (CS.openToken || 0) + 1;
+  Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium', group:'text', loading:true, saving:false, openToken:token});
   CS.tp = it.plan.template === 'textpost' ? {handle: (typeof BRAND !== 'undefined' && BRAND.ig_handle) || it.plan.handle || '', name: it.plan.name || '', avatar: '/media/brand/avatar.jpg?v=' + Math.floor(Date.now() / 60000)} : null;
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
                                              sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, layers: layerCopy(s.layers),
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
-  cDraw();
+  if (CS.openToken !== token || $('#carEd').classList.contains('hidden')) return;
+  CS.loading = false; cUndoState(); cDraw();
 }
 function closeCarousel(force) {
+  if (!force && CS.saving) return;
   if (!force && CS.dirty && !confirm('Je wijzigingen weggooien?')) return;
-  $('#carEd').classList.add('hidden'); document.body.classList.remove('editing');
+  $('#carEd').classList.add('hidden'); document.body.classList.remove('editing'); CS.loading = false; CS.openToken++;
   const v = $('#cV'); v.pause(); v.src = ''; v.dataset.url = '';
 }
 function cDraw() { cPreview(); cStripDraw(); cToolsDraw(); }
 function cPreview() {
   const s = CS.slides[CS.i], v = $('#cV'), g = $('#cGrid');
   if (s?.grid && CS.tile != null && !s.grid[CS.tile]) CS.tile = null;
-  $('#cCount').textContent = !CS.slides.length ? '' : s?.grid ? (CS.tile != null ? `Vak ${CS.tile + 1} van ${s.grid.length} · knijp of sleep om te verplaatsen` : 'Tik een vak om die foto te vervangen of te verschuiven · houd vast en sleep om te wisselen')
-    : `Slide ${CS.i + 1} van ${CS.slides.length}`;
+  $('#cCount').textContent = !CS.slides.length ? '' : `Slide ${CS.i + 1} van ${CS.slides.length}` + (s?.grid && CS.tile != null ? ` · Vak ${CS.tile + 1} van ${s.grid.length}` : '');
   if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cText').innerHTML = ''; return; }
   const lk = $('#cLook');
   if (s.grid) { const [gc, gr] = gShape(s);
@@ -970,7 +989,7 @@ $('#cFrame').addEventListener('pointerdown', e => {
       CS.moved = Date.now(); CF = null; CP.clear(); cPreview(); cToolsDraw(); cStripDraw(); return;
     }
     if (CF.pushed) { CS.moved = Date.now(); cPreview(); cToolsDraw(); }
-    else if (box) { const k = +box.dataset.k; CS.tile = CS.tile === k ? null : k; CS.moved = Date.now(); $('#cPanel').classList.add('hidden'); cPreview(); cToolsDraw(); }   // tap a tile: select / deselect
+    else if (box) { const k = +box.dataset.k; CS.tile = CS.tile === k ? null : k; CS.group = 'media'; CS.lsel = null; CS.tsel = false; CS.moved = Date.now(); $('#cPanel').classList.add('hidden'); cPreview(); cToolsDraw(); }   // tap a tile: select / deselect
     CF = null;
   };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
@@ -978,9 +997,9 @@ $('#cFrame').addEventListener('pointerdown', e => {
 function cStripDraw() {
   $('#cStrip').innerHTML = CS.slides.map((s, i) => { const c = cClip(s);
     const u = c && (s.grid ? lookUrl(s.grid[0].clip_id, s.grid[0].t, 104, 138) : lookUrl(s.clip_id, s.t, 104, 138));
-    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" style="${u ? `background-image:url('${u}')` : ''}"><i>${i + 1}</i></button>`; }).join('')
+    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" aria-label="Slide ${i+1}" ${i === CS.i ? 'aria-current="true"' : ''} style="${u ? `background-image:url('${u}')` : ''}"><i>${i + 1}</i></button>`; }).join('')
     + (CS.slides.length < 20 ? `<button class="c-th c-plus" id="cPlus" aria-label="Slide toevoegen">${svg(IC.plus)}</button>` : '');
-  $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; CS.tile = null; CS.lsel = null; $('#cPanel').classList.add('hidden'); cDraw(); });
+  $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; CS.tile = null; CS.lsel = null; CS.tsel = false; $('#cPanel').classList.add('hidden'); cDraw(); });
   if ($('#cPlus')) $('#cPlus').onclick = cAdd;
   $('#cStrip .sel')?.scrollIntoView({inline: 'center', block: 'nearest'});
 }
@@ -989,6 +1008,12 @@ const L_TOOLS = [['ledit', 'Bewerk', IC.edit], ['lsmall', 'Kleiner', IC.size], [
 const cLayer = () => CS.lsel == null ? null : CS.slides[CS.i]?.layers?.[CS.lsel] || null;
 function cToolsDraw() {
   const s = CS.slides[CS.i], tg = cTgt(), c = tg ? ED.lib[tg.clip_id] : null, L = cLayer();
+  const group = CS.group || 'text';
+  $('#cGroups').classList.toggle('hidden', !!L);
+  $$('#cGroups button').forEach(b => {
+    const active=b.dataset.group===group; b.classList.toggle('on',active); b.setAttribute('aria-pressed',String(active));
+  });
+  $('#cContext').textContent = L ? 'Extra tekst' : s?.grid && group === 'media' && CS.tile == null ? 'Tik op een vak om het beeld te bewerken' : s?.grid && CS.tile != null ? `Vak ${CS.tile + 1} geselecteerd` : group === 'slide' ? 'Verplaats of verwijder deze slide' : group === 'media' ? 'Pas het beeld op deze slide aan' : 'Bewerk de tekst op deze slide';
   if (L) {   // an extra text is selected: its own tools
     $('#cTools').innerHTML = `<button class="bk" data-tool="lback" aria-label="Terug">${svg(IC.back)}</button>` + L_TOOLS.map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'lfx' && L.fx ? 'on' : ''}">${svg(ic)}<span>${l}</span></button>`).join('');
     $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
@@ -998,12 +1023,14 @@ function cToolsDraw() {
   $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ...(s?.fx ? [] : [['addl', 'Tekst +', IC.addt]]), ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
     .filter(([k]) => k !== 'fill' || (c && (tg.sc || tg.px != null || tg.py != null)))
     .filter(([k]) => !(s?.grid && CS.tile == null && k === 'replace'))
+    .filter(([k]) => ({text:['text','addl','fx','size'],media:['replace','fill','moment'],slide:['left','right','del']})[group].includes(k))
     .map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && s?.fx ? 'on' : ''}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
   $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
 }
+$$('#cGroups [data-group]').forEach(b => b.onclick = () => { CS.group = b.dataset.group; $('#cPanel').classList.add('hidden'); cToolsDraw(); });
 function cAdd() {
   pickClip(c => { cPush(); const at = Math.min(CS.slides.length, CS.i + 1);
-    CS.slides.splice(at, 0, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), lines: [], y: null, size: null, grid: null}); CS.i = at; cDraw(); },
+    CS.slides.splice(at, 0, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), lines: [], y: null, size: null, grid: null}); CS.i = at; CS.tile = null; CS.lsel = null; CS.tsel = false; CS.group = 'text'; cDraw(); },
     null, {title: 'Slide toevoegen'});
 }
 function cTool(k) {
@@ -1078,7 +1105,7 @@ $('#cText').addEventListener('pointerdown', e => {
       mv => { if (!mv && was) { CS.moved = Date.now(); cTool('ledit'); } else done(mv); });
   }
   const wasSel = CS.tsel;
-  if (CS.lsel != null || !CS.tsel) { CS.lsel = null; CS.tsel = true; selIn($('#cText'), el); cToolsDraw(); }
+  if (CS.lsel != null || !CS.tsel) { CS.lsel = null; CS.tsel = true; CS.group = 'text'; selIn($('#cText'), el); cToolsDraw(); }
   if (collage) {   // collage text: free, with magnets in the middle of every photo and of the collage
     const [gc, gr] = gShape(s), tt = gTextTile(s);
     const start = tt != null ? {x: (tt % gc + 0.5) / gc, y: (Math.floor(tt / gc) + 0.5) / gr} : s.tt === -1 ? {x: s.x ?? 0.5, y: s.y ?? 0.5} : {x: 0.5, y: s.y ?? 0.5};
@@ -1104,22 +1131,23 @@ $('#cText').addEventListener('pointerdown', e => {
 $('#cFrame').addEventListener('click', e => { if (Date.now() - (CS.moved || 0) < 400 || e.target.closest('[data-k]')) return; if (!e.target.closest('.ed-blk') && CS.slides[CS.i] && !CS.slides[CS.i].lines.length) cTool('text'); });
 /* a tap on anything that is not a tile, the text, a tool or a panel clears the selection (red tile frame, white text frame) */
 $('#carEd').addEventListener('click', e => {
-  if (!e.target.isConnected || e.target.closest('#cGrid [data-k], .ed-blk, #cTools, #cPanel, .ed-top, #cStrip [data-i]') || Date.now() - (CS.moved || 0) < 400) return;   // a tool button that redrew itself is no longer in the page
+  if (!e.target.isConnected || e.target.closest('#cGrid [data-k], .ed-blk, #cTools, #cPanel, #cGroups, .ed-top, #cStrip [data-i]') || Date.now() - (CS.moved || 0) < 400) return;   // a tool button that redrew itself is no longer in the page
   if (CS.tile == null && !CS.tsel && CS.lsel == null) return;
   CS.tile = null; CS.tsel = false; CS.lsel = null; $('#cPanel').classList.add('hidden'); cPreview(); cToolsDraw();
 });
 $('#cBack').onclick = () => closeCarousel();
 $('#cDone').onclick = async () => {
+  if (CS.loading || CS.saving || !CS.dirty) return;
   const bad = CS.slides.findIndex(s => s.grid ? s.grid.some(g => !ED.lib[g.clip_id]) : !cClip(s));
   if (bad >= 0) { CS.i = bad; cDraw(); return toast(`Slide ${bad + 1} staat niet meer in je library. Vervang hem.`); }
-  $('#cDone').disabled = true;
+  CS.saving = true; cUndoState();
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
       slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, layers: layersOut(s.layers),
         ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, x: s.x, y: s.y, w: s.w, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
     CS.dirty = false; closeCarousel(true); toast('Opslaan en opnieuw maken…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
-  $('#cDone').disabled = false;
+  CS.saving = false; cUndoState();
 };
 addEventListener('resize', () => { if (!$('#carEd').classList.contains('hidden')) cPreview(); });
 /* the frame settles its size after the editor opens (toolbar, strip, safe areas): photo framing and texts were then laid out
@@ -1129,3 +1157,74 @@ if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(() => { const w = $('#cFrame').clientWidth; if (w && w !== cw && !$('#carEd').classList.contains('hidden') && !TPZ.on && !CF) { cw = w; cPreview(); } }).observe($('#cFrame'));
   new ResizeObserver(() => { const w = $('#edFrame').clientWidth; if (w && w !== ew && !$('#editor').classList.contains('hidden') && !TPZ.on) { ew = w; drawText(ED.T, true); } }).observe($('#edFrame'));
 }
+
+
+/* AI revisions from inside the editor: use the existing feedback worker, not a second render path.
+   A separate recoverable local draft avoids colliding with the item detail's recorder. */
+let AI_EDIT = null;
+function openAIEdit(kind) {
+  const model = kind === 'reel' ? ED : CS;
+  if (!model.it || model.loading || model.saving || AI_EDIT) return;
+  if (model.dirty) return toast('Bewaar eerst je handmatige wijzigingen en open de editor opnieuw voor AI edit.');
+  edPause();
+  const item = model.it, overlay = $('#edAIOverlay'), key = 'editor-feedback:' + item.id;
+  const session = {kind, item, model, key, capture:null, sending:false};
+  AI_EDIT = session;
+  overlay.innerHTML = `<div class="ed-ai-card">
+    <div class="ed-ai-head"><h2 id="edAITitle">Aanpassen met AI</h2><button class="ed-ai-close" type="button" aria-label="Sluiten">×</button></div>
+    <p class="hint">Vertel wat anders moet. Controleer je tekst voordat je de nieuwe versie laat maken.</p>
+    <div class="ed-ai-voice"><button class="mic hero" id="edAIRec" type="button" aria-label="Instructie inspreken"><i class="lvl"></i>${MIC}</button><p class="hint" id="edAIHint" aria-live="polite">Tik om je instructie in te spreken</p></div>
+    <label class="ed-ai-label" for="edAIText">Je instructie</label><textarea id="edAIText" rows="4" placeholder="${kind === 'reel' ? 'Maak clip 2 korter en pas de hook aan…' : 'Gebruik een ander beeld op slide 2 en maak de tekst korter…'}"></textarea>
+    <p id="edAIError" class="err" role="status"></p>
+    <button class="btn primary wide" id="edAISend" disabled type="button">Pas aan en maak opnieuw</button>
+    <p class="hint">Postmade gebruikt de laatst opgeslagen versie als uitgangspunt.</p>
+  </div>`;
+  const host = $(kind === 'reel' ? '#editor' : '#carEd'); host.inert = true;
+  overlay.classList.remove('hidden');
+  const input = $('#edAIText'), btn = $('#edAISend'), close = overlay.querySelector('.ed-ai-close'), rec = $('#edAIRec');
+  try { input.value = localStorage.getItem(key) || ''; } catch {}
+  const sync = (status = session.capture?.state() || {busy:true}) => {
+    if (AI_EDIT !== session) return;
+    const locked = session.sending || status.busy || status.recording;
+    btn.disabled = !!(locked || status.pending || !input.value.trim());
+    close.disabled = !!locked;
+    input.disabled = session.sending;
+    if (session.sending) rec.disabled = true;
+  };
+  const dispose = () => {
+    if (!session.capture?.dispose()) return false;
+    host.inert = false; overlay.classList.add('hidden'); overlay.innerHTML = ''; AI_EDIT = null; return true;
+  };
+  close.onclick = () => {
+    if (session.sending || session.capture?.state().busy || session.capture?.state().recording) return;
+    if (dispose()) $(kind === 'reel' ? '#edAI' : '#cAI').focus();
+  };
+  input.addEventListener('input', () => { try { localStorage.setItem(key,input.value); } catch {} sync(); });
+  session.capture = capture.bind(rec,input,$('#edAIHint'),{key,onState:sync});
+  sync();
+  btn.onclick = async () => {
+    const status = session.capture.state(), feedback = input.value.trim();
+    if (session.sending || status.busy || status.recording || status.pending || !feedback || model.dirty) return;
+    session.sending = true; sync(); btn.textContent = 'Instructie versturen…'; $('#edAIError').textContent = '';
+    try {
+      const current = await api('/api/items/' + encodeURIComponent(item.id));
+      if (current.version !== item.version || BUSY.includes(current.status)) throw new Error('Deze post is intussen gewijzigd of bezig. Sluit de editor en open de nieuwste versie.');
+      await post('/api/items/' + encodeURIComponent(item.id) + '/feedback', {text:feedback});
+    } catch (e) {
+      session.sending = false; rec.disabled = false; btn.textContent = 'Pas aan en maak opnieuw'; $('#edAIError').textContent = e.message; sync(); return;
+    }
+    try { localStorage.removeItem(key); } catch {}
+    session.sending = false; dispose();
+    if (kind === 'reel') closeEditor(true); else closeCarousel(true);
+    toast('AI verwerkt je instructie…');
+    refreshOpen(true).catch(e => toast('Instructie verstuurd. Vernieuw de post om de voortgang te zien.'));
+  };
+  close.focus();
+}
+$('#edAI').onclick = () => openAIEdit('reel');
+$('#cAI').onclick = () => openAIEdit('carousel');
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && AI_EDIT && !$('#edAIOverlay').classList.contains('hidden')) {
+    e.preventDefault(); $('#edAIOverlay .ed-ai-close')?.click();
+  }
+});

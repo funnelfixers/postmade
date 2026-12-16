@@ -7,18 +7,18 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Postmade</title>
-<link rel="icon" href="/static/favicon.png">
-<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-<link rel="manifest" href="/static/manifest.json">
+<link rel="icon" href="/static/favicon-creative.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-creative.png">
+<link rel="manifest" href="/static/manifest.json?v=2">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=29">
-<link rel="stylesheet" href="/static/editor.css?v=17">
+<link rel="stylesheet" href="/static/app.css?v=30">
+<link rel="stylesheet" href="/static/editor.css?v=18">
 <link rel="stylesheet" href="/static/feel.css?v=1">
 </head>
 <body>
 <div id="login" class="login hidden">
   <form id="loginForm">
-    <div class="brand big"><span class="mark"><svg class="pim idle" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg></span><div><b>postmade</b><em>Your personal content studio.</em></div></div>
+    <div class="brand big"><span class="mark"><svg class="pim idle" viewBox="0 0 48 48" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M12 5H32L42 15V24L32 34H22L18 43H6Z"/><path class="pe" d="M21 13V27L33 20Z"/></g></svg></span><div><b>postmade</b><em>Your personal content studio.</em></div></div>
     <input type="password" name="password" placeholder="Wachtwoord" autocomplete="current-password" required>
     <button class="btn primary" type="submit">Inloggen</button>
     <p class="err" id="loginErr"></p>
@@ -26,7 +26,7 @@
 </div>
 
 <main id="app" class="hidden">
-  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg></span><b>postmade</b><button class="keywarn hidden" id="keyWarn" type="button">Keys ontbreken</button><button class="profile-btn" data-tab="brand" type="button" aria-label="Merk en instellingen" title="Merk en instellingen"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></button></div>
+  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="0 0 48 48" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M12 5H32L42 15V24L32 34H22L18 43H6Z"/><path class="pe" d="M21 13V27L33 20Z"/></g></svg></span><b>postmade</b><button class="keywarn hidden" id="keyWarn" type="button">Keys ontbreken</button><button class="profile-btn" data-tab="brand" type="button" aria-label="Merk en instellingen" title="Merk en instellingen"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></button></div>
 
   <!-- MAAK -->
   <section id="tab-make" class="tab">
@@ -234,31 +234,35 @@
 <div id="reveal" class="rv hidden" role="dialog" aria-label="Je post staat klaar"></div>
 <div id="toast" class="toast"></div>
 <div id="editor" class="ed hidden">
-  <header class="ed-top"><button id="edBack" class="ed-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><span class="sp"></span>
+  <header class="ed-top"><button id="edBack" class="ed-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><div class="ed-heading"><b>Reel editor</b><span id="edStatus">Alle wijzigingen opgeslagen</span></div><span class="sp"></span><button id="edAI" class="ed-ai" type="button" aria-label="Reel met AI aanpassen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>AI edit</span></button>
     <button id="edUndo" class="ed-ic" aria-label="Ongedaan maken"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
     <button id="edRedo" class="ed-ic" aria-label="Opnieuw"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
-    <button id="edDone" class="btn small primary">Klaar</button></header>
+    <button id="edDone" class="btn small primary">Bewaar</button></header>
   <div class="ed-stage"><div class="ed-frame" id="edFrame"><div class="ed-bg" id="edBg"></div><video id="edA" class="on" muted playsinline preload="auto"></video><video id="edB" muted playsinline preload="auto"></video>
     <div class="ed-vig"></div><div class="ed-guide"></div><div class="ed-text" id="edText"></div></div><audio id="edAudio" preload="auto"></audio></div>
   <div class="ed-ctl"><span class="ed-time"><b id="edT">0,0</b> / <span id="edDur"></span></span>
     <button id="edPlay" class="ed-playbtn" aria-label="Afspelen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></button>
     <button id="edSound" class="ed-ic small hidden" aria-label="Geluid"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button></div>
   <div class="ed-tlw"><div class="ed-tl" id="edTl"><div class="ed-ruler" id="edRuler"></div><div class="ed-track" id="edShots"></div><div class="ed-track txt" id="edBlocks"></div></div><div class="ed-head"></div></div>
+  <aside class="ed-sidebar"><div class="ed-context" id="edContext" aria-live="polite"></div>
   <div class="ed-panel hidden" id="edPanel"></div>
-  <nav class="ed-tools" id="edTools"></nav>
+  <nav class="ed-tools" id="edTools" aria-label="Reel bewerken"></nav></aside>
 </div>
 <div id="carEd" class="ed car hidden">
-  <header class="ed-top"><button id="cBack" class="ed-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><span class="sp"></span>
+  <header class="ed-top"><button id="cBack" class="ed-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><div class="ed-heading"><b>Carousel editor</b><span id="cStatus">Alle wijzigingen opgeslagen</span></div><span class="sp"></span><button id="cAI" class="ed-ai" type="button" aria-label="Carousel met AI aanpassen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>AI edit</span></button>
     <button id="cUndo" class="ed-ic" aria-label="Ongedaan maken"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
     <button id="cRedo" class="ed-ic" aria-label="Opnieuw"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
-    <button id="cDone" class="btn small primary">Klaar</button></header>
+    <button id="cDone" class="btn small primary">Bewaar</button></header>
   <div class="ed-stage c-stage"><div class="ed-frame c-frame" id="cFrame"><video id="cV" muted playsinline preload="auto"></video><img id="cLook" class="c-look" alt=""><div class="c-grid" id="cGrid"></div>
     <div class="ed-guide"></div><div class="ed-text" id="cText"></div></div></div>
   <div class="c-count" id="cCount"></div>
   <div class="c-strip" id="cStrip"></div>
+  <aside class="ed-sidebar"><div class="ed-context" id="cContext" aria-live="polite"></div>
+  <div class="ed-groups" id="cGroups" aria-label="Bewerkingscategorieën"><button type="button" data-group="text" class="on">Tekst</button><button type="button" data-group="media">Beeld</button><button type="button" data-group="slide">Slide</button></div>
   <div class="ed-panel hidden" id="cPanel"></div>
-  <nav class="ed-tools" id="cTools"></nav>
+  <nav class="ed-tools" id="cTools" aria-label="Carousel bewerken"></nav></aside>
 </div>
+<div id="edAIOverlay" class="ed-ai-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="edAITitle"></div>
 <div id="edTextEd" class="ed-texted hidden">
   <div class="ed-tx-top"><button id="edTxCancel" class="btn small ghost">Annuleer</button><button id="edTxOk" class="btn small primary">Gereed</button></div>
   <textarea id="edTx" rows="4" placeholder="Typ je tekst"></textarea>
@@ -271,8 +275,8 @@
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
 <script src="/static/feel.js?v=1"></script>
-<script src="/static/capture.js?v=2"></script>
-<script src="/static/app.js?v=40"></script>
-<script src="/static/editor.js?v=22"></script>
+<script src="/static/capture.js?v=3"></script>
+<script src="/static/app.js?v=41"></script>
+<script src="/static/editor.js?v=23"></script>
 </body>
 </html>
