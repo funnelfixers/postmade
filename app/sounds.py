@@ -190,6 +190,16 @@ def _trend_best(s):
     c, t = max(s['trend'].items(), key=lambda kv: kv[1]['per_day'])
     return {'country': c, 'reels': t['reels'], 'per_day': t['per_day'], 'pos': t.get('pos'), 'creators': t.get('creators')}
 
+# December charts can be dominated by holiday tracks. Keep the actual chart
+# intact, but default discovery to non-seasonal sounds from already collected data.
+_HOLIDAY = re.compile(r"\b(?:christmas|xmas|kerst(?:mis|muziek)?|navidad|no[eë]l|weihnacht\w*|hanukkah|sinterklaas|jingle bells?|santa(?: claus| tell me| baby)?|mistletoe|sleigh ride|winter wonderland|let it snow|silent night|holy night|deck the halls|white christmas|little drummer boy|little saint nick|happy holidays|happy holiday|holiday season|rockin['’]?(?:g)? around(?: the tree)?|underneath the tree|the christmas tree|run rudolph run|rudolph|frosty the snowman|snowman|nutcracker|carol of the bells|the first noel|do they know it['’]?s christmas|god rest ye|joy to the world|hark the herald|all i want for christmas|silver bells|baby it['’]?s cold outside|auld lang syne|new year['’]?s eve|i wish it could be christmas|fairytale of new york|o come all ye faithful|o come o come emmanuel)\b", re.I)
+def is_seasonal(s):
+    tag = db.get('sound_tags', key(s['id'])) or {}
+    return bool(tag.get('seasonal') or _HOLIDAY.search(str(s.get('song') or '')))
+
+def seasonal_request(text):
+    return bool(_HOLIDAY.search(str(text or '')))
+
 def view(s, why=None):
     """What the app shows of one sound."""
     a = ready(s['id']); m = db.get('sounds', key(s['id'])) or {}
@@ -200,7 +210,7 @@ def view(s, why=None):
             'from': s['posts'][0][3] if s['posts'] else None, 'code': s['posts'][0][1] if s['posts'] else None,
             'audio': '/media/' + os.path.relpath(a, config.DATA) if a else None, 'dur': m.get('dur'),
             'error': m.get('error') if not a else None, 'why': why, 'bpm': m.get('bpm'),
-            **sound_tags(s['id']), 'favorite': bool(db.get('sound_favs', key(s['id'])))}
+            **sound_tags(s['id']), 'seasonal': is_seasonal(s), 'favorite': bool(db.get('sound_favs', key(s['id'])))}
 
 def _line(i, s):
     t = _trend_best(s)
@@ -214,6 +224,8 @@ def suggest(brand, text, n=SUGGEST):
     energy, fit with his brand); without Claude the best-ranked ones. Starts fetching their audio so he can listen."""
     maybe_trending()
     cands = candidates()
+    requested = seasonal_request(text)
+    if not requested: cands = [s for s in cands if not is_seasonal(s)]
     if not cands: return []
     picks = [(s, None) for s in cands[:n]]
     if len(cands) > n and (text or '').strip():
@@ -245,27 +257,28 @@ def sound_tags(sid):
     return {'genre': d.get('genre'), 'mood': d.get('mood')}
 
 def classify_bg(items):
-    if any(not db.get('sound_tags', key(x['id'])) for x in items):
+    if any('seasonal' not in (db.get('sound_tags', key(x['id'])) or {}) for x in items):
         threading.Thread(target=classify, args=(items,), daemon=True).start()
 
 def classify(items):
     if not _tag_lock.acquire(blocking=False): return
     try:
-        missing = [x for x in items if not db.get('sound_tags', key(x['id']))][:TOP_SOUNDS]
+        missing = [x for x in items if 'seasonal' not in (db.get('sound_tags', key(x['id'])) or {})][:TOP_SOUNDS]
         if not missing: return
-        state = db.get('settings', 'sound_classify') or {}
+        state = db.get('settings', 'sound_classify_v2') or {}
         if time.time() - (state.get('at') or 0) < TREND_TTL: return
-        db.put('settings', 'sound_classify', {'at': time.time()})
+        db.put('settings', 'sound_classify_v2', {'at': time.time()})
         from . import ai
         rows = '\n'.join(f"{i}. {x.get('song','')} — {x.get('artist','')} (original={x.get('original')})" for i,x in enumerate(missing))
         result = ai.claude_json('Classify music by title and artist metadata only. If uncertain, use Other. Never invent tempo or facts.',
-            [f"Choose one genre from {GENRES} and one mood from {MOODS}; these are approximate tags. Return JSON {{\"tags\":[{{\"i\":0,\"genre\":\"Ambient\",\"mood\":\"Calm\"}}]}}. Classify each index once.\n"+rows],
+            [f"Choose one genre from {GENRES} and one mood from {MOODS}; these are approximate tags. Return JSON {{\"tags\":[{{\"i\":0,\"genre\":\"Ambient\",\"mood\":\"Calm\",\"seasonal\":false}}]}}. Set seasonal true for Christmas, holiday carols and other explicitly seasonal music, false for ordinary songs. Classify each index once.\n"+rows],
             tries=1, max_tokens=2600, temperature=0)
         tags = {x.get('i'): x for x in result.get('tags', []) if isinstance(x, dict) and isinstance(x.get('i'), int)}
         for i, x in enumerate(missing):
             a = tags.get(i, {})
             db.put('sound_tags', key(x['id']), {'genre': a.get('genre') if a.get('genre') in GENRES else 'Other',
-                                                'mood': a.get('mood') if a.get('mood') in MOODS else 'Other'})
+                                                'mood': a.get('mood') if a.get('mood') in MOODS else 'Other',
+                                                'seasonal': a.get('seasonal') is True or bool(_HOLIDAY.search(str(x.get('song') or '')))})
     except Exception: traceback.print_exc()
     finally: _tag_lock.release()
 
@@ -299,7 +312,8 @@ def library():
         out.append(v)
     by_id = {x['id']:x for x in out}
     favorites = [by_id.get(d['sound']['id']) or view(d['sound']) for d in db.all('sound_favs') if d.get('sound')]
-    return {'sounds':out,'favorites':favorites,'updated':snapshot.get('at'),'genres':GENRES,'moods':MOODS}
+    niche = [view(s) for s in candidates() if s.get('niche') and not is_seasonal(s)][:30]
+    return {'sounds':out,'niche':niche,'favorites':favorites,'updated':snapshot.get('at'),'genres':GENRES,'moods':MOODS}
 
 def set_favorite(sid, enabled):
     k = key(sid)
