@@ -98,7 +98,7 @@ const MODE_GO = {concept: 'Maak concept', make: 'Maak het', remake: 'Maak na'};
 function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
-  $('#mkGo').disabled = segVal('mkFx') === 'talkinghead' ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
+  $('#mkGo').disabled = ['talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 
 /* ---------- content partner: one sharp question while the idea is vague, several posts from one long story ---------- */
@@ -158,7 +158,7 @@ function renderIdeas() {
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
   $('#options').classList.toggle('hidden',v==='concept');
-  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
+  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
   partnerState();
   $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
   $('#urlLbl').textContent = v === 'remake' ? 'Welke posts wil je namaken? Eén link per regel' : 'Eén Instagram-link als voorbeeld';
@@ -172,13 +172,15 @@ function formatLabel(){
 }
 seg('mkFmt',formatLabel); seg('mkFx', v => {
   formatLabel(); partnerState();
-  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || v === 'talkinghead') $('#mkFmt button[data-v=reel]').click();
-  $('#mkVid').classList.toggle('hidden', v !== 'talkinghead');
+  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
+  $('#mkVid').classList.toggle('hidden', !['talkinghead','cinematic-bold','cinematic-film'].includes(v));
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Tekstpost: one image
-  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (v === 'talkinghead' && !$('#mkUrls').value) { showUrls(false); }
-  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || v === 'talkinghead' || !$('#urlWrap').classList.contains('hidden'));
+  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
+  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'Wat gebeurde er deze week? Werk, bouwen, gezin, training… Ik pak de beelden van deze week uit je library.'
-    : v === 'talkinghead' ? 'Optioneel: iets voor de caption of de montage, bijv. waar je het over hebt of wat eruit moet.'
+    : v === 'cinematic-bold' ? 'Witte bold-ondertitels op het ritme van je stem. Kies je spreekvideo.'
+    : v === 'cinematic-film' ? 'Filmisch 4:3-kader met subtiele serif-ondertitels. Kies je spreekvideo.'
+    : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? 'Optioneel: iets voor de caption of de montage, bijv. waar je het over hebt of wat eruit moet.'
     : v === 'textpost' ? 'Typ je tekst. Hij komt als Threads-post op je foto, met je profielfoto en @naam. *Zo* maak je een woord lime.'
     : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Of schrijf hier je idee…';
   mkState();
@@ -259,9 +261,9 @@ $('#mkGo').onclick = async () => {
   const urls = igLinks();
   if($('#mkUrls').value.trim() && urls.length!==$('#mkUrls').value.trim().split(/\s+/).length) return $('#mkErr').textContent='Controleer je Instagram-link.';
   if(urls.length>1 && segVal('mkMode')!=='remake') return $('#mkErr').textContent='Kies één voorbeeld of kies Namaken voor een post per link.';
-  if(urls.length && ['btb','textpost','talkinghead'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Kies Vrij om een voorbeeld te gebruiken of verwijder de link.';
+  if(urls.length && ['btb','textpost','talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Kies Vrij om een voorbeeld te gebruiken of verwijder de link.';
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx')};
-  if (body.effect === 'talkinghead') { body.urls = []; body.clip = MK_VID; body.format = 'reel'; }
+  if (['talkinghead','cinematic-bold','cinematic-film'].includes(body.effect)) { body.urls = []; body.clip = MK_VID; body.format = 'reel'; }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
   if (soundFits(body)) return openSounds(body);
   await startMake(body);

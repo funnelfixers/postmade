@@ -52,6 +52,7 @@ const GRADED_F = 'brightness(.98) saturate(.95)';             // graded clips al
 const srcOf = c => c.graded || c.url;
 const edSrc = c => c.edit || srcOf(c);   // reel preview: the small fast-seeking copy (render.edit_copy); the full master made every cut stutter on a phone
 function fitOf(s, v) {
+  if (ED.it?.plan?.caption_style === 'cinematic-film' && !$('#editor').classList.contains('hidden')) return 'fill';
   if (s.fit) return s.fit;
   const c = clipOf(s), w = c?.w || v?.videoWidth, h = c?.h || v?.videoHeight;
   return w && h && Math.abs((w / h) / (9 / 16) - 1) > 0.08 ? 'fit' : 'fill';   // only clips that already are 9:16 fill the frame; the rest shows whole (same rule as the render)
@@ -59,7 +60,7 @@ function fitOf(s, v) {
 const ADJ_R = 1 / 3;   // per-clip correction is a third of the old range (render.ADJ_RANGE); the feed look lives on Merk
 function applyLook(v, k) {
   const s = ED.shots[k]; if (!s || !v) return;
-  const fit = fitOf(s, v), sc = s.sc || 1, px = s.px ?? 0.5, py = s.py ?? 0.5, a = s.adj || {};
+  const fit = ED.it?.plan?.caption_style === 'cinematic-film' ? 'fill' : fitOf(s, v), sc = s.sc || 1, px = s.px ?? 0.5, py = s.py ?? 0.5, a = s.adj || {};
   v.style.objectFit = fit === 'fit' ? 'contain' : 'cover';
   v.style.objectPosition = `${(s.flip ? 1 - px : px) * 100}% ${py * 100}%`;
   v.style.transformOrigin = '0 0';
@@ -103,6 +104,8 @@ async function openEditor(it) {
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
   ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
+  $('#edFrame').classList.toggle('cinematic-bold', p.caption_style === 'cinematic-bold');
+  $('#edFrame').classList.toggle('cinematic-film', p.caption_style === 'cinematic-film');
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
   const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
@@ -179,7 +182,7 @@ const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim()));
 /* the words as HTML; with an effect (fisheye) the server's exact render of them lies on top of the invisible words (render.text_png) */
 function textInner(b, size, sc, w) {
   if (!b.fx) return rowsHtml(b);
-  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b)}));
+  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
   return `<div class="fxw">${rowsHtml(b)}</div><img class="fx" src="/api/textfx.png?t=${q}" style="width:${1080 * sc}px" alt="">`;
 }
 function layerHtml(t, attrs, sc, size, sel) {
@@ -613,7 +616,7 @@ function framePanel(i) {
   const s = ED.shots[i]; showShot(i); ED.panel = 'frame';
   const draw = () => {
     const fit = fitOf(s, $('#edFrame video.on'));
-    $('#edPanel').innerHTML = `<div class="chips"><button data-f="fill" class="${fit === 'fill' ? 'on' : ''}">Vullen</button><button data-f="fit" class="${fit === 'fit' ? 'on' : ''}">Passend</button>
+    $('#edPanel').innerHTML = `<div class="chips"><button data-f="fill" class="${fit === 'fill' ? 'on' : ''}">Vullen</button>${ED.it?.plan?.caption_style === 'cinematic-film' ? '' : `<button data-f="fit" class="${fit === 'fit' ? 'on' : ''}">Passend</button>`}
       <button data-f="flip" class="${s.flip ? 'on' : ''}">Spiegelen</button><button data-f="reset">Reset</button></div>
       <label class="ed-sl"><span>Zoom</span><input type="range" min="1" max="3" step="0.01" value="${s.sc || 1}" id="edZoom"><b>${Math.round((s.sc || 1) * 100)}%</b></label>
       <p class="ed-tip">Sleep in de video om te verschuiven, knijp om in te zoomen.</p>`;

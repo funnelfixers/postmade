@@ -232,3 +232,16 @@ body.pc .ed-blk:not(.tp),body.pc .ed-texted textarea{letter-spacing:0}
   .ed-ctl{padding:6px 18px}
 }
 @media(prefers-reduced-motion:reduce){.ed-ai-overlay{backdrop-filter:none}}
+
+/* Per-reel cinematic formats never change the selected brand font. */
+@font-face{font-family:PMCinemaBold;src:url('/api/brand/font/file?preset=cinematic-bold') format('truetype');font-weight:700;font-display:swap}
+@font-face{font-family:PMCinemaSerif;src:url('/api/brand/font/file?preset=cinematic-film') format('truetype');font-weight:400;font-display:swap}
+.ed-frame.cinematic-bold .ed-blk{font-family:PMCinemaBold,IT,Arial,sans-serif;font-weight:700;letter-spacing:0}
+.ed-frame.cinematic-film .ed-blk{font-family:PMCinemaSerif,NSC,Georgia,serif;font-weight:400;letter-spacing:0}
+.ed-frame.cinematic-film{background:#000}
+.ed-frame.cinematic-film video{inset:28.90625% 0 auto;height:42.1875%;object-fit:cover}
+.ed-frame.cinematic-film .ed-vig{background:linear-gradient(#000 0 28.90625%,transparent 28.90625% 71.09375%,#000 71.09375% 100%)}
+#mkFx .tim[data-fx="cinematic-bold"]:not(.own){background:linear-gradient(160deg,#293337,#101616);display:grid;place-items:center}
+#mkFx .tim[data-fx="cinematic-bold"]:not(.own)::after{content:"make it";font:700 12px IT,sans-serif;color:white;letter-spacing:-.04em}
+#mkFx .tim[data-fx="cinematic-film"]:not(.own){background:linear-gradient(#0a0a0a 28.9%,#354849 28.9% 71.1%,#0a0a0a 71.1%);display:grid;place-items:center}
+#mkFx .tim[data-fx="cinematic-film"]:not(.own)::after{content:"a moment";font:400 8px NSC,serif;color:white}

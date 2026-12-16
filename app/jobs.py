@@ -400,7 +400,7 @@ def create(item_id, **_):
             log(item_id, 'Concept klaar'); return
         if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
         if req.get('effect') == 'textpost': return _create_textpost(item_id, b, req)
-        if req.get('effect') == 'talkinghead': return _create_talkinghead(item_id, b, req)
+        if req.get('effect') in ('talkinghead', 'cinematic-bold', 'cinematic-film'): return _create_talkinghead(item_id, b, req)
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
@@ -519,7 +519,7 @@ def _create_talkinghead(item_id, b, req):
     if not tr or not tr.get('words'): raise ai.AIError('Ik hoor geen woorden in deze video')
     log(item_id, f'Montage maken: stiltes en dubbele takes eruit, ondertiteling, zooms ({len(tr["words"])} woorden)')
     note = (req.get('text') or '').strip(); note = '' if note == 'Talking head' else note
-    p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m))
+    p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'))
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
     db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
@@ -582,6 +582,7 @@ def engine_plan(it):
             if s.get('zoom'): e['zoom'] = s['zoom']
             for k in FRAMING:
                 if s.get(k) is not None: e[k] = s[k]
+            if p.get('caption_style') == 'cinematic-film': e['cinema'] = True
             if not e.get('fit'): e['fit'] = auto_fit(c)
             shots.append(e)
         if not shots: raise RuntimeError('Geen bruikbare clips in het plan')
@@ -597,6 +598,7 @@ def engine_plan(it):
             if rf in (24, 25, 30): fps = rf
         if p.get('template') == 'talkinghead' and p.get('fps'): fps = int(p['fps'])   # the clip's own rate: every frame in step with his voice
         out = {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
+        if p.get('caption_style') in render.CAPTION_STYLES: out['caption_style'] = p['caption_style']
         if p.get('template') == 'talkinghead': out['vig'] = 0.5   # a close-up face: half the house vignette (dark corners looked heavy)
         fx = p.get('effect') or {}
         if fx.get('kind') == 'silhouette':

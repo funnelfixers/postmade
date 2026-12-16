@@ -156,9 +156,9 @@ def font_delete():
     return _font_info()
 
 @app.get('/api/brand/font/file')
-def font_file():
+def font_file(preset: str = ''):
     """The uploaded font for the editor preview (behind the login, like everything under /api)."""
-    p = render.custom_font()
+    p = render.preset_font(preset) if preset in render.CAPTION_STYLES else render.custom_font()
     if not p: raise HTTPException(404, 'Geen eigen lettertype')
     return FileResponse(p, media_type='font/otf' if p.endswith('otf') else 'font/ttf', headers={'Cache-Control': 'private, max-age=31536000'})
 
@@ -303,7 +303,7 @@ async def textfx(t: str):
     if not lines: raise HTTPException(400)
     import io
     def make():
-        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls).save(b, 'PNG', compress_level=1); return b.getvalue()
+        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style')).save(b, 'PNG', compress_level=1); return b.getvalue()
     return Response(await asyncio.to_thread(make), media_type='image/png', headers={'Cache-Control': 'private, max-age=600'})
 
 @app.get('/api/library/{lid}/look.jpg')
@@ -520,8 +520,8 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
-    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead') and mode != 'concept' else None
-    if fx in ('textpost','talkinghead','btb') and urls:
+    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
+    if fx in ('textpost','talkinghead','btb','cinematic-bold','cinematic-film') and urls:
         raise HTTPException(400, 'Dit sjabloon ondersteunt geen voorbeeldlink.')
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
@@ -531,7 +531,7 @@ async def new_items(req: Request):
         if h:   # typed on Maak: becomes his Instagram name in Merk too (the profile picture is fetched for it)
             br = jobs.brand()
             if h.lstrip('@').lower() != (br.get('ig_handle') or '').strip().lstrip('@').lower(): br['ig_handle'] = '@' + h.lstrip('@'); br.pop('id', None); db.put('settings', 'brand', br)
-    if fx == 'talkinghead':   # his own video where he talks: captions, cuts and zooms on that one clip, his voice stays
+    if fx in ('talkinghead', 'cinematic-bold', 'cinematic-film'):   # his own video where he talks: captions, cuts and zooms on that one clip, his voice stays
         fmt, mode, urls = 'reel', 'make', []
         if not isinstance(b.get('clip'), dict) or not b['clip'].get('clip_id'): raise HTTPException(400, 'Kies de video waarin je praat')
         if not text.strip(): text = 'Talking head'
@@ -550,7 +550,7 @@ async def new_items(req: Request):
         db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
-                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if fx == 'talkinghead' else {}),
+                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if fx in ('talkinghead', 'cinematic-bold', 'cinematic-film') else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
