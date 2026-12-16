@@ -1,3 +1,4 @@
+@font-face{font-family:PMHeading;src:url(/static/fonts/Sora-Var.ttf) format('truetype');font-weight:100 800;font-display:swap}
 @font-face{font-family:BG;src:url(/static/fonts/BricolageGrotesque-Var.woff2) format('woff2');font-weight:200 800;font-display:swap}
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-Regular.woff2) format('woff2');font-weight:400}
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-Medium.woff2) format('woff2');font-weight:500}
@@ -9,7 +10,7 @@
 @font-face{font-family:NSC;src:url(/static/fonts/NotoSerifCondensed-Regular.woff2) format('woff2');font-weight:400;font-display:swap}
 @font-face{font-family:NSC;src:url(/static/fonts/NotoSerifCondensed-Medium.woff2) format('woff2');font-weight:500;font-display:swap}
 /* huisstijl Papier, donker: warm zwart, creme tekst, tomaatrood accent, Bricolage Grotesque koppen */
-:root{--bg:#141210;--card:#1F1C19;--card2:#2A2622;--line:#2E2924;--text:#F4EFE7;--ink:#E9E2D8;--mute:#9A9084;--soft:#C9C0B4;--rec:#F4EFE7;--live:#FF453A;--acc:#F2542D;--lime:#E8FE84;--warm:#F5A524;--red:#FF5A4F;--on:#141210;--hf:BG,IT,system-ui,sans-serif;color-scheme:dark}
+:root{--bg:#141210;--card:#1F1C19;--card2:#2A2622;--line:#2E2924;--text:#F4EFE7;--ink:#E9E2D8;--mute:#9A9084;--soft:#C9C0B4;--rec:#F4EFE7;--live:#FF453A;--acc:#F2542D;--lime:#E8FE84;--warm:#F5A524;--red:#FF5A4F;--on:#141210;--hf:PMHeading,BG,IT,system-ui,sans-serif;color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.45 IT,system-ui,sans-serif}
 .hidden{display:none!important}
@@ -22,7 +23,7 @@ main{padding:calc(env(safe-area-inset-top) + 8px) 18px calc(env(safe-area-inset-
 .top{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 16px}
 h1{font-family:var(--hf);font-weight:700;font-size:31px;line-height:1.05;letter-spacing:-.035em;margin:0;color:var(--text)}
 h2{font-family:var(--hf);font-weight:700;font-size:18px;margin:0;letter-spacing:-.025em}
-h3{font-weight:600;font-size:13px;color:var(--mute);margin:26px 0 10px;letter-spacing:.01em}
+h3{font-family:var(--hf);font-weight:600;font-size:13px;color:var(--mute);margin:26px 0 10px;letter-spacing:.01em}
 .hint{color:var(--mute);font-size:14px;margin:6px 0 0}
 .err{color:var(--red);font-size:14px;min-height:1em}
 .field{display:block;margin:0 0 18px}
@@ -605,3 +606,6 @@ a.scell.mem{text-decoration:none}
   #recBtn.hero.dot-mascot,#recBtn.hero.dot-mascot::before,#recBtn.hero.dot-mascot *{animation:none!important;transition:none!important}
   #recBtn.hero.dot-mascot.on .dot-art,#recBtn.hero.dot-mascot.on .lvl{transform:none}
 }
+
+/* Application headings use the Postmade brand's geometric typeface. */
+h4,h5,h6,.ed-heading b{font-family:var(--hf)}
