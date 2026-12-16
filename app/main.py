@@ -531,10 +531,13 @@ async def new_items(req: Request):
         if h:   # typed on Maak: becomes his Instagram name in Merk too (the profile picture is fetched for it)
             br = jobs.brand()
             if h.lstrip('@').lower() != (br.get('ig_handle') or '').strip().lstrip('@').lower(): br['ig_handle'] = '@' + h.lstrip('@'); br.pop('id', None); db.put('settings', 'brand', br)
-    if fx in ('talkinghead', 'cinematic-bold', 'cinematic-film'):   # his own video where he talks: captions, cuts and zooms on that one clip, his voice stays
+    cinematic = fx in render.CAPTION_STYLES
+    speech = fx == 'talkinghead' or (cinematic and (b.get('source') == 'speech' or (b.get('source') is None and bool(b.get('clip')))))
+    if speech or cinematic:
         fmt, mode, urls = 'reel', 'make', []
-        if not isinstance(b.get('clip'), dict) or not b['clip'].get('clip_id'): raise HTTPException(400, 'Kies de video waarin je praat')
-        if not text.strip(): text = 'Talking head'
+        if speech:
+            if not isinstance(b.get('clip'), dict) or not b['clip'].get('clip_id'): raise HTTPException(400, 'Kies de video waarin je praat')
+            if not text.strip(): text = 'Talking head'
     for u in urls:
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
@@ -542,7 +545,7 @@ async def new_items(req: Request):
     if not text.strip() and not urls: raise HTTPException(400, 'Spreek iets in of plak een link')
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Kies één voorbeeld of kies Namaken voor een post per link.')
-    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and fx in (None, 'silhouette') and fmt != 'carousel' else None
+    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or (cinematic and not speech)) and fmt != 'carousel' else None
     batches = [[u] for u in urls] if mode == 'remake' else [urls]
     ids = []
     for bu in batches:
@@ -550,7 +553,8 @@ async def new_items(req: Request):
         db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
-                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if fx in ('talkinghead', 'cinematic-bold', 'cinematic-film') else {}),
+                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if speech else {}),
+                                          **({'source': 'speech' if speech else 'library'} if cinematic else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
@@ -837,10 +841,18 @@ def relook(iid: str):
     jobs.enqueue('render', iid, relook=True); return {'ok': True}
 
 @app.post('/api/items/{iid}/retry')
-def retry(iid: str):
+def retry(iid: str, source: str = ''):
     it = db.get('items', iid)
     if not it: raise HTTPException(404, 'Post niet gevonden')
     if it.get('status') in ('queued','working','rendering'): raise HTTPException(409, 'Nog bezig')
+    if source == 'library':
+        request = dict(it.get('request') or {})
+        if it.get('status') != 'error' or it.get('plan') or request.get('effect') not in render.CAPTION_STYLES:
+            raise HTTPException(400, 'Maak een nieuwe reel om de bron te wijzigen')
+        request.pop('clip', None); request['source'] = 'library'; request['format'] = 'reel'
+        db.update('items', iid, request=request)
+        jobs.enqueue('create', iid)
+        return {'ok': True}
     action, args = studio.resume(it) if it.get('status') == 'error' else ('render' if it.get('plan') else 'create', {})
     jobs.enqueue(action, iid, **args)
     return {'ok': True}
