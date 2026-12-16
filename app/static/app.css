@@ -638,3 +638,17 @@ h4,h5,h6,.ed-heading b{font-family:var(--hf)}
 .pimbox .render-details{width:100%;max-width:100%;text-align:left;color:var(--mute);font-size:12px;min-width:0}
 .pimbox .render-details summary{cursor:pointer;text-align:center;padding:8px;white-space:normal}
 .pimbox .render-details .err{font-size:12px;color:var(--mute);margin:8px 0;overflow-wrap:anywhere}
+
+/* Sound library */
+.sndtabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:14px;padding-bottom:8px}
+.sndtabs button{flex:1;padding:10px 6px;border-radius:10px;font-weight:600;color:var(--mute);font-size:13px}
+.sndtabs button.on{background:var(--card2);color:var(--text)}
+.sndfilters{display:grid;gap:8px}
+.sndfilters input,.sndfilters select{min-width:0;width:100%;height:43px;background:var(--card);border:1px solid var(--line);border-radius:11px;color:var(--text);padding:0 10px;font:inherit;font-size:13px}
+.sndfiltergrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.sndmeta{margin:10px 0 2px;font-size:12px}
+.sndempty{text-align:center;padding:30px 12px}
+.sndc .sm{flex:1}
+.sndfav{font-size:24px;color:var(--mute);width:32px;height:40px;flex:none;display:grid;place-items:center}
+.sndfav.saved{color:var(--lime)}
+.sndchosen{font-size:12px;color:var(--mute);text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

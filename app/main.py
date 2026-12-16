@@ -569,13 +569,31 @@ async def sounds_suggest(req: Request):
     except inspo.InspoError as e: raise HTTPException(400, str(e))
     return {'sounds': out, 'empty': None if out else 'Ik haal de trending geluiden van vandaag nu op. Probeer het over een paar minuten opnieuw, of maak hem zonder muziek.'}
 
+@app.get('/api/sounds/library')
+def sounds_library():
+    return sounds.library()
+
+@app.post('/api/sounds/preview')
+async def sound_preview(req: Request):
+    b = await req.json()
+    sid = str(b.get('id') or '')[:200]
+    if not sid or not await asyncio.to_thread(sounds.request_preview, sid): raise HTTPException(404, 'Geluid niet meer gevonden')
+    return {'ok': True}
+
+@app.post('/api/sounds/favorite')
+async def sound_favorite(req: Request):
+    b = await req.json()
+    sid = str(b.get('id') or '')[:200]
+    if not sid or not await asyncio.to_thread(sounds.set_favorite, sid, bool(b.get('enabled'))): raise HTTPException(404, 'Geluid niet meer gevonden')
+    return {'ok': True}
+
 @app.get('/api/sounds/audio')
 def sounds_audio(ids: str = ''):
     """{id: audio url | null, ...} for the given comma-separated sound ids, plus errors."""
     out = {}
     for sid in [x for x in ids.split(',') if x][:8]:
         a = sounds.ready(sid); m = db.get('sounds', sounds.key(sid)) or {}
-        out[sid] = {'audio': media_url(a) if a else None, 'error': None if a else m.get('error'), 'dur': m.get('dur')}
+        out[sid] = {'audio': media_url(a) if a else None, 'error': None if a else m.get('error'), 'dur': m.get('dur'), 'bpm': m.get('bpm')}
     return out
 
 # ---------- content partner: one follow-up question, many posts from one braindump ----------
@@ -947,7 +965,7 @@ def _start():
         if f.endswith(('.part', '.got')) and time.time() - os.path.getmtime(fp) > 2 * 86400:
             try: os.remove(fp)
             except OSError: pass
-    jobs.brand(); db.schedule_snapshots(); jobs.start()
+    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending()
     from . import diag; diag.start()   # one-off playback measurements in the deploy logs
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
         from .engine import look
