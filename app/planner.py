@@ -1,6 +1,7 @@
 """All the thinking: clip analysis, reference analysis, concepts, plans, revisions."""
 import json, os
 from . import ai, config, db, media, memory, results, voice
+from .engine import look
 
 RULES = """WRITING RULES (strict):
 - Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
@@ -24,6 +25,18 @@ HOUSE = """HOUSE STYLE (one look for the whole feed, so every post looks like th
   The cover (slide 1) may be a bigger two-line headline with the key words in lime ("text_size" stays as is; give that slide "size": 46).
 - For a contrast (some vs others, before vs after) use a tweeluik slide: {"grid": [{"clip_id", "t", "lines": ["Some get in shape in 6 months."]},
   {"clip_id", "t", "lines": ["Others take years."]}], "cols": 1, "rows": 2, "lines": []}: one photo on top, one below, each its own sentence."""
+
+# Match the clip selection to the active house look; never substitute an unrelated
+# shot purely for its palette or override the user's requested reference/moment.
+DARK_CINEMATIC = """DARK CINEMATIC FOOTAGE (active house look overrides older references to Kodak/retro colour in brand notes):
+- Prefer a coherent palette across the post: subdued colours, charcoal/neutral backgrounds, warm practical lights, soft overcast daylight.
+- Prefer intentional compositions (wide/medium static shots, side light, shadow and a clear subject). A lit face or hands against a dark background is better than an underexposed frame.
+- Avoid brightly lit white ceilings, saturated LED rooms, vivid grass/sky, clutter and harsh overhead light when an equally relevant, fresher moody shot exists. Dark metadata alone does not mean cinematic.
+- Use indoor/outdoor and light metadata, framing, camera, description and tags together. Keep the story and requested moment first; don't force every daylight shot to look like night.
+- Match adjacent shots/tiles in mood and exposure as far as the library allows. Choose a readable, composed opening shot; prioritize natural skin and recognizable action over darkness."""
+
+def cinematic_selection():
+    return DARK_CINEMATIC if look.ON and look.style_key() == 'dark' else ''
 
 def brand_text(b):
     keys = ['concept', 'audience', 'values', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
@@ -162,7 +175,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None):
             'unless the request asks for other text: then write that text in Raoul\'s voice, same length and line breaks. '
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
-           ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + HOUSE)
+           ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + HOUSE + '\n' + cinematic_selection())
     sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand)
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})
@@ -186,7 +199,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None):
                '"shots": [{"t0", "t1", "clip_id": id from LIBRARY, "start": second inside that clip (inside a good segment), "speed": optional whole-number speed-up 2 or 3, or a ramp like [3, 1] for movement (whole numbers only and never below 1: 1.5x or 0.85x plays as a stutter)}], '
                '"blocks": [{"t0", "t1", "lines": ["text with one *lime* span"]}], "text_size": "small|medium|large", '
                '"caption", "hashtags": ["#.."], "sound": "type of sound to pick in Instagram (or keep original audio)", "notes": what you changed vs the example}. '
-               'Shots must be contiguous from 0 to dur. Every shot shows something moving (him, hands, light, traffic): in a fast edit a still photo or a frame where nothing moves looks like the video froze. Only video clips, never a photo. The first shot hooks (the hook moves and is clearly visible: no near-black clip with light "dark" as the opening shot). '
+               'Shots must be contiguous from 0 to dur. Every shot shows something moving (him, hands, light, traffic): in a fast edit a still photo or a frame where nothing moves looks like the video froze. Only video clips, never a photo. The first shot hooks (the hook moves and is clearly visible: avoid near-black or unreadable clips as the opening shot; purposeful low-key light is fine if the subject is visible). '
                'Prefer clips with a low "used" count (how many of his last posts already used it) when a fresh clip fits just as well. '
                'Do not reuse the same clip moment twice. Keep each block on screen long enough to read (min 1.5s).')
     else:
@@ -194,7 +207,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None):
                'or {"grid": [{"clip_id", "t"} one per tile, row by row], "cols": 1-4, "rows": 1-4, "lines": [..], "y"} for a photo collage], '
                '"text_size": "small|medium|large", "caption", "hashtags": ["#.."], "notes"}. '
                'Use a different clip moment for every tile. Prefer clips with a low "used" count when a fresh clip fits just as well. Moody frames work best, but the subject must stay clearly visible: '
-               'never a near-black frame (light "dark") unless the slide is about night, and pick t inside a good segment. Max 10 slides.' +
+               'never a near-black unreadable frame; purposeful low-key light is fine if the subject is visible, and pick t inside a good segment. Max 10 slides.' +
                (' This is a single-image POST like the example: return exactly ONE slide.' if post else ''))
         timing = ''
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
@@ -249,9 +262,9 @@ def plan_btb(brand, request, week, year):
            '"slides": [{"layout", "topic"?, "title"?, "meta"?, "grid": [{"clip_id": id from LIBRARY, "t": second in clip}], "lines": ["..."]}], '
            '"caption", "hashtags": ["#.."], "notes"}. '
            'Use a different clip moment for every photo, and every clip at most once in the whole issue. The subject must stay clearly visible: '
-           'never a near-black frame (light "dark"), pick t inside a good segment. Caption: line 1 "Behind the build, week ' + str(week) + '." '
+           'never a near-black unreadable frame, pick t inside a good segment. Caption: line 1 "Behind the build, week ' + str(week) + '." '
            'then a short recap of the week in his voice.')
-    return ai.claude_json(sysp, [BTB, f'THIS ISSUE: week {week} of {year}.', f'REQUEST (Raoul, what happened this week, may be Dutch):\n{request or "-"}',
+    return ai.claude_json(sysp, [BTB, cinematic_selection(), f'THIS ISSUE: week {week} of {year}.', f'REQUEST (Raoul, what happened this week, may be Dutch):\n{request or "-"}',
                                  f'LIBRARY (his footage):\n{json.dumps(lib, ensure_ascii=False)}', ask], max_tokens=8000, temperature=0.5)
 
 def caption_textpost(brand, text):

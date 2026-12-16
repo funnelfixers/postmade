@@ -16,7 +16,7 @@ light correction and the film LUT: rendering costs the same single lut3d as befo
 import hashlib, json, os, threading
 import numpy as np
 
-LOOK_V = 5           # bump when the grade changes: every clip is measured and graded again
+LOOK_V = 6           # bump when the grade changes: every clip is measured and graded again
 ON = os.environ.get('HOUSE_LOOK', '1') != '0'
 
 # target, as fractions (0-1) of luma after the look. v2 (2026-12-13): Raoul found v1 (median 51/255, modelled on
@@ -49,11 +49,13 @@ _RETRO = dict(LIGHT_K=1.0, DARKEN=0.0, G_MAX=9.0, T_FADE=T_FADE, T_MID=T_MID, KN
               FILM='cine', GRAIN=1.0, VIG=1.0, FRINGE=True, C_L=(7.0, 47.0, 80.0), C_AB=(2.5, 8.0), C_CHROMA=9.0)
 STYLES = {
     'retro': dict(name='Kodak retro', desc='Licht, warm en zacht, als een wegwerpcamera. Kodak Portra.'),
-    'dark': dict(name='Dark aesthetic', desc='Donker en stil, echt zwart, gedempte kleur, warm licht van lampen.',
-                 T_MID=0.20, T_FADE=0.0, TOE=0.0, T_SAT=0.30, K_LO=0.35, K_HI=2.2, KNEE=0.55, TOP=0.92,
-                 WARM_HI=np.array([0.014, 0.005, -0.012], np.float32), WARM_SH=np.array([0.0, 0.0, 0.002], np.float32),
-                 GRAIN=1.2, VIG=1.6, FRINGE=False, LIGHT_K=0.2, DARKEN=0.6, G_MAX=2.0, W_MILD=0.3, W_STRONG=0.2,
-                 SAT_LO=0.55, CEIL=0.5, C_L=(2.0, 24.0, 62.0), C_AB=(1.5, 4.0), C_CHROMA=7.0),
+    # Dark cinematic: neutral shadows, muted cool colours and restrained warm light.
+    # No retro film LUT before the grade; that is a different aesthetic.
+    'dark': dict(name='Dark aesthetic', desc='Cinematisch donker, neutrale schaduwen, warme lichtaccenten en natuurlijke huidtinten.',
+                 FILM='none', T_MID=0.215, T_FADE=0.003, TOE=0.13, T_SAT=0.27, K_LO=0.35, K_HI=1.75, KNEE=0.47, TOP=0.87,
+                 WARM_HI=np.array([0.020, 0.006, -0.017], np.float32), WARM_SH=np.zeros(3, np.float32),
+                 GRAIN=1.0, VIG=0.9, FRINGE=False, LIGHT_K=0.25, DARKEN=0.52, G_MAX=2.2, W_MILD=0.85, W_STRONG=0.60,
+                 SAT_LO=0.38, CEIL=0.43, CEIL_K=2.8, C_L=(3.0, 28.0, 64.0), C_AB=(1.2, 3.5), C_CHROMA=6.5),
     'clean': dict(name='Helder & clean', desc='Licht en natuurlijk, zonder filmfilter. Weinig grain, geen vignet.',
                   FILM='none', T_MID=0.48, T_FADE=0.0, TOE=0.1, T_SAT=0.30, SAT_LO=0.4, CEIL=0.5,
                   WARM_HI=np.array([0.004, 0.002, -0.004], np.float32), WARM_SH=np.array([0.006, 0.002, -0.004], np.float32),
@@ -224,21 +226,35 @@ def measure(a):
     yy = a @ Y; m = (yy > 0.06) & (yy < 0.85)
     gains = np.ones(3, np.float32)
     if m.mean() > 0.05:
-        c = a[m].mean(0); g = c.mean() / np.maximum(c, 1e-3)
+        samples = a[m]
+        # A dark room may be illuminated by purple LEDs, but grass or skin is not a
+        # white-balance reference. Use the least chromatic midtones where enough
+        # near-neutral pixels exist; otherwise keep global correction conservative
+        # and remove the cast selectively in grade().
+        neutral = _sat(samples) < 0.42 if S.key == 'dark' else None
+        has_anchor = neutral is not None and neutral.mean() >= 0.12
+        if has_anchor: samples = samples[neutral]
+        c = samples.mean(0); g = c.mean() / np.maximum(c, 1e-3)
         cast = float((c.max() - c.min()) / max(c.mean(), 1e-3))
         # a mild cast is a white-balance error: take most of it out. A strong one is the light itself
         # (sunset, lamp, RGB): take out a little, the saturation step mutes the rest. Warm casts are kept more.
         # v3: one feed, so a coloured room (pink RGB light, yellow gym light) loses most of its cast too
         w = S.W_MILD if cast < 0.2 else max(S.W_STRONG, S.W_MILD - (cast - 0.2) * 0.8)
         if c[0] > c[2]: w *= 0.8
-        gains = np.clip(1 + (g - 1) * w, 0.72, 1.35).astype(np.float32)
+        if S.key == 'dark':
+            if not has_anchor: w *= 0.35
+            # Bounded balance preserves skin and warm practical lighting.
+            gains = np.clip(1 + (g - 1) * w, 0.79, 1.30).astype(np.float32)
+        else:
+            gains = np.clip(1 + (g - 1) * w, 0.72, 1.35).astype(np.float32)
         gains /= float(gains @ Y)
     a = np.clip(a * gains, 0, 1); yy = a @ Y
     # 2. tone: black point, one exposure gain for the middle, a soft shoulder on top.
     #    The gain is limited both ways, so a night clip gets brighter but stays a night clip.
     lo, mid = (float(np.percentile(yy, q)) for q in (1, 50))
-    bp = min(lo, 0.035) * 0.85                                   # hazy blacks -> real black (not more than that)
+    bp = min(lo, 0.025 if S.key == 'dark' else 0.035) * (0.65 if S.key == 'dark' else 0.85)                                   # hazy blacks -> real black (not more than that)
     mid0 = max((mid - bp) / (1 - bp), 1e-3)
+    if S.key == 'dark': mid0 = min(mid0, 1.0 - 1e-5)  # all-white frames: avoid log(1) in the gamma fit
     # DARKEN: a bright clip is pulled down at most to this share of its own middle, so a sunny beach in a dark style
     # reads as a moody day, not as night (Raoul 2026-12-15: daylight photos turned into murky brown night shots)
     t_mid = max(S.T_MID, mid0 * S.DARKEN) if S.DARKEN else S.T_MID
@@ -253,7 +269,7 @@ def measure(a):
     # 3. saturation: scale so the median lands on the target (never boosts much, mutes loud clips a lot)
     b = tone(a, curve)
     s = float(np.median(_sat(b)[(b @ Y) > 0.04])) if ((b @ Y) > 0.04).any() else S.T_SAT
-    sat = float(np.clip(S.T_SAT / max(s, 1e-3), S.SAT_LO, 1.2))
+    sat = float(np.clip(S.T_SAT / max(s, 1e-3), S.SAT_LO, 1.0 if S.key == 'dark' else 1.2))
     return {'gains': [round(float(x), 4) for x in gains], 'curve': curve, 'sat': round(sat, 3)}
 
 def _shoulder(v, knee=None, top=None):
@@ -300,7 +316,18 @@ def grade(a, p):
     d = lambda c: ((hsv_h - c + 0.5) % 1 - 0.5) ** 2
     loud = np.exp(-d(0.74) / 0.02) + 0.6 * np.exp(-d(0.33) / 0.006) + 0.7 * np.exp(-d(0.92) / 0.004)   # blue/purple RGB, neon green, pink/magenta
     skin = np.exp(-((hsv_h - 0.07 + 0.5) % 1 - 0.5) ** 2 / 0.006)   # skin, wood, lamp light, sunsets
-    k = p['sat'] * (1 - 0.55 * np.clip(loud, 0, 1)) * (1 + 0.25 * skin)
+    if S.key == 'dark':
+        # The dark look selectively mutes purple/blue/cyan, vivid greens and pink.
+        # Orange-red hues retain more chroma; near-neutral shadows keep no LED cast.
+        cool = np.exp(-d(0.66) / 0.025) + np.exp(-d(0.80) / 0.018) + 0.85 * np.exp(-d(0.92) / 0.008)
+        green = np.exp(-d(0.32) / 0.012)
+        mute = np.clip(0.57 * cool + 0.40 * green, 0, 0.75)
+        shadow = np.clip(1 - l[..., 0] / 0.24, 0, 1)
+        # Keep subdued, natural skin and amber light instead of desaturating the whole image.
+        k = p['sat'] * (1 - mute * (1 - 0.55 * skin)) * (1 - shadow * (0.48 - 0.28 * skin))
+        k = k + (0.80 - k) * 0.45 * skin
+    else:
+        k = p['sat'] * (1 - 0.55 * np.clip(loud, 0, 1)) * (1 + 0.25 * skin)
     s = _sat(a)
     k = k / (1 + S.CEIL_K * np.maximum(s - S.CEIL, 0))   # saturated pixels are pulled harder: one colour ceiling for the whole feed
     a = l + (a - l) * k[..., None]
