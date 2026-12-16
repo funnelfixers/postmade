@@ -631,3 +631,10 @@ a.scell.mem{text-decoration:none}
 
 /* Application headings use the Postmade brand's geometric typeface. */
 h4,h5,h6,.ed-heading b{font-family:var(--hf)}
+
+/* A failed render must never widen the mobile sheet. */
+.pimbox{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.pimbox .err{width:100%;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+.pimbox .render-details{width:100%;max-width:100%;text-align:left;color:var(--mute);font-size:12px;min-width:0}
+.pimbox .render-details summary{cursor:pointer;text-align:center;padding:8px;white-space:normal}
+.pimbox .render-details .err{font-size:12px;color:var(--mute);margin:8px 0;overflow-wrap:anywhere}

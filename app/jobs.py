@@ -638,7 +638,7 @@ def ensure_base(item_id, ep):
     """The item's footage without text for these shots: reused when only words or text positions changed."""
     key = render.base_key(ep); folder = os.path.join(config.OUT, item_id); path = os.path.join(folder, f'base-{key}.mp4')
     with _base_locks.setdefault(item_id, threading.Lock()):
-        if not os.path.exists(path):
+        if not render.video_ok(path):
             os.makedirs(folder, exist_ok=True)
             render.render_base(ep, path)
             for f in os.listdir(folder):   # keep only the newest base per item (they are large)

@@ -541,7 +541,12 @@ function renderItem(it) {
     const usd=it.usage.estimated_model_usd;
     h+=`<details class="more"><summary>AI-verbruik van deze post</summary><p class="hint">${total('calls')} aanvragen · ${total('input_tokens')} tokens in · ${total('output_tokens')} uit · ${total('minutes').toFixed(1)} min transcriptie</p><p class="hint">${usd==null?'Tarieven ontbreken of verbruik is onvolledig.':'Geschatte modelkosten $'+usd.toFixed(4)} Exclusief inspreken, voorbeeldanalyse, beeldbank, hosting en Instagram-data.</p></details>`;
   }
-  if (it.status === 'error') h += `<div class="pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${esc(it.error)}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button></div>`;
+  if (it.status === 'error') {
+    const err = String(it.error || '');
+    const msg = /ffmpeg|filtergraph|videostream/i.test(err)
+      ? 'Een videofragment kon niet worden verwerkt. Probeer de render opnieuw.' : 'Deze post kon niet worden gemaakt. Je kunt het opnieuw proberen.';
+    h += `<div class="pimbox">${PIM('error')}<p>Daar ging iets mis.</p><p class="err">${msg}</p><button class="btn small" id="retry" style="margin-top:12px">Opnieuw proberen</button>${err ? '<details class="render-details"><summary>Technische details</summary><p class="err">' + esc(err) + '</p></details>' : ''}</div>`;
+  }
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.voice ? '<p class="subtle">Met je eigen stem, die zit ook in de download.</p>' : it.sound && it.media.preview ? `<p class="subtle">Voorbeeld op ${esc(soundName(it.sound))}. Je download is stil: kies dit geluid in Instagram.</p>` : it.media.preview ? '<p class="subtle">Voorbeeld met het originele geluid. Je upload is stil.</p>' : it.ref ? `<p class="subtle">Het voorbeeld${it.ref.kind === 'carousel' ? ' (een carrousel)' : ''} heeft geen geluid dat we kunnen meenemen. Voeg muziek toe in Instagram.</p>` : ''}`;
