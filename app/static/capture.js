@@ -19,19 +19,22 @@ const capture = (() => {
       tx.onabort = () => reject(tx.error);
     });
   }
-  function bind(btn, target, hint) {
-    const main = target.id === 'mkText', key = main ? 'idea' : 'feedback:'+OPEN;
+  function bind(btn, target, hint, options = {}) {
+    const main = target.id === 'mkText', key = options.key || (main ? 'idea' : 'feedback:'+OPEN);
     let rec, saved, url, busy=false;
     const panel = document.createElement('div');
     panel.className='capture hidden';
     panel.innerHTML='<p role="status"></p><audio controls></audio><div><button type="button">Opnieuw omzetten</button><button type="button">Verwijder opname</button></div>';
     (hint || target.parentElement).after(panel);
     const [retry, remove] = panel.querySelectorAll('button'), player=panel.querySelector('audio');
+    const state = () => ({busy, recording:rec?.state === 'recording', pending:!!saved});
+    const changed = () => options.onState?.(state());
     function lock(value) {
       busy=value;
       btn.disabled=retry.disabled=remove.disabled=value;
       btn.classList.toggle('busy',value);
       if (main) mkState();
+      changed();
     }
     function display(blob,message) {
       saved=blob;
@@ -42,6 +45,7 @@ const capture = (() => {
       panel.classList.toggle('hidden',!blob);
       btn.disabled=!!blob || busy;
       if (main) mkState();
+      changed();
     }
     async function send() {
       if (busy || !saved) return;
@@ -107,6 +111,12 @@ const capture = (() => {
         stream?.getTracks().forEach(t=>t.stop()); toast('Opnemen lukt niet. Controleer je microfoon.');
       } finally { lock(false); }
     };
+    return {state, dispose() {
+      if (busy || rec?.state === 'recording') return false;
+      if (url) URL.revokeObjectURL(url);
+      player.pause(); panel.remove(); btn.onclick = null;
+      return true;
+    }};
   }
   return {bind};
 })();

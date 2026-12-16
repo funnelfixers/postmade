@@ -541,3 +541,12 @@ a.scell.mem{text-decoration:none}
   #app>.brand #pimTop{position:fixed;left:22px;top:31px;z-index:6}
   #app>.brand>b{position:fixed;left:58px;top:32px;z-index:6;font-size:21px}
 }
+
+
+/* The Postmade play-P mark: the triangle stays coherent with the app icon. */
+.brand .mark{width:34px;height:34px;border-radius:10px;background:var(--acc);--eyebg:var(--acc);color:var(--on)}
+.brand .mark .pim{width:25px;height:25px;color:var(--on)}
+.brand.big .mark{width:72px;height:72px;border-radius:20px}
+.brand.big .mark .pim{width:52px;height:52px}
+.brand .pim.idle .pe{animation:none}
+@media(min-width:900px){#app>.brand #pimTop{left:18px;top:24px}#app>.brand>b{left:60px;top:27px}}

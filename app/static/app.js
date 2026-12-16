@@ -6,7 +6,7 @@ const ST = {queued: 'In de wachtrij', working: 'Bezig', rendering: 'Renderen', r
 let ITEMS = [], LIB = [], STATUS = {}, OPEN = null, poll = null;
 
 /* ---------- pim, the P character ---------- */
-const PIM = st => `<svg class="pim ${st || 'idle'}" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg>`;
+const PIM = st => `<svg class="pim ${st || 'idle'}" viewBox="0 0 48 48" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M12 5H32L42 15V24L32 34H22L18 43H6Z"/><path class="pe" d="M21 13V27L33 20Z"/></g></svg>`;
 let PIM_LOCK = 0;
 function pim(st, el) {
   const s = (el || document.getElementById('pimTop'))?.querySelector('.pim'); if (!s) return;
