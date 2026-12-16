@@ -13,7 +13,8 @@ Reel plan:
 Carousel plan:
   {"slides": [{"clip":"/data/library/x.mp4","t":2.0,"lines":["He's *building* again."],"size":34?}]}
 """
-import os, re, subprocess, tempfile, threading, time
+import os, re, subprocess, tempfile, threading, time, json
+from functools import lru_cache
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from . import safezone, light, look, thlook
@@ -471,6 +472,31 @@ def reel_fps(shots):
     return best if t[best] >= 0.5 * sum(t.values()) else FPS
 
 # ---------- graded library clips ----------
+# Validate generated MP4s, not just their existence/mtime. A successful ffmpeg
+# exit can still leave an empty container (no video stream or no frames).
+@lru_cache(maxsize=1024)
+def _video_probe(path, inode, size, mtime_ns):
+    try:
+        r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                            '-show_entries', 'stream=codec_type,width,height,nb_frames,duration',
+                            '-of', 'json', path], capture_output=True, text=True, timeout=15)
+        if r.returncode: return False
+        for st in json.loads(r.stdout).get('streams', []):
+            if st.get('codec_type') != 'video' or not st.get('width') or not st.get('height'): continue
+            if st.get('nb_frames') not in (None, '', 'N/A') and int(st['nb_frames']) < 1: continue
+            if st.get('duration') not in (None, '', 'N/A') and float(st['duration']) <= 0: continue
+            return True
+    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired): pass
+    return False
+
+def video_ok(path):
+    try:
+        st = os.stat(path)
+        return st.st_size > 0 and _video_probe(path, st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError: return False
+
+_grade_locks, _grade_lock = {}, threading.Lock()
+
 def graded_name(clip):
     return os.path.splitext(clip)[0] + '.graded.mp4'
 
@@ -487,7 +513,7 @@ def graded(clip):
         deps = [LUT_VIDEO] + ([light.json_name(clip)] if light.ON else [])
     try:
         need = max([os.path.getmtime(clip)] + [os.path.getmtime(x) for x in deps])
-        return g if os.path.getmtime(g) >= need else None
+        return g if os.path.getmtime(g) >= need and video_ok(g) else None
     except OSError: return None
 
 # ---------- editor preview copies ----------
@@ -531,15 +557,33 @@ def edit_copy(clip, build=True):
     return out
 
 def grade(clip):
-    """Apply light correction + the video LUT to a whole library clip once, so renders skip the (slow) grading step."""
-    g = graded_name(clip); tmp = g + '.part.mp4'
-    r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', clip, '-vf', f"{look.vf(clip, LUT_VIDEO)},format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast',
-                        '-crf', '15', *BT709, '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
-    if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('ffmpeg grade: ' + r.stderr[-400:])
-    os.replace(tmp, g)
-    try: os.remove(os.path.splitext(clip)[0] + '.gstrip.jpg')   # editor filmstrip of the old grade
-    except OSError: pass
-    return g
+    """Grade to a private temporary file and publish only a verified video.
+    Serialize background regrades/ingest for this clip; never replace the cache
+    with a partial or empty MP4 while another render is opening it."""
+    g = graded_name(clip)
+    with _grade_lock: lk = _grade_locks.setdefault(g, threading.Lock())
+    with lk:
+        existing = graded(clip)
+        if existing: return existing
+        tag = look.tag()
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(g) + '.', suffix='.part.mp4', dir=os.path.dirname(os.path.abspath(g)))
+        os.close(fd)
+        try:
+            vf = look.vf(clip, LUT_VIDEO)
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', clip, '-map', '0:v:0', '-vf', f"{vf},format=yuv420p",
+                                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '15', *BT709, '-an', '-movflags', '+faststart', tmp],
+                                capture_output=True, text=True)
+            if r.returncode != 0 or not video_ok(tmp):
+                raise RuntimeError(_ff_error('ffmpeg grade (geen bruikbare videostream)', r))
+            if look.tag() != tag:
+                raise RuntimeError('Huislook gewijzigd tijdens het graden; de originele clip blijft beschikbaar.')
+            os.replace(tmp, g)
+            try: os.remove(os.path.splitext(clip)[0] + '.gstrip.jpg')
+            except OSError: pass
+            return g
+        finally:
+            try: os.remove(tmp)
+            except OSError: pass
 
 # ---------- reel ----------
 # A reel is made in two passes, so changing only the words never re-renders the footage:
@@ -632,22 +676,29 @@ def _render_shot(s, n, W, H, fps, path):
                '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=True, tag=0, fps=fps, dec=False)}[v]',
                '-map', '[v]', '-frames:v', str(n), '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
         r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode == 0 and os.path.exists(path): return path
+        if r.returncode == 0 and video_ok(path): return path
         raise RuntimeError(_ff_error(f'ffmpeg render (talking head op {float(s["t0"]):.2f}s)', r))
     try:
         keep, still, st = _keep(s['clip'], s.get('start', 0), _src_need(s, n))
         if st != s.get('start', 0): s = dict(s, start=st)
     except Exception as e: print(f'motion {os.path.basename(s["clip"])}: {e}', flush=True); keep, still = None, 1.0
     if keep is not None and not s.get('zoom') and still < 0.3: s = dict(s, zoom=[1.0, round(1.0 + min(0.12, max(0.03, 3.0 * n / H)), 3)])
-    for mode in ('keep', 'dec', 'plain'):   # fallbacks: the older 24 fps repeat removal, then none
-        if mode == 'keep' and not keep: continue
-        src = (keep[-1] + 3) / SRC_FPS if mode == 'keep' else _src_need(s, n) / fps + 0.5
-        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{src:.3f}', '-i', g or s['clip'],
-               '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=not g, tag=0, fps=fps, dec=mode == "dec", keep=keep if mode == "keep" else None)}[v]',
-               '-map', '[v]', '-frames:v', str(n), '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode == 0 and os.path.exists(path): return path
-        print(_ff_error(f'shot {s.get("t0")}-{s.get("t1")} {os.path.basename(s["clip"])} {mode}', r), flush=True)
+    # A cached stream may become unusable during a regrade or fail to decode.
+    # Retry from the original with the current LUT, preserving this shot's timing.
+    for source, needs_lut in ([(g, False)] if g else []) + [(s['clip'], True)]:
+        for mode in ('keep', 'dec', 'plain'):
+            if mode == 'keep' and not keep: continue
+            src = (keep[-1] + 3) / SRC_FPS if mode == 'keep' else _src_need(s, n) / fps + 0.5
+            cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{src:.3f}', '-i', source,
+                   '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=needs_lut, tag=0, fps=fps, dec=mode == "dec", keep=keep if mode == "keep" else None)}[v]',
+                   '-map', '[v]', '-frames:v', str(n), '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode == 0 and video_ok(path): return path
+            print(_ff_error(f'shot {s.get("t0")}-{s.get("t1")} {os.path.basename(source)} {mode}', r), flush=True)
+            try: os.remove(path)
+            except OSError: pass
+            if 'matches no streams' in (r.stderr or ''): break
+
     raise RuntimeError(_ff_error(f'ffmpeg render (shot op {float(s["t0"]):.2f}s)', r))
 
 def _shot_faces(s, W, H):

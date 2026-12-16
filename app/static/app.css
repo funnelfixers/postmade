@@ -1,3 +1,4 @@
+@font-face{font-family:PMHeading;src:url(/static/fonts/Sora-Var.ttf) format('truetype');font-weight:100 800;font-display:swap}
 @font-face{font-family:BG;src:url(/static/fonts/BricolageGrotesque-Var.woff2) format('woff2');font-weight:200 800;font-display:swap}
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-Regular.woff2) format('woff2');font-weight:400}
 @font-face{font-family:IT;src:url(/static/fonts/InterTight-Medium.woff2) format('woff2');font-weight:500}
@@ -9,7 +10,7 @@
 @font-face{font-family:NSC;src:url(/static/fonts/NotoSerifCondensed-Regular.woff2) format('woff2');font-weight:400;font-display:swap}
 @font-face{font-family:NSC;src:url(/static/fonts/NotoSerifCondensed-Medium.woff2) format('woff2');font-weight:500;font-display:swap}
 /* huisstijl Papier, donker: warm zwart, creme tekst, tomaatrood accent, Bricolage Grotesque koppen */
-:root{--bg:#141210;--card:#1F1C19;--card2:#2A2622;--line:#2E2924;--text:#F4EFE7;--ink:#E9E2D8;--mute:#9A9084;--soft:#C9C0B4;--rec:#F4EFE7;--live:#FF453A;--acc:#F2542D;--lime:#E8FE84;--warm:#F5A524;--red:#FF5A4F;--on:#141210;--hf:BG,IT,system-ui,sans-serif;color-scheme:dark}
+:root{--bg:#141210;--card:#1F1C19;--card2:#2A2622;--line:#2E2924;--text:#F4EFE7;--ink:#E9E2D8;--mute:#9A9084;--soft:#C9C0B4;--rec:#F4EFE7;--live:#FF453A;--acc:#F2542D;--lime:#E8FE84;--warm:#F5A524;--red:#FF5A4F;--on:#141210;--hf:PMHeading,BG,IT,system-ui,sans-serif;color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.45 IT,system-ui,sans-serif}
 .hidden{display:none!important}
@@ -22,7 +23,7 @@ main{padding:calc(env(safe-area-inset-top) + 8px) 18px calc(env(safe-area-inset-
 .top{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 16px}
 h1{font-family:var(--hf);font-weight:700;font-size:31px;line-height:1.05;letter-spacing:-.035em;margin:0;color:var(--text)}
 h2{font-family:var(--hf);font-weight:700;font-size:18px;margin:0;letter-spacing:-.025em}
-h3{font-weight:600;font-size:13px;color:var(--mute);margin:26px 0 10px;letter-spacing:.01em}
+h3{font-family:var(--hf);font-weight:600;font-size:13px;color:var(--mute);margin:26px 0 10px;letter-spacing:.01em}
 .hint{color:var(--mute);font-size:14px;margin:6px 0 0}
 .err{color:var(--red);font-size:14px;min-height:1em}
 .field{display:block;margin:0 0 18px}
@@ -556,36 +557,84 @@ a.scell.mem{text-decoration:none}
 @keyframes frameSignal{from{opacity:.55}to{opacity:1}}
 @media(min-width:900px){#app>.brand #pimTop{left:18px;top:24px}#app>.brand>b{left:60px;top:31px}}
 
-/* Pim — the interactive voice companion built from the Postmade Frame. */
-#recBtn.hero.dot-mascot{
-  --lvl:0;position:relative;isolation:isolate;width:124px;height:124px;
-  background:radial-gradient(circle at 50% 42%,#24291d 0%,#191c17 73%);
-  border:1px solid #D4F95B42;border-radius:50%;
-  box-shadow:0 0 0 7px #D4F95B0a,0 8px 26px #0003;
-  color:var(--brand-lime);animation:none;transition:box-shadow .2s,border-color .2s,transform .15s,background .2s;
+/* Pim — a fluid, brand-coloured voice orb. The recorder supplies --lvl, .on and .busy. */
+#recBtn.hero.voice-orb{
+  --lvl:0;--orb-speed:14s;--orb-inner-speed:11s;
+  position:relative;isolation:isolate;width:148px;height:136px;flex:none;
+  background:transparent;border:0;border-radius:50%;box-shadow:none;
+  color:var(--brand-lime);animation:none;transition:opacity .2s,transform .15s;
 }
-#recBtn.hero.dot-mascot:not(:disabled):hover{border-color:#D4F95B85;box-shadow:0 0 0 8px #D4F95B12,0 8px 26px #0003}
-#recBtn.hero.dot-mascot:not(:disabled):active{transform:scale(.97)}
-#recBtn.hero.dot-mascot:focus-visible{outline:2px solid var(--brand-lime);outline-offset:6px}
-#recBtn.hero.dot-mascot .dot-art{width:96px;height:96px;stroke:none;fill:none;overflow:visible;pointer-events:none}
-#recBtn.hero.dot-mascot .dot-body{fill:var(--brand-lime);transform-box:fill-box;transform-origin:center}
-#recBtn.hero.dot-mascot .dot-eyes{fill:#F5F5F0;transform-box:fill-box;transform-origin:center;animation:dotBlink 5.4s infinite}
-#recBtn.hero.dot-mascot .dot-pupils{fill:var(--brand-charcoal);transform-box:fill-box;transform-origin:center}
-#recBtn.hero.dot-mascot .dot-stop{display:none;position:absolute;right:1px;bottom:1px;width:29px;height:29px;border:2px solid var(--card);border-radius:50%;background:var(--live);place-items:center;pointer-events:none}
-#recBtn.hero.dot-mascot .dot-stop i{display:block;width:10px;height:10px;border-radius:2px;background:#fff}
-#recBtn.hero.dot-mascot .lvl{display:none;position:absolute;inset:-9px;border:2px solid #FF453A;opacity:.5;border-radius:50%;pointer-events:none}
-#recBtn.hero.dot-mascot.on{animation:none;background:radial-gradient(circle at 50% 42%,#24291d 0%,#191c17 73%);color:var(--brand-lime);border-color:#FF453A;box-shadow:0 0 0 7px #FF453A12}
-#recBtn.hero.dot-mascot.on .dot-body{transform:scale(calc(1 + var(--lvl)*.065))}
-#recBtn.hero.dot-mascot.on .dot-eyes{animation:none;transform:scaleY(calc(1 + var(--lvl)*.16))}
-#recBtn.hero.dot-mascot.on .lvl{display:block;transform:scale(calc(1 + var(--lvl)*.12));opacity:calc(.35 + var(--lvl)*.5)}
-#recBtn.hero.dot-mascot.on .dot-stop{display:grid}
-#recBtn.hero.dot-mascot.busy:not(.on){opacity:1;border-color:#D4F95B85;cursor:progress;box-shadow:0 0 0 7px #D4F95B12}
-#recBtn.hero.dot-mascot.busy:not(.on) .dot-eyes{animation:dotThink 1.05s ease-in-out infinite alternate}
-#recBtn.hero.dot-mascot:disabled:not(.busy){opacity:.6;cursor:default}
-#recBtn.hero.dot-mascot:disabled:not(.busy) .dot-eyes{animation:none}
-@keyframes dotBlink{0%,44%,47%,94%,97%,100%{transform:scaleY(1)}45.5%,95.5%{transform:scaleY(.08)}}
-@keyframes dotThink{0%{transform:translateX(-6px) scaleY(.86)}100%{transform:translateX(6px) scaleY(1)}}
+#recBtn.hero.voice-orb .lvl{
+  display:block;position:absolute;inset:5px 11px;border-radius:50%;z-index:-1;
+  background:radial-gradient(circle,#d4f95b1a 36%,#a7d85a0d 57%,transparent 73%);
+  opacity:.65;pointer-events:none;transform:scale(1.05);
+}
+#recBtn.hero.voice-orb .orb-sphere{
+  display:block;position:relative;isolation:isolate;overflow:hidden;
+  width:116px;height:116px;border-radius:50%;pointer-events:none;
+  background:#8cb438;
+  box-shadow:0 10px 24px #0005,0 0 30px #c5f25a18;
+  transform:scale(1);transition:transform .12s ease-out,box-shadow .3s;
+}
+#recBtn.hero.voice-orb .orb-fluid{
+  position:absolute;inset:-36%;border-radius:50%;
+  background:
+    radial-gradient(ellipse at 29% 27%,#f3ffd3 0%,#dfff96 13%,#d0f863 27%,transparent 47%),
+    radial-gradient(ellipse at 73% 68%,#233d2a 0%,#476e29 18%,#739d36 32%,transparent 50%),
+    radial-gradient(ellipse at 69% 16%,#cfff77 0%,#8cba41 30%,transparent 54%),
+    linear-gradient(130deg,#a8d83e 5%,#d9fb76 47%,#436e36 95%);
+  filter:blur(8px);
+  animation:orbCurrent var(--orb-speed) linear infinite;
+}
+#recBtn.hero.voice-orb .orb-fluid::after{
+  content:"";position:absolute;inset:-6%;border-radius:50%;
+  background:
+    radial-gradient(ellipse at 20% 65%,#f2ffc3b5 0%,#c8fa6c64 24%,transparent 47%),
+    radial-gradient(ellipse at 78% 25%,#386c3e99 0%,#679f4354 25%,transparent 48%),
+    radial-gradient(ellipse at 52% 80%,#beed4caa 0%,transparent 37%);
+  animation:orbEddy var(--orb-inner-speed) ease-in-out infinite alternate;
+}
+#recBtn.hero.voice-orb .orb-sphere::after{
+  content:"";position:absolute;inset:0;border-radius:50%;
+  background:radial-gradient(ellipse at 30% 20%,#fffff135 0%,transparent 42%),
+    radial-gradient(ellipse at 42% 34%,transparent 36%,#15260c1a 75%,#1d321b6e 100%);
+  box-shadow:inset 0 0 2px #f4ffc565,inset 0 -7px 16px #132a171a;
+  pointer-events:none;
+}
+#recBtn.hero.voice-orb:hover:not(:disabled) .orb-sphere{box-shadow:0 10px 26px #0005,0 0 38px #c5f25a30}
+#recBtn.hero.voice-orb:active:not(:disabled){transform:scale(.97)}
+#recBtn.hero.voice-orb:focus-visible{outline:2px solid var(--brand-lime);outline-offset:3px}
+#recBtn.hero.voice-orb .orb-stop{
+  display:none;position:absolute;right:9px;bottom:6px;width:29px;height:29px;
+  border:2px solid var(--card);border-radius:50%;background:#272c23;place-items:center;pointer-events:none;
+}
+#recBtn.hero.voice-orb .orb-stop i{display:block;width:10px;height:10px;border-radius:2px;background:#fff}
+#recBtn.hero.voice-orb.on{
+  --orb-speed:5s;--orb-inner-speed:3.3s;
+  animation:none;background:transparent;color:var(--brand-lime);box-shadow:none;
+}
+#recBtn.hero.voice-orb.on .orb-sphere{transform:scale(calc(1.025 + var(--lvl)*.13));box-shadow:0 10px 24px #0004,0 0 34px #d4f95b38}
+#recBtn.hero.voice-orb.on .lvl{transform:scale(calc(1.12 + var(--lvl)*.48));opacity:calc(.68 + var(--lvl)*.32)}
+#recBtn.hero.voice-orb.on .orb-stop{display:grid}
+#recBtn.hero.voice-orb.busy:not(.on){--orb-speed:3.5s;--orb-inner-speed:2.1s;opacity:1;cursor:progress;box-shadow:none}
+#recBtn.hero.voice-orb.busy:not(.on) .orb-sphere{animation:orbThink 1.8s ease-in-out infinite}
+#recBtn.hero.voice-orb:disabled:not(.busy){opacity:.55;cursor:default}
+#recBtn.hero.voice-orb:disabled:not(.busy) .orb-fluid,#recBtn.hero.voice-orb:disabled:not(.busy) .orb-fluid::after{animation-play-state:paused}
+@keyframes orbCurrent{0%{transform:rotate(0deg) scale(1.08)}50%{transform:rotate(180deg) scale(1.22)}100%{transform:rotate(360deg) scale(1.08)}}
+@keyframes orbEddy{0%{transform:translate(-9%,-5%) rotate(-24deg) scale(.98)}100%{transform:translate(9%,5%) rotate(28deg) scale(1.12)}}
+@keyframes orbThink{0%,100%{transform:scale(.98)}50%{transform:scale(1.06)}}
 @media(prefers-reduced-motion:reduce){
-  #recBtn.hero.dot-mascot,#recBtn.hero.dot-mascot *{animation:none!important;transition:none!important}
-  #recBtn.hero.dot-mascot.on .dot-body,#recBtn.hero.dot-mascot.on .dot-eyes,#recBtn.hero.dot-mascot.on .lvl{transform:none}
+  #recBtn.hero.voice-orb,#recBtn.hero.voice-orb *,#recBtn.hero.voice-orb *::after{animation:none!important;transition:none!important}
+  #recBtn.hero.voice-orb.on .orb-sphere,#recBtn.hero.voice-orb.on .lvl{transform:none}
+  #recBtn.hero.voice-orb.busy:not(.on) .orb-sphere{box-shadow:0 0 0 3px #d4f95b55}
 }
+
+/* Application headings use the Postmade brand's geometric typeface. */
+h4,h5,h6,.ed-heading b{font-family:var(--hf)}
+
+/* A failed render must never widen the mobile sheet. */
+.pimbox{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.pimbox .err{width:100%;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+.pimbox .render-details{width:100%;max-width:100%;text-align:left;color:var(--mute);font-size:12px;min-width:0}
+.pimbox .render-details summary{cursor:pointer;text-align:center;padding:8px;white-space:normal}
+.pimbox .render-details .err{font-size:12px;color:var(--mute);margin:8px 0;overflow-wrap:anywhere}
