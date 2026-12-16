@@ -102,7 +102,7 @@ async function openEditor(it) {
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: Math.max(0.2, (i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
-  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, layers: layerCopy(b.layers)}));
+  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
   $('#edFrame').classList.toggle('cinematic-bold', p.caption_style === 'cinematic-bold');
   $('#edFrame').classList.toggle('cinematic-film', p.caption_style === 'cinematic-film');
@@ -134,7 +134,7 @@ async function saveEditor() {
     await put(`/api/items/${ED.it.id}/timeline`, {render: true, text_size: ED.size,
       shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                   fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, layers: layersOut(b.layers)}))});
+      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
     ED.dirty = false; closeEditor(true); toast('Opslaan en renderen…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   ED.saving = false; undoState();
@@ -260,15 +260,45 @@ function freeDrag(e, frame, start, T, push, move, end) {
   const up = ev => { if (ev.pointerId !== e.pointerId) return; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); snapShow(frame, T, null); end(moved || !!TPZ.pinched); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
+function boldRows(b) {
+  const raw = b.lines.join(' ').trim(), m = raw.match(/\*([^*]+)\*\s*[.,;:!?]*$/);
+  const prefix = (m ? raw.slice(0, m.index) : raw).replace(/\*/g, '').trim().toLowerCase().replace(/[.,;:]+$/, '');
+  const rows = prefix ? [[prefix, false]] : [];
+  if (m) {
+    const emph = m[1].trim().replace(/[.,;:]+$/, '');
+    if (emph) rows.push([emph === emph.toUpperCase() ? emph : emph.toLowerCase(), true]);
+  }
+  return rows;
+}
+function boldCount(b, T) {
+  const n = boldRows(b).reduce((a, [line]) => a + line.split(/\s+/).length, 0), dur = Math.max(.01, b.t1 - b.t0);
+  const rel = Array.isArray(b.reveal) && b.reveal.length === n ? b.reveal : Array.from({length:n}, (_, i) => i * Math.min(.23, dur * .72 / Math.max(1, n - 1)) / dur);
+  const fps = ED.it?.plan?.fps || 30;
+  return rel.filter(t => Math.round((b.t0 + dur * t)*fps) <= Math.floor(T*fps + .00001)).length;
+}
+function boldHtml(b, count, px) {
+  let n = 0;
+  const rows = boldRows(b), single = rows.length === 1 && rows[0][0].split(/\s+/).length === 1;
+  const ctx = document.createElement('canvas').getContext('2d'), maxw = $('#edFrame').clientWidth * .69;
+  return rows.map(([line, emph]) => {
+    const base = emph ? 1.72 : 1;
+    ctx.font = '700 ' + (px * base) + 'px PMCinemaBold, Arial, sans-serif';
+    const width = ctx.measureText(curly(line)).width;
+    const longest = Math.max(1, ...line.split(/\s+/).map(w => ctx.measureText(curly(w)).width));
+    const scale = base * Math.min(1, maxw / longest, !emph && line.length <= 24 ? Math.max(.80, maxw / Math.max(1,width)) : 1);
+    return '<div class="cb-row' + (emph ? ' cb-emphasis' : '') + (single ? ' cb-single' : '') + '" style="font-size:' + scale + 'em">' +
+    line.split(/\s+/).map(w => '<span' + (++n > count ? ' style="visibility:hidden"' : '') + '>' + esc(curly(w)) + '</span>').join(' ') + '</div>'; }).join('');
+}
 function drawText(T = ED.T, force) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
+  const bold = ED.it?.plan?.caption_style === 'cinematic-bold';
   // only rebuild when what is on screen changes: rebuilding the text (shadow, balanced lines, serif) on every frame made playback stutter
-  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.y, b.size, b.ls, b.fx, b.layers] : 0)]);
+  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.y, b.size, b.ls, b.fx, b.layers, bold ? boldCount(b,T) : null] : 0)]);
   if (!force && key === ED.textKey) return; ED.textKey = key;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
     if (!(T >= b.t0 && T < b.t1)) return '';
-    const sz = b.size || ED_SIZE[ED.size];
-    return `<div class="ed-blk ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${textInner(b, sz, sc, 0.82)}</div>`
+    const sz = b.size || (bold ? 96 : ED_SIZE[ED.size]);
+    return `<div class="ed-blk ${bold ? 'cb-main' : ''} ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${bold ? boldHtml(b, boldCount(b,T), sz * sc) : textInner(b, sz, sc, 0.82)}</div>`
       + (b.layers || []).map((t, j) => layerHtml(t, `data-b="${i}" data-l="${j}"`, sc, ED_SIZE[ED.size], ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j)).join('');
   }).join('');
   freeClamp($('#edText'));

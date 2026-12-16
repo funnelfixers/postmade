@@ -785,9 +785,66 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
     finally:
         _CAPTION.style = prev
 
+def bold_rows(lines):
+    raw = ' '.join(lines).strip()
+    m = re.search(r'\*([^*]+)\*\s*[.,;:!?]*$', raw)
+    prefix = (raw[:m.start()] if m else raw).replace('*', '').strip().lower().rstrip('.,;:')
+    rows = [(prefix, False)] if prefix else []
+    if m:
+        emph = m.group(1).strip().rstrip('.,;:')
+        if emph: rows.append((emph if emph.isupper() else emph.lower(), True))
+    return rows
+
+def bold_times(b, count):
+    raw = b.get('reveal')
+    if isinstance(raw, list) and len(raw) == count and all(isinstance(x, (int, float)) and 0 <= x < 1 for x in raw):
+        return sorted(raw)
+    dur = max(.01, b['t1'] - b['t0'])
+    step = min(.23, dur * .72 / max(1, count - 1))
+    return [i * step / dur for i in range(count)]
+
+def bold_layout(b, size, W):
+    items = []; n = 0; cy = 0
+    for line, emphasis in bold_rows(b['lines']):
+        sz = int(round(size * (1.72 if emphasis else 1)))
+        if len(line) <= 24 and not emphasis:
+            sz = max(int(sz * .80), min(sz, int(sz * W * .69 / max(1, text_width(line, sz)))))
+        longest = max([text_width(w, sz) for w in line.split()] + [1])
+        sz = max(1, min(sz, int(sz * W * .69 / longest)))
+        for row in _wrap(fit_chars(curly(line)), sz, W * .69):
+            x = -W * .315
+            for match in re.finditer(r'\S+\s*', row):
+                t = match.group().rstrip(); w = text_width(t, sz)
+                items.append({'text': t, 'size': sz, 'color': WHITE, 'dx': x + w / 2,
+                              'dy': cy + (sz - size) / 2, 'emphasis': emphasis})
+                x += text_width(match.group(), sz); n += 1
+            cy += sz * 1.03
+    if len(items) == 1: items[0]['dx'] = 0
+    return items
+
+def bold_states(b, items, fps):
+    start, end = b['t0'], b['t1']; frames = {}
+    for i, t in enumerate(bold_times(b, len(items))):
+        frames[int(round((start + (end - start) * t) * fps))] = i + 1
+    cuts = sorted(frames)
+    for j, f in enumerate(cuts):
+        t1 = min(end, cuts[j + 1] / fps if j + 1 < len(cuts) else end)
+        t0 = max(start, f / fps)
+        if t1 > t0: yield dict(b, t0=t0, t1=t1), items[:frames[f]]
+
+def overlay_concat(ovs, fps, tmp, name):
+    path = os.path.join(tmp, name + '.ffconcat')
+    with open(path, 'w') as f:
+        f.write('ffconcat version 1.0\n')
+        for f0, f1, png in ovs:
+            f.write(f"file '{png}'\noption framerate {fps}\nduration {(f1-f0)/fps:.9f}\n")
+        f.write(f"file '{ovs[-1][2]}'\noption framerate {fps}\n")
+    return path
+
 def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
     """base: a ready render_base() of these shots (else made here first)."""
     blocks = plan.get('blocks', []); dur = float(plan['dur']); shots = plan['shots']; fps = plan.get('fps') or FPS
+    bold = plan.get('caption_style') == 'cinematic-bold'
     maxw = W * 0.82
     with tempfile.TemporaryDirectory() as tmp:
         if not (base and os.path.exists(base)): base = render_base(plan, os.path.join(tmp, 'base.mp4'), W, H)
@@ -796,7 +853,10 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         laid = []
         for b in blocks:
             size = int(b.get('size') or plan.get('text_size') or 42)
-            items, tw, th = layout(b['lines'], size, maxw, ls=b.get('ls'), lh=lh_of(b.get('fx')))
+            if bold:
+                items = bold_layout(b, size * W / 1080, W); tw, th = W * .69, size * 2.8
+            else:
+                items, tw, th = layout(b['lines'], size, maxw, ls=b.get('ls'), lh=lh_of(b.get('fx')))
             if b.get('y') is not None: y = b['y']
             else:
                 face = None; wt = None
@@ -806,7 +866,11 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                         c = _shot_faces(s, W, H); face = c if face is None else np.maximum(face, c)
                         m = (c >= 10).astype(np.float32) * ov; wt = m if wt is None else wt + m
                 y = 0.5 if face is None else safezone.center_or_dodge(face, tw, th, weight=wt)
-            b['y_used'] = y; laid.append((b, items, (W / 2, H * y), b.get('fx')))
+            b['y_used'] = y
+            if bold:
+                laid.extend((state, shown, (W / 2, H * y), None) for state, shown in bold_states(b, items, fps))
+            else:
+                laid.append((b, items, (W / 2, H * y), b.get('fx')))
             for t in b.get('layers') or []:   # extra texts at the same moment, each where it was dragged
                 lines = [l for l in (t.get('lines') or []) if l.strip()]
                 if lines:
@@ -815,22 +879,33 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         N = int(round(dur * fps))
         cmd = ['ffmpeg', '-v', 'error', '-y', '-i', base]; graph = []; k = 1
         # vignette + text: one overlay stream, each image converted once and repeated for its stretch of frames
-        ovs = _overlays(laid, N, W, H, tmp, fps, vig=float(plan.get('vig', 1)))
-        for j, (f0, f1, png) in enumerate(ovs):
-            cmd += ['-i', png]
-            graph.append(f'[{k}:v]format=yuva420p,loop=loop={f1 - f0 - 1}:size=1:start=0,setpts=N/{fps}/TB[o{j}]'); k += 1
-        graph.append(''.join(f'[o{j}]' for j in range(len(ovs))) + f'concat=n={len(ovs)}:v=1:a=0[ov]')
+        if bold:
+            ovs, masks = _overlays(laid, N, W, H, tmp, fps, vig=float(plan.get('vig', 1)), bold=True)
+            for name, sequence in [('ov', ovs), ('mask', masks)]:
+                cmd += ['-f', 'concat', '-safe', '0', '-i', overlay_concat(sequence, fps, tmp, name)]
+                graph.append(f'[{k}:v]fps={fps},trim=end_frame={N},setpts=N/{fps}/TB,format={"rgba" if name == "ov" else "gbrp"}[{name}]')
+                k += 1
+        else:
+            ovs = _overlays(laid, N, W, H, tmp, fps, vig=float(plan.get('vig', 1)))
+            for j, (f0, f1, png) in enumerate(ovs):
+                cmd += ['-i', png]
+                graph.append(f'[{k}:v]format=yuva420p,loop=loop={f1 - f0 - 1}:size=1:start=0,setpts=N/{fps}/TB[o{j}]'); k += 1
+            graph.append(''.join(f'[o{j}]' for j in range(len(ovs))) + f'concat=n={len(ovs)}:v=1:a=0[ov]')
         matte = ''
         if plan.get('caption_style') == 'cinematic-film':
             h = min(H, (W * 3 // 4) // 2 * 2)
             matte = f',crop={W}:{h}:0:(ih-oh)/2,pad={W}:{H}:0:(oh-ih)/2:black'
         graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS{matte}[v0]')
-        graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
+        if bold:
+            graph.append('[v0][ov]overlay=format=rgb:eof_action=repeat,format=gbrp[normal]')
+            graph.append("[normal][mask]blend=all_expr='A*(1-B/255)+(255-A)*B/255',format=yuv420p[w]")
+        else:
+            graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
         gr = max(0, round(4 * look.grain())) if look.ON else 4   # grain: style x Grain slider on Merk
         graph.append(f'[w]{retro_vf()}' + (f'noise=c0s={gr}:c0f=t' if gr else 'null') + '[vout]')
         cmd += ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
-        cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(fps),
+        cmd += ['-filter_complex_threads', '2', '-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(fps),
                 *FINAL_X264, '-pix_fmt', 'yuv420p', *BT709, '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0 or not os.path.exists(out): raise RuntimeError(_ff_error('ffmpeg tekst', r))
@@ -917,7 +992,7 @@ def th_vf(pos, W, H):
     # (v1 also had a face-centred vignette: with the house vignette on top the corners went far too dark, 2026-12-15)
     return 'hqdn3d=1.2:1.0:3.5:3.0,unsharp=5:5:0.45:5:5:0.0'
 
-def _overlays(laid, N, W, H, tmp, fps=FPS, vig=1.0):
+def _overlays(laid, N, W, H, tmp, fps=FPS, vig=1.0, bold=False):
     """Vignette + text as one straight-alpha RGBA image per stretch of frames with the same text.
     Vignette and draw_text are affine per pixel (out = in*K + C), so 'over' with alpha = 1-K and colour = C/alpha is exact."""
     yy, xx = np.mgrid[0:H, 0:W]
@@ -930,17 +1005,27 @@ def _overlays(laid, N, W, H, tmp, fps=FPS, vig=1.0):
         on = tuple(i for i, (a, b) in enumerate(span) if a <= f0 < b)
         if segs and segs[-1][2] == on: segs[-1][1] = f1
         else: segs.append([f0, f1, on])
-    out = []
+    out = []; masks = []
     for f0, f1, on in segs:
         lo = np.zeros((H, W, 3), np.float32); hi = np.repeat(vig * 255, 3, 2)
+        mask = np.zeros((H, W, 3), np.float32) if bold else None
         for i in on:
-            _, items, anchor, fx = laid[i]; lo = draw_text(lo, items, anchor, fx); hi = draw_text(hi, items, anchor, fx)
+            _, items, anchor, fx = laid[i]
+            if bold:
+                emph = [it for it in items if it.get('emphasis')]
+                if emph: mask = draw_text(mask, emph, anchor)
+                items = [it for it in items if not it.get('emphasis')]
+            lo = draw_text(lo, items, anchor, fx); hi = draw_text(hi, items, anchor, fx)
         K = np.clip((hi - lo) / 255, 0, 1)[..., :1]; al = 1 - K
         col = np.where(al > 1e-4, lo / np.maximum(al, 1e-4), 0)
         rgba = np.concatenate([np.clip(col, 0, 255), al * 255], 2)
         p = os.path.join(tmp, f'ov{len(out)}.png'); Image.fromarray(np.round(rgba).astype(np.uint8), 'RGBA').save(p, compress_level=1)
         out.append((f0, f1, p))
-    return out
+        if bold:
+            m = os.path.join(tmp, f'mask{len(masks)}.png')
+            Image.fromarray(np.round(np.clip(mask, 0, 255)).astype(np.uint8), 'RGB').save(m, compress_level=1)
+            masks.append((f0, f1, m))
+    return (out, masks) if bold else out
 
 # ---------- carousel ----------
 def film_finish(a, seed=1, target=0.28, warm=1.4, sat=1.12, grain=0.008):

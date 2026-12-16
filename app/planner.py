@@ -212,9 +212,9 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
         timing = ''
     if kind == 'reel' and caption_style in ('cinematic-bold', 'cinematic-film'):
         mode += ('\nSPECIAL FORMAT overrides the small lime house typography: cinematic montage from his own video library, no talking head and no voiceover. '
-                 'Use pure white short captions without asterisks; make a coherent sequence of natural 2-6 word phrases, each readable on its own. '
+                 'Make a coherent sequence of natural 2-6 word phrases, each readable on its own. '
                  'When Raoul provides exact on-screen text, retain all of that wording in order, splitting at natural phrase boundaries. Do not invent dialogue. '
-                 + ('Use a full-height frame and large bold captions.' if caption_style == 'cinematic-bold' else 'Use a centered 4:3 film frame, favour wider compositions that can be cropped to 4:3, and small serif captions.'))
+                 + ('Use a full-height frame, short conversational lowercase phrases, changing every 0.6-1.6 seconds (override the normal 2-second text grid). Let phrases start on shot cuts when practical. On roughly one in three phrases mark ONLY the final strong word with *asterisks* (e.g. having a lot of *passion*, wanted that *FREEDOM*). It appears on an oversized second row with contrast ink. Other phrases have NO marks. Avoid generic lime highlights.' if caption_style == 'cinematic-bold' else 'Use pure white captions without asterisks and a centered 4:3 film frame, favour wider compositions that can be cropped to 4:3, and small serif captions.'))
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
                                  f'LIBRARY (his footage):\n{lib_txt}', ask], max_tokens=8000, temperature=0.5)
 

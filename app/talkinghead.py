@@ -249,7 +249,7 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None):
         blocks = cinematic_blocks(blocks, keep, words, at, run_of, total, caption_style)
         if caption_style == 'cinematic-film':
             for sh in shots: sh.update(fit='fill', sc=1.0, px=0.5, py=0.5)
-    size = 80 if caption_style == 'cinematic-bold' else 48 if caption_style == 'cinematic-film' else 64   # caption pixels at 1080w
+    size = 96 if caption_style == 'cinematic-bold' else 48 if caption_style == 'cinematic-film' else 64   # caption pixels at 1080w
     y = 0.5 if caption_style == 'cinematic-film' else caption_y(f, shots, size)
     for bl in blocks:
         bl['y'] = y
@@ -270,7 +270,7 @@ def cinematic_blocks(old, keep, words, at, run_of, total, style):
     for i in keep:
         txt = words[i]['w'].strip().replace('*', '')
         if not txt: continue
-        if cur and (run_of[i] != run_of[cur[-1]] or len(cur) >= 4
+        if cur and (run_of[i] != run_of[cur[-1]] or len(cur) >= (5 if style == 'cinematic-bold' else 4)
                     or len(' '.join(words[k]['w'] for k in cur) + ' ' + txt) > 24
                     or words[cur[-1]]['w'].strip().endswith(('.', '?', '!'))):
             groups.append(cur); cur = []
@@ -280,6 +280,16 @@ def cinematic_blocks(old, keep, words, at, run_of, total, style):
     for gi, group in enumerate(groups):
         end = min(total, at(groups[gi + 1][0]) if gi + 1 < len(groups) else total,
                   at(group[-1], 'e') + 0.35)
+        if style == 'cinematic-bold':
+            start = at(group[0])
+            if end - start >= 0.10:
+                tokens = [words[j]['w'].strip().replace('*', '').rstrip('.,;:').lower() for j in group]
+                if len(tokens) >= 2 and gi % 3 == 1 and len(tokens[-1]) >= 5:
+                    tokens[-1] = '*' + tokens[-1] + '*'
+                out.append({'t0': round(start, 3), 't1': round(end, 3),
+                            'lines': [' '.join(tokens)],
+                            'reveal': [round(max(0, min(.999, (at(j)-start)/(end-start))), 5) for j in group]})
+            continue
         # At most two states per phrase: fewer full-HD overlay inputs and no flicker on rapid words.
         start = at(group[0]); last = at(group[-1])
         states = [(start, end, len(group))]

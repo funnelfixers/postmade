@@ -755,6 +755,7 @@ async def edit_timeline(iid: str, req: Request):
         if not lines or t1 - t0 < 0.1: continue
         bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': x.get('y')}
         if x.get('size'): bl['size'] = x['size']
+        if isinstance(x.get('reveal'), list) and len(x['reveal']) <= 100 and all(isinstance(v, (int, float)) and 0 <= v < 1 for v in x['reveal']): bl['reveal'] = sorted(x['reveal'])
         if isinstance(x.get('ls'), list) and len(x['ls']) == len(lines): bl['ls'] = x['ls']   # words in different sizes (remake)
         if _layers(x): bl['layers'] = _layers(x)
         if x.get('fx') in render.FX: bl['fx'] = x['fx']   # more texts at the same moment, each where it was dragged

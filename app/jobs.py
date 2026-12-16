@@ -471,11 +471,12 @@ def create(item_id, **_):
 def _cinematic_library_style(p, style, preserve_layout=False):
     """Style only: the normal library planner, music timing and editor remain in charge."""
     p['caption_style'] = style
-    size = 80 if style == 'cinematic-bold' else 48
+    size = 96 if style == 'cinematic-bold' else 48
     if not preserve_layout or not p.get('text_size'):
         p['text_size'] = 'large' if style == 'cinematic-bold' else 'medium'
     for block in p.get('blocks') or []:
-        block['lines'] = [str(line).replace('*', '') for line in (block.get('lines') or [])]
+        if style != 'cinematic-bold':
+            block['lines'] = [str(line).replace('*', '') for line in (block.get('lines') or [])]
         if not preserve_layout or not block.get('size'): block['size'] = size
         if style == 'cinematic-film' and block.get('y') is None: block['y'] = 0.5
     if style == 'cinematic-film':
@@ -607,7 +608,7 @@ def engine_plan(it):
         if not shots: raise RuntimeError('Geen bruikbare clips in het plan')
         shots[-1]['t1'] = dur
         blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': b.get('y'),
-                   'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx')} for b in p.get('blocks', []) if b.get('lines')]
+                   'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx'), 'reveal': b.get('reveal')} for b in p.get('blocks', []) if b.get('lines')]
         fps = render.reel_fps(shots)
         # A reel cut on an example's cuts plays at the example's frame rate, so every cut lands on its own frame. At 24 fps the
         # 3-frame shots of a 30 fps example came out as 2, 3, 2, 3 frames: an uneven rhythm against the music.

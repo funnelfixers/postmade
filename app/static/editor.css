@@ -245,3 +245,8 @@ body.pc .ed-blk:not(.tp),body.pc .ed-texted textarea{letter-spacing:0}
 #mkFx .tim[data-fx="cinematic-bold"]:not(.own)::after{content:"make it";font:700 12px IT,sans-serif;color:white;letter-spacing:-.04em}
 #mkFx .tim[data-fx="cinematic-film"]:not(.own){background:linear-gradient(#0a0a0a 28.9%,#354849 28.9% 71.1%,#0a0a0a 71.1%);display:grid;place-items:center}
 #mkFx .tim[data-fx="cinematic-film"]:not(.own)::after{content:"a moment";font:400 8px NSC,serif;color:white}
+
+.ed-frame.cinematic-bold .ed-blk.cb-main{left:18.5%;right:12.5%;text-align:left;transform:none;margin-top:-.515em;padding:0;line-height:1.03;text-wrap:wrap;text-shadow:0 1px 5px #0005}
+.cb-main .cb-row{line-height:1.03;overflow-wrap:normal}
+.cb-main .cb-single{text-align:center;transform:translateX(-4.35%)}
+.cb-main .cb-emphasis{font-size:1.72em;line-height:1.03;text-shadow:none;mix-blend-mode:difference;color:#fff}
