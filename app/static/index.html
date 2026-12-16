@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="manifest" href="/static/manifest.json">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=28">
+<link rel="stylesheet" href="/static/app.css?v=29">
 <link rel="stylesheet" href="/static/editor.css?v=17">
 <link rel="stylesheet" href="/static/feel.css?v=1">
 </head>
@@ -26,18 +26,20 @@
 </div>
 
 <main id="app" class="hidden">
-  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg></span><b>postmade</b><button class="keywarn hidden" id="keyWarn" type="button">Keys ontbreken</button></div>
+  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="10 4 82 90" aria-hidden="true"><g class="pb"><path fill="currentColor" d="M32 12H88V52L70 70H46V88H14V30Z"/><rect class="pe" x="46" y="32" width="20" height="18"/></g></svg></span><b>postmade</b><button class="keywarn hidden" id="keyWarn" type="button">Keys ontbreken</button><button class="profile-btn" data-tab="brand" type="button" aria-label="Merk en instellingen" title="Merk en instellingen"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></button></div>
 
   <!-- MAAK -->
   <section id="tab-make" class="tab">
     <p id="stageNote" class="hidden hint"></p>
-    <header class="top"><h1>Wat houdt je bezig?</h1></header>
+    <header class="top"><h1>Wat wil je maken?</h1><p class="home-sub">Van een los idee naar jouw volgende post.</p></header>
+    <div class="home-layout">
+    <div class="home-create">
     <div class="mkhero">
       <button id="recBtn" class="mic hero" type="button" aria-label="Inspreken"><i class="lvl"></i><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
-      <p aria-live="polite" id="recHint" class="hint">Tik om te praten · jouw contentpartner luistert</p>
+      <p aria-live="polite" id="recHint" class="hint">Tik om je idee in te spreken</p>
     </div>
     <div class="composer">
-      <textarea id="mkText" class="auto" rows="3" placeholder="Waar gaat het over? Bijv. mijn ochtendritueel en de school run"></textarea>
+      <textarea id="mkText" class="auto" rows="3" aria-label="Je contentidee" placeholder="Of schrijf hier je idee…"></textarea>
     </div>
     <div id="mkAsk" class="partner hidden" aria-live="polite"></div>
     <button id="mkIdeas" class="addlink hidden" type="button"><span>✦</span> Haal er meerdere posts uit</button>
@@ -61,14 +63,25 @@
     <p class="subtle" id="pfHint" aria-live="polite"></p>
     <p class="err" id="mkErr"></p>
     <div class="dock"><button id="mkGo" class="btn primary wide" disabled>Maak het</button></div>
-
+    </div>
+    <aside class="home-aside">
     <div class="today hidden" id="today">
       <div class="insp-head"><h2>Voor vandaag</h2><button id="todayNew" class="refresh" type="button">Andere</button></div>
       <div id="todayList"></div>
     </div>
+    <button class="home-discover" type="button" data-tab="discover">
+      <span class="home-discover-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg></span>
+      <span><b>Inspiratie nodig?</b><small>Bekijk trending posts en formats</small></span><svg class="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+    </button>
+    </aside>
+    </div>
+  </section>
+
+  <section id="tab-discover" class="tab hidden">
     <div class="insp" id="insp">
-      <div class="insp-head"><h2>Inspiratie</h2><button id="inRefresh" class="refresh" type="button">Ververs</button></div>
+      <header class="top"><h1>Discover</h1><button id="inRefresh" class="refresh" type="button">Ververs</button></header>
       <div class="seg insrc" id="inSrc"><button data-v="disc" class="on">Ontdekt</button><button data-v="mine">Mijn accounts</button></div>
+      <details class="discover-prefs" id="inPrefs"><summary>Zoekvoorkeuren</summary>
       <p class="hint" id="inState"></p>
       <div id="inDisc">
         <div class="chips small" id="inTerms"></div>
@@ -83,6 +96,7 @@
         <form id="inAddF" class="inadd hidden"><input id="inAdd" placeholder="@account of profiellink" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="btn small primary" type="submit">Voeg toe</button></form>
         <div id="inAccInfo"></div>
       </div>
+      </details>
       <div id="inSounds"></div>
       <div class="chips" id="inSort"><button data-v="trend" class="on">Trending</button><button data-v="vf">Views/volgers</button><button data-v="new">Nieuwste</button><button data-v="reach">Meeste views</button><button data-v="er">Engagement</button></div>
       <div class="chips small" id="inKind"><button data-v="all" class="on">Alles</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button></div>
@@ -106,7 +120,7 @@
 
   <!-- LIBRARY -->
   <section id="tab-lib" class="tab hidden">
-    <header class="top"><h1>Library</h1>
+    <header class="top"><h1>Media</h1>
       <label class="upload addbtn" aria-label="Foto's en video's uploaden">
         <input type="file" id="libFiles" multiple accept="video/*,image/*">
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="libBtn"></span>
@@ -119,7 +133,7 @@
   <!-- MERK: iOS-style settings: one short grouped list, every row opens its own screen -->
   <section id="tab-brand" class="tab hidden">
     <div id="setRoot">
-    <header class="top"><h1>Merk</h1></header>
+    <header class="top"><h1>Merk &amp; instellingen</h1></header>
     <p class="sfoot" style="margin:-6px 4px 18px">Dit gebruik ik bij alles wat ik maak.</p>
     <div class="sgroup"><button class="srow" data-go="voice" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2"/></svg></i><span class="sl">Jouw stem</span><span class="sv" id="svVoice"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="about" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></i><span class="sl">Over jou</span><span class="sv" id="svAbout"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="memory" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 4a6 6 0 00-6 6c0 2.5 1.5 3.8 2.5 5v3h7v-3c1-1.2 2.5-2.5 2.5-5a6 6 0 00-6-6zM9.5 21h5"/></svg></i><span class="sl">Geheugen</span><span class="sv" id="svMemory"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="results" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 19h16M7 16v-4M12 16V8M17 16v-7"/></svg></i><span class="sl">Wat werkt</span><span class="sv" id="svResults"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
     <div class="sgroup"><button class="srow" data-go="look" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 000 16z" fill="currentColor"/></svg></i><span class="sl">Huislook</span><span class="sv" id="svLook"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="font" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M5 19L11 5h2l6 14M8 14h8"/></svg></i><span class="sl">Lettertype</span><span class="sv" id="svFont"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
@@ -186,11 +200,11 @@
   </section>
 
   <nav class="nav">
-    <button data-tab="make" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Maak</button>
+    <button data-tab="make" class="on" aria-current="page"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/></svg>Home</button>
+    <button data-tab="discover"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>Discover</button>
     <button data-tab="content"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Studio<i class="badge hidden" id="busyBadge"></i></button>
     <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Planning</button>
-    <button data-tab="lib"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 012 2v12"/><path d="M3 16l4-4 4 4 2-2 4 4"/></svg>Library</button>
-    <button data-tab="brand"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Merk</button>
+    <button data-tab="lib"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 012 2v12"/><path d="M3 16l4-4 4 4 2-2 4 4"/></svg>Media</button>
   </nav>
 </main>
 
@@ -258,7 +272,7 @@
 </div>
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/capture.js?v=2"></script>
-<script src="/static/app.js?v=38"></script>
+<script src="/static/app.js?v=40"></script>
 <script src="/static/editor.js?v=22"></script>
 </body>
 </html>

@@ -55,15 +55,19 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) stopM
 addEventListener('pagehide', stopMedia);
 function tab(name) {
   stopMedia();
-  $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  $$('.nav button, .profile-btn').forEach(b => {
+    const active = b.dataset.tab === name;
+    b.classList.toggle('on', active);
+    if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
   if (name === 'content' || name === 'plan') loadItems();
   if (name === 'lib') loadLib(true);
   if (name === 'brand') { setPage(null); loadBrand(); }
-  if (name === 'make') loadInspo();
+  if (name === 'discover') loadInspo();
   scrollTo(0, 0); requestAnimationFrame(() => growAll($('#tab-' + name)));
 }
-$$('.nav button').forEach(b => b.onclick = () => tab(b.dataset.tab));
+$$('[data-tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
 function seg(id, cb) { $$(`#${id} button`).forEach(b => b.onclick = () => { $$(`#${id} button`).forEach(x => x.classList.toggle('on', x === b)); cb && cb(b.dataset.v); }); }
 const segVal = id => $(`#${id} button.on`).dataset.v;
 
@@ -159,7 +163,7 @@ seg('mkMode', v => {
   $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
   $('#urlLbl').textContent = v === 'remake' ? 'Welke posts wil je namaken? Eén link per regel' : 'Eén Instagram-link als voorbeeld';
   if (v === 'remake') showUrls(true); else if (!$('#mkUrls').value.trim()) showUrls(false);
-  $('#mkText').placeholder = v === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
+  $('#mkText').placeholder = v === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Of schrijf hier je idee…';
   mkState();
 });
 function formatLabel(){
@@ -176,7 +180,7 @@ seg('mkFmt',formatLabel); seg('mkFx', v => {
   $('#mkText').placeholder = v === 'btb' ? 'Wat gebeurde er deze week? Werk, bouwen, gezin, training… Ik pak de beelden van deze week uit je library.'
     : v === 'talkinghead' ? 'Optioneel: iets voor de caption of de montage, bijv. waar je het over hebt of wat eruit moet.'
     : v === 'textpost' ? 'Typ je tekst. Hij komt als Threads-post op je foto, met je profielfoto en @naam. *Zo* maak je een woord lime.'
-    : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Waar gaat het over? Bijv. mijn ochtendritueel en de school run';
+    : segVal('mkMode') === 'remake' ? 'Waar moet jouw versie over gaan? (optioneel)' : 'Of schrijf hier je idee…';
   mkState();
 });
 /* the template tiles show your own latest post in that form; until there is one, a drawn preview (CSS) */
@@ -1044,7 +1048,7 @@ function renderInspo() {
   const by = {vf: p => -(p.vf || 0), trend: p => -p.score, new: p => p.age_h, reach: p => -(reach(p) || 0), er: p => -(p.er || 0)}[sort];
   xs = xs.slice().sort((a, b) => by(a) - by(b));
   const none = disc ? !(INSP.discover?.terms || []).length : !(INSP.accounts || []).length;
-  if (none) { $('#inGrid').innerHTML = ''; $('#inNote') && ($('#inNote').innerHTML = ''); return; }
+  if (none) { $('#inPrefs').open = true; $('#inGrid').innerHTML = ''; $('#inNote') && ($('#inNote').innerHTML = ''); return; }
   const badge = p => p.small ? `<i class="xb">${xf(p.vf)} volgers</i>` : p.hot ? `<i class="xb">${xf(p.x)}</i>` : '';
   const grid = $('#inGrid');
   let note = $('#inNote');
@@ -1124,6 +1128,7 @@ function openInspo(code) {
 $('#inBack').onclick = () => $('#inSheet').classList.add('hidden');
 function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
+  tab('make');
   $(`#mkMode button[data-v=${mode}]`).click();
   if (mode === 'make') $(`#mkFmt button[data-v=${p.kind === 'reel' || p.kind === 'carousel' ? p.kind : 'auto'}]`).click();   // a photo post stays a post
   $('#mkUrls').value = p.url; saveDraft(); showUrls(true); mkState(); prefetchRefs(true);
@@ -1384,6 +1389,6 @@ async function boot() {
     $('#stageNote').textContent=[STATUS.stage?'Testomgeving':'',STATUS.stage && !Object.values(STATUS.keys).every(Boolean)?'AI-koppelingen onvolledig':'',free<500e6?'Minder dan 500 MB vrij':''].filter(Boolean).join(' · ');
     $('#stageNote').classList.remove('hidden');
   }
-  loadItems(); loadInspo(); loadFont(); loadToday();
+  loadItems(); loadFont(); loadToday();
 }
 boot();
