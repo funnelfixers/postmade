@@ -123,7 +123,7 @@ async function askPartner() {
       box.classList.toggle('hidden', !r.hook);
     } else {
       ASKED++;
-      box.innerHTML = `${PIM('idle')}<div><p class="q">${esc(r.question)}</p><p class="hint">Tik op de microfoon en vertel het. Of druk gewoon op ${esc($('#mkGo').textContent)}.</p></div><button type="button" class="x" aria-label="Sluiten">×</button>`;
+      box.innerHTML = `${PIM('idle')}<div><p class="q">${esc(r.question)}</p><p class="hint">Tik op Pim en vertel het. Of druk gewoon op ${esc($('#mkGo').textContent)}.</p></div><button type="button" class="x" aria-label="Sluiten">×</button>`;
       box.querySelector('.x').onclick = () => box.classList.add('hidden');
       haptic('light');
     }

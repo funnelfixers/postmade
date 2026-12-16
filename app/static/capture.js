@@ -28,7 +28,14 @@ const capture = (() => {
     (hint || target.parentElement).after(panel);
     const [retry, remove] = panel.querySelectorAll('button'), player=panel.querySelector('audio');
     const state = () => ({busy, recording:rec?.state === 'recording', pending:!!saved});
-    const changed = () => options.onState?.(state());
+    const changed = () => {
+      const current = state();
+      if (main) {
+        btn.setAttribute('aria-pressed',String(current.recording));
+        btn.setAttribute('aria-label',current.recording ? 'Stop de opname' : current.busy ? 'Pim is bezig' : current.pending ? 'Opname beschikbaar' : 'Inspreken met Pim');
+      }
+      options.onState?.(current);
+    };
     function lock(value) {
       busy=value;
       btn.disabled=retry.disabled=remove.disabled=value;
@@ -74,7 +81,7 @@ const capture = (() => {
       if (!confirm('Deze opname van dit apparaat verwijderen?')) return;
       await audio(key,null).catch(()=>{});
       display(null);
-      if(hint) hint.textContent='Tik om in te spreken';
+      if(hint) hint.textContent=main?'Tik op Pim om je idee in te spreken':'Tik om in te spreken';
     };
     lock(true);
     audio(key).then(blob=>{if(blob)display(blob,'Eerdere opname teruggevonden op dit apparaat.');})
