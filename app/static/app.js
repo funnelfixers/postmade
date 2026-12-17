@@ -363,7 +363,7 @@ async function loadChart(session) {
 }
 function fmtAge(d) { return d < 1 ? 'vandaag' : d < 2 ? 'gisteren' : Math.round(d) + ' dagen geleden'; }
 function filteredSounds() {
-  let L = SND.tab === 'chart' ? SND.chart.filter(s=>SND.includeSeasonal || !s.seasonal) : SND.tab === 'niche' ? SND.niche : SND.tab === 'fav' ? SND.favorites : SND.list;
+  let L = SND.tab === 'chart' ? SND.chart.filter(s=>SND.includeSeasonal || !s.seasonal) : SND.tab === 'viral' ? SND.chart.filter(s=>s.viral_reels > 0) : SND.tab === 'niche' ? SND.niche : SND.tab === 'fav' ? SND.favorites : SND.list;
   if (SND.tab === 'suggest') return L;
   const q = SND.query.trim().toLowerCase();
   L = L.filter(s => (!q || (s.song+' '+s.artist).toLowerCase().includes(q))
@@ -372,22 +372,22 @@ function filteredSounds() {
   if (SND.sort === 'growth') L.sort((a,b) => (b.n_accounts || 0)-(a.n_accounts || 0));
   else if (SND.sort === 'popular') L.sort((a,b) => (b.best_views || 0)-(a.best_views || 0));
   else if (SND.sort === 'rising') L.sort((a,b) => (a.age_d ?? 999)-(b.age_d ?? 999));
-  else if (SND.tab === 'chart') L.sort((a,b) => (a.rank || 9999)-(b.rank || 9999));
+  else if (['chart','viral'].includes(SND.tab)) L.sort((a,b) => (a.rank || 9999)-(b.rank || 9999));
   return L;
 }
 function sndOptions(items, val, placeholder) { return '<option value="">'+placeholder+'</option>'+items.map(x=>'<option value="'+esc(x)+'"'+(x===val?' selected':'')+'>'+esc(x)+'</option>').join(''); }
 function renderSounds() {
   const L = filteredSounds(), chart = SND.tab !== 'suggest';
-  const tabs = [['chart','Viral in jouw niche'],['suggest','Voor jou'],['fav','Favorieten']];
+  const tabs = [['chart','Alle sounds'],['viral','Viral'],['suggest','Voor jou'],['fav','Favorieten']];
   let h = '<div class="sndtabs">'+tabs.map(([v,label])=>'<button data-tab="'+v+'" class="'+(v===SND.tab?'on':'')+'">'+label+'</button>').join('')+'</div>';
   if (chart) {
     h += '<div class="sndfilters"><input id="sndQuery" placeholder="Zoek nummer of artiest" value="'+esc(SND.query)+'" aria-label="Zoek geluid">'+
       '<div class="sndfiltergrid"><select id="sndGenre" aria-label="Genre">'+sndOptions(SND.genres,SND.genre,'Alle genres')+'</select><select id="sndMood" aria-label="Mood">'+sndOptions(SND.moods,SND.mood,'Alle moods')+'</select>'+
       '<select id="sndBpm" aria-label="BPM">'+[['','Alle BPM'],['slow','Onder 90 BPM'],['mid','90–120 BPM'],['fast','Boven 120 BPM'],['unknown','Nog niet gemeten']].map(([v,t])=>'<option value="'+v+'"'+(SND.bpm===v?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
       '<select id="sndSort" aria-label="Sortering">'+[['rank','Niche ranking'],['rising','Meest recent'],['growth','Meeste creators'],['popular','Meeste views']].map(([v,t])=>'<option value="'+v+'"'+(SND.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
-    if(SND.tab==='chart') h += '<p class="hint">Tot 50 sounds uit recente viral reels. @ddaan.ct, @danieldalen, @noahafterwork en @jun_yuh dagelijks, plus 16 andere niche-creators in rotatie.</p>';
-    h += '<p class="hint sndmeta">'+(SND.updated?'Bijgewerkt '+new Date(SND.updated*1000).toLocaleString('nl-NL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · ':'')+L.length+' geluiden · genre/mood geschat · BPM na beluisteren</p>';
-  } else h += '<p class="hint">'+(['speech','voiceover'].includes(SND.body.source) ? 'De stem blijft leidend. Voeg de gekozen muziek zacht toe in Instagram.' : 'Passende trending sounds voor jouw idee. Ik knip je reel op de beat van je keuze.')+'</p>';
+    if(SND.tab==='chart') h += '<p class="hint">Tot 50 sounds uit jouw niche. Viral = aantoonbaar virale reel in de laatste 30 dagen; overige sounds komen uit goed presterende niche-reels van maximaal 60 dagen.</p>';
+    h += '<p class="hint sndmeta">'+(SND.updated?'Bijgewerkt '+new Date(SND.updated*1000).toLocaleString('nl-NL',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · ':'')+L.length+' geluiden · '+SND.chart.filter(s=>s.viral_reels>0).length+' viral · genre/mood geschat · BPM na beluisteren</p>';
+  } else h += '<p class="hint">'+(['speech','voiceover'].includes(SND.body.source) ? 'De stem blijft leidend. Voeg de gekozen muziek zacht toe in Instagram.' : 'Passende sounds uit jouw niche voor dit idee. Ik knip je reel op de beat van je keuze.')+'</p>';
   h += L.map((s,i) => {
     const isFav = SND.favorites.some(f=>f.id===s.id), p = SND.pending.has(s.id);
     const title = s.song || (s.original?'Origineel geluid':'Geluid');
@@ -396,13 +396,13 @@ function renderSounds() {
       '<div class="sm"><b>'+(SND.tab==='chart'&&s.rank?'#'+s.rank+' · ':'')+esc(title)+'</b><span>'+esc(s.artist||'')+'</span>'+
       ((s.genre||s.mood||s.bpm)?'<span class="kv">'+[s.genre,s.mood,s.bpm?s.bpm+' BPM':null].filter(Boolean).map(esc).join(' · ')+'</span>':'')+
       (s.trend?'<span class="kv tr">'+kfmt(s.trend.reels)+' reels'+(s.trend.per_day>0?' · +'+kfmt(s.trend.per_day)+'/dag':'')+(s.trend.growth7!=null?' · '+(s.trend.growth7>=0?'+':'')+kfmt(s.trend.growth7)+'/7d':'')+'</span>':'')+
-      (s.n_accounts?'<span class="kv">In je niche: '+s.n_accounts+' creators · '+(s.viral_reels||0)+' viral reels</span>':'')+
+      (s.n_accounts?'<span class="kv">'+(s.viral_reels?'Viral · '+s.viral_reels+' recente viral reels':'Niche-selectie · '+(s.age_d!=null?fmtAge(s.age_d):'') )+' · '+s.n_accounts+' creators</span>':'')+
       (s.source_views&&s.from&&s.code?'<span class="kv tr"><a class="sndSource" href="https://www.instagram.com/reel/'+encodeURIComponent(s.code)+'/" target="_blank" rel="noopener noreferrer">@'+esc(s.from)+' · '+kfmt(s.source_views)+' views ↗</a></span>':'')+
       (s.why?'<span class="why">'+esc(s.why)+'</span>':'')+
       (s.error&&!s.audio?'<span class="why err">Preview niet beschikbaar. Probeer later opnieuw.</span>':'')+
       '</div><button class="sndfav '+(isFav?'saved':'')+'" data-i="'+i+'" aria-label="'+(isFav?'Verwijder favoriet':'Bewaar favoriet')+'">'+(isFav?'♥':'♡')+'</button></div>';
   }).join('');
-  if (!L.length) h += '<p class="hint sndempty">'+esc(SND.tab==='suggest'?(SND.loading?'Suggesties ophalen…':SND.empty||'Geen suggesties gevonden.'):SND.chartLoading?'Reels uit jouw niche scannen…':SND.chartError|| (SND.tab==='fav'?'Nog geen favorieten die aan je filters voldoen.':SND.tab==='niche'?'Geen sounds uit je niche met deze filters.':SND.chart.length?'Geen sounds met deze filters.':'Nog geen recente viral sounds met voldoende bewijs. Geen algemene muziek als opvulling.'))+'</p>';
+  if (!L.length) h += '<p class="hint sndempty">'+esc(SND.tab==='viral'&&!SND.chartLoading?'Nog geen aantoonbaar virale sounds. Bekijk Alle sounds.':SND.tab==='suggest'?(SND.loading?'Suggesties ophalen…':SND.empty||'Geen suggesties gevonden.'):SND.chartLoading?'Reels uit jouw niche scannen…':SND.chartError|| (SND.tab==='fav'?'Nog geen favorieten die aan je filters voldoen.':SND.tab==='niche'?'Geen sounds uit je niche met deze filters.':SND.chart.length?'Geen sounds met deze filters.':'Nog geen passende sounds met voldoende niche-bewijs. Geen algemene muziek als opvulling.'))+'</p>';
   h += '<div class="sndgo">'+(SND.selected?'<div class="sndchosen">'+esc(SND.selected.song||'Origineel geluid')+' · '+esc(SND.selected.artist||'')+'</div><button class="btn primary wide" id="sndGo">'+(SND.selectOnly?'Kies dit geluid':'Maak met dit geluid')+'</button>':'')+
     '<button class="btn wide '+(SND.selected?'ghost':'primary')+'" id="sndNone">'+(SND.selectOnly?'Geen muziek kiezen':'Zonder muziek maken')+'</button></div>';
   $('#sndBody').innerHTML = h;

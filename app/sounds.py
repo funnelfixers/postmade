@@ -7,8 +7,10 @@ from . import config, db, inspo, instagram, media
 
 DIR = os.path.join(config.DATA, 'sounds')
 os.makedirs(DIR, exist_ok=True)
-DAYS = 30            # a niche reel counts for its sound this long
-SUGGEST = 6          # sounds shown before a reel is made
+DAYS = 60            # retain niche music evidence for discovery; viral indication is limited to 30 days
+VIRAL_DAYS = 30
+SCAN_VERSION = 2
+SUGGEST = 12          # sounds shown before a reel is made
 COUNTRIES = ['US']   # legacy lookup only; no global chart refresh
 # Four high-fit anchors daily; sixteen adjacent makers in two balanced groups.
 NICHE_ANCHORS = ('ddaan.ct', 'danieldalen', 'noahafterwork', 'jun_yuh')
@@ -17,7 +19,7 @@ NICHE_ROTATION = (
     ('joeyschweitzer', 'aliabdaal', 'chase.h.ai', 'arjay_the_dev', 'danmartell', 'thedankoe', 'tomfrankly', 'chriswillx'),
 )
 NICHE_SOURCES = NICHE_ANCHORS + tuple(u for batch in NICHE_ROTATION for u in batch)
-NICHE_POSTS_PER_ACCOUNT = 4  # 12 accounts × 4 posts = 48 maximum per daily scan
+NICHE_POSTS_PER_ACCOUNT = 8  # smaller rotating batches, more actual reels per creator
 NICHE_SCAN = 'niche_sound_scan_v1'
 TREND_TTL = 24 * 3600
 TOP_SOUNDS = 50
@@ -76,8 +78,19 @@ def _run_trend(c):
 
 def niche_batch(snapshot):
     """The next daily source set; the persisted cursor survives deployments."""
-    idx = int(snapshot.get('next_batch') or 0) % len(NICHE_ROTATION)
-    return NICHE_ANCHORS + NICHE_ROTATION[idx], (idx + 1) % len(NICHE_ROTATION)
+    groups = tuple(batch[i:i+4] for batch in NICHE_ROTATION for i in range(0, len(batch), 4))
+    idx = int(snapshot.get('next_batch') or 0) % len(groups)
+    anchors = NICHE_ANCHORS[(idx % 2)*2:(idx % 2)*2+2]
+    batch = anchors + groups[idx]
+    seen = {}
+    for p in snapshot.get('items', []):
+        seen[p['owner']] = max(seen.get(p['owner'], 0), p['ts'])
+    return tuple(sorted(batch, key=lambda u: seen.get(u, 0))), (idx + 1) % len(groups)
+
+def scan_due(have, now=None):
+    now = now or time.time()
+    # One migration scan to repair the underfilled feed; regular budget/cadence is unchanged.
+    return have.get('version') != SCAN_VERSION or now - max(have.get('at') or 0, have.get('tried') or 0) >= TREND_TTL
 
 def refresh_trending(force=False):
     """Replace the generic chart with a daily, budget-capped niche creator scan."""
@@ -85,9 +98,9 @@ def refresh_trending(force=False):
     try:
         have = db.get('settings', NICHE_SCAN) or {}
         now = time.time()
-        if now - max(have.get('at') or 0, have.get('tried') or 0) < TREND_TTL: return
+        if not scan_due(have, now): return
         batch, next_batch = niche_batch(have)
-        state = dict(have, tried=now, error=None, next_batch=next_batch, last_batch=list(batch))
+        state = dict(have, version=SCAN_VERSION, tried=now, error=None, next_batch=next_batch, last_batch=list(batch))
         db.put('settings', NICHE_SCAN, state)
         try:
             r = httpx.post(inspo.ACTOR, params={'token': config.APIFY_TOKEN, 'timeout': 280, 'maxTotalChargeUsd': 0.20},
@@ -111,7 +124,7 @@ def refresh_trending(force=False):
             db.put('settings', NICHE_SCAN, dict(state, at=time.time(), items=list(old.values())))
             ranked = candidates()
             classify_bg(ranked[:TOP_SOUNDS])
-            print(f'niche sounds: {len(rows)} reels from {len({x["owner"] for x in rows.values()})} creators, {len(ranked)} qualifying sounds', flush=True)
+            print(f'niche sounds: {len(rows)} reels from {len({x["owner"] for x in rows.values()})} creators, {len(ranked)} qualifying sounds ({sum(bool(s["viral_reels"]) for s in ranked)} viral)', flush=True)
         except Exception as e:
             db.put('settings', NICHE_SCAN, dict(state, error=str(e)[:160]))
             print(f'niche sounds failed: {str(e)[:160]}', flush=True)
@@ -121,7 +134,7 @@ def refresh_trending(force=False):
 def maybe_trending():
     if not config.APIFY_TOKEN: return
     have = db.get('settings', NICHE_SCAN) or {}
-    if time.time() - max(have.get('at') or 0, have.get('tried') or 0) > TREND_TTL:
+    if scan_due(have):
         threading.Thread(target=refresh_trending, daemon=True).start()
 
 def schedule_trending():
@@ -189,14 +202,17 @@ def candidates(now=None):
     for p in rows.values():
         mu = p.get('music') or {}; owner = p['owner']; views = p['views']
         song = str(mu.get('song') or '').strip(); artist = str(mu.get('artist') or '').strip()
-        if not song or not artist or mu.get('original') or re.search(r'^(original audio|origineel geluid|original sound)$', song, re.I): continue
-        if p.get('pinned') or views < 10000: continue
+        if not song or mu.get('original') or re.search(r'^(original audio|origineel geluid|original sound)$', song, re.I): continue
+        if not artist and not mu.get('id'): continue
+        if p.get('pinned') or views < 5000: continue
         sid = str(mu.get('id') or f'{song}|{artist}')
         pr = profile(owner); base = baselines.get(owner, [])
         med = statistics.median(base) if len(base) >= 4 else pr.get('med')
         lift = views / med if med and med > 0 else 0
         followers = p.get('followers') or pr.get('followers') or 0
-        viral = views >= 100000 or lift >= 2 or (followers > 0 and views >= 3*followers)
+        age = (now-p['ts'])/86400
+        viral = age <= VIRAL_DAYS and views >= 10000 and (views >= 100000 or lift >= 2 or (followers > 0 and views >= 3*followers))
+        if not viral and views < 10000 and lift < 1.5: continue
         s = groups.setdefault(sid, {'id':sid,'song':song,'artist':artist,'original':False,'posts':[],
                                     'trend':{},'accounts':set(),'newest':0,'lift':0,'uses':0,'best_views':0,
                                     'viral_reels':0,'source_views':0,'evidence':[]})
@@ -212,15 +228,15 @@ def candidates(now=None):
         s['evidence'].append({'code':p['code'],'owner':owner,'views':views,'ts':p['ts'],'viral':viral,'weight':weight})
     out = []
     for s in groups.values():
-        if not s['viral_reels'] or is_seasonal(s): continue
+        if is_seasonal(s): continue
         s['accounts'] = sorted(s['accounts']); s['niche'] = len(s['accounts'])
         s['posts'].sort(key=lambda p:-p[0]); s['evidence'].sort(key=lambda p:-p['weight'])
         s['source_views'] = s['evidence'][0]['views']
         s['thumb'] = next((p[5] for p in s['posts'] if p[5]),None)
         s['link'] = f'https://www.instagram.com/reels/audio/{s["id"]}/' if s['id'].isdigit() else None
-        s['score'] = round(s['posts'][0][0] + 1.5*math.log2(s['niche']) + 0.5*math.log2(s['viral_reels']),3)
+        s['score'] = round(s['posts'][0][0] + 1.5*math.log2(s['niche']) + 0.5*math.log2(max(1,s['viral_reels'])),3)
         out.append(s)
-    return sorted(out, key=lambda s:(-s['score'],s['id']))[:TOP_SOUNDS]
+    return sorted(out, key=lambda s:(not bool(s['viral_reels']),-s['score'],s['id']))[:TOP_SOUNDS]
 
 def _trend_best(s):
     if not s.get('trend'): return None
@@ -243,7 +259,7 @@ def view(s, why=None):
     return {'id': s['id'], 'song': s['song'], 'artist': s['artist'], 'original': s['original'], 'uses': s['uses'],
             'accounts': s['accounts'][:4], 'n_accounts': len(s['accounts']), 'lift': round(s['lift'], 1) if s['lift'] > 1 else None,
             'age_d': round((time.time() - s['newest']) / 86400, 1) if s['accounts'] else None, 'trend': _trend_best(s),
-            'thumb': s.get('thumb'), 'link': s.get('link'), 'best_views': s.get('best_views'), 'source_views': s.get('source_views'), 'viral_reels': s.get('viral_reels'),
+            'thumb': s.get('thumb'), 'link': s.get('link'), 'best_views': s.get('best_views'), 'source_views': s.get('source_views'), 'viral_reels': s.get('viral_reels'), 'evidence_tier': 'viral' if s.get('viral_reels') else 'niche',
             'from': s['posts'][0][3] if s['posts'] else None, 'code': s['posts'][0][1] if s['posts'] else None,
             'audio': '/media/' + os.path.relpath(a, config.DATA) if a else None, 'dur': m.get('dur'),
             'error': m.get('error') if not a else None, 'why': why, 'bpm': m.get('bpm'),
@@ -253,7 +269,7 @@ def _line(i, s):
     t = _trend_best(s)
     bits = []
     if t: bits.append(f'trending in {t["country"]}: {t["reels"]} reels total, +{t["per_day"]} per day')
-    if s.get('best_views'): bits.append(f'best niche reel: {s["best_views"]} views; {s["viral_reels"]} viral niche reels')
+    if s.get('best_views'): bits.append(f'best niche reel: {s["best_views"]} views; {s["viral_reels"]} verified viral niche reels in last 30 days')
     if s['accounts']: bits.append(f'used by {len(s["accounts"])} accounts in his niche ({s["uses"]} reels' + (f', best {s["lift"]:.1f}x normal views)' if s['lift'] > 1 else ')'))
     return f'{i}. "{s["song"] or "original audio"}" by {s["artist"] or "?"}' + (' [original audio]' if s['original'] else '') + ': ' + '; '.join(bits)
 
@@ -275,10 +291,10 @@ def suggest(brand, text, n=SUGGEST):
             pool = sorted(pool, key=lambda c: -c['score'])[:30]
             r = ai.claude_json('You pick music for Instagram reels. You know songs, their mood and energy, and what trends on Instagram.', [
                 planner.brand_text(brand), f'The reel he is about to make (his own words):\n{text[:2000]}',
-                'Sounds evidenced by viral reels in his niche:\n' + '\n'.join(_line(i, s) for i, s in enumerate(pool)) + '\n\n'
-                f'Pick the {n} that fit THIS reel best: its mood and energy, and his brand. Only sounds that are clearly viral now: '
+                'Sounds evidenced by actual reels in his niche:\n' + '\n'.join(_line(i, s) for i, s in enumerate(pool)) + '\n\n'
+                f'Pick the {n} that fit THIS reel best: its mood and energy, and his brand. Prioritize verified viral sounds, but include other proven niche tracks when appropriate: '
                 'choose based on actual recent niche reel evidence, repeat use and mood; never invent metrics. '
-                'Seasonal songs (Christmas etc.) only when the reel is about that season or moment. Give a mix, not six of the same mood. '
+                'Seasonal songs (Christmas etc.) only when the reel is about that season or moment. Give a mix of moods. '
                 'For each, one short reason in Dutch (max 12 words, plain, no hype). Return {"picks": [{"i": index, "why": "..."}]} best first.'],
                 max_tokens=800)
             got = []
@@ -286,7 +302,8 @@ def suggest(brand, text, n=SUGGEST):
                 try: i = int(x.get('i'))
                 except Exception: continue
                 if 0 <= i < len(pool) and all(pool[i] is not g[0] for g in got): got.append((pool[i], str(x.get('why') or '')[:120]))
-            if got: picks = got[:n]
+            if got:
+                picks = (got + [(s, None) for s in cands if all(s['id'] != g[0]['id'] for g in got)])[:n]
         except Exception: traceback.print_exc()
     return [view(s, why) for s, why in picks]
 
@@ -342,7 +359,7 @@ def library():
     out = [view(s) | {'rank': i+1} for i,s in enumerate(items)]
     by_id = {x['id']:x for x in out}
     favorites = [by_id.get(d['sound']['id']) or view(d['sound']) for d in db.all('sound_favs') if d.get('sound')]
-    return {'sounds':out,'niche':out,'favorites':favorites,'updated':snapshot.get('at'),'genres':GENRES,'moods':MOODS,
+    return {'sounds':out,'niche':[s for s in out if s.get('evidence_tier') == 'niche'],'viral_count':sum(s.get('evidence_tier') == 'viral' for s in out),'favorites':favorites,'updated':snapshot.get('at'),'genres':GENRES,'moods':MOODS,
             'sources':NICHE_SOURCES,'last_batch':snapshot.get('last_batch', []),'scan_error':snapshot.get('error'),
             'scanning':_tlock.locked()}
 
