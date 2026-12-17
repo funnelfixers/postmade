@@ -2,6 +2,7 @@
 import json, os
 from . import ai, config, db, media, memory, results, voice
 from .engine import look
+from . import brand_dna
 
 RULES = """WRITING RULES (strict):
 - Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
@@ -41,6 +42,8 @@ def cinematic_selection():
 def brand_text(b):
     keys = ['concept', 'audience', 'values', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
     out = [f'BRAND LANGUAGE: {b.get("lang") or "English"}'] + [f'{k.upper()}:\n{b.get(k, "")}' for k in keys if b.get(k)]
+    strategy = brand_dna.guidance(b)
+    if strategy: out.append(strategy)
     m = memory.text_for_writer()
     if m: out.append(m)
     w = results.text_for_writer()

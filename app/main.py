@@ -85,8 +85,12 @@ def get_brand():
 
 @app.put('/api/brand')
 async def put_brand(req: Request):
-    b = await req.json(); b.pop('id', None)
-    return db.put('settings', 'brand', b)
+    from . import brand_dna
+    b = await req.json()
+    try: brand_dna.validate(b)
+    except ValueError as exc: raise HTTPException(422, str(exc))
+    b.pop('id', None)
+    return db.put('settings', 'brand', {**jobs.brand(), **b})
 
 # ---------- own content font (a licensed font file stays on the volume, never in the public repo) ----------
 def _font_info():
