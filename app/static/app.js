@@ -1267,11 +1267,35 @@ function useInspo(p, mode) {
 
 /* ---------- merk ---------- */
 // Over jou, in iOS-style groups; the hint is the placeholder, so the screen stays short
-const BF = [['Basis', [['lang', 'Taal', 'English of Nederlands'], ['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie'], ['audience', 'Doelgroep', 'Voor wie je post, bijv. vaders die een bedrijf bouwen'], ['values', 'Kernwaarden', 'Bijv. vrijheid, gezin, gezondheid'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid']]],
+const BF = [['Strategie', [['positioning', 'Positionering', 'Waar wil je om bekendstaan?'], ['mix', 'Contentmix', 'Eén per regel, bijv. 40% Ondernemen. Samen 100%.']]],
+  ['Basis', [['lang', 'Taal', 'English of Nederlands'], ['concept', 'Wie ik ben', 'Waar je staat, wat je doet, voor wie'], ['audience', 'Doelgroep', 'Voor wie je post, bijv. vaders die een bedrijf bouwen'], ['values', 'Kernwaarden', 'Bijv. vrijheid, gezin, gezondheid'], ['facts', 'Feiten', 'Alleen dit gebruik ik als waarheid']]],
   ['Schrijven', [['tone', 'Toon', 'Bijv. droog, eerlijk, kort'], ['style', 'Stijl', 'Bijv. korte zinnen'], ['dos', 'Wel doen', ''], ['donts', 'Niet doen', ''], ['private', 'Nooit gebruiken', 'Namen, plekken of onderwerpen die privé blijven']]],
-  ['Onderwerpen', [['pillars', 'Pijlers', 'Waar je over post'], ['hashtags', 'Vaste hashtags', '#zo']]]];
+  ['Onderwerpen', [['pillars', 'Extra onderwerpen', 'Details bij je pijlers'], ['hashtags', 'Vaste hashtags', '#zo']]]];
 const BF_KEYS = BF.flatMap(([, f]) => f.map(x => x[0]));
 let BRAND = {};
+function showMix() {
+  const raw = $('[data-b="mix"]').value.trim();
+  const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const total = lines.reduce((n, s) => n + (/^[1-9][0-9]{0,2}%\s+.+$/.test(s) ? parseInt(s, 10) : NaN), 0);
+  $('#mixTotal').textContent = !raw ? 'Optioneel · één percentage en pijler per regel' :
+    isNaN(total) ? 'Voorbeeldregel: 40% Ondernemen' : total + '% van 100%';
+}
+$('#dnaImport').onclick = () => $('#dnaFile').click();
+$('#dnaFile').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 32000) throw Error();
+    const data = JSON.parse(await file.text());
+    const keys = ['positioning', 'mix', 'lang', 'audience', 'tone'];
+    if (data.version !== 1 || !keys.every(k => typeof data[k] === 'string' && data[k].trim() && data[k].length <= 2000)) throw Error();
+    if (!confirm('Positionering, contentmix, taal, doelgroep en toon vervangen? Andere velden blijven bewaard.\n\n' + keys.map(k => data[k]).join('\n\n'))) return;
+    keys.forEach(k => setBrandField(k, data[k]));
+    showMix();
+    toast('Ingevuld. Controleer en bewaar je profiel.');
+  } catch { toast('Kies een geldig Brand DNA-bestand (versie 1).'); }
+};
 async function loadBrand() {
   BRAND = await api('/api/brand'); await loadStatus();
   const k = STATUS.keys || {};
@@ -1280,6 +1304,11 @@ async function loadBrand() {
   const miss = KS.filter(([key]) => !k[key]).length;
   $('#svKeys').textContent = miss ? `${miss} ontbreekt` : 'Alles verbonden'; $('#svKeys').classList.toggle('warn', !!miss);
   $('#brandForm').innerHTML = BF.map(([g, f]) => `<h3 class="shead">${g}</h3><div class="sgroup">${f.map(([key, l, h]) => `<label class="scell sfield"><span class="sl">${l}</span><textarea class="auto sta" rows="1" data-b="${key}" placeholder="${h}">${esc(BRAND[key] || '')}</textarea></label>`).join('')}</div>`).join('');
+  const mix = $('[data-b="mix"]');
+  mix.rows = 4;
+  mix.parentElement.insertAdjacentHTML('beforeend', '<small id="mixTotal" aria-live="polite"></small>');
+  mix.addEventListener('input', showMix);
+  showMix();
   $('#svShare').textContent = 'iPhone-opdracht';
   brandDirty(false);
   api('/api/shortcut').then(sc => {
@@ -1369,7 +1398,7 @@ function setPage(name) {
 }
 function openPage(name) { setPage(name); history.pushState({sp: name}, ''); }
 async function closePage() {
-  if (!$('#brandSave').disabled) { try { await saveBrand(); toast('Opgeslagen'); } catch (e) { toast(e.message); } }
+  if (!$('#brandSave').disabled) { try { await saveBrand(); toast('Opgeslagen'); } catch (e) { toast(e.message); return; } }
   brandSummary();
   if (history.state && history.state.sp) history.back(); else setPage(null);
 }
@@ -1401,7 +1430,7 @@ $('#voiceGo').onclick = async () => {
   b.disabled = false; b.textContent = 'Analyseer mijn stem';
 };
 function brandDirty(d) { const b = $('#brandSave'); b.disabled = !d; b.parentElement.classList.toggle('hidden', !d); }
-$('#brandSave').onclick = async () => { await saveBrand(); toast('Opgeslagen'); };
+$('#brandSave').onclick = async () => { try { await saveBrand(); toast('Opgeslagen'); } catch (e) { toast(e.message); } };
 $('#keyWarn').onclick = () => { tab('brand'); openPage('keys'); };
 // own content font (Merk > Lettertype): shown in the Merk row and used by the editor preview, like the render
 async function loadFont() {
