@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, results, sounds, voice, narration
+from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, results, sounds, voice, narration, strategy
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -517,7 +517,7 @@ def items(compact: bool=False):
 def item(iid: str):
     it = db.get('items', iid)
     if not it: raise HTTPException(404)
-    return {**_item_view(it), 'usage':studio.costs(iid)}
+    return {**_item_view(it), 'usage':studio.costs(iid), 'pillar_options': strategy.pillars(jobs.brand())}
 
 @app.post('/api/items')
 async def new_items(req: Request):
@@ -554,11 +554,12 @@ async def new_items(req: Request):
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Kies één voorbeeld of kies Namaken voor een post per link.')
     snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or cinematic) and fmt != 'carousel' else None
+    pillar = strategy.normalize(jobs.brand(), b.get('pillar'))
     batches = [[u] for u in urls] if mode == 'remake' else [urls]
     ids = []
     for bu in batches:
         iid = db.new_id()
-        db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt,
+        db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
                                           **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if speech else {}),
@@ -635,15 +636,30 @@ async def partner_ideas(req: Request):
     if not ideas: raise HTTPException(422, 'Ik haal hier maar één post uit. Maak hem gewoon met Maak het.')
     return {'ideas': ideas}
 
+@app.get('/api/strategy')
+def content_strategy():
+    return strategy.summary(jobs.brand(), db.all('items'))
+
+
+_today_lock = asyncio.Lock()
+
+
 @app.get('/api/partner/today')
 async def partner_today(new: bool = False):
-    """Three ideas for today, made once a day (or again with ?new=1) and kept, so opening Maak costs nothing."""
-    day = time.strftime('%Y-%m-%d'); have = db.get('settings', 'today') or {}
-    if have.get('day') == day and have.get('ideas') and not new: return have
-    recent = [it.get('title') or '' for it in db.all('items')[:15]]
-    try: ideas = await asyncio.to_thread(partner.today, jobs.brand(), recent)
-    except ai.AIError as e: raise HTTPException(502, str(e))
-    return db.put('settings', 'today', {'day': day, 'ideas': ideas})
+    """Three prioritized ideas, cached per day and strategy; refreshing uses the same generation call."""
+    async with _today_lock:
+        day = time.strftime('%Y-%m-%d'); have = db.get('settings', 'today') or {}
+        brand = jobs.brand()
+        key = strategy.fingerprint(brand)
+        if have.get('day') == day and have.get('ideas') and have.get('strategy_key') == key and not new:
+            return have
+        items = db.all('items')
+        recent = [it['title'] for it in items if it.get('title') and not it.get('archived') and it.get('status') != 'error'][:15]
+        previous = [x['title'] for x in have.get('ideas', []) if x.get('title')]
+        slots = strategy.next_pillars(strategy.summary(brand, items))
+        try: ideas = await asyncio.to_thread(partner.today, brand, recent, slots, previous)
+        except ai.AIError as e: raise HTTPException(502, str(e))
+        return db.put('settings', 'today', {'day': day, 'ideas': ideas, 'strategy_key': key})
 
 @app.post('/api/partner/make')
 async def partner_make(req: Request):
@@ -714,8 +730,24 @@ async def make_from_concept(iid: str, req: Request):
     text = (c['request'].get('text', '') + '\n\nAPPROVED CONCEPT:\n' + json.dumps(con, ensure_ascii=False))
     nid = db.new_id(); fmt = b.get('format') or con.get('format') or 'reel'
     db.put('items', nid, {'title': con.get('title', 'Nieuw'), 'status': 'queued', 'kind': fmt, 'memo': True,
-                          'request': {'text': text, 'urls': c['request'].get('urls', [])[:1], 'mode': 'make', 'format': fmt}, 'log': [], 'from_concept': iid})
+                          'request': {'text': text, 'urls': c['request'].get('urls', [])[:1], 'mode': 'make', 'format': fmt}, 'log': [], 'from_concept': iid, 'pillar': strategy.normalize(jobs.brand(), c.get('pillar'))})
     jobs.enqueue('create', nid); return {'id': nid}
+
+@app.put('/api/items/{iid}/pillar')
+async def set_item_pillar(iid: str, req: Request):
+    it = db.get('items', iid)
+    if not it: raise HTTPException(404)
+    if it.get('status') in ('queued', 'working', 'rendering'):
+        raise HTTPException(409, 'Wacht tot de post klaar is.')
+    b = await req.json()
+    if not isinstance(b, dict): raise HTTPException(422, 'Ongeldige contentpijler.')
+    value = b.get('pillar')
+    brand = jobs.brand()
+    label = strategy.normalize(brand, value)
+    if not isinstance(value, str) or (value.strip() and not label):
+        raise HTTPException(422, 'Kies een bestaande contentpijler.')
+    db.update('items', iid, pillar=label)
+    return {'pillar': label}
 
 @app.put('/api/items/{iid}')
 async def edit_item(iid: str, req: Request):

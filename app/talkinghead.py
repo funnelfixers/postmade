@@ -121,6 +121,8 @@ def _ask(b, words, lib, note):
     parts = [f'WORDS:\n' + '\n'.join(lines), f'LIBRARY VIDEOS FOR B-ROLL:\n{libtxt}']
     if who: parts.append(f'HIS NAME / HANDLE (spell it exactly like this when he says it): {who}. The app is called Postmade.')
     if note: parts.append(f'NOTE FROM RAOUL: {note}')
+    from . import strategy
+    parts.append(strategy.label_instruction(b))
     return ai.claude_json(EDIT + '\n' + planner.writer(b), parts, max_tokens=8000)
 
 def _ranges(xs, n):
@@ -256,7 +258,7 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None):
         if cinema: bl['size'] = size
 
     p = {'template': 'talkinghead', 'kind': 'reel', 'dur': round(total, 3), 'fps': fps, 'shots': shots, 'blocks': blocks, 'text_size': 'large',
-         'title': e.get('title') or 'Talking head', 'caption': e.get('caption', ''), 'hashtags': e.get('hashtags') or [],
+         'pillar': e.get('pillar'), 'title': e.get('title') or 'Talking head', 'caption': e.get('caption', ''), 'hashtags': e.get('hashtags') or [],
          'th': {'v': TH_V, 'clip_id': clip['id'], 'runs': runs_of(shots), 'face': face, 'dropped': sorted(drop)}}
     if cinema: p['caption_style'] = caption_style
     log(f'Talking head: {len(words)} woorden, {len(drop)} eruit, {len(runs)} stukken, {len(emph)} punch-ins, {len(broll)} b-roll, {total:.1f}s van {dur:.1f}s')

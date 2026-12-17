@@ -1,7 +1,7 @@
 """Postmade as a content partner: ask one sharp question when an idea has no story yet, and turn one long braindump
 into several distinct posts (a 'content session'). Both run on the fast model and return quickly; making the posts
 themselves still goes through the normal create job."""
-from . import ai, config, planner
+from . import ai, config, planner, strategy
 
 ASK = """You are Raoul's content partner. He just spoke an idea for an Instagram post (reel or carousel) about his life:
 building a business, being a dad, health, freedom. A strong post opens on ONE specific, true moment: something that
@@ -68,16 +68,45 @@ formats, and avoid the topics of his RECENT POSTS. Lean towards what works for h
   "Een reel over het moment dat ik om 4 uur mijn laptop dichtklap." (he adds the details by voice).
 - ask: one short Dutch question that pulls the concrete moment out of him."""
 
-def today(brand, recent):
+def today(brand, recent, slots=None, previous=None):
     import time as _t
-    r = ai.claude_json(TODAY + '\n\n' + _brand(brand), [
+    parts = [
         f'TODAY: {_t.strftime("%A %d %B %Y")}',
         'RECENT POSTS (titles):\n' + ('\n'.join('- ' + t for t in recent[:15]) or '-'),
-        'Return {"ideas": [{"title", "format": "reel|carousel", "start", "ask"}]}'],
-        max_tokens=1500, model=config.CLAUDE_MODEL)
+        'PREVIOUS SUGGESTIONS TO AVOID (titles):\n' + ('\n'.join('- ' + t for t in (previous or [])[:6]) or '-'),
+    ]
+    if slots:
+        import json
+        parts.append('STRATEGY: suggest one idea for each assigned pillar in the exact order below, with the first most needed. '
+                     'Return the exact pillar name in the pillar field. Use a distinct, concrete angle for each, even if a pillar repeats. '
+                     'An idea should be an invitation to share a real experiment, decision, practical takeaway or moment. '
+                     'Do not assume a result, quote, milestone or event occurred today. '
+                     'Give an optional short English on-screen hook (or the configured brand language) that makes no unverified factual claims. '
+                     'If details are missing, the ask question must get those details before making the post.\n'
+                     + json.dumps(slots, ensure_ascii=False))
+    parts.append('Return {"ideas": [{"title", "format": "reel|carousel", "start", "ask", "hook", "pillar"}]}')
+    r = ai.claude_json(TODAY + '\n\n' + _brand(brand), parts, max_tokens=2000, model=config.CLAUDE_MODEL)
     out = []
     for x in r.get('ideas') or []:
         if not isinstance(x, dict) or not str(x.get('start') or '').strip(): continue
         out.append({'title': str(x.get('title') or 'Idee').strip()[:60], 'format': x.get('format') if x.get('format') in ('reel', 'carousel') else 'reel',
-                    'start': str(x['start']).strip(), 'ask': str(x.get('ask') or '').strip()})
+                    'start': str(x['start']).strip(), 'ask': str(x.get('ask') or '').strip(),
+                    'hook': str(x.get('hook') or '').strip()[:180], 'pillar': strategy.normalize(brand, x.get('pillar'))})
+    # Keep only proposals matching the planned slots, in priority order, without relabeling off-topic output.
+    if slots:
+        seen = {t.strip().casefold() for t in (recent[:15] + (previous or [])[:6]) if isinstance(t, str)}
+        unique = []
+        for idea in out:
+            title = idea["title"].casefold()
+            if title not in seen:
+                seen.add(title); unique.append(idea)
+        out = unique
+        ordered = []
+        for name in slots:
+            match = next((i for i, x in enumerate(out) if x['pillar'] == name), None)
+            if match is not None:
+                ordered.append(out.pop(match))
+        if not ordered:
+            raise ai.AIError('Geen passende ideeën gevonden. Probeer Andere.')
+        return ordered
     return out[:3]

@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
 <link rel="manifest" href="/static/manifest.json?v=3">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=37">
+<link rel="stylesheet" href="/static/app.css?v=38">
 <link rel="stylesheet" href="/static/editor.css?v=20">
 <link rel="stylesheet" href="/static/feel.css?v=2">
 </head>
@@ -41,6 +41,7 @@
     <div class="composer">
       <textarea id="mkText" class="auto" rows="3" aria-label="Je contentidee" placeholder="Of schrijf hier je idee…"></textarea>
     </div>
+    <label id="mkPillarWrap" class="pillar-field hidden"><span>Contentpijler</span><select id="mkPillar" aria-label="Contentpijler"><option value="">Automatisch</option></select></label>
     <div id="mkAsk" class="partner hidden" aria-live="polite"></div>
     <button id="mkIdeas" class="addlink hidden" type="button"><span>✦</span> Haal er meerdere posts uit</button>
     <div id="mkIdeasBox" class="ideas hidden"></div>
@@ -70,6 +71,7 @@
     <aside class="home-aside">
     <div class="today hidden" id="today">
       <div class="insp-head"><h2>Voor vandaag</h2><button id="todayNew" class="refresh" type="button">Andere</button></div>
+      <div id="strategyHome" class="hidden"></div>
       <div id="todayList"></div>
     </div>
     <button class="home-discover" type="button" data-tab="discover">
@@ -118,6 +120,7 @@
   <!-- PLANNING -->
   <section id="tab-plan" class="tab hidden">
     <header class="top"><h1>Planning</h1></header>
+    <div id="strategyPlan" class="hidden"></div>
     <div id="planList"></div>
   </section>
 
@@ -283,7 +286,7 @@
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/swipeback.js?v=1"></script>
 <script src="/static/capture.js?v=4"></script>
-<script src="/static/app.js?v=59"></script>
+<script src="/static/app.js?v=60"></script>
 <script src="/static/editor.js?v=26"></script>
 </body>
 </html>
