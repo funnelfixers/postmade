@@ -289,6 +289,38 @@ def _fresh_clips(p):
         used.add(cid); starts.setdefault(cid, []).append(float(s.get('start') or 0)); last[cid] = n; prev_id = cid
     p['shots'] = shots; p['start_v'] = START_V
 
+def _rotate_reel_clips(p):
+    """New automatic reels only: replace repeated footage across reels, not manually edited shots."""
+    lib = [c for c in planner.catalog() if c.get('type') != 'photo' and _clip(c['id'])]
+    by_id = {c['id']: c for c in lib}
+    shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0']))
+    occupied = {s.get('clip_id') for s in shots}
+    shown = {}
+    rotated = 0
+    for n, s in enumerate(shots):
+        cid = s.get('clip_id'); original = by_id.get(cid)
+        if not original or s.get('sync'): continue
+        ln = float(s['t1']) - float(s['t0'])
+        # Preserve deliberately sped-up footage and ramps; the original planner handles those.
+        if s.get('speed') not in (None, 1, 1.0): continue
+        free = [c for c in lib if c['id'] not in occupied]
+        alt = planner.fresher_match(original, free, ln, opening=n == 0)
+        if alt:
+            for k in ('sc', 'px', 'py', 'flip', 'adj', 'fit', 'framing'): s.pop(k, None)
+            cid = s['clip_id'] = alt['id']; occupied.add(cid)
+            moments = alt.get('recent_starts', []) + shown.get(cid, [])
+            s['start'] = _start_for(alt, ln, moments)
+            rotated += 1
+        else:
+            moments = original.get('recent_starts', []) + shown.get(cid, [])
+            start = float(s.get('start') or 0)
+            if moments and any(abs(start - t) < ln + 0.3 for t in moments):
+                s['start'] = _start_for(original, ln, moments)
+        shown.setdefault(cid, []).append(float(s.get('start') or 0))
+    p['shots'] = shots
+    print(f'reel diversity: {rotated} shots replaced with fresher matching footage', flush=True)
+
+
 def _trim(p, dur):
     """The plan cut back to dur seconds (a reel on a sound never runs past the end of the music)."""
     dur = round(float(dur), 3); p['dur'] = dur
@@ -456,6 +488,9 @@ def create(item_id, **_):
             except Exception: traceback.print_exc()
             try: _fresh_clips(p)
             except Exception: traceback.print_exc()
+            if not exact:
+                try: _rotate_reel_clips(p)
+                except Exception: traceback.print_exc()
             if req.get('effect') == 'silhouette': _pick_matte(item_id, p)
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished

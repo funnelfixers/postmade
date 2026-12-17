@@ -99,16 +99,91 @@ def recent_use(n=8):
         for i in ids - {None}: cnt[i] = cnt.get(i, 0) + 1
     return cnt
 
+def reel_history(items, aliases=None):
+    """Reuse history from saved plans, not a model's memory. Count a clip once per post."""
+    aliases = aliases or {}
+    stats = {}
+    def entry(cid):
+        return stats.setdefault(cid, {'total_uses': 0, 'recent_reels': 0,
+                                     'recent_openings': 0, 'last_reel_rank': 999999, 'recent_starts': []})
+    reel_rank = 0
+    for it in items:
+        if it.get('status') not in ('ready', 'rendering') or not it.get('plan'): continue
+        if it.get('kind') not in ('reel', 'carousel'): continue
+        plan = it['plan']
+        shots = sorted(plan.get('shots') or [], key=lambda s: float(s.get('t0') or 0))
+        slides = plan.get('slides') or []
+        ids = {x.get('clip_id') for x in shots + slides}
+        ids |= {g.get('clip_id') for x in slides for g in (x.get('grid') or [])}
+        for cid in {aliases.get(i, i) for i in ids if i}:
+            entry(cid)['total_uses'] += 1
+        if it['kind'] != 'reel' or not shots: continue
+        reel_rank += 1
+        reel_ids = {aliases.get(s.get('clip_id'), s.get('clip_id')) for s in shots if s.get('clip_id')}
+        for cid in reel_ids:
+            e = entry(cid)
+            e['last_reel_rank'] = min(e['last_reel_rank'], reel_rank)
+            if reel_rank <= 5: e['recent_reels'] += 1
+        if reel_rank <= 5:
+            opener = shots[0].get('clip_id')
+            if opener: entry(aliases.get(opener, opener))['recent_openings'] += 1
+            for shot in shots:
+                cid = shot.get('clip_id')
+                if cid: entry(aliases.get(cid, cid))['recent_starts'].append(float(shot.get('start') or 0))
+    return stats
+
+
+def freshness_key(c, opening=False):
+    """Smaller wins: avoid the last five reels, especially their opening shots."""
+    return ((c.get('recent_openings', 0) > 0) if opening else False,
+            c.get('recent_reels', 0) > 0, c.get('recent_reels', 0),
+            c.get('total_uses', 0), -c.get('last_reel_rank', 999999))
+
+
+def _subject_words(c):
+    import re
+    # Generic cinematic attributes are not evidence of a matching scene.
+    generic = set('video clip footage shot scene camera moody dark light bright normal cinematic static handheld wide medium close person man raoul indoor outdoor indoors outdoors room quiet calm aesthetic slow beautiful standing sitting looking wearing black white morning evening night day background shows visible frame lighting'.split())
+    return {w for w in re.findall(r"[^\W\d_]{3,}", ' '.join([str(c.get('desc') or ''), *map(str, c.get('tags') or [])]).lower())
+            if w not in generic and w not in {'the', 'and', 'with', 'his', 'her', 'from', 'into', 'while', 'that', 'this', 'een', 'het', 'van', 'met', 'zijn', 'voor', 'naar'}}
+
+
+def fresher_match(original, candidates, seconds, opening=False):
+    """Only substitute a genuinely similar, usable shot. Never rotate in unrelated footage."""
+    wanted = _subject_words(original)
+    if not wanted: return None
+    choices = []
+    for c in candidates:
+        if c.get('id') == original.get('id'): continue
+        if freshness_key(c, opening) >= freshness_key(original, opening): continue
+        if float(c.get('dur') or 0) < seconds * 1.3 + 0.3: continue
+        if not any(float(b) - float(a) >= seconds * 1.3 + 0.3 for a, b in c.get('good', [])): continue
+        if any(original.get(k) and c.get(k) != original[k] for k in ('people', 'light')): continue
+        if opening and original.get('framing') and c.get('framing') != original['framing']: continue
+        words = _subject_words(c)
+        overlap = len(wanted & words)
+        similarity = overlap / max(1, len(wanted | words))
+        if not (overlap >= 2 and similarity >= 0.20): continue
+        choices.append((freshness_key(c, opening), -similarity, -overlap, c['id'], c))
+    return min(choices, key=lambda x: x[:-1])[-1] if choices else None
+
+
 def catalog():
     """The library as the planner sees it. The same clip uploaded twice is shown once, so a plan never uses the same footage twice."""
-    out = []; kept = []; used = recent_use()
+    out = []; kept = []; used = recent_use(); aliases = {}
     for c in db.all('library'):
         if c.get('status') != 'ready': continue
-        if _duplicate(c, kept): continue
+        duplicate = next((o for o in kept if _duplicate(c, [o])), None)
+        if duplicate:
+            aliases[c['id']] = duplicate['id']; continue
         kept.append(c)
         out.append({'id': c['id'], 'type': c.get('kind'), 'used': used.get(c['id'], 0), 'dur': round(c.get('dur', 0), 1), 'desc': c.get('desc', ''),
                     'tags': c.get('tags', []), 'people': c.get('people'), 'light': c.get('light'), 'framing': c.get('framing'), 'camera': c.get('camera'),
                     'good': [[s['s'], s['e']] for s in c.get('segs', []) if s.get('use')], 'note': c.get('note', '')})
+    history = reel_history(db.all('items'), aliases)
+    for c in out:
+        c.update(history.get(c['id'], {'total_uses': 0, 'recent_reels': 0, 'recent_openings': 0,
+                                       'last_reel_rank': 999999, 'recent_starts': []}))
     return out
 
 # ---------- references ----------
@@ -167,6 +242,8 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
         lib = [c for c in lib if c.get('type') != 'photo']
         if not lib: raise ai.AIError('Er staan geen video\'s in je library. Een reel bestaat alleen uit video: upload eerst wat video\'s bij Library.')
     if not lib: raise ai.AIError('Je library is leeg. Upload eerst wat video\'s en foto\'s bij Library.')
+    if kind == 'reel':
+        lib.sort(key=lambda c: freshness_key(c) + (c['id'],))
     lib_txt = json.dumps(lib, ensure_ascii=False)
     mode = ('EXACT REMAKE: copy the example exactly in form: same number of blocks/slides, same timing, same layout (a photo collage stays a collage '
             'with the same number of tiles, columns and rows), same text position, size, line breaks and case. '
@@ -201,7 +278,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
                '"blocks": [{"t0", "t1", "lines": ["text with one *lime* span"]}], "text_size": "small|medium|large", '
                '"caption", "hashtags": ["#.."], "sound": "type of sound to pick in Instagram (or keep original audio)", "notes": what you changed vs the example}. '
                'Shots must be contiguous from 0 to dur. Every shot shows something moving (him, hands, light, traffic): in a fast edit a still photo or a frame where nothing moves looks like the video froze. Only video clips, never a photo. The first shot hooks (the hook moves and is clearly visible: avoid near-black or unreadable clips as the opening shot; purposeful low-key light is fine if the subject is visible). '
-               'Prefer clips with a low "used" count (how many of his last posts already used it) when a fresh clip fits just as well. '
+               'VARIETY IS A PRIORITY: choose a different set of clips from his last five reels. Avoid any clip with recent_reels > 0 whenever a relevant usable alternative exists. Prefer total_uses=0, then the least-used clips. Never choose an opening shot with recent_openings > 0 if another relevant readable moving shot exists. If reusing a clip is necessary, choose a different good moment from recent_starts. Match the story, light and people; never use unrelated footage just for variety. '
                'Do not reuse the same clip moment twice. Keep each block on screen long enough to read (min 1.5s).')
     else:
         ask = ('Return {"title", "kind": "carousel", "slides": [{"clip_id": id from LIBRARY, "t": second in clip, "lines": ["text"], "y": 0.1-0.9 or null} '
