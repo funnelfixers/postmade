@@ -62,6 +62,8 @@ function tab(name) {
   });
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
   if (name === 'content' || name === 'plan') loadItems();
+  if (name === 'make' || name === 'plan') loadStrategy();
+  if (name === 'make') loadToday(false);
   if (name === 'lib') loadLib(true);
   if (name === 'brand') { setPage(null); loadBrand(); }
   if (name === 'discover') loadInspo();
@@ -96,6 +98,7 @@ function listenLevel(stream, btn, hint) {
 const MODE_HINT = {concept: 'Een uitgewerkt idee: hook, teksten, shots. Laten maken kan later.', make: 'Meteen een reel of carousel. Een link gebruik ik als voorbeeld.', remake: 'Plak een of meer links. Ik maak ze precies na: zelfde vorm en tekst, met jouw beelden. Wil je andere tekst, zeg het hieronder.'};
 const MODE_GO = {concept: 'Maak concept', make: 'Maak het', remake: 'Maak na'};
 const isCinematic = fx => ['cinematic-bold','cinematic-film'].includes(fx);
+let MK_PILLAR = '';
 let MK_SOUND = undefined; // undefined = not chosen; null = explicitly no music
 const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkSource') === 'speech');
 const usesVoiceover = fx => isCinematic(fx) && segVal('mkSource') === 'voiceover';
@@ -113,7 +116,7 @@ let ASKED = 0, ASKING = false, IDEAS = [];
 const partnerFits = () => ['make', 'concept'].includes(segVal('mkMode')) && ['', 'silhouette'].includes(segVal('mkFx')) && !$('#mkUrls').value.trim();
 function partnerState() {
   const t = $('#mkText').value.trim();
-  if (!t) { ASKED = 0; $('#mkAsk').classList.add('hidden'); $('#mkIdeasBox').classList.add('hidden'); }
+  if (!t) { setDraftPillar(''); ASKED = 0; $('#mkAsk').classList.add('hidden'); $('#mkIdeasBox').classList.add('hidden'); }
   if (!partnerFits()) $('#mkAsk').classList.add('hidden');
   $('#mkIdeas').classList.toggle('hidden', !(segVal('mkMode') === 'make' && segVal('mkFx') === '' && !$('#mkUrls').value.trim() && t.length >= 200));
 }
@@ -156,7 +159,7 @@ function renderIdeas() {
     const chosen = $$('#mkIdeasBox input:checked').map(c => IDEAS[+c.dataset.i]); go.disabled = true; pim('scan');
     try {
       const r = await post('/api/partner/make', {text: $('#mkText').value, ideas: chosen});
-      $('#mkText').value = ''; saveDraft();
+      $('#mkText').value = ''; setDraftPillar(''); saveDraft();
       growAll($('#tab-make')); resetPartner(); mkState();
       toast(`${r.ids.length} posts gestart`); tab('content');
     } catch (e) { toast(e.message); pim('error'); go.disabled = false; }
@@ -266,14 +269,14 @@ function prefetchRefs(now) {
 }
 $('#mkUrls').addEventListener('input', () => prefetchRefs());
 function saveDraft() {
-  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value})); }
+  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR})); }
   catch { toast('Concept kan niet op dit apparaat worden opgeslagen.'); }
 }
 function restoreDraft(){
   try {
     const d=JSON.parse(localStorage.getItem('pmDraft'));
     if(d){
-      $('#mkText').value=d.text; $('#mkUrls').value=d.urls;
+      $('#mkText').value=d.text; $('#mkUrls').value=d.urls; MK_PILLAR = typeof d.pillar === 'string' ? d.pillar : '';
       for(const [id,value] of [['mkMode',d.mode],['mkFx',d.fx],['mkFmt',d.fmt],['mkSource',d.source]]) {
         const choice=$$('#'+id+' button').find(b=>b.dataset.v===value);
         if(choice) choice.click();
@@ -294,7 +297,7 @@ $('#mkGo').onclick = async () => {
   if($('#mkUrls').value.trim() && urls.length!==$('#mkUrls').value.trim().split(/\s+/).length) return $('#mkErr').textContent='Controleer je Instagram-link.';
   if(urls.length>1 && segVal('mkMode')!=='remake') return $('#mkErr').textContent='Kies één voorbeeld of kies Namaken voor een post per link.';
   if(urls.length && ['btb','textpost','talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Kies Vrij om een voorbeeld te gebruiken of verwijder de link.';
-  const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx')};
+  const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx'), pillar: MK_PILLAR};
   if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
     body.urls = []; body.format = 'reel'; body.source = makeSource(body.effect);
     if (body.source === 'voiceover') {
@@ -313,7 +316,7 @@ async function startMake(body) {
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = ''; MK_BG = null; MK_VID = null; MK_SOUND = undefined; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    $('#mkText').value = ''; $('#mkUrls').value = ''; setDraftPillar(''); MK_BG = null; MK_VID = null; MK_SOUND = undefined; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Kies de video waarin je praat'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Kies achtergrondfoto'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     try { localStorage.removeItem('pmDraft'); } catch {}
     resetPartner();
     toast(r.ids.length > 1 ? `${r.ids.length} items gestart` : 'Gestart');
@@ -594,7 +597,7 @@ function renderPlan() {
   const late = xs.filter(i => i.publish.status !== 'posted' && i.publish.at < now).sort((a, b) => a.publish.at - b.publish.at);
   const up = xs.filter(i => i.publish.status !== 'posted' && i.publish.at >= now).sort((a, b) => a.publish.at - b.publish.at);
   const done = xs.filter(i => i.publish.status === 'posted').sort((a, b) => (b.publish.at_done || b.publish.at) - (a.publish.at_done || a.publish.at)).slice(0, 10);
-  const row = (it, dim) => `<button class="card ${dim ? 'dim' : ''}" data-id="${it.id}">${thumb(it)}<div class="meta"><span class="time">${new Date((dim ? it.publish.at_done || it.publish.at : it.publish.at) * 1000).toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'})}</span><div class="t">${esc(it.title)}</div><div class="s">${it.post ? 'Post' : KIND[it.kind] || ''}</div></div></button>`;
+  const row = (it, dim) => `<button class="card ${dim ? 'dim' : ''}" data-id="${it.id}">${thumb(it)}<div class="meta"><span class="time">${new Date((dim ? it.publish.at_done || it.publish.at : it.publish.at) * 1000).toLocaleTimeString('nl-NL', {hour: '2-digit', minute: '2-digit'})}</span><div class="t">${esc(it.title)}</div><div class="s">${it.post ? 'Post' : KIND[it.kind] || ''}${it.pillar ? ' · ' + esc(it.pillar) : ''}</div></div></button>`;
   let h = '';
   if (late.length) h += `<div class="day"><h3 class="late">Nog niet gepost</h3><div class="list">${late.map(i => row(i)).join('')}</div></div>`;
   const groups = {}; up.forEach(i => (groups[dayLabel(i.publish.at)] ||= []).push(i));
@@ -686,6 +689,7 @@ function renderItem(it) {
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
   h += `<div class="linkrow">${has ? `<a id="save" href="${reel ? it.media.video : it.media.zip}" download>Bewaar in Foto's</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Zonder tekst</a>` : ''}<button id="archItem">${it.archived ? 'Terugzetten' : 'Archiveren'}</button><button class="danger" id="delItem">Verwijderen</button></div>`;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Maak reel</button><button class="btn" data-make="carousel">Maak carousel</button></div>`;
+  if (!busy && it.pillar_options?.length) h += `<label class="pillar-field"><span>Contentpijler</span><select id="itemPillar" aria-label="Contentpijler van deze post">${pillarOptions(it.pillar_options, it.pillar, 'Nog niet ingedeeld')}</select></label>`;
   b.innerHTML = h; bindItem(it); growAll(b);
 }
 /* making-of: while it is being made you see what happens. Steps tick off, the clips it picked fly in, the hook gets typed.
@@ -804,6 +808,15 @@ function publishView(it) {
 function bindItem(it) {
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
   const tags = () => ($('#tags')?.value || '').split(/[\s,]+/);
+  const pillarSelect = $('#itemPillar');
+  if (pillarSelect) pillarSelect.onchange = async () => {
+    pillarSelect.disabled = true;
+    try {
+      const r = await put('/api/items/' + it.id + '/pillar', {pillar: pillarSelect.value});
+      it.pillar = r.pillar; toast('Contentpijler bewaard'); loadItems(); loadStrategy();
+    } catch (e) { pillarSelect.value = it.pillar || ''; toast(e.message); }
+    finally { pillarSelect.disabled = false; }
+  };
   const saveCap = async quiet => { if (!$('#cap')) return; await put('/api/items/' + it.id, {caption: $('#cap').value, hashtags: tags()}); if (!quiet) toast('Caption bewaard'); };
   on('#openEd', () => {
     if (it.kind === 'reel') { $('#pv')?.pause(); openEditor(it); }
@@ -845,11 +858,11 @@ function bindItem(it) {
   copyBtn('#copyTags', () => ($('#tags')?.value || '').trim(), 'Hashtags');
   on('#sched', async () => {
     const v = $('#when').value; if (!v) { $('#when').focus(); return toast('Kies een dag en tijd'); }
-    try { await saveCap(true); await post(`/api/items/${it.id}/schedule`, {at: new Date(v).getTime() / 1000}); toast('In je planning gezet'); refreshOpen(true); }
+    try { await saveCap(true); await post(`/api/items/${it.id}/schedule`, {at: new Date(v).getTime() / 1000}); toast('In je planning gezet'); refreshOpen(true); loadItems(); loadStrategy(); }
     catch (e) { toast(e.message); }
   });
   on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); });
-  on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Gemarkeerd als gepost'); refreshOpen(true); });
+  on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Gemarkeerd als gepost'); refreshOpen(true); loadItems(); loadStrategy(); });
   on('#share', () => shareNow(it, capText()));
   on('#itCopySnd', () => copySound(it.sound));
   // Download: on a phone the share sheet with the real photo/video files offers "Bewaar N afbeeldingen" / "Bewaar video",
@@ -1259,7 +1272,7 @@ function useInspo(p, mode) {
   tab('make');
   $(`#mkMode button[data-v=${mode}]`).click();
   if (mode === 'make') $(`#mkFmt button[data-v=${p.kind === 'reel' || p.kind === 'carousel' ? p.kind : 'auto'}]`).click();   // a photo post stays a post
-  $('#mkUrls').value = p.url; saveDraft(); showUrls(true); mkState(); prefetchRefs(true);
+  $('#mkUrls').value = p.url; setDraftPillar(''); saveDraft(); showUrls(true); mkState(); prefetchRefs(true);
   scrollTo({top: 0, behavior: 'smooth'});
   setTimeout(() => $('#mkText').focus({preventScroll: true}), 350);
   toast(mode === 'remake' ? 'Staat klaar. Zelfde vorm en tekst, tenzij je hier iets anders vraagt' : 'Voorbeeld staat klaar');
@@ -1323,25 +1336,62 @@ async function loadBrand() {
 }
 
 /* Maak > Voor vandaag: three ideas from his memory, pillars and what works; a tap starts the idea in the Maak box */
+// Strategy reports are local SQLite reads; they never invoke an AI API.
+function pillarOptions(rows, selected, emptyLabel) {
+  return `<option value="">${esc(emptyLabel)}</option>` + rows.map(p =>
+    `<option value="${esc(p.name)}" ${p.name === selected ? 'selected' : ''}>${esc(p.name)} · ${p.target}%</option>`).join('');
+}
+function setDraftPillar(value) {
+  MK_PILLAR = typeof value === 'string' ? value : '';
+  const menu = $('#mkPillar');
+  if (menu) menu.value = MK_PILLAR;
+}
+$('#mkPillar').onchange = () => { setDraftPillar($('#mkPillar').value); saveDraft(); };
+let STRATEGY_REQUEST = 0;
+async function loadStrategy() {
+  const request = ++STRATEGY_REQUEST;
+  try {
+    const s = await api('/api/strategy');
+    if (request !== STRATEGY_REQUEST) return;
+    const rows = s.pillars || [];
+    if (!rows.some(p => p.name === MK_PILLAR)) setDraftPillar('');
+    $('#mkPillar').innerHTML = pillarOptions(rows, MK_PILLAR, 'Automatisch');
+    $('#mkPillarWrap').classList.toggle('hidden', !rows.length);
+    for (const id of ['strategyHome', 'strategyPlan']) {
+      const el = $('#'+id);
+      el.classList.toggle('hidden', !rows.length);
+      if (!rows.length) { el.innerHTML = ''; continue; }
+      const open = el.querySelector('details')?.open ?? (id === 'strategyPlan');
+      const rowsHtml = rows.map(p => `<div class="strategy-row"><span>${esc(p.name)}</span><span class="strategy-numbers">${p.actual == null ? '—' : p.actual + '%'} / ${p.target}%</span><div class="strategy-track" aria-hidden="true"><div class="strategy-actual" style="width:${p.actual || 0}%"></div><i class="strategy-target" style="left:${p.target}%"></i></div></div>`).join('');
+      el.innerHTML = `<details class="strategy-panel" ${open ? 'open' : ''}><summary>Contentmix · ${s.classified} ingedeeld${s.unclassified ? ' · '+s.unclassified+' zonder pijler' : ''}</summary><p class="hint">Werkelijk / doel · ${s.posted} gepost (30 dagen) · ${s.planned} gepland (7 dagen). Alleen ingedeelde posts bepalen de percentages.${s.unclassified ? ' Open een post in Studio of Planning om de pijler te kiezen.' : ''}</p>${rowsHtml}</details>`;
+    }
+  } catch (e) { /* Older deployment or a transient error must not block Maak. */ }
+}
+
+let TODAY_LOADING = false;
 async function loadToday(fresh) {
+  if (TODAY_LOADING) return;
+  TODAY_LOADING = true;
   const box = $('#today'), list = $('#todayList');
-  if (fresh) { list.innerHTML = `<div class="partner">${PIM('scan')}<p class="hint">Nieuwe ideeën bedenken…</p></div>`; $('#todayNew').disabled = true; }
+  if (fresh) { $('#todayNew').disabled = true; $('#todayNew').textContent = 'Bedenken…'; }
   try {
     const r = await api('/api/partner/today' + (fresh ? '?new=1' : ''));
     const xs = r.ideas || [];
     box.classList.toggle('hidden', !xs.length);
-    list.innerHTML = xs.map((x, i) => `<button class="idea tdy" type="button" data-i="${i}"><div><p class="t"><span class="fmt">${x.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${esc(x.title)}</p><p class="hint">${esc(x.ask || x.start)}</p></div></button>`).join('');
+    list.innerHTML = xs.map((x, i) => `<button class="idea tdy" type="button" data-i="${i}"><div>${x.pillar ? `<p class="pillar-name">${esc(x.pillar)}</p>` : ''}<p class="t"><span class="fmt">${x.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${esc(x.title)}</p>${x.hook ? `<p class="hk">${lime(x.hook)}</p>` : ''}<p class="hint">${esc(x.ask || x.start)}</p></div></button>`).join('');
     $$('#todayList [data-i]').forEach(b => b.onclick = () => {
       const x = xs[+b.dataset.i];
       if (segVal('mkMode') !== 'make') $('#mkMode button[data-v=make]').click();
       if (segVal('mkFx')) $('#mkFx button[data-v=""]').click();
       $(`#mkFmt button[data-v=${x.format}]`)?.click();
-      $('#mkText').value = x.start; grow($('#mkText')); $('#mkText').dispatchEvent(new Event('input', {bubbles: true}));
+      $('#mkText').value = x.start + (x.hook ? '\nVoorgestelde hook (als die past bij mijn verhaal): ' + x.hook : ''); setDraftPillar(x.pillar || ''); grow($('#mkText')); $('#mkText').dispatchEvent(new Event('input', {bubbles: true}));
       if (x.ask) { const a = $('#mkAsk'); ASKED = 1; a.className = 'partner'; a.innerHTML = `${PIM('idle')}<div><p class="q">${esc(x.ask)}</p><p class="hint">Tik op de microfoon en vertel het.</p></div><button type="button" class="x" aria-label="Sluiten">×</button>`; a.querySelector('.x').onclick = () => a.classList.add('hidden'); }
       haptic('light'); scrollTo({top: 0, behavior: 'smooth'});
     });
-  } catch (e) { if (fresh) toast(e.message); else box.classList.add('hidden'); }
-  $('#todayNew').disabled = false;
+  } catch (e) {
+    if (fresh) toast(e.message);
+    if (!list.querySelector('.tdy')) { box.classList.remove('hidden'); list.innerHTML = '<p class="hint">Ideeën konden niet worden opgehaald. Probeer Andere.</p>'; }
+  } finally { TODAY_LOADING = false; $('#todayNew').disabled = false; $('#todayNew').textContent = 'Andere'; }
 }
 $('#todayNew').onclick = () => loadToday(true);
 /* Merk > Wat werkt: his own posts against his own median, and what to do more or less of */
@@ -1411,7 +1461,7 @@ async function voiceEdits() {
   const f = $('#voiceForget'); if (f) f.onclick = async () => { if (!confirm('Geleerde correcties vergeten?')) return; await api('/api/brand/edits', {method: 'DELETE'}); voiceEdits(); };
 }
 function setBrandField(key, val) { const t = $(`[data-b="${key}"]`); t.value = val; grow(t); brandDirty(true); }
-async function saveBrand() { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); BRAND.ig_handle = $('#igHandle').value.trim(); await put('/api/brand', BRAND); brandDirty(false); }
+async function saveBrand() { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); BRAND.ig_handle = $('#igHandle').value.trim(); await put('/api/brand', BRAND); brandDirty(false); loadStrategy(); }
 $('#igFetch').onclick = async () => {
   const b = $('#igFetch'), h = $('#igHandle').value.trim(); if (!h) return toast('Vul je Instagram-naam in');
   b.disabled = true; b.textContent = 'Ophalen…';
@@ -1561,6 +1611,6 @@ async function boot() {
     $('#stageNote').textContent=[STATUS.stage?'Testomgeving':'',STATUS.stage && !Object.values(STATUS.keys).every(Boolean)?'AI-koppelingen onvolledig':'',free<500e6?'Minder dan 500 MB vrij':''].filter(Boolean).join(' · ');
     $('#stageNote').classList.remove('hidden');
   }
-  loadItems(); loadFont(); loadToday();
+  loadItems(); loadFont(); loadStrategy(); loadToday();
 }
 boot();

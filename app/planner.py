@@ -2,7 +2,7 @@
 import json, os
 from . import ai, config, db, media, memory, results, voice
 from .engine import look
-from . import brand_dna
+from . import brand_dna, strategy
 
 RULES = """WRITING RULES (strict):
 - Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
@@ -232,7 +232,7 @@ def concept(brand, text):
         f'BRAINDUMP:\n{text}',
         'Return {"title": short working title, "format": "reel|carousel", "role": "SHOW|TEACH|TELL", "hook": on-screen hook, '
         '"idea": 2-3 sentences, "texts": [on-screen lines in order, with one *lime* span each], "shots": [what footage to use or shoot], '
-        '"caption": full caption, "hashtags": ["#.."], "missing": what he still needs to shoot or tell, or ""}'], temperature=0.7)
+        '"caption": full caption, "hashtags": ["#.."], "missing": what he still needs to shoot or tell, or ""}', strategy.label_instruction(brand)], temperature=0.7)
 
 def _ref_text(ref):
     if not ref: return 'No example post. Choose structure yourself following the brand formats.'
@@ -297,7 +297,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
                  'When Raoul provides exact on-screen text, retain all of that wording in order, splitting at natural phrase boundaries. Do not invent dialogue. '
                  + ('Use a full-height frame, short conversational lowercase phrases, changing every 0.6-1.6 seconds (override the normal 2-second text grid). Let phrases start on shot cuts when practical. On roughly one in three phrases mark ONLY the final strong word with *asterisks* (e.g. having a lot of *passion*, wanted that *FREEDOM*). It appears on an oversized second row with contrast ink. Other phrases have NO marks. Avoid generic lime highlights.' if caption_style == 'cinematic-bold' else 'Use pure white captions without asterisks and a centered 4:3 film frame, favour wider compositions that can be cropped to 4:3, and small serif captions.'))
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
-                                 f'LIBRARY (his footage):\n{lib_txt}', ask], max_tokens=8000, temperature=0.5)
+                                 f'LIBRARY (his footage):\n{lib_txt}', ask, strategy.label_instruction(brand)], max_tokens=8000, temperature=0.5)
 
 def revise(brand, item, feedback):
     lib_txt = json.dumps([c for c in catalog() if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)   # reels: video only
@@ -351,11 +351,11 @@ def plan_btb(brand, request, week, year):
            'never a near-black unreadable frame, pick t inside a good segment. Caption: line 1 "Behind the build, week ' + str(week) + '." '
            'then a short recap of the week in his voice.')
     return ai.claude_json(sysp, [BTB, cinematic_selection(), f'THIS ISSUE: week {week} of {year}.', f'REQUEST (Raoul, what happened this week, may be Dutch):\n{request or "-"}',
-                                 f'LIBRARY (his footage):\n{json.dumps(lib, ensure_ascii=False)}', ask], max_tokens=8000, temperature=0.5)
+                                 f'LIBRARY (his footage):\n{json.dumps(lib, ensure_ascii=False)}', ask, strategy.label_instruction(brand)], max_tokens=8000, temperature=0.5)
 
 def caption_textpost(brand, text):
     """Caption + max 3 hashtags for a Tekstpost: the words on the image are his and stay as they are."""
     sysp = 'You write the Instagram caption for a text post by Raoul (his own words on one of his photos).\n\n' + writer(brand)
     return ai.claude_json(sysp, [f'TEXT ON THE IMAGE (his, do not change it):\n{text}',
                                  'Write a short caption that adds to the text (context, a story line or a question), not a repeat of it, in the '
-                                 'language of the text. Return {"caption": "...", "hashtags": ["#..", max 3]}'], max_tokens=1500)
+                                 'language of the text. Return {"caption": "...", "hashtags": ["#..", max 3]}', strategy.label_instruction(brand)], max_tokens=1500)

@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, subprocess, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy
 from .engine import render
 
 Q = queue.Queue()
@@ -411,6 +411,10 @@ def _prog(item_id, p):
         db.update('items', item_id, prog={'clips': ids[:8], 'hook': hook[:160], 'n': len(ids)})
     except Exception: traceback.print_exc()
 
+def _post_pillar(item_id, b, generated):
+    return strategy.choose_label(b, (db.get('items', item_id) or {}).get('pillar'), generated)
+
+
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
@@ -427,7 +431,7 @@ def create(item_id, **_):
             if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
             c = voice.polish(b, 'concept', c, req.get('text', ''))
             c['caption'], c['hashtags'] = split_tags(c.get('caption'), c.get('hashtags'))
-            db.update('items', item_id, status='ready', pending=None, kind='concept', concept=c, ref=ref, title=c.get('title', 'Concept'),
+            db.update('items', item_id, status='ready', pending=None, kind='concept', concept=c, ref=ref, title=c.get('title', 'Concept'), pillar=_post_pillar(item_id, b, c.get('pillar')),
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
             log(item_id, 'Concept klaar'); return
         if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
@@ -503,7 +507,7 @@ def create(item_id, **_):
         if pre: pre.join()
         p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
         voice.remember_draft(item_id, kind, p)
-        db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
+        db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
         do_render(item_id)
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
@@ -539,7 +543,7 @@ def _create_btb(item_id, b, req):
     p = voice.polish(b, 'carousel', p, req.get('text', ''))
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     voice.remember_draft(item_id, 'carousel', p)
-    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, title=p.get('title') or f'Behind the build: week {w}', caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
+    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p.get('title') or f'Behind the build: week {w}', caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
     do_render(item_id)
 
 def _create_textpost(item_id, b, req):
@@ -559,9 +563,9 @@ def _create_textpost(item_id, b, req):
     except Exception: traceback.print_exc(); cap = {}
     p = {'template': 'textpost', 'kind': 'carousel', 'title': re.sub(r'\*', '', paras[0])[:60],
          'name': prof.get('name') or (b.get('name') or '').strip() or prof.get('handle', ''), 'handle': '@' + prof['handle'] if prof.get('handle') else '',
-         'avatar': prof.get('avatar'), 'slides': [{'clip_id': c['id'], 't': t, 'lines': paras}]}
+         'avatar': prof.get('avatar'), 'pillar': cap.get('pillar'), 'slides': [{'clip_id': c['id'], 't': t, 'lines': paras}]}
     p['caption'], p['hashtags'] = split_tags(cap.get('caption'), cap.get('hashtags'))
-    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
+    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
     do_render(item_id)
 
 def _create_talkinghead(item_id, b, req):
@@ -582,7 +586,7 @@ def _create_talkinghead(item_id, b, req):
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'))
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
-    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
+    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
     do_render(item_id)
 
 FX_V = 2   # silhouette v2: several people from the library take turns as the window, on the cuts (like the example)
