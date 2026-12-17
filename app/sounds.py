@@ -131,8 +131,89 @@ def refresh_trending(force=False):
     finally:
         _tlock.release()
 
+# This one-off backfill was explicitly approved. Persist the attempt before starting
+# the paid run, so a restart cannot repeat it or increase the daily scan budget.
+BACKFILL_KEY = 'niche_sound_backfill_20261217_v1'
+BACKFILL_ACTOR = 'https://api.apify.com/v2/acts/apify~instagram-reel-scraper/runs'
+BACKFILL_BUDGET = 1.0
+
+def _backfill_rows(items, now):
+    rows = {}
+    for it in items:
+        owner = str(it.get('ownerUsername') or '').lower()
+        code = it.get('shortCode')
+        ts = inspo._ts(it.get('timestamp'))
+        mi = it.get('musicInfo') or {}
+        if owner not in NICHE_SOURCES or not code or not ts or not (0 <= now-ts <= DAYS*86400): continue
+        if it.get('type') != 'Video' and it.get('productType') != 'clips': continue
+        views = it.get('videoPlayCount') or it.get('igPlayCount') or it.get('videoViewCount') or 0
+        rows[code] = {'owner': owner, 'code': code, 'ts': ts, 'views': views, 'dur': it.get('videoDuration'),
+                      'music': {'id': str(mi.get('audio_id') or ''), 'song': mi.get('song_name'), 'artist': mi.get('artist_name'),
+                                'original': bool(mi.get('uses_original_audio'))}, 'pinned': bool(it.get('isPinned'))}
+    return rows
+
+def backfill_niche_once():
+    if not config.APIFY_TOKEN or not _tlock.acquire(blocking=False): return
+    try:
+        job = db.get('settings', BACKFILL_KEY) or {}
+        if job.get('status') in ('done', 'error'): return
+        token = {'token': config.APIFY_TOKEN}
+        run_id = job.get('run_id')
+        if not run_id:
+            if job.get('started'): return  # ambiguous start; never pay for a second run
+            job = {'status': 'starting', 'started': time.time(), 'budget': BACKFILL_BUDGET}
+            db.put('settings', BACKFILL_KEY, job)
+            print('niche backfill: starting one paid reel-only scan, 20 creators, maximum $1.00', flush=True)
+            resp = httpx.post(BACKFILL_ACTOR, params=token | {'timeout': 600, 'maxTotalChargeUsd': BACKFILL_BUDGET}, timeout=60,
+                              json={'username': list(NICHE_SOURCES), 'resultsLimit': 35, 'onlyPostsNewerThan': '60 days', 'skipPinnedPosts': True})
+            if resp.status_code >= 300: raise RuntimeError(f'Apify start HTTP {resp.status_code}')
+            run_id = resp.json()['data']['id']
+            job = dict(job, status='running', run_id=run_id)
+            db.put('settings', BACKFILL_KEY, job)
+        while True:
+            resp = httpx.get(f'https://api.apify.com/v2/actor-runs/{run_id}', params=token | {'waitForFinish': 60}, timeout=90)
+            resp.raise_for_status()
+            run = resp.json()['data']
+            if run.get('status') not in ('READY', 'RUNNING', 'TIMING-OUT', 'ABORTING'): break
+            if time.time() - job['started'] > 900: raise RuntimeError('Apify scan timeout')
+        dataset = run.get('defaultDatasetId')
+        if not dataset: raise RuntimeError('Apify returned no dataset')
+        response = httpx.get(f'https://api.apify.com/v2/datasets/{dataset}/items', params=token | {'clean': 1, 'limit': 1000}, timeout=90)
+        response.raise_for_status()
+        now = time.time()
+        rows = _backfill_rows(response.json(), now)
+        if not rows: raise RuntimeError(f'Apify {run.get("status")}: no eligible reels')
+        have = db.get('settings', NICHE_SCAN) or {}
+        old = {x['code']: x for x in have.get('items', []) if 0 <= now-x['ts'] <= DAYS*86400}
+        for code, row in rows.items():
+            previous = old.get(code)
+            if previous:
+                row['views'] = max(row['views'], previous.get('views') or 0)
+                if not (row['music'].get('id') or row['music'].get('song')):
+                    row['music'] = previous.get('music') or row['music']
+            old[code] = row
+        db.put('settings', NICHE_SCAN, dict(have, items=list(old.values()), backfill_at=now))
+        ranked = candidates()
+        result = dict(job, status='done', at=now, reels=len(rows), creators=len({x['owner'] for x in rows.values()}),
+                      sounds=len(ranked), viral=sum(bool(x['viral_reels']) for x in ranked), actor_status=run.get('status'))
+        db.put('settings', BACKFILL_KEY, result)
+        print(f'niche backfill: done, {result["reels"]} reels from {result["creators"]} creators, {result["sounds"]} qualifying sounds ({result["viral"]} viral), actor {result["actor_status"]}', flush=True)
+        classify_bg(ranked)
+    except Exception as e:
+        # Never retry a paid start. Report the failure; the normal daily scan still works.
+        job = db.get('settings', BACKFILL_KEY) or {}
+        db.put('settings', BACKFILL_KEY, dict(job, status='error', error=type(e).__name__))
+        print(f'niche backfill failed: {type(e).__name__}', flush=True)
+    finally:
+        _tlock.release()
+
+
 def maybe_trending():
     if not config.APIFY_TOKEN: return
+    backfill = db.get('settings', BACKFILL_KEY) or {}
+    if not backfill.get('started') or backfill.get('status') == 'running':
+        threading.Thread(target=backfill_niche_once, daemon=True).start()
+        return
     have = db.get('settings', NICHE_SCAN) or {}
     if scan_due(have):
         threading.Thread(target=refresh_trending, daemon=True).start()
@@ -359,7 +440,7 @@ def library():
     out = [view(s) | {'rank': i+1} for i,s in enumerate(items)]
     by_id = {x['id']:x for x in out}
     favorites = [by_id.get(d['sound']['id']) or view(d['sound']) for d in db.all('sound_favs') if d.get('sound')]
-    return {'sounds':out,'niche':[s for s in out if s.get('evidence_tier') == 'niche'],'viral_count':sum(s.get('evidence_tier') == 'viral' for s in out),'favorites':favorites,'updated':snapshot.get('at'),'genres':GENRES,'moods':MOODS,
+    return {'sounds':out,'niche':[s for s in out if s.get('evidence_tier') == 'niche'],'viral_count':sum(s.get('evidence_tier') == 'viral' for s in out),'favorites':favorites,'updated':max(snapshot.get('at') or 0,snapshot.get('backfill_at') or 0) or None,'genres':GENRES,'moods':MOODS,
             'sources':NICHE_SOURCES,'last_batch':snapshot.get('last_batch', []),'scan_error':snapshot.get('error'),
             'scanning':_tlock.locked()}
 
