@@ -593,7 +593,7 @@ function dayLabel(ts) {
   return d.toLocaleDateString('nl-NL', {weekday: 'long', day: 'numeric', month: 'long'});
 }
 function renderPlan() {
-  const xs = live().filter(i => i.publish && i.publish.at), now = Date.now() / 1000;
+  const xs = live().filter(i => i.publish && (i.publish.status === 'posted' ? (i.publish.at_done || i.publish.at) : i.publish.at)), now = Date.now() / 1000;
   const late = xs.filter(i => i.publish.status !== 'posted' && i.publish.at < now).sort((a, b) => a.publish.at - b.publish.at);
   const up = xs.filter(i => i.publish.status !== 'posted' && i.publish.at >= now).sort((a, b) => a.publish.at - b.publish.at);
   const done = xs.filter(i => i.publish.status === 'posted').sort((a, b) => (b.publish.at_done || b.publish.at) - (a.publish.at_done || a.publish.at)).slice(0, 10);
@@ -684,12 +684,12 @@ function renderItem(it) {
   if (has && it.old_look) h += `<div class="state"><p>Gemaakt in een oudere look dan je huislook.</p><button class="btn small" id="relook">Zet in huislook</button></div>`;
   const src = it.ref?.url || it.request?.urls?.[0];
   if (src) h += `<div class="sec"><h3>Origineel</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Kopieer</button></div></div>`;
+  if (!busy && it.pillar_options?.length) h += `<label class="pillar-field"><span>Contentpijler</span><select id="itemPillar" aria-label="Contentpijler van deze post">${pillarOptions(it.pillar_options, it.pillar, 'Nog niet ingedeeld')}</select></label>`;
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
   if (has) h += publishView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
   h += `<div class="linkrow">${has ? `<a id="save" href="${reel ? it.media.video : it.media.zip}" download>Bewaar in Foto's</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Zonder tekst</a>` : ''}<button id="archItem">${it.archived ? 'Terugzetten' : 'Archiveren'}</button><button class="danger" id="delItem">Verwijderen</button></div>`;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Maak reel</button><button class="btn" data-make="carousel">Maak carousel</button></div>`;
-  if (!busy && it.pillar_options?.length) h += `<label class="pillar-field"><span>Contentpijler</span><select id="itemPillar" aria-label="Contentpijler van deze post">${pillarOptions(it.pillar_options, it.pillar, 'Nog niet ingedeeld')}</select></label>`;
   b.innerHTML = h; bindItem(it); growAll(b);
 }
 /* making-of: while it is being made you see what happens. Steps tick off, the clips it picked fly in, the hook gets typed.
@@ -861,7 +861,7 @@ function bindItem(it) {
     try { await saveCap(true); await post(`/api/items/${it.id}/schedule`, {at: new Date(v).getTime() / 1000}); toast('In je planning gezet'); refreshOpen(true); loadItems(); loadStrategy(); }
     catch (e) { toast(e.message); }
   });
-  on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); });
+  on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); loadItems(); loadStrategy(); });
   on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Gemarkeerd als gepost'); refreshOpen(true); loadItems(); loadStrategy(); });
   on('#share', () => shareNow(it, capText()));
   on('#itCopySnd', () => copySound(it.sound));
