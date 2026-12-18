@@ -1117,15 +1117,17 @@ const NOTE_IC = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx=
 const PLAY_IC = '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg>';
 const HEART_IC = '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z"/></svg>';
 async function loadInspo() {
+  if (IN_SRC === 'viral') { renderInspo(); return; }
   try { INSP = await api('/api/inspo'); } catch (e) { return; }
   renderInspo();
-  clearTimeout(inPoll); if (INSP.state.status === 'working' || INSP.discover?.status === 'working') inPoll = setTimeout(loadInspo, 6000);
+  clearTimeout(inPoll); if (IN_SRC !== 'viral' && (INSP.state.status === 'working' || INSP.discover?.status === 'working')) inPoll = setTimeout(loadInspo, 6000);
 }
 function setSrc(v) {
   IN_SRC = v; localStorage.pmInSrc = v; IN_SOUND = null;
   $$('#inSrc button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   $$('#inSort button').forEach(b => b.classList.toggle('on', b.dataset.v === 'trend'));
   renderInspo();
+  if (v !== 'viral') loadInspo();
 }
 function renderDisc() {
   const d = INSP.discover || {}, ts = d.terms || [];
@@ -1173,6 +1175,14 @@ function renderMine() {
   };
 }
 function renderInspo() {
+  const viral = IN_SRC === 'viral';
+  $('#viralPanel').classList.toggle('hidden', !viral);
+  for (const id of ['inPrefs','inSounds','inSort','inGrid','inNote']) $('#'+id)?.classList.toggle('hidden',viral);
+  if (viral) {
+    $$('#inSrc button').forEach(b=>b.classList.toggle('on',b.dataset.v===IN_SRC));
+    $('#inRefresh').classList.add('hidden'); $('#inKind').classList.add('hidden');
+    clearTimeout(inPoll); showViral(); return;
+  }
   const disc = IN_SRC === 'disc';
   $$('#inSrc button').forEach(b => b.classList.toggle('on', b.dataset.v === IN_SRC));
   $('#inDisc').classList.toggle('hidden', !disc); $('#inMine').classList.toggle('hidden', disc); $('#inKind').classList.toggle('hidden', disc);
@@ -1283,6 +1293,173 @@ function useInspo(p, mode) {
   setTimeout(() => $('#mkText').focus({preventScroll: true}), 350);
   toast(mode === 'remake' ? 'Staat klaar. Zelfde vorm en tekst, tenzij je hier iets anders vraagt' : 'Voorbeeld staat klaar');
 }
+
+/* ---------- Viral Search: bounded research, analysis, original script ---------- */
+let VR_SEARCH=null, VR_CURRENT=null, VR_ANALYSIS=null, VR_POLL=null, VR_APOLL=null,
+    VR_LOADING=false, VR_READY=false, VR_VERSION=0, VR_AKEY='', VR_SKEY='';
+const vrAge = p => p.ts ? ago(Math.max(0,(Date.now()/1000-p.ts)/3600)) : 'datum onbekend';
+function vrPicture(p,cls='') {
+  return `<span class="vr-picture ${cls}">${p.cover ? `<img loading="lazy" referrerpolicy="no-referrer" src="${esc(p.cover)}" alt="">` : ''}<span class="vr-play">${PLAY_IC}</span></span>`;
+}
+function vrBindPictures(root) {
+  root.querySelectorAll('img').forEach(i=>i.addEventListener('error',()=>i.remove(),{once:true}));
+}
+function vrMetric(p) { return p.reach == null ? 'Bereik onbekend' : nf(p.reach)+' '+p.metric; }
+function vrSort(rows) {
+  const key=$('#vrSort').value;
+  return rows.slice().sort((a,b)=>{
+    const val=p=>key==='ratio' ? p.ratio : key==='outlier' ? p.outlier : key==='new' ? p.ts : p.reach;
+    return (val(b)??-1)-(val(a)??-1);
+  });
+}
+function vrRenderSearch() {
+  const j=VR_SEARCH, working=j?.status==='working';
+  $('#vrGo').disabled=VR_LOADING||working;
+  $('#vrGo').textContent=working?'Zoeken…':'Zoek reels';
+  $('#vrToolbar').classList.toggle('hidden',j?.status!=='ready');
+  $('#vrFoot').classList.toggle('hidden',j?.status!=='ready'||!j.rows?.length);
+  $('#vrMessage').textContent=working?'Zoeken op Instagram. Je kunt ondertussen iets anders doen.':
+    j?.status==='error'?(j.error||'Zoekopdracht mislukt.'):
+    j?.status==='ready'?`${j.rows.length} resultaten · ${j.spec.query}${j.cached?' · uit cache':''}`: '';
+  const xs=j?.status==='ready'?vrSort(j.rows):[];
+  $('#vrResultsTitle').textContent='Resultaten';
+  $('#vrGrid').innerHTML=xs.length?xs.map(p=>`<button type="button" class="vr-card" data-code="${esc(p.code)}">
+    ${vrPicture(p)}<div class="vr-card-info"><b>${esc(vrMetric(p))}</b><span>@${esc(p.owner)} · ${esc(vrAge(p))}</span>
+    ${p.ratio!=null?`<span class="vr-metric">${esc(xf(p.ratio))} volgers</span>`:''}
+    ${p.outlier!=null?`<span class="vr-metric">${esc(xf(p.outlier))} eigen mediaan</span>`:''}
+    <p>${esc(p.caption || 'Bekijk de reel en analyseer het format.')}</p></div></button>`).join(''):
+    j?.status==='ready'?'<p class="vr-empty">Geen passende reels. Kies een ruimere periode, een lager bereikfilter of een andere zoekterm.</p>':'';
+  vrBindPictures($('#vrGrid'));
+  $$('#vrGrid [data-code]').forEach(b=>b.onclick=()=>vrOpen(b.dataset.code));
+}
+async function showViral() {
+  if (VR_LOADING || VR_READY) { if (VR_SEARCH?.status==='working') vrScheduleSearch();return; }
+  VR_LOADING=true;
+  try {
+    VR_SEARCH=await api('/api/viral/search');
+    if(VR_SEARCH?.spec){$('#vrQuery').value=VR_SEARCH.spec.query;if(!VR_SEARCH.spec.direct){$('#vrDays').value=String(VR_SEARCH.spec.days);$('#vrMin').value=String(VR_SEARCH.spec.min_plays);}}
+    VR_READY=true;
+  } catch(e){$('#vrMessage').textContent=e.message;}
+  finally {VR_LOADING=false;vrRenderSearch();vrScheduleSearch();}
+}
+function vrScheduleSearch() {
+  clearTimeout(VR_POLL);
+  if(VR_SEARCH?.status!=='working')return;
+  const id=VR_SEARCH.id;
+  VR_POLL=setTimeout(async()=>{
+    try {
+      const j=await api('/api/viral/search/'+encodeURIComponent(id));
+      if(VR_SEARCH?.id!==id)return;
+      VR_SEARCH=j;vrRenderSearch();vrScheduleSearch();
+    }catch(e){if(VR_SEARCH?.id===id){$('#vrMessage').textContent='Verbinding weg; ik controleer opnieuw…';vrScheduleSearch();}}
+  },3000);
+}
+$('#vrForm').onsubmit=async e=>{
+  e.preventDefault();if(VR_LOADING||VR_SEARCH?.status==='working')return;
+  VR_LOADING=true;$('#vrGo').disabled=true;$('#vrMessage').textContent='Zoekopdracht starten…';
+  try {
+    VR_SEARCH=await post('/api/viral/search',{query:$('#vrQuery').value,days:+$('#vrDays').value,min_plays:+$('#vrMin').value});
+    VR_READY=true;vrRenderSearch();vrScheduleSearch();
+  } catch(e){$('#vrMessage').textContent=e.message;}
+  finally {VR_LOADING=false;$('#vrGo').disabled=VR_SEARCH?.status==='working';}
+};
+$$('#viralPanel [data-query]').forEach(b=>b.onclick=()=>{$('#vrQuery').value=b.dataset.query;$('#vrQuery').focus();});
+$('#vrSort').onchange=vrRenderSearch;
+function vrBack() {
+  clearTimeout(VR_APOLL);VR_VERSION++;VR_CURRENT=null;VR_ANALYSIS=null;$('#vrDetail').classList.add('hidden');$('#vrSearchPane').classList.remove('hidden');
+}
+$('#vrBack').onclick=vrBack;
+async function vrOpen(code) {
+  const p=VR_SEARCH?.rows?.find(x=>x.code===code);if(!p)return;
+  clearTimeout(VR_APOLL);const version=++VR_VERSION;VR_CURRENT=p;VR_ANALYSIS=null;VR_AKEY='';VR_SKEY='';
+  $('#vrSearchPane').classList.add('hidden');$('#vrDetail').classList.remove('hidden');
+  $('#vrSource').innerHTML=`<article class="vr-source">${vrPicture(p,'vr-source-pic')}<div><h2>@${esc(p.owner)}</h2><p class="hint">${esc(vrAge(p))}${p.duration?' · '+Math.round(p.duration)+'s':''}</p>
+    <p><b>${esc(vrMetric(p))}</b> · ${nf(p.followers)} volgers</p>
+    ${p.ratio!=null?`<p class="vr-metric">${esc(xf(p.ratio))} bereik/volgers</p>`:''}
+    ${p.outlier!=null?`<p class="vr-metric">${esc(xf(p.outlier))} vs mediaan van ${p.baseline_count} bekende reels</p>`: '<p class="hint">Nog geen betrouwbare creator-mediaan bekend.</p>'}
+    <p class="hint">${nf(p.likes)} likes · ${nf(p.comments)} reacties</p>
+    <a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="${esc(p.url)}">Bekijk op Instagram</a></div></article>
+    ${p.sound?.title?`<p class="hint">${NOTE_IC} ${esc(p.sound.title)} · ${esc(p.sound.artist)}</p>`:''}
+    ${p.caption?`<details class="more"><summary>Originele caption (referentie)</summary><p class="vr-copy">${esc(p.caption)}</p></details>`:''}`;
+  vrBindPictures($('#vrSource'));$('#vrAngle').value='';$('#vrAnalysis').innerHTML='';$('#vrScriptBox').classList.add('hidden');$('#vrWriting').classList.add('hidden');
+  $('#vrAnalysisState').textContent='Ophalen…';$('#vrAnalyze').disabled=true;$('#vrAnalyze').classList.remove('hidden');
+  scrollTo(0,0);
+  try{
+    const a=await api('/api/viral/analysis/'+encodeURIComponent(code));if(VR_VERSION!==version)return;
+    vrRenderAnalysis(a);vrScheduleAnalysis();
+  }catch(e){if(VR_VERSION===version){$('#vrAnalysisState').textContent=e.message;$('#vrAnalyze').disabled=false;}}
+}
+const VR_LABELS={hook:'Hook',storytelling:'Verhaallijn',editing:'Montage',sound:'Sound',why:'Waarom dit mogelijk werkt',format:'Herbruikbaar format',notes:'Beperkingen'};
+function vrRenderAnalysis(a) {
+  VR_ANALYSIS=a;
+  $('#vrAnalyze').classList.toggle('hidden',a.status==='ready');
+  $('#vrAnalyze').disabled=a.status==='working';
+  $('#vrAnalyze').textContent=a.status==='working'?'Analyseren…':a.status==='error'?'Probeer opnieuw':'Analyseer deze reel';
+  $('#vrAnalysisState').textContent=a.status==='working'?(a.step||'Analyseren')+'…':a.status==='error'?a.error||'Analyse mislukt.':'';
+  $('#vrWriting').classList.toggle('hidden',a.status!=='ready');
+  if (a.status!=='ready')return;
+  const key=JSON.stringify(a.analysis);
+  if (VR_AKEY!==key) {
+    VR_AKEY=key;
+    const t=a.transcript||{}, label=t.status==='asr'?'AI-transcript (automatisch herkend)':t.status==='native'?'Instagram-ondertiteling':'Geen betrouwbaar gesproken transcript beschikbaar';
+    $('#vrAnalysis').innerHTML=`<p class="hint">${a.visual?'Beelden en montage bekeken':'Geen beeldanalyse; alleen beschikbare tekst/audio'}${a.duration?' · '+Math.round(a.duration)+' sec.':''}${a.cuts?.length?' · '+a.cuts.length+' gemeten cuts':''}</p>
+      <details class="vr-transcript"><summary>Transcript · ${esc(label)}</summary>${t.text?`<p class="hint">Automatische herkenning kan fouten of songtekst bevatten. Alleen voor analyse.</p><p class="vr-copy">${esc(t.text)}</p>`: '<p class="hint">Geen tekst van spraak beschikbaar.</p>'}</details>
+      ${Object.entries(VR_LABELS).filter(([k])=>a.analysis?.[k]).map(([k,l])=>`<section class="vr-anatomy"><h3>${l}</h3><p>${esc(a.analysis[k])}</p></section>`).join('')}`;
+    if(a.angle)$('#vrAngle').value=a.angle;
+  }
+  $('#vrWrite').disabled=a.script_status==='working';
+  $('#vrWrite').textContent=a.script_status==='working'?'Script schrijven…':a.script?'Schrijf een nieuwe versie':'Schrijf mijn script';
+  $('#vrScriptState').textContent=a.script_status==='working'?'Ik combineer jouw verhaal met het format…':a.script_status==='error'?a.script_error||'Script mislukt.':'';
+  if(a.script&&a.script_status!=='working'){
+    const skey=JSON.stringify(a.script);
+    $('#vrScriptBox').classList.remove('hidden');
+    if(VR_SKEY!==skey){VR_SKEY=skey;$('#vrScriptTitle').textContent=a.script.title||'Jouw script';
+      $('#vrQuestion').textContent=a.script.question||'';$('#vrScriptText').value=a.script.script||'';
+      $('#vrExtras').innerHTML=`${a.script.shots?.length?'<h3>Beeldideeën</h3><ul>'+a.script.shots.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':''}
+      ${a.script.caption?'<h3>Caption</h3><p class="vr-copy">'+esc(a.script.caption)+'</p>':''}`;vrScriptState();}
+  } else $('#vrScriptBox').classList.add('hidden');
+}
+function vrScheduleAnalysis() {
+  clearTimeout(VR_APOLL);
+  if(!VR_CURRENT||!(VR_ANALYSIS?.status==='working'||VR_ANALYSIS?.script_status==='working'))return;
+  const code=VR_CURRENT.code, version=VR_VERSION;
+  VR_APOLL=setTimeout(async()=>{
+    try {const a=await api('/api/viral/analysis/'+encodeURIComponent(code));if(VR_VERSION!==version)return;vrRenderAnalysis(a);vrScheduleAnalysis();}
+    catch(e){if(VR_VERSION===version){$('#vrAnalysisState').textContent='Verbinding weg; ik controleer opnieuw…';vrScheduleAnalysis();}}
+  },3000);
+}
+$('#vrAnalyze').onclick=async()=>{
+  if (!VR_CURRENT)return;const version=VR_VERSION;$('#vrAnalyze').disabled=true;$('#vrAnalysisState').textContent='Analyse starten…';
+  try{const a=await post('/api/viral/analysis',{search_id:VR_SEARCH.id,code:VR_CURRENT.code});if(VR_VERSION!==version)return;vrRenderAnalysis(a);vrScheduleAnalysis();}
+  catch(e){if(VR_VERSION===version){$('#vrAnalyze').disabled=false;$('#vrAnalysisState').textContent=e.message;}}
+};
+$('#vrWrite').onclick=async()=>{
+  if(!VR_CURRENT)return;const version=VR_VERSION;$('#vrWrite').disabled=true;$('#vrScriptState').textContent='Script starten…';
+  try{const a=await post('/api/viral/script/'+encodeURIComponent(VR_CURRENT.code),{angle:$('#vrAngle').value});if(VR_VERSION!==version)return;vrRenderAnalysis(a);vrScheduleAnalysis();}
+  catch(e){if(VR_VERSION===version){$('#vrWrite').disabled=false;$('#vrScriptState').textContent=e.message;}}
+};
+function vrScriptState(){
+  const n=$('#vrScriptText').value.trim().length;$('#vrScriptCount').textContent=n+' / 1000 tekens';$('#vrUse').disabled=!n||n>1000;$('#vrConcept').disabled=!n||n>1000;
+}
+$('#vrScriptText').oninput=vrScriptState;
+function vrToHome(voiceover){
+  const script=$('#vrScriptText').value.trim(),a=VR_ANALYSIS?.script;if(!script||script.length>1000||!a)return;
+  if ($('#mkText').value.trim()||$('#mkUrls').value.trim()) {if(!confirm('Je huidige Home-concept vervangen door dit script?'))return;}
+  if ($('#recBtn').matches('.on,.busy'))return toast('Rond je Home-opname eerst af.');
+  tab('make');$('#mkMode button[data-v=make]').click();$('#mkFx button[data-v=""]').click();$('#mkUrls').value='';showUrls(false);resetPartner();MK_SOUND=undefined;
+  if(voiceover){
+    $('#mkFmt button[data-v=reel]').click();$('#mkFx button[data-v=cinematic-film]').click();$('#mkSource button[data-v=voiceover]').click();
+    $('#mkText').value=script;
+  }else{
+    $('#mkMode button[data-v=concept]').click();$('#mkFmt button[data-v=reel]').click();
+    $('#mkText').value='Maak een origineel reel-concept met dit eigen script:\n'+script+'\n\nBeeldideeën: '+(a.shots||[]).join('; ');
+  }
+  setDraftPillar(a.pillar||'');$('#mkText').dispatchEvent(new Event('input',{bubbles:true}));grow($('#mkText'));saveDraft();mkState();
+  toast(voiceover?'Script staat klaar. Kies je stem en eventuele muziek.':'Script staat klaar in Home.');
+}
+
+$('#vrUse').onclick=()=>vrToHome(true);
+$('#vrConcept').onclick=()=>vrToHome(false);
 
 /* ---------- merk ---------- */
 // Over jou, in iOS-style groups; the hint is the placeholder, so the screen stays short

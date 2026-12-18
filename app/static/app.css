@@ -701,3 +701,45 @@ h4,h5,h6,.ed-heading b{font-family:var(--hf)}
 .kb-empty{padding:18px;border:1px dashed var(--line);border-radius:16px;color:var(--mute);margin:0}
 
 .kb-voice>div{flex:1;min-width:0}.kb-voice .capture audio{width:100%;max-width:100%}
+
+/* Viral search uses the same dark Studio surfaces, with compact source thumbnails. */
+.vr-intro{margin:22px 0 14px}
+.vr-form,.vr-block{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;margin:12px 0 18px}
+.vr-form .field,.vr-block .field{margin-bottom:13px}
+.vr-suggestions{margin:0 0 14px}
+.vr-filters{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.vr-filters>*{min-width:0}
+.vr-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 10px}
+.vr-toolbar h3{margin:0;font-size:15px;color:var(--text)}
+.vr-toolbar select{max-width:180px;padding:9px;font-size:13px}
+.vr-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.vr-card{border:1px solid var(--line);border-radius:16px;overflow:hidden;padding:0;text-align:left;background:var(--card);display:flex;flex-direction:column;min-width:0}
+.vr-picture{display:block;width:100%;aspect-ratio:9/13;background:linear-gradient(145deg,var(--card2),var(--bg));position:relative;overflow:hidden}
+.vr-picture img{width:100%;height:100%;object-fit:cover;display:block}
+.vr-play{position:absolute;bottom:8px;right:8px;border-radius:50%;width:30px;height:30px;background:rgba(0,0,0,.7);display:grid;place-items:center}
+.vr-play svg,.vr-back svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75}
+.vr-card-info{padding:10px;display:grid;gap:4px;width:100%;min-width:0}
+.vr-card-info b{font-size:15px;color:var(--text)}
+.vr-card-info>span,.vr-card-info>p{font-size:12px;color:var(--mute);margin:0;overflow-wrap:anywhere}
+.vr-card-info>p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:34px}
+.vr-metric,.vr-card-info>.vr-metric{color:var(--acc);font-weight:600;font-size:13px;margin:0}
+.vr-empty{grid-column:1/-1;color:var(--mute);border:1px dashed var(--line);padding:16px;border-radius:14px}
+.vr-back{display:flex;align-items:center;gap:4px;margin:16px 0;font-size:14px}
+.vr-source{display:grid;grid-template-columns:minmax(0,0.9fr) minmax(0,1.1fr);gap:14px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px}
+.vr-source-pic{aspect-ratio:9/12;border-radius:12px}
+.vr-source h2{overflow-wrap:anywhere}
+.vr-source p{margin:6px 0}
+.vr-source a{display:inline-block;margin-top:8px;text-decoration:none}
+#vrSource>p svg{width:16px;height:16px;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.7}
+.vr-block>h2{margin-bottom:6px}
+.vr-block>.btn{margin-top:12px}
+.vr-transcript{margin:14px 0;padding:12px;background:var(--card2);border-radius:12px}
+.vr-transcript summary{cursor:pointer;font-size:14px;font-weight:600}
+.vr-copy{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft);font-size:14px}
+.vr-anatomy{border-top:1px solid var(--line);padding-top:12px;margin:12px 0}
+.vr-anatomy h3,#vrExtras h3{margin:0 0 6px;color:var(--text);font-size:14px}
+.vr-anatomy p,#vrExtras p{font-size:14px;line-height:1.5;margin:0;color:var(--soft)}
+#vrScriptBox{margin-top:15px}
+#vrScriptBox .btn{margin-top:9px}
+#vrExtras ul{padding-left:20px;color:var(--soft);font-size:14px}
+#vrExtras h3{margin-top:16px}

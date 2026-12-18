@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -1026,6 +1026,41 @@ def inspo_discover():
     if not inspo.terms(): raise HTTPException(400, 'Voeg eerst een hashtag toe')
     if not config.APIFY_TOKEN: raise HTTPException(400, 'APIFY_TOKEN ontbreekt in Railway Variables')
     inspo.discover_bg(); return {'ok': True}
+
+# ---------- Viral Search: on-demand public reel research ----------
+@app.get('/api/viral/search')
+def viral_latest():
+    return viral.get_search()
+
+@app.post('/api/viral/search')
+async def viral_search(req: Request):
+    try: return await asyncio.to_thread(viral.start_search, await req.json())
+    except viral.ViralError as e: raise HTTPException(400,str(e))
+
+@app.get('/api/viral/search/{search_id}')
+def viral_search_status(search_id: str):
+    result=viral.get_search(search_id)
+    if not result: raise HTTPException(404,'Zoekopdracht niet gevonden.')
+    return result
+
+@app.get('/api/viral/analysis/{code}')
+def viral_analysis_status(code: str):
+    return viral.get_analysis(code)
+
+@app.post('/api/viral/analysis')
+async def viral_analysis(req: Request):
+    body=await req.json()
+    if not isinstance(body,dict) or not isinstance(body.get('search_id'),str) or not isinstance(body.get('code'),str):
+        raise HTTPException(422,'Ongeldige reel.')
+    try: return viral.start_analysis(body['search_id'],body['code'])
+    except viral.ViralError as e: raise HTTPException(400,str(e))
+
+@app.post('/api/viral/script/{code}')
+async def viral_script(code: str, req: Request):
+    body=await req.json()
+    if not isinstance(body,dict): raise HTTPException(422,'Ongeldige invalshoek.')
+    try: return viral.start_script(code,body.get('angle',''),jobs.brand())
+    except viral.ViralError as e: raise HTTPException(400,str(e))
 
 # ---------- planning (own calendar; posting happens in the Instagram app) ----------
 @app.post('/api/items/{iid}/schedule')
