@@ -58,7 +58,7 @@
     <label class="field hidden" id="mkIgW"><span>Je Instagram-naam · voor je profielfoto en @handle</span><input id="mkIg" placeholder="@jouwnaam" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
     <button id="mkBg" class="bgpick hidden" type="button"><i id="mkBgTh"></i><span id="mkBgLbl">Kies achtergrondfoto</span></button>
     <div id="mkSourceWrap" class="hidden"><p class="lbl2">Beelden en stem</p><div class="chips" id="mkSource"><button data-v="library" class="on">Automatisch uit library</button><button data-v="speech">Spreekvideo</button><button data-v="voiceover">AI-voice-over</button></div></div>
-    <div id="mkVoiceWrap" class="hidden"><label class="field"><span>Cinematic AI-stem</span><select id="mkNarrationVoice"><option value="cedar">Cedar — wijze verteller</option><option value="ash">Ash — rustige verteller</option></select></label><button id="mkVoicePreview" class="btn small ghost" type="button">Beluister stem</button><audio id="mkVoiceAudio" controls preload="none" class="hidden"></audio><p id="mkVoiceErr" class="err" aria-live="polite"></p><p class="hint">Diepe, rustige vertelling met natuurlijke pauzes. Je tekst blijft in de oorspronkelijke taal. De AI-stem zit in de download, gekozen muziek voeg je in Instagram toe.</p></div>
+    <div id="mkVoiceWrap" class="hidden"><label class="field"><span>Cinematic AI-stem</span><select id="mkNarrationVoice"><option value="cedar">Cedar — wijze verteller</option><option value="ash">Ash — rustige verteller</option><option value="my-voice" disabled>Mijn stem — ElevenLabs (nog koppelen)</option></select></label><button id="mkVoicePreview" class="btn small ghost" type="button">Beluister stem</button><audio id="mkVoiceAudio" controls preload="none" class="hidden"></audio><p id="mkVoiceErr" class="err" aria-live="polite"></p><p class="hint">Kies een AI-stem of je eigen gekoppelde ElevenLabs-stem. Je tekst blijft in de oorspronkelijke taal. De voice-over zit in de download; muziek voeg je in Instagram toe.</p></div>
     <button id="mkVid" class="bgpick hidden" type="button"><i id="mkVidTh"></i><span id="mkVidLbl">Kies de video waarin je praat</span></button>
     <button id="mkSound" class="bgpick hidden" type="button"><i aria-hidden="true" style="height:44px;display:grid;place-items:center;font-size:23px;font-style:normal">♫</i><span id="mkSoundLbl">Kies een viral Instagram-sound</span><span style="margin-left:auto" aria-hidden="true">›</span></button>
     <button id="mkAddUrl" class="addlink" type="button"><span>+</span> Voorbeeld van Instagram toevoegen</button>
@@ -309,7 +309,7 @@
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/swipeback.js?v=1"></script>
 <script src="/static/capture.js?v=5"></script>
-<script src="/static/app.js?v=62"></script>
+<script src="/static/app.js?v=63"></script>
 <script src="/static/editor.js?v=26"></script>
 </body>
 </html>

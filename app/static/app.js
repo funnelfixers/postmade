@@ -286,7 +286,8 @@ function restoreDraft(){
         const choice=$$('#'+id+' button').find(b=>b.dataset.v===value);
         if(choice) choice.click();
       }
-      if(d.narration_voice && ['cedar','ash'].includes(d.narration_voice)) $('#mkNarrationVoice').value=d.narration_voice;
+      const voiceChoice = [...$('#mkNarrationVoice').options].find(o => o.value === d.narration_voice && !o.disabled);
+      if (voiceChoice) $('#mkNarrationVoice').value=voiceChoice.value;
       if(d.urls)showUrls(true);
       grow($('#mkText')); mkState();
     }
@@ -1713,6 +1714,12 @@ $('#lookReset').onclick = () => { LOOK = {}; LOOK_ST = 'retro'; drawStyles(); dr
 
 async function loadStatus() {
   STATUS = await api('/api/status'); const k = STATUS.keys, all = k.claude && k.whisper && k.apify;
+  const custom = $('#mkNarrationVoice option[value="my-voice"]');
+  if (custom) {
+    custom.disabled = !STATUS.narration?.custom_ready;
+    custom.textContent = custom.disabled ? 'Mijn stem — ElevenLabs (nog koppelen)' : 'Mijn stem — ElevenLabs';
+    if (custom.disabled && custom.selected) $('#mkNarrationVoice').value = 'cedar';
+  }
   $('#keyWarn').classList.toggle('hidden', !!all);
 }
 async function boot() {
