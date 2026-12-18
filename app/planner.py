@@ -1,12 +1,12 @@
 """All the thinking: clip analysis, reference analysis, concepts, plans, revisions."""
 import json, os
-from . import ai, config, db, media, memory, results, voice
+from . import ai, config, db, knowledge, media, memory, results, voice
 from .engine import look
 from . import brand_dna, strategy
 
 RULES = """WRITING RULES (strict):
 - Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
-- Only use facts from FACTS and from the request. Never invent habits, numbers, results, places or events.
+- Only use facts from FACTS, approved dated PERSONAL KNOWLEDGE BANK notes when relevant, and from the request. Never invent habits, numbers, results, places or events.
 - He is halfway: building towards his ideal life, not living it yet. Never write as if he already has it all.
 - No hustle or guru tone. Light, honest, a bit self-mocking. Plain words.
 - No AI tells: no 'X beats Y', no 'No X. No Y.', no rule of three lists for rhythm, no clever metaphors, no colon reveals, no em dashes, no engagement bait questions.
@@ -39,22 +39,25 @@ DARK_CINEMATIC = """DARK CINEMATIC FOOTAGE (active house look overrides older re
 def cinematic_selection():
     return DARK_CINEMATIC if look.ON and look.style_key() == 'dark' else ''
 
-def brand_text(b):
+def brand_text(b, knowledge_query=None):
     keys = ['concept', 'audience', 'values', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
     out = [f'BRAND LANGUAGE: {b.get("lang") or "English"}'] + [f'{k.upper()}:\n{b.get(k, "")}' for k in keys if b.get(k)]
     strategy = brand_dna.guidance(b)
     if strategy: out.append(strategy)
     m = memory.text_for_writer()
     if m: out.append(m)
+    if knowledge_query is not None:
+        k = knowledge.text_for_writer(knowledge_query)
+        if k: out.append(k)
     w = results.text_for_writer()
     if w: out.append(w)
     if b.get('private'): out.append('NEVER USE IN CONTENT (names, places, topics he keeps private; never mention them, not even indirectly):\n' + b['private'])
     return '\n\n'.join(out)
 
-def writer(b):
+def writer(b, query=""):
     """Brand + his voice (real posts, voice card, his corrections) + rules: the shared head of every writing prompt."""
     v = voice.voice_text(b)
-    return brand_text(b) + ('\n\n' + v if v else '') + '\n\n' + RULES
+    return brand_text(b, knowledge_query=query or '') + ('\n\n' + v if v else '') + '\n\n' + RULES
 
 # ---------- library ----------
 def analyze_clip(sheet_path, dur, kind, note=''):
@@ -228,7 +231,7 @@ def analyze_reference(ref, folder):
 
 # ---------- concepts & plans ----------
 def concept(brand, text):
-    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + writer(brand), [
+    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + writer(brand, text), [
         f'BRAINDUMP:\n{text}',
         'Return {"title": short working title, "format": "reel|carousel", "role": "SHOW|TEACH|TELL", "hook": on-screen hook, '
         '"idea": 2-3 sentences, "texts": [on-screen lines in order, with one *lime* span each], "shots": [what footage to use or shoot], '
@@ -256,7 +259,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
            ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + HOUSE + '\n' + cinematic_selection())
-    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand)
+    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand, request)
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})
         dur = a.get('duration')
@@ -301,7 +304,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
 
 def revise(brand, item, feedback):
     lib_txt = json.dumps([c for c in catalog() if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)   # reels: video only
-    sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + writer(brand)
+    sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + writer(brand, feedback)
     if (item.get('plan') or {}).get('template') == 'btb':   # keep the magazine: layouts, photo counts, cover first and outro last
         sysp += '\n\n' + BTB
     if (item.get('plan') or {}).get('template') == 'textpost':
@@ -343,7 +346,7 @@ def plan_btb(brand, request, week, year):
     for c in lib:
         if created.get(c['id']): c['days_ago'] = round((now - created[c['id']]) / 86400, 1)
     if not lib: raise ai.AIError('Je library is leeg. Upload eerst de foto\'s en video\'s van deze week bij Library.')
-    sysp = 'You turn Raoul\'s week into his weekly "Behind The Build" carousel, using only his own footage.\n\n' + writer(brand)
+    sysp = 'You turn Raoul\'s week into his weekly "Behind The Build" carousel, using only his own footage.\n\n' + writer(brand, request)
     ask = ('Return {"title": "Behind the build: week ' + str(week) + '", "kind": "carousel", "template": "btb", '
            '"slides": [{"layout", "topic"?, "title"?, "meta"?, "grid": [{"clip_id": id from LIBRARY, "t": second in clip}], "lines": ["..."]}], '
            '"caption", "hashtags": ["#.."], "notes"}. '
@@ -355,7 +358,7 @@ def plan_btb(brand, request, week, year):
 
 def caption_textpost(brand, text):
     """Caption + max 3 hashtags for a Tekstpost: the words on the image are his and stay as they are."""
-    sysp = 'You write the Instagram caption for a text post by Raoul (his own words on one of his photos).\n\n' + writer(brand)
+    sysp = 'You write the Instagram caption for a text post by Raoul (his own words on one of his photos).\n\n' + writer(brand, text)
     return ai.claude_json(sysp, [f'TEXT ON THE IMAGE (his, do not change it):\n{text}',
                                  'Write a short caption that adds to the text (context, a story line or a question), not a repeat of it, in the '
                                  'language of the text. Return {"caption": "...", "hashtags": ["#..", max 3]}', strategy.label_instruction(brand)], max_tokens=1500)

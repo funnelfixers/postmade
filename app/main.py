@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, memory, partner, refs, results, sounds, voice, narration, strategy
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -650,12 +650,12 @@ async def partner_today(new: bool = False):
     async with _today_lock:
         day = time.strftime('%Y-%m-%d'); have = db.get('settings', 'today') or {}
         brand = jobs.brand()
-        key = strategy.fingerprint(brand)
+        key = strategy.fingerprint(brand) + ':' + knowledge.fingerprint()
         if have.get('day') == day and have.get('ideas') and have.get('strategy_key') == key and not new:
             return have
         items = db.all('items')
         recent = [it['title'] for it in items if it.get('title') and not it.get('archived') and it.get('status') != 'error'][:15]
-        previous = [x['title'] for x in have.get('ideas', []) if x.get('title')]
+        previous = [x['title'] for x in have.get('ideas', []) if x.get('title')] if have.get('strategy_key') == key else []
         slots = strategy.next_pillars(strategy.summary(brand, items))
         try: ideas = await asyncio.to_thread(partner.today, brand, recent, slots, previous)
         except ai.AIError as e: raise HTTPException(502, str(e))
@@ -688,6 +688,39 @@ def results_get():
 async def results_refresh():
     try: return await asyncio.to_thread(results.refresh, jobs.brand())
     except ai.AIError as e: raise HTTPException(400, str(e))
+
+# ---------- Personal Knowledge Bank: consented, dated source material ----------
+@app.get('/api/knowledge')
+def knowledge_list():
+    return JSONResponse(knowledge.entries(), headers={'Cache-Control': 'no-store'})
+
+@app.post('/api/knowledge', status_code=201)
+async def knowledge_add(req: Request):
+    try:
+        return knowledge.create(await req.json())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.patch('/api/knowledge/{note_id}')
+async def knowledge_edit(note_id: str, req: Request):
+    try:
+        body = await req.json()
+        if not isinstance(body, dict):
+            raise ValueError('Ongeldige notitie.')
+        return knowledge.update(note_id, body)
+    except KeyError:
+        raise HTTPException(404, 'Notitie niet gevonden.')
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+@app.delete('/api/knowledge/{note_id}')
+def knowledge_delete(note_id: str):
+    try:
+        knowledge.delete(note_id)
+    except KeyError:
+        raise HTTPException(404, 'Notitie niet gevonden.')
+    return {'ok': True}
+
 
 # ---------- memory: what Postmade may remember about his life (Merk > Geheugen) ----------
 @app.get('/api/memory')
