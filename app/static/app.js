@@ -54,6 +54,10 @@ function stopMedia() {
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopMedia(); });
 addEventListener('pagehide', stopMedia);
 function tab(name) {
+  if (name !== 'knowledge' && !$('#tab-knowledge').classList.contains('hidden') &&
+      (KB_CAPTURE?.state().recording || KB_CAPTURE?.state().busy || KB_SAVING)) {
+    toast('Rond je opname of het bewaren eerst af.'); return;
+  }
   stopMedia();
   $$('.nav button, .profile-btn').forEach(b => {
     const active = b.dataset.tab === name;
@@ -64,6 +68,7 @@ function tab(name) {
   if (name === 'content' || name === 'plan') loadItems();
   if (name === 'make' || name === 'plan') loadStrategy();
   if (name === 'make') loadToday(false);
+  if (name === 'knowledge') { initKnowledge(); loadKnowledge(); }
   if (name === 'lib') loadLib(true);
   if (name === 'brand') { setPage(null); loadBrand(); }
   if (name === 'discover') loadInspo();
@@ -1335,6 +1340,108 @@ async function loadBrand() {
   voiceEdits(); loadLook(); loadMemory(); loadResults();
 }
 
+/* Personal Knowledge Bank — raw notes are never shared without an explicit checkbox. */
+const KB_LABELS = {day:'Brain dump', project:'Projectupdate', insight:'Inzicht'};
+let KB = [], KB_CAPTURE = null, KB_EDIT = null, KB_SAVING = false, KB_LOADING = false;
+const KB_DRAFT = 'postmade-knowledge-draft';
+function kbState() {
+  const c = KB_CAPTURE?.state() || {};
+  $('#kbSave').disabled = KB_SAVING || c.busy || c.pending || c.recording || !$('#kbText').value.trim();
+  $('#kbCancel').classList.toggle('hidden', !KB_EDIT && !$('#kbText').value.trim() && !$('#kbTopic').value.trim());
+  $('#kbCancel').disabled = KB_SAVING || c.busy || c.pending || c.recording;
+  $('#kbRec').setAttribute('aria-pressed', String(!!c.recording));
+}
+function kbDraft() {
+  try {
+    localStorage.setItem(KB_DRAFT, JSON.stringify({id:KB_EDIT, kind:$('#kbKind').value,
+      topic:$('#kbTopic').value, text:$('#kbText').value, use_for_content:$('#kbUse').checked}));
+  } catch {}
+  kbState();
+}
+function kbFill(note = {}) {
+  KB_EDIT = note.id || null;
+  $('#kbKind').value = KB_LABELS[note.kind] ? note.kind : 'day';
+  $('#kbTopic').value = note.topic || '';
+  $('#kbText').value = note.text || '';
+  $('#kbUse').checked = note.use_for_content === true;
+  $('#kbHeading').textContent = KB_EDIT ? 'Notitie bewerken' : 'Nieuwe notitie';
+  $('#kbSave').textContent = KB_EDIT ? 'Bewaar wijzigingen' : 'Bewaar notitie';
+  $('#kbError').textContent = '';
+  kbState();
+}
+function kbClear() {
+  kbFill();
+  try { localStorage.removeItem(KB_DRAFT); } catch {}
+}
+function initKnowledge() {
+  if (KB_CAPTURE) return;
+  try { const draft = JSON.parse(localStorage.getItem(KB_DRAFT)); if (draft) kbFill(draft); } catch {}
+  KB_CAPTURE = recorder($('#kbRec'), $('#kbText'), $('#kbHint'),
+    {key:'knowledge-audio', persistText:false, onState:kbState});
+  for (const id of ['kbKind','kbTopic','kbText','kbUse']) $('#'+id).addEventListener('input',kbDraft);
+  kbState();
+}
+async function loadKnowledge() {
+  if (KB_LOADING) return;
+  KB_LOADING = true;
+  try { KB = await api('/api/knowledge', {cache:'no-store'}); renderKnowledge(); }
+  catch(e) { $('#kbList').textContent = 'Notities niet opgehaald. Open de bank opnieuw om het nog eens te proberen.'; }
+  finally { KB_LOADING = false; }
+}
+function renderKnowledge() {
+  const query = $('#kbSearch').value.toLocaleLowerCase().trim(), kind = $('#kbFilter').value;
+  const notes = KB.filter(n => (kind === 'all' || n.kind === kind) &&
+    (!query || [n.text,n.topic,KB_LABELS[n.kind]].join(' ').toLocaleLowerCase().includes(query)));
+  $('#kbCount').textContent = KB.length === 1 ? '1 notitie' : KB.length + ' notities';
+  $('#kbList').innerHTML = notes.length ? notes.map(n =>
+    `<article class="kb-note"><div class="kb-meta"><span>${esc(KB_LABELS[n.kind])} · ${esc(n.date)}</span><span class="kb-status ${n.use_for_content ? 'active' : ''}">${n.use_for_content ? 'Voor content' : 'Privé'}</span></div>
+    <details><summary>${esc(n.topic || n.text.split('\n')[0].slice(0,90))}</summary><p class="kb-note-text">${esc(n.text)}</p></details>
+    <div class="kb-actions"><button class="btn small ghost" type="button" data-edit="${esc(n.id)}">Bewerk</button>${n.use_for_content ? `<button class="btn small" type="button" data-make="${esc(n.id)}">Gebruik in Home</button>` : ''}<button class="btn small ghost danger" type="button" data-delete="${esc(n.id)}">Verwijder</button></div></article>`
+  ).join('') : `<p class="kb-empty">${KB.length ? 'Geen notities gevonden.' : 'Nog geen notities. Spreek vandaag je eerste verhaal in.'}</p>`;
+  $$('#kbList [data-edit]').forEach(b=>b.onclick=()=>{
+    if (KB_SAVING || KB_CAPTURE?.state().busy || KB_CAPTURE?.state().recording || KB_CAPTURE?.state().pending) return toast('Rond je opname eerst af.');
+    if ($('#kbText').value.trim() && !confirm('Je huidige niet-opgeslagen tekst vervangen?')) return;
+    const note = KB.find(n=>n.id===b.dataset.edit); if (!note) return;
+    kbFill(note); kbDraft(); scrollTo({top:0,behavior:'smooth'});
+  });
+  $$('#kbList [data-delete]').forEach(b=>b.onclick=async()=>{
+    if (KB_SAVING || KB_CAPTURE?.state().recording || KB_CAPTURE?.state().busy || KB_CAPTURE?.state().pending) return toast('Rond je opname of het bewaren eerst af.');
+    if (!confirm('Notitie verwijderen? Postmade gebruikt deze niet meer als bron voor nieuwe content. Eerder gemaakte posts blijven bestaan.')) return;
+    b.disabled=true;
+    try {
+      await api('/api/knowledge/'+encodeURIComponent(b.dataset.delete), {method:'DELETE'});
+      if (KB_EDIT === b.dataset.delete) kbClear();
+      invalidateToday();
+      await loadKnowledge(); toast('Notitie verwijderd');
+    } catch(e) { b.disabled=false; toast(e.message); }
+  });
+  $$('#kbList [data-make]').forEach(b=>b.onclick=()=>{
+    const note = KB.find(n=>n.id===b.dataset.make && n.use_for_content); if (!note) return;
+    if (KB_CAPTURE?.state().recording || KB_CAPTURE?.state().busy || KB_SAVING) return toast('Rond je opname eerst af.');
+    if (($('#mkText').value.trim() || $('#mkUrls').value.trim()) && !confirm('Je huidige Home-concept vervangen door deze notitie?')) return;
+    $('#mkMode button[data-v=make]').click(); $('#mkFx button[data-v=""]').click(); $('#mkFmt button[data-v=auto]').click();
+    $('#mkUrls').value=''; showUrls(false); resetPartner(); setDraftPillar('');
+    $('#mkText').value=note.text; $('#mkText').dispatchEvent(new Event('input',{bubbles:true})); mkState(); saveDraft();
+    tab('make'); toast('Notitie staat in Home');
+  });
+}
+$('#kbSearch').oninput=renderKnowledge; $('#kbFilter').onchange=renderKnowledge;
+$('#kbCancel').onclick=()=>{ if (confirm('Niet-opgeslagen wijzigingen wissen?')) kbClear(); };
+$('#kbForm').onsubmit=async e=>{
+  e.preventDefault(); if ($('#kbSave').disabled) return;
+  KB_SAVING=true; kbState(); $('#kbError').textContent='';
+  const body={kind:$('#kbKind').value, topic:$('#kbTopic').value, text:$('#kbText').value, use_for_content:$('#kbUse').checked};
+  // Keep the input intact after errors. Disable form controls only while the request runs.
+  const inputs=$$('#kbForm input, #kbForm textarea, #kbForm select'); inputs.forEach(x=>x.disabled=true); $('#kbRec').disabled=true;
+  try {
+    if (KB_EDIT) await api('/api/knowledge/'+encodeURIComponent(KB_EDIT),{method:'PATCH',body:JSON.stringify(body)});
+    else await post('/api/knowledge',body);
+    kbClear(); invalidateToday();
+    await loadKnowledge(); toast('Notitie bewaard'); haptic('success');
+  } catch(e){ $('#kbError').textContent=e.message; }
+  finally { KB_SAVING=false; inputs.forEach(x=>x.disabled=false); $('#kbRec').disabled=false; kbState(); }
+};
+
 /* Maak > Voor vandaag: three ideas from his memory, pillars and what works; a tap starts the idea in the Maak box */
 // Strategy reports are local SQLite reads; they never invoke an AI API.
 function pillarOptions(rows, selected, emptyLabel) {
@@ -1368,14 +1475,20 @@ async function loadStrategy() {
   } catch (e) { /* Older deployment or a transient error must not block Maak. */ }
 }
 
-let TODAY_LOADING = false;
+let TODAY_LOADING = false, TODAY_REQUEST = 0;
+function invalidateToday() {
+  TODAY_REQUEST++; TODAY_LOADING=false;
+  $('#todayList').innerHTML=''; $('#today').classList.add('hidden');
+  $('#todayNew').disabled=false; $('#todayNew').textContent='Andere';
+}
 async function loadToday(fresh) {
   if (TODAY_LOADING) return;
-  TODAY_LOADING = true;
+  TODAY_LOADING = true; const request = ++TODAY_REQUEST;
   const box = $('#today'), list = $('#todayList');
   if (fresh) { $('#todayNew').disabled = true; $('#todayNew').textContent = 'Bedenken…'; }
   try {
     const r = await api('/api/partner/today' + (fresh ? '?new=1' : ''));
+    if (request !== TODAY_REQUEST) return;
     const xs = r.ideas || [];
     box.classList.toggle('hidden', !xs.length);
     list.innerHTML = xs.map((x, i) => `<button class="idea tdy" type="button" data-i="${i}"><div>${x.pillar ? `<p class="pillar-name">${esc(x.pillar)}</p>` : ''}<p class="t"><span class="fmt">${x.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${esc(x.title)}</p>${x.hook ? `<p class="hk">${lime(x.hook)}</p>` : ''}<p class="hint">${esc(x.ask || x.start)}</p></div></button>`).join('');
@@ -1389,9 +1502,10 @@ async function loadToday(fresh) {
       haptic('light'); scrollTo({top: 0, behavior: 'smooth'});
     });
   } catch (e) {
+    if (request !== TODAY_REQUEST) return;
     if (fresh) toast(e.message);
     if (!list.querySelector('.tdy')) { box.classList.remove('hidden'); list.innerHTML = '<p class="hint">Ideeën konden niet worden opgehaald. Probeer Andere.</p>'; }
-  } finally { TODAY_LOADING = false; $('#todayNew').disabled = false; $('#todayNew').textContent = 'Andere'; }
+  } finally { if (request === TODAY_REQUEST) { TODAY_LOADING = false; $('#todayNew').disabled = false; $('#todayNew').textContent = 'Andere'; } }
 }
 $('#todayNew').onclick = () => loadToday(true);
 /* Merk > Wat werkt: his own posts against his own median, and what to do more or less of */

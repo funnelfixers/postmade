@@ -669,3 +669,35 @@ h4,h5,h6,.ed-heading b{font-family:var(--hf)}
 .strategy-target{position:absolute;height:9px;top:-2px;border-left:2px solid var(--text)}
 .idea .pillar-name{margin:0 0 6px;font-size:12px;color:var(--mute);font-weight:500;overflow-wrap:anywhere}
 .idea.tdy .hk{margin:6px 0;font-weight:600;line-height:1.35}
+
+/* Knowledge Bank shares the Home card and studio's dark editorial styling. */
+.kb-home{margin-bottom:14px}
+.kb-top{margin:18px 0 6px}
+.kb-top .sback{margin:0 0 14px;padding:0;display:flex;align-items:center;gap:4px}
+.kb-top .sback svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2}
+.kb-form{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin:22px 0 28px}
+.kb-form .field{margin-bottom:14px}
+.kb-form textarea{resize:vertical;min-height:122px}
+.kb-voice{display:flex;align-items:center;gap:14px;margin:20px 0}
+.kb-voice .rec{width:58px;height:58px;flex:none}
+.kb-voice .rec span{width:23px;height:23px}
+.kb-voice .rec.on span{width:18px;height:18px;border-radius:4px}
+.kb-voice .hint{margin-top:3px}
+.kb-consent{display:flex;align-items:flex-start;gap:10px;padding:12px 0;border-top:1px solid var(--line)}
+.kb-consent input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--acc);flex:none}
+.kb-consent span{display:grid;gap:3px}
+.kb-consent small{color:var(--mute);font-size:13px;font-weight:400}
+.kb-list-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px}
+.kb-filters{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:8px;margin-bottom:12px}
+.kb-filters input,.kb-filters select{min-width:0;font-size:14px;padding:10px}
+.kb-list{display:grid;gap:10px}
+.kb-note{background:var(--card);border:1px solid var(--line);padding:15px;border-radius:16px;min-width:0}
+.kb-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--mute);font-size:12px;margin-bottom:9px}
+.kb-status{font-size:12px;color:var(--soft);white-space:nowrap}
+.kb-status.active{color:var(--acc)}
+.kb-note summary{font-weight:600;overflow-wrap:anywhere;cursor:pointer}
+.kb-note-text{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft)}
+.kb-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.kb-empty{padding:18px;border:1px dashed var(--line);border-radius:16px;color:var(--mute);margin:0}
+
+.kb-voice>div{flex:1;min-width:0}.kb-voice .capture audio{width:100%;max-width:100%}

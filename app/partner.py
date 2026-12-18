@@ -12,12 +12,12 @@ Decide if the idea already holds such a moment.
 - If it does not: ready = false, and ask ONE short question in Dutch that pulls the concrete moment out of him
   (e.g. "Wat gebeurde er vandaag waardoor je hieraan moest denken?", "Wat zei je dochter precies?"). Never ask about
   format, style or length. Never ask something he already answered.
-Never invent facts. Only use FACTS and what he said."""
+Never invent facts. Use FACTS, relevant approved dated notes and what he said."""
 
 IDEAS = """You are Raoul's content partner. He spoke a long braindump (often about his past week). Pull out the separate
 posts that are really in it: each one a different moment, lesson or observation he actually mentioned.
 - 2 to 6 ideas, fewer is better than padding. Never two ideas about the same moment.
-- Only what he said or what FACTS say. Never invent events, numbers, quotes or results.
+- Only what he said, what FACTS say or relevant approved dated notes. The braindump is the source of the distinct post ideas. Never invent events, numbers, quotes or results.
 - format: "reel" for a moment, a feeling or a scene (shown with his footage); "carousel" for a list, steps, a comparison
   or a lesson with several parts.
 - title: 2-5 words in Dutch, for him to recognise the idea.
@@ -25,12 +25,12 @@ posts that are really in it: each one a different moment, lesson or observation 
 - brief: 1-3 sentences in the brand language telling the post writer which part of the braindump this post is about,
   the angle, and the true details to use (quotes, numbers, places) exactly as he said them."""
 
-def _brand(brand):
-    return planner.brand_text(brand) + '\n\n' + planner.RULES
+def _brand(brand, query=''):
+    return planner.brand_text(brand, knowledge_query=query) + '\n\n' + planner.RULES
 
 def ask(brand, text):
     """{ready, question, hook}: one follow-up question while the idea is still vague."""
-    r = ai.claude_json(ASK + '\n\n' + _brand(brand), [
+    r = ai.claude_json(ASK + '\n\n' + _brand(brand, text), [
         f'HIS IDEA (spoken, may be Dutch):\n{text}',
         'Return {"ready": true|false, "question": the Dutch question or "", "hook": the opening line or ""}'],
         max_tokens=800, model=config.CLAUDE_MODEL)
@@ -41,7 +41,7 @@ def ask(brand, text):
 
 def ideas(brand, text):
     """[{title, format, hook, brief}] from one braindump."""
-    r = ai.claude_json(IDEAS + '\n\n' + _brand(brand), [
+    r = ai.claude_json(IDEAS + '\n\n' + _brand(brand, text), [
         f'BRAINDUMP (spoken, may be Dutch):\n{text}',
         'Return {"ideas": [{"title", "format": "reel|carousel", "hook", "brief"}]}'],
         max_tokens=3000, model=config.CLAUDE_MODEL)
@@ -59,7 +59,7 @@ def request_text(idea, dump):
             f'SOURCE: my full braindump. Use only the part above; the rest is for other posts.\n{dump}')
 
 TODAY = """You are Raoul's content partner. Suggest 3 posts he could make today. Each one starts from something real:
-a saved MEMORY, a FACT, one of his PILLARS, or WHAT WORKS FOR HIM. Never invent events; an idea is an invitation for him
+an approved dated PERSONAL KNOWLEDGE BANK note, a saved MEMORY, a FACT, one of his PILLARS, or WHAT WORKS FOR HIM. Prioritize a specific recent note when it fits the assigned pillar; connect to a real update instead of inventing one. Never invent events; an idea is an invitation for him
 to tell a true moment, so phrase it as what to tell or show, not as something that happened. Vary the pillars and
 formats, and avoid the topics of his RECENT POSTS. Lean towards what works for him when that is known.
 - title: 2-5 words in Dutch.

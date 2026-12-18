@@ -19,7 +19,7 @@ class DailyIdeaTests(unittest.TestCase):
             return self.payload
         ai = types.SimpleNamespace(claude_json=generate, AIError=AIError)
         config = types.SimpleNamespace(CLAUDE_MODEL="test")
-        planner = types.SimpleNamespace(brand_text=lambda b: "brand", RULES="rules")
+        planner = types.SimpleNamespace(brand_text=lambda b, **kwargs: "brand", RULES="rules")
         path = pathlib.Path(__file__).resolve().parents[1] / "app" / "partner.py"
         spec = importlib.util.spec_from_file_location("app._partner_test", path)
         self.partner = importlib.util.module_from_spec(spec)

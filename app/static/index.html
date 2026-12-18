@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
 <link rel="manifest" href="/static/manifest.json?v=3">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=38">
+<link rel="stylesheet" href="/static/app.css?v=39">
 <link rel="stylesheet" href="/static/editor.css?v=20">
 <link rel="stylesheet" href="/static/feel.css?v=2">
 </head>
@@ -69,6 +69,10 @@
     <div class="dock"><button id="mkGo" class="btn primary wide" disabled>Maak het</button></div>
     </div>
     <aside class="home-aside">
+    <button class="home-discover kb-home" type="button" data-tab="knowledge">
+      <span class="home-discover-icon"><svg viewBox="0 0 24 24"><path d="M4 5h10a3 3 0 0 1 3 3v12H7a3 3 0 0 1-3-3zM7 16h10M20 5v15"/></svg></span>
+      <span><b>Knowledge Bank</b><small>Spreek je dag, updates en inzichten in</small></span><svg class="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+    </button>
     <div class="today hidden" id="today">
       <div class="insp-head"><h2>Voor vandaag</h2><button id="todayNew" class="refresh" type="button">Andere</button></div>
       <div id="strategyHome" class="hidden"></div>
@@ -80,6 +84,25 @@
     </button>
     </aside>
     </div>
+  </section>
+
+  <section id="tab-knowledge" class="tab hidden">
+    <header class="top kb-top"><div><button class="sback" data-tab="make" type="button"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Home</button><h1>Knowledge Bank</h1></div></header>
+    <p class="home-sub">Wat gebeurde er vandaag? Leg echte momenten vast voordat je ze vergeet.</p>
+    <form id="kbForm" class="kb-form">
+      <h2 id="kbHeading">Nieuwe notitie</h2>
+      <div class="kb-voice"><button id="kbRec" class="rec" type="button" aria-label="Notitie inspreken"><span></span></button><div><b>Spreek je gedachten in</b><p id="kbHint" class="hint" aria-live="polite">Tik om op te nemen</p></div></div>
+      <label class="field"><span>Categorie</span><select id="kbKind"><option value="day">Dagelijkse brain dump</option><option value="project">Projectupdate</option><option value="insight">Inzicht</option></select></label>
+      <label class="field"><span>Onderwerp (optioneel)</span><input id="kbTopic" maxlength="100" placeholder="Bijv. een project of beslissing"></label>
+      <label class="field"><span>Jouw verhaal</span><textarea id="kbText" rows="5" maxlength="12000" placeholder="Wat heb je gebouwd, geleerd of meegemaakt?"></textarea></label>
+      <label class="kb-consent"><input type="checkbox" id="kbUse"><span><b>Gebruik voor content</b><small>Deze notitie mag als context dienen voor nieuwe ideeën en posts. Anders blijft hij in je bank.</small></span></label>
+      <p class="hint">Je opname wordt met AI omgezet naar tekst. Niet-opgeslagen tekst wordt tijdelijk op dit apparaat bewaard.</p>
+      <p id="kbError" class="err" role="status"></p>
+      <div class="row"><button id="kbSave" class="btn primary" type="submit" disabled>Bewaar notitie</button><button id="kbCancel" class="btn ghost hidden" type="button">Annuleer</button></div>
+    </form>
+    <div class="kb-list-head"><h2>Jouw notities</h2><span id="kbCount" class="hint"></span></div>
+    <div class="kb-filters"><input id="kbSearch" type="search" aria-label="Zoek notities" placeholder="Zoek in je notities…"><select id="kbFilter" aria-label="Filter op categorie"><option value="all">Alle categorieën</option><option value="day">Brain dumps</option><option value="project">Projectupdates</option><option value="insight">Inzichten</option></select></div>
+    <div id="kbList" class="kb-list" aria-live="polite"><p class="hint">Notities ophalen…</p></div>
   </section>
 
   <section id="tab-discover" class="tab hidden">
@@ -285,8 +308,8 @@
 </div>
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/swipeback.js?v=1"></script>
-<script src="/static/capture.js?v=4"></script>
-<script src="/static/app.js?v=61"></script>
+<script src="/static/capture.js?v=5"></script>
+<script src="/static/app.js?v=62"></script>
 <script src="/static/editor.js?v=26"></script>
 </body>
 </html>
