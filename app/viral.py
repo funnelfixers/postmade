@@ -128,9 +128,38 @@ def actor_input(spec, selected_url=''):
     if url:
         return {'reelUrls':[url],'keywords':[],'maxResults':1,'includeDetails':True,'includeVideoUrl':True,'includeTranscript':bool(selected_url)}
     return {'keywords':[spec['query']], 'maxResultsPerKeyword':RESULT_LIMIT, 'maxResults':RESULT_LIMIT,
-            'maxAgeDays':spec['days'], 'minPlays':spec['min_plays'], 'sortBy':'views',
+            'maxAgeDays':spec['days'], 'minPlays':spec['min_plays'], 'sortBy':'most_viewed',
             'includeDetails':True, 'includeRelatedTopics':True,'requireKeywordMatch':True,
             'skipPinnedPosts':True,'includeVideoUrl':True,'includeComments':False,'includeTranscript':False}
+
+
+
+def _run_failure(run):
+    """Report Apify's actual terminal status; FAILED alone does not mean no credit."""
+    status = _text(run.get('status'), 40) or 'onbekend'
+    message = _text(run.get('statusMessage'), 500)
+    # Do not expose an API token in provider-supplied diagnostic text.
+    if config.APIFY_TOKEN:
+        message = message.replace(config.APIFY_TOKEN, '[afgeschermd]')
+    message = re.sub(r'(?i)apify_api_[a-z0-9_-]+', '[afgeschermd]', message)
+    message = ' '.join(message.split())[:150]
+    run_id = _text(run.get('id'), 60)
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', run_id):
+        run_id = ''
+    # Keep logs useful without writing tokens, search terms or full provider messages.
+    print(f'Viral Search: Apify run {run_id or "unknown"} status {status}', flush=True)
+    suffix = f' (run {run_id})' if run_id else ''
+    reason = message.lower()
+    if 'input' in reason and ('invalid' in reason or 'validation' in reason or 'not valid' in reason):
+        return ViralError('Apify weigert de zoekinstellingen (ongeldige input).' + suffix)
+    if any(x in reason for x in ('usage limit', 'hard limit', 'monthly usage', 'insufficient credit', 'not enough credit')):
+        return ViralError('Apify meldt dat de gebruikslimiet of het tegoed is bereikt.' + suffix)
+    if status == 'TIMED-OUT':
+        return ViralError('Apify heeft de zoekrun niet op tijd voltooid. Probeer opnieuw.' + suffix)
+    if status == 'ABORTED':
+        return ViralError('De Apify-zoekrun is afgebroken.' + suffix)
+    detail = ': ' + message if message else ''
+    return ViralError(f'Apify-run niet voltooid ({status}){detail}.' + suffix)
 
 
 def _actor(payload):
@@ -150,7 +179,7 @@ def _actor(payload):
             if r.status_code >= 300: raise ViralError('Apify-status ophalen mislukt.')
             run = r.json()['data']
         if run.get('status') != 'SUCCEEDED':
-            raise ViralError('Apify-run niet voltooid (' + str(run.get('status') or 'onbekend') + '). Controleer je tegoed of probeer later opnieuw.')
+            raise _run_failure(run)
         r = httpx.get('https://api.apify.com/v2/datasets/' + run['defaultDatasetId'] + '/items',
                       headers=headers,params={'clean':1,'limit':RESULT_LIMIT},timeout=45)
         if r.status_code >= 300: raise ViralError('Zoekresultaten ophalen bij Apify mislukt.')
