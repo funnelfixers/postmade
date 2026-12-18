@@ -53,7 +53,7 @@ def status(req: Request):
     disk = shutil.disk_usage(config.DATA)
     return {'stage':bool(os.environ.get('POSTMADE_STAGE')), 'storage':{'free':disk.free,'total':disk.total}, 'authed': authed(req), 'keys': {'claude': bool(config.ANTHROPIC_API_KEY), 'whisper': bool(config.OPENAI_API_KEY),
             'apify': bool(config.APIFY_TOKEN)},
-            'queue': jobs.Q.qsize(), 'model': config.CLAUDE_MODEL}
+            'queue': jobs.Q.qsize(), 'model': config.CLAUDE_MODEL, 'narration': narration.voice_status()}
 
 # ---------- voice ----------
 @app.post('/api/transcribe')
