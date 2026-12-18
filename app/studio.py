@@ -46,7 +46,7 @@ def meter(model, counts):
     try:
         usage = db.get('usage', iid) or {}
         row = usage.setdefault('models', {}).setdefault(model, {})
-        for key in ('input_tokens','output_tokens','cache_creation_input_tokens','cache_read_input_tokens','minutes','audio_input_tokens','audio_output_tokens'):
+        for key in ('input_tokens','output_tokens','cache_creation_input_tokens','cache_read_input_tokens','minutes','audio_input_tokens','audio_output_tokens','characters'):
             if counts.get(key): row[key] = row.get(key, 0) + counts[key]
         row['calls'] = row.get('calls', 0) + 1
         db.put('usage', iid, usage)
