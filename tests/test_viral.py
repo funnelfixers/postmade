@@ -56,6 +56,36 @@ class ViralTests(unittest.TestCase):
         with patch.object(viral,'_share_code',return_value='abc123'):
             self.assertEqual(viral.validate_search({'query':'https://instagram.com/share/abc'})['direct'],s['direct'])
 
+    def test_actor_input_contract(self):
+        for days in (7, 30, 90):
+            for minimum in (0, 10000, 50000, 100000, 500000):
+                with self.subTest(days=days, minimum=minimum):
+                    payload = viral.actor_input(viral.validate_search({'query':'focus','days':days,'min_plays':minimum}))
+                    self.assertEqual(payload['sortBy'], 'most_viewed')
+                    self.assertEqual(payload['keywords'], ['focus'])
+                    self.assertEqual(payload['maxAgeDays'], days)
+                    self.assertEqual(payload['minPlays'], minimum)
+                    self.assertEqual(payload['maxResults'], 50)
+        payload = viral.actor_input({'direct':'https://www.instagram.com/reel/abc123/'})
+        self.assertNotIn('sortBy', payload)
+        self.assertEqual(payload['maxResults'], 1)
+
+    def test_actor_failure_reports_input_not_credit(self):
+        run = {'id':'run123', 'status':'FAILED', 'statusMessage':'The Actor input is invalid. Check the input and try again.'}
+        with patch.object(viral.httpx,'post',return_value=Mock(status_code=200,json=lambda:{'data':run})) as post:
+            with self.assertRaisesRegex(viral.ViralError, 'ongeldige input') as err:
+                viral._actor(viral.actor_input({'query':'focus','days':30,'min_plays':10000}))
+            self.assertNotIn('tegoed', str(err.exception))
+            self.assertIn('run123', str(err.exception))
+            self.assertEqual(post.call_count, 1)
+
+    def test_actor_failure_redacts_token(self):
+        err = viral._run_failure({'status':'FAILED', 'statusMessage':'Unexpected provider error: test-token apify_api_secret'})
+        self.assertNotIn('test-token', str(err))
+        self.assertNotIn('apify_api_secret', str(err))
+        self.assertIn('Unexpected provider error', str(err))
+        self.assertIn('niet op tijd', str(viral._run_failure({'status':'TIMED-OUT'})))
+
     def test_run_budget(self):
         resp=Mock(status_code=200,json=lambda:{'data':{'status':'SUCCEEDED','defaultDatasetId':'test'}})
         with patch.object(viral.httpx,'post',return_value=resp) as post, patch.object(viral.httpx,'get',return_value=Mock(status_code=200,json=lambda:[reel()])):
