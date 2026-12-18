@@ -20,7 +20,7 @@ def wait_until(fn):
 
 class ViralTests(unittest.TestCase):
     def setUp(self):
-        for coll in (viral.SEARCH_COLL, viral.ANALYSIS_COLL, 'inspo', knowledge.COLL):
+        for coll in (viral.SEARCH_COLL, viral.ANALYSIS_COLL, viral.COUNTRY_COLL, 'inspo', knowledge.COLL):
             for row in db.all(coll): db.delete(coll,row['id'])
         self.p=patch.multiple(config, APIFY_TOKEN='test-token', ANTHROPIC_API_KEY='test-claude')
         self.p.start()
@@ -55,6 +55,63 @@ class ViralTests(unittest.TestCase):
         self.assertEqual(viral.actor_input(s)['reelUrls'],['https://www.instagram.com/reel/abc123/'])
         with patch.object(viral,'_share_code',return_value='abc123'):
             self.assertEqual(viral.validate_search({'query':'https://instagram.com/share/abc'})['direct'],s['direct'])
+
+    def test_discover_uses_public_brand_topics_and_single_bounded_run(self):
+        brand={'mix':'40% Building with AI\n30% Entrepreneurship\n20% Self-improvement\n10% Freedom & lifestyle',
+               'positioning':'Private example not sent to Apify'}
+        spec=viral.validate_search({'query':'  '},brand)
+        self.assertEqual(spec['mode'],'discover')
+        self.assertEqual(spec['region'],'western')
+        payload=viral.actor_input(spec)
+        self.assertEqual(payload['keywords'],['AI automation','building in public','self improvement','intentional living'])
+        self.assertEqual(payload['maxResults'],50)
+        self.assertEqual(payload['maxResultsPerKeyword'],13)
+        self.assertNotIn('Private example',str(payload))
+        self.assertEqual(viral.validate_search({'query':'focus'})['region'],'western')
+        self.assertEqual(viral.validate_search({'query':'https://instagram.com/reel/abc123/'})['region'],'all')
+        self.assertEqual(len(viral.actor_input(viral.validate_search({}))['keywords']),4)
+
+    def test_country_location_only_and_cache(self):
+        rows=[{'owner':'uk.creator','code':'uk'}, {'owner':'india.creator','code':'in'},
+              {'owner':'hidden.creator','code':'hid'}, {'owner':'us.creator','code':'us'},
+              {'owner':'unknown.creator','code':'unk'}]
+        profiles=[{'username':'uk.creator','country':'United Kingdom'},
+                  {'username':'india.creator','country':'India'},
+                  {'username':'hidden.creator','country':'United States','countryShared':False},
+                  {'username':'us.creator','country':'US'},
+                  {'username':'unknown.creator','country':None}]
+        with patch.object(viral,'_actor',return_value=profiles) as actor:
+            filtered, stats=viral._regional_results(rows)
+            self.assertEqual([p['code'] for p in filtered],['uk','us'])
+            self.assertEqual(filtered[0]['creator_country'],'United Kingdom')
+            self.assertEqual(stats['candidates'],5)
+            self.assertEqual(stats['kept'],2)
+            self.assertEqual(actor.call_args.kwargs['budget'],.15)
+            self.assertTrue(actor.call_args.args[0]['includeAbout'])
+            self.assertFalse(actor.call_args.args[0]['includeContacts'])
+            viral._regional_results(rows)
+            self.assertEqual(actor.call_count,1)
+
+    def test_country_failure_never_shows_unverified_creators(self):
+        rows=[{'owner':'unknown.creator','code':'unk'}]
+        with patch.object(viral,'_actor',side_effect=viral.ViralError('provider failed')):
+            filtered, stats=viral._regional_results(rows)
+            self.assertEqual(filtered,[])
+            self.assertIn('Landcontrole mislukt',stats['warning'])
+
+    def test_regional_search_worker_preserves_budget(self):
+        row=reel()
+        with patch.object(viral,'_actor',side_effect=[[row],[{'username':'example.creator','country':'Netherlands'}]]) as actor:
+            job=viral.start_search({'query':'focus'})
+            def done():
+                s=viral.get_search(job['id'])
+                return s if s['status']=='ready' and viral._search_active is None else None
+            result=wait_until(done)
+            self.assertEqual(result['rows'][0]['creator_country'],'Netherlands')
+            self.assertEqual(actor.call_count,2)
+            self.assertAlmostEqual(sum(c.kwargs['budget'] for c in actor.call_args_list),viral.RUN_BUDGET)
+            self.assertTrue(viral.start_search({'query':'focus'})['cached'])
+            self.assertEqual(actor.call_count,2)
 
     def test_actor_input_contract(self):
         for days in (7, 30, 90):
@@ -96,14 +153,14 @@ class ViralTests(unittest.TestCase):
 
     def test_search_cache_and_public_status(self):
         with patch.object(viral,'_actor',return_value=[reel()]) as actor:
-            start=viral.start_search({'query':'focus'})
+            start=viral.start_search({'query':'focus','region':'all'})
             def done():
                 s=viral.get_search(start['id'])
                 return s if s['status']=='ready' and viral._search_active is None else None
             result=wait_until(done)
             self.assertEqual(len(result['rows']),1)
             self.assertNotIn('video_url',result['rows'][0])
-            self.assertTrue(viral.start_search({'query':'focus'})['cached'])
+            self.assertTrue(viral.start_search({'query':'focus','region':'all'})['cached'])
             self.assertEqual(actor.call_count,1)
             self.assertEqual(viral.public_search(start)['status'],'ready')
 
