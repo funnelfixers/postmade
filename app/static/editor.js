@@ -814,24 +814,46 @@ function openTextEd(i) {
 const USABLE = ['analysing', 'ready'];   // jobs.USABLE: usable once converted, the AI description may still be coming
 let PICK = null;
 function pickClip(cb, cur, opts = {}) {
-  edPause(); PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Choose a clip', ups: [], token: {}, video: !!opts.video};
+  edPause(); PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Choose a clip', ups: [], token: {}, video: !!opts.video,
+    selectMany: !!opts.selectMany, selected: new Set(opts.selected || []), clips: opts.clips, max: opts.max || 20};
   $('#edPickTitle').textContent = PICK.title; $('#edPick').classList.remove('hidden'); drawPick(true);
 }
 let PICKF = 'all';
 function drawPick(toEnd) {
   const P = PICK, body = $('#edPickBody');
-  const all = Object.values(ED.lib).filter(c => USABLE.includes(c.status) && c.url && !(P.video && c.kind === 'photo')), xs = P.video ? all : libFilter(all, PICKF);   // reels: video only, never a photo
+  const all = (P.clips || Object.values(ED.lib)).filter(c => USABLE.includes(c.status) && c.url && !(P.video && c.kind === 'photo')), xs = P.video ? all : libFilter(all, PICKF);   // reels: video only, never a photo
   const ups = P.ups.map(upTile).join('');
   $('#pkFiles').multiple = P.multi;
+  $('#pkFiles').closest('label').classList.toggle('hidden', P.selectMany);
+  $('#edPick').classList.toggle('multi-footage', P.selectMany);
+  $('#pkFootageActions').classList.toggle('hidden', !P.selectMany);
+  if (P.selectMany) {
+    const n = P.selected.size;
+    $('#pkFootageCount').textContent = `${n} selected / ${P.max} max`;
+    $('#pkFootageClear').disabled = !n;
+    $('#pkFootageDone').textContent = n ? `Use ${n} ${n === 1 ? 'video' : 'videos'}` : 'Use automatic';
+  }
   const busy = P.ups.filter(u => !u.err && !u.done), pct = busy.length ? Math.round(busy.reduce((a, u) => a + u.pct, 0) / busy.length) : 0;
   $('#pkBtn').textContent = busy.length ? (busy.some(u => u.pct < 100) ? pct + '%' : 'Processing') : '';
   $('#pkSeg').innerHTML = libSeg(PICKF); $('#pkSeg').classList.toggle('hidden', !all.length || P.video);
-  body.innerHTML = (xs.length || ups ? `<div class="pgrid">${xs.map(c => libTile(c, c.id === P.cur)).join('')}${ups}</div>`
-    : `<div class="pempty">${pimEmpty(all.length ? (PICKF === 'photo' ? "No photos yet." : "No videos yet.") : 'No visuals yet. Tap + to choose something from your phone.')}</div>`) +
+  body.innerHTML = (xs.length || ups ? `<div class="pgrid">${xs.map(c => libTile(c, P.selectMany ? P.selected.has(c.id) : c.id === P.cur)).join('')}${ups}</div>`
+    : `<div class="pempty">${pimEmpty(all.length ? (PICKF === 'photo' ? "No photos yet." : "No videos yet.") : P.selectMany ? 'No videos ready yet. Upload videos in Library first.' : 'No visuals yet. Tap + to choose something from your phone.')}</div>`) +
     `<p class="pcount">${busy.some(u => u.pct >= 100) ? 'Converting to the right format. If another render is running, this may take a moment.' : ''}</p>`;
-  $$('#edPickBody [data-id]').forEach(b => b.onclick = () => { closePick(); P.cb(ED.lib[b.dataset.id]); });
+  $$('#edPickBody [data-id]').forEach(b => {
+    if (P.selectMany) b.setAttribute('aria-pressed', String(P.selected.has(b.dataset.id)));
+    b.onclick = () => {
+      if (!P.selectMany) { closePick(); P.cb(ED.lib[b.dataset.id]); return; }
+      const id = b.dataset.id;
+      if (P.selected.has(id)) P.selected.delete(id);
+      else if (P.selected.size >= P.max) { toast(`Choose up to ${P.max} videos`); return; }
+      else P.selected.add(id);
+      haptic('light'); drawPick();
+    };
+  });
+  $('#pkFootageClear').onclick = () => { P.selected.clear(); drawPick(); };
+  $('#pkFootageDone').onclick = () => { const ids = [...P.selected]; closePick(); P.cb(ids); };
   $$('#pkSeg button').forEach(b => b.onclick = () => { PICKF = b.dataset.f; drawPick(true); });
-  if (toEnd) requestAnimationFrame(() => { $('#edPick').scrollTop = $('#edPick').scrollHeight; });
+  if (toEnd) requestAnimationFrame(() => { $('#edPick').scrollTop = P.selectMany ? 0 : $('#edPick').scrollHeight; });
 }
 $('#pkFiles').onchange = e => { const f = [...e.target.files]; e.target.value = ''; uploadToPick(f); };
 function closePick() { $('#edPick').classList.add('hidden'); if (PICK) { PICK.token.cancel = true; PICK.ups.forEach(u => URL.revokeObjectURL(u.vid || u.img)); } }

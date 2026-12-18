@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
 <link rel="manifest" href="/static/manifest.json?v=3">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=40">
+<link rel="stylesheet" href="/static/app.css?v=41">
 <link rel="stylesheet" href="/static/editor.css?v=20">
 <link rel="stylesheet" href="/static/feel.css?v=2">
 </head>
@@ -59,6 +59,11 @@
     <button id="mkBg" class="bgpick hidden" type="button"><i id="mkBgTh"></i><span id="mkBgLbl">Choose background photo</span></button>
     <div id="mkSourceWrap" class="hidden"><p class="lbl2">Visuals and voice</p><div class="chips" id="mkSource"><button data-v="library" class="on">Automatically from library</button><button data-v="speech">Talking video</button><button data-v="voiceover">AI-voice-over</button></div></div>
     <div id="mkVoiceWrap" class="hidden"><label class="field"><span>Cinematic AI voice</span><select id="mkNarrationVoice"><option value="cedar">Cedar — wise narrator</option><option value="ash">Ash — calm narrator</option><option value="my-voice" disabled>My voice — ElevenLabs (not connected)</option></select></label><button id="mkVoicePreview" class="btn small ghost" type="button">Preview voice</button><audio id="mkVoiceAudio" controls preload="none" class="hidden"></audio><p id="mkVoiceErr" class="err" aria-live="polite"></p><p class="hint">Choose an AI voice or your connected ElevenLabs voice. Your text stays in its original language. The download includes the voice-over; add music in Instagram.</p></div>
+    <div id="mkFootageWrap" class="hidden">
+      <button id="mkFootage" class="bgpick" type="button"><i id="mkFootageTh" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 8l6 4-6 4z"/></svg></i><span><b id="mkFootageLbl">Select footage</b><small id="mkFootageHint">Automatic · or pick videos from your library</small></span><span class="footage-arrow" aria-hidden="true">›</span></button>
+      <div id="mkFootageStrip" class="hidden" aria-label="Selected footage"></div>
+      <button id="mkFootageClear" class="addlink hidden" type="button">Use automatic selection</button>
+    </div>
     <button id="mkVid" class="bgpick hidden" type="button"><i id="mkVidTh"></i><span id="mkVidLbl">Choose your talking video</span></button>
     <button id="mkSound" class="bgpick hidden" type="button"><i aria-hidden="true" style="height:44px;display:grid;place-items:center;font-size:23px;font-style:normal">♫</i><span id="mkSoundLbl">Choose a viral Instagram sound</span><span style="margin-left:auto" aria-hidden="true">›</span></button>
     <button id="mkAddUrl" class="addlink" type="button"><span>+</span> Add an Instagram reference</button>
@@ -338,12 +343,13 @@
   <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Back">←</button><h2 id="edPickTitle">Choose a clip</h2>
     <label class="upload addbtn" aria-label="From your phone"><input type="file" id="pkFiles" accept="image/*,video/*"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="pkBtn"></span></label></header>
   <div id="edPickBody" class="sheet-body"></div>
+  <div id="pkFootageActions" class="hidden"><p id="pkFootageCount" class="hint" aria-live="polite"></p><button id="pkFootageClear" class="btn small ghost" type="button">Clear</button><button id="pkFootageDone" class="btn primary" type="button">Use selected</button></div>
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/swipeback.js?v=1"></script>
 <script src="/static/capture.js?v=6"></script>
-<script src="/static/app.js?v=67"></script>
-<script src="/static/editor.js?v=27"></script>
+<script src="/static/app.js?v=68"></script>
+<script src="/static/editor.js?v=28"></script>
 </body>
 </html>

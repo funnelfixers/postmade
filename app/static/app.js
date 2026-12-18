@@ -104,12 +104,30 @@ const MODE_HINT = {concept: 'A developed idea: hook, copy and shots. Create it l
 const MODE_GO = {concept: 'Create concept', make: 'Create it', remake: 'Recreate'};
 const isCinematic = fx => ['cinematic-bold','cinematic-film'].includes(fx);
 let MK_PILLAR = '';
+let MK_FOOTAGE = [];
+const MAX_FOOTAGE = 20;
 let MK_SOUND = undefined; // undefined = not chosen; null = explicitly no music
 const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkSource') === 'speech');
 const usesVoiceover = fx => isCinematic(fx) && segVal('mkSource') === 'voiceover';
 const makeSource = fx => usesSpeech(fx) ? 'speech' : usesVoiceover(fx) ? 'voiceover' : 'library';
+const footageFits = () => segVal('mkMode') === 'make' && segVal('mkFmt') !== 'carousel' && !['btb','textpost'].includes(segVal('mkFx')) && !usesSpeech(segVal('mkFx'));
+function footageState() {
+  const active = footageFits(), n = MK_FOOTAGE.length;
+  $('#mkFootageWrap').classList.toggle('hidden', !active);
+  $('#mkFootageLbl').textContent = n ? `${n} ${n === 1 ? 'video' : 'videos'} selected` : 'Select footage';
+  $('#mkFootageHint').textContent = n ? 'Only these videos will be used · tap to edit' : 'Automatic · or pick videos from your library';
+  $('#mkFootageClear').classList.toggle('hidden', !n);
+  const strip = $('#mkFootageStrip');
+  strip.classList.toggle('hidden', !n);
+  strip.innerHTML = MK_FOOTAGE.slice(0, 6).map(id => {
+    const c = LIB.find(x => x.id === id);
+    return `<span class="footage-thumb" style="background-image:url('${esc(c?.thumb || '')}')"></span>`;
+  }).join('') + (n > 6 ? `<span class="footage-more">+${n-6}</span>` : '');
+}
+
 function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
+  footageState();
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
   $('#mkSound').classList.toggle('hidden', !isCinematic(segVal('mkFx')) || m !== 'make');
   $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Original audio', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'No music · change' : 'Choose a viral Instagram sound';
@@ -123,7 +141,8 @@ function partnerState() {
   const t = $('#mkText').value.trim();
   if (!t) { setDraftPillar(''); ASKED = 0; $('#mkAsk').classList.add('hidden'); $('#mkIdeasBox').classList.add('hidden'); }
   if (!partnerFits()) $('#mkAsk').classList.add('hidden');
-  $('#mkIdeas').classList.toggle('hidden', !(segVal('mkMode') === 'make' && segVal('mkFx') === '' && !$('#mkUrls').value.trim() && t.length >= 200));
+  if (footageFits() && MK_FOOTAGE.length) $('#mkIdeasBox').classList.add('hidden');
+  $('#mkIdeas').classList.toggle('hidden', !(segVal('mkMode') === 'make' && segVal('mkFx') === '' && !$('#mkUrls').value.trim() && t.length >= 200 && !(footageFits() && MK_FOOTAGE.length)));
 }
 function resetPartner() { ASKED = 0; IDEAS = []; $('#mkAsk').classList.add('hidden'); $('#mkIdeasBox').classList.add('hidden'); $('#mkIdeasBox').innerHTML = ''; partnerState(); }
 async function askPartner() {
@@ -185,7 +204,7 @@ function formatLabel(){
   const fx=segVal('mkFx'), fmt=segVal('mkFmt');
   $('#formatSummary').textContent=fx ? $('#mkFx button.on span').textContent : fmt==='auto'?'Automatic':$('#mkFmt button.on').textContent;
 }
-seg('mkFmt',formatLabel); seg('mkFx', v => {
+seg('mkFmt', () => { formatLabel(); mkState(); partnerState(); }); seg('mkFx', v => {
   formatLabel(); partnerState();
   if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
   updateCinematicSource(v);
@@ -253,6 +272,23 @@ $('#mkVid').onclick = async () => {
     mkState();
   }, MK_VID?.clip_id, {multi: false, video: true, title: 'Choose your talking video'});
 };
+$('#mkFootage').onclick = async () => {
+  const button = $('#mkFootage'); button.disabled = true;
+  try {
+    LIB = await api('/api/library');
+    const current = LIB.filter(c => c.kind === 'video' && USABLE.includes(c.status) && c.url);
+    const valid = new Set(current.map(c => c.id));
+    const chosen = MK_FOOTAGE.filter(id => valid.has(id));
+    if (chosen.length !== MK_FOOTAGE.length) toast('Some selected videos are no longer available. Update your selection.');
+    pickClip(ids => {
+      MK_FOOTAGE = ids;
+      if (ids.length) $('#mkFmt button[data-v="reel"]').click();
+      mkState(); partnerState(); saveDraft();
+    }, null, {video: true, selectMany: true, selected: chosen, clips: current, title: 'Select footage', max: MAX_FOOTAGE});
+  } catch (e) { toast(e.message); }
+  finally { button.disabled = false; }
+};
+$('#mkFootageClear').onclick = () => { MK_FOOTAGE = []; mkState(); partnerState(); saveDraft(); };
 $('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
 $('#mkText').addEventListener('input', mkState); $('#mkUrls').addEventListener('input', mkState);
 /* examples are fetched and analysed as soon as a link is pasted, so "Maak" does not wait for it */
@@ -274,7 +310,7 @@ function prefetchRefs(now) {
 }
 $('#mkUrls').addEventListener('input', () => prefetchRefs());
 function saveDraft() {
-  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR})); }
+  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR,footage_ids:MK_FOOTAGE})); }
   catch { toast('Draft could not be saved on this device.'); }
 }
 function restoreDraft(){
@@ -282,6 +318,7 @@ function restoreDraft(){
     const d=JSON.parse(localStorage.getItem('pmDraft'));
     if(d){
       $('#mkText').value=d.text; $('#mkUrls').value=d.urls; MK_PILLAR = typeof d.pillar === 'string' ? d.pillar : '';
+      MK_FOOTAGE = Array.isArray(d.footage_ids) ? [...new Set(d.footage_ids.filter(id => typeof id === 'string'))].slice(0, MAX_FOOTAGE) : [];
       for(const [id,value] of [['mkMode',d.mode],['mkFx',d.fx],['mkFmt',d.fmt],['mkSource',d.source]]) {
         const choice=$$('#'+id+' button').find(b=>b.dataset.v===value);
         if(choice) choice.click();
@@ -290,12 +327,14 @@ function restoreDraft(){
       if (voiceChoice) $('#mkNarrationVoice').value=voiceChoice.value;
       if(d.urls)showUrls(true);
       grow($('#mkText')); mkState();
+      if (MK_FOOTAGE.length) api('/api/library').then(xs => { LIB=xs; footageState(); }).catch(()=>{});
     }
   } catch {}
   for(const id of ['mkText','mkUrls']) $('#'+id).addEventListener('input',saveDraft);
   for(const id of ['mkMode','mkFx','mkFmt','mkSource']) $('#'+id).addEventListener('click',saveDraft);
   $('#mkNarrationVoice').addEventListener('change',saveDraft);
   recorder($('#recBtn'), $('#mkText'), $('#recHint'));
+  mkState();
 }
 $('#mkGo').onclick = async () => {
   $('#mkErr').textContent = '';
@@ -312,6 +351,7 @@ $('#mkGo').onclick = async () => {
     }
     if (body.source === 'speech') body.clip = MK_VID;
   }
+  if (footageFits() && MK_FOOTAGE.length) { body.footage_ids = [...MK_FOOTAGE]; body.format = 'reel'; }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
   if (isCinematic(body.effect) && MK_SOUND !== undefined) {
     if (MK_SOUND) body.sound = MK_SOUND;
@@ -322,7 +362,7 @@ async function startMake(body) {
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = ''; setDraftPillar(''); MK_BG = null; MK_VID = null; MK_SOUND = undefined; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Choose your talking video'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Choose background photo'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    $('#mkText').value = ''; $('#mkUrls').value = ''; setDraftPillar(''); MK_BG = null; MK_VID = null; MK_FOOTAGE = []; MK_SOUND = undefined; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Choose your talking video'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Choose background photo'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     try { localStorage.removeItem('pmDraft'); } catch {}
     resetPartner();
     toast(r.ids.length > 1 ? `${r.ids.length} items started` : 'Started');

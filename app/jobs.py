@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, subprocess, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage
 from .engine import render
 
 Q = queue.Queue()
@@ -453,6 +453,7 @@ def create(item_id, **_):
         cinematic = req.get('effect') if req.get('effect') in render.CAPTION_STYLES else None
         if req.get('effect') == 'talkinghead' or (cinematic and (req.get('source') == 'speech' or (req.get('source') is None and req.get('clip')))):
             return _create_talkinghead(item_id, b, req)
+        selected = footage.validate(req.get('footage_ids'), lambda cid: db.get('library', cid))
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
@@ -479,14 +480,14 @@ def create(item_id, **_):
                 else: log(item_id, 'Sound not found: reel has no music timing (choose the sound in Instagram)')
             except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
         log(item_id, f'Creating plan ({kind})')
-        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None)
+        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'))
         if narr: narration.fit_plan(p, narr, cinematic)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if req.get('sound'):
             nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
             p['sound'] = nm + (f' · {ar}' if ar else '')
         if post: p['slides'] = (p.get('slides') or [])[:1]
-        _prog(item_id, p)
+        if not selected: _prog(item_id, p)
         if exact and ref and kind == 'reel':
             try: _ref_blocks(p, ref)
             except Exception: traceback.print_exc()
@@ -502,14 +503,20 @@ def create(item_id, **_):
             try: _beat_timing(p, snd); log(item_id, f'Cuts aligned to the beat ({sinfo.get("bpm") or "?"} BPM)')
             except Exception: traceback.print_exc()
         if kind == 'reel':
-            try: _whole_plan(p, ref, exact)
-            except Exception: traceback.print_exc()
-            try: _fresh_clips(p)
-            except Exception: traceback.print_exc()
-            if not exact:
-                try: _rotate_reel_clips(p)
+            if selected:
+                footage.constrain(p, selected, _start_for)
+                p['start_v'] = START_V
+                log(item_id, f'Using {len(selected)} manually selected videos')
+                _prog(item_id, p)
+            else:
+                try: _whole_plan(p, ref, exact)
                 except Exception: traceback.print_exc()
-            if req.get('effect') == 'silhouette': _pick_matte(item_id, p)
+                try: _fresh_clips(p)
+                except Exception: traceback.print_exc()
+                if not exact:
+                    try: _rotate_reel_clips(p)
+                    except Exception: traceback.print_exc()
+            if req.get('effect') == 'silhouette': _pick_matte(item_id, p, req.get('footage_ids'))
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
             try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
@@ -605,12 +612,12 @@ def _create_talkinghead(item_id, b, req):
 
 FX_V = 2   # silhouette v2: several people from the library take turns as the window, on the cuts (like the example)
 
-def _pick_matte(item_id, p):
+def _pick_matte(item_id, p, footage_ids=None):
     """Silhouette effect: the library videos whose person becomes the window the reel plays through."""
     from .engine import effects
     if not effects.available(): log(item_id, 'Silhouette effect is unavailable on the server'); return
     log(item_id, 'Finding silhouettes in your library')
-    lib = [dict(c, file=x['file']) for c in planner.catalog() for x in [_clip(c['id'])] if x and c.get('type') != 'photo']
+    lib = [dict(c, file=x['file']) for c in planner.catalog(footage_ids) for x in [_clip(c['id'])] if x and c.get('type') != 'photo']
     try: ms = effects.pick_mattes(lib)
     except Exception: traceback.print_exc(); ms = []
     if not ms: log(item_id, 'No clip with a clear silhouette found: creating reel without effect'); return
@@ -637,9 +644,14 @@ def engine_plan(it):
     if kind == 'reel':
         dur = float(p['dur']); shots = []
         raw = sorted(p['shots'], key=lambda s: float(s['t0']))
+        manual = (it.get('request') or {}).get('footage_ids') if not it.get('edited') else None
+        if manual and set(s.get('clip_id') for s in raw) != set(manual):
+            raise RuntimeError('The reel plan does not match your selected footage. Create the reel again.')
         for i, s in enumerate(raw):
             c = _clip(s.get('clip_id'))
             if c and c.get('kind') == 'photo': c = None   # a reel shows video only, never a photo (also edited and older plans)
+            if not c and manual:
+                raise RuntimeError('A selected video is unavailable. Select your footage again and create a new reel.')
             if not c:   # clip deleted since the plan was made: other footage in its place, never a hole (the shot before it would stretch over the cut)
                 # a library video the plan does not use yet (a neighbour's clip would hide the cut), else one of the plan's videos
                 inplan = {y.get('clip_id') for y in raw}
@@ -680,7 +692,7 @@ def engine_plan(it):
         if p.get('template') == 'talkinghead': out['vig'] = 0.5   # a close-up face: half the house vignette (dark corners looked heavy)
         fx = p.get('effect') or {}
         if fx.get('kind') == 'silhouette':
-            ms = [{'clip': c['file'], 'start': float(m.get('start') or 0)} for m in (fx.get('mattes') or [fx]) for c in [_clip(m.get('clip_id'))] if c]
+            ms = [{'clip': c['file'], 'start': float(m.get('start') or 0)} for m in (fx.get('mattes') or [fx]) for c in [_clip(m.get('clip_id'))] if c and (not manual or c['id'] in manual)]
             if ms: out['effect'] = {'kind': 'silhouette', 'v': FX_V, 'mattes': ms, 'cuts': [round(x['t1'], 3) for x in shots[:-1]]}
         return out
     if p.get('template') == 'textpost':   # one photo with his words, profile picture and @handle
@@ -759,9 +771,10 @@ def do_render(item_id, relook=False, **_):
                     p0 = dict(it.get('plan') or {}); p0['beat_v'] = 0   # a reel on its sound is timed again on the full set of cuts
                     it = db.update('items', item_id, ref=r2, plan=p0); log(item_id, f'Reference cuts measured again: {len(r2["analysis"]["cuts"])}')
             except Exception: traceback.print_exc()
-        if not relook: it = _beat_backfill(item_id, it)
+        manual = (it.get('request') or {}).get('footage_ids') if not it.get('edited') else None
+        if not relook and not manual: it = _beat_backfill(item_id, it)
         th = (it.get('plan') or {}).get('template') == 'talkinghead'
-        if not relook and not th and it.get('kind') == 'reel' and not it.get('edited') and it.get('plan'):   # older plans too: nothing missing, nothing left out
+        if not relook and not manual and not th and it.get('kind') == 'reel' and not it.get('edited') and it.get('plan'):   # older plans too: nothing missing, nothing left out
             try:
                 p = it['plan']; n0 = len(p.get('shots') or []); ids0 = [x.get('clip_id') for x in p.get('shots') or []]
                 _whole_plan(p, it.get('ref'), (it.get('request') or {}).get('mode') == 'remake')
@@ -774,7 +787,7 @@ def do_render(item_id, relook=False, **_):
                     log(item_id, f'Plan completed: {n0} -> {len(p["shots"])} shots'); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
         if not relook and (it.get('request') or {}).get('effect') == 'silhouette' and it.get('plan') and ((it['plan'].get('effect') or {}).get('v') or 1) < FX_V:
-            try: p = it['plan']; _pick_matte(item_id, p); it = db.update('items', item_id, plan=p)
+            try: p = it['plan']; _pick_matte(item_id, p, manual); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
         db.update('items', item_id, status='rendering'); lk = render.look_tag()
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
@@ -881,6 +894,9 @@ def do_revise(item_id, feedback='', **_):
             ns, os_ = p.get('shots') or [], old.get('shots') or []
             shots = [dict(o, **{k:n[k] for k in ('clip_id','start','speed','fit') if k in n}) for o,n in zip(os_,ns)] if len(ns)==len(os_) else os_
             p = {**old, 'shots':shots, **{k:p[k] for k in ('caption','hashtags','title') if p.get(k)}}
+        if not it.get('edited') and (it.get('request') or {}).get('footage_ids'):
+            selected = footage.validate(it['request']['footage_ids'], lambda cid: db.get('library', cid))
+            footage.constrain(p, selected, _start_for)
         if old.get('caption_style') in render.CAPTION_STYLES and old.get('template') != 'talkinghead':
             _cinematic_library_style(p, old['caption_style'], preserve_layout=True)
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))

@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -627,6 +627,12 @@ async def new_items(req: Request):
         if speech:
             if not isinstance(b.get('clip'), dict) or not b['clip'].get('clip_id'): raise HTTPException(400, 'Choose your talking video')
             if not text.strip(): text = 'Talking head'
+    try: selected = footage.validate(b.get('footage_ids'), lambda cid: db.get('library', cid))
+    except ValueError as e: raise HTTPException(400, str(e))
+    if selected:
+        if mode != 'make' or fmt == 'carousel' or speech or fx in ('btb', 'textpost'):
+            raise HTTPException(400, 'Manual footage selection is for creating reels with library visuals.')
+        fmt = 'reel'
     for u in urls:
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
@@ -646,6 +652,7 @@ async def new_items(req: Request):
                                           **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if speech else {}),
                                           **({'source': 'speech' if speech else 'voiceover' if vo else 'library'} if cinematic else {}),
                                           **({'narration_voice': b.get('narration_voice','cedar')} if vo else {}),
+                                          **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}

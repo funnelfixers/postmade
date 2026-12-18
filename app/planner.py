@@ -2,7 +2,7 @@
 import json, os
 from . import ai, config, db, knowledge, media, memory, results, voice
 from .engine import look
-from . import brand_dna, strategy
+from . import brand_dna, strategy, footage
 
 RULES = """WRITING RULES (strict):
 - Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
@@ -174,12 +174,13 @@ def fresher_match(original, candidates, seconds, opening=False):
     return min(choices, key=lambda x: x[:-1])[-1] if choices else None
 
 
-def catalog():
+def catalog(selected_ids=None):
     """The library as the planner sees it. The same clip uploaded twice is shown once, so a plan never uses the same footage twice."""
     out = []; kept = []; used = recent_use(); aliases = {}
-    for c in db.all('library'):
-        if c.get('status') != 'ready': continue
-        duplicate = next((o for o in kept if _duplicate(c, [o])), None)
+    records = footage.validate(selected_ids, lambda cid: db.get('library', cid)) if selected_ids else db.all('library')
+    for c in records:
+        if not selected_ids and c.get('status') != 'ready': continue
+        duplicate = next((o for o in kept if _duplicate(c, [o])), None) if not selected_ids else None
         if duplicate:
             aliases[c['id']] = duplicate['id']; continue
         kept.append(c)
@@ -242,8 +243,8 @@ def _ref_text(ref):
     a = ref.get('analysis', {})
     return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
 
-def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None):
-    lib = catalog()
+def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None, footage_ids=None):
+    lib = catalog(footage_ids)
     if kind == 'reel':   # Raoul 2026-12-13: a reel only ever shows video, never a photo
         lib = [c for c in lib if c.get('type') != 'photo']
         if not lib: raise ai.AIError('Er staan geen video\'s in je library. Een reel bestaat alleen uit video: upload eerst wat video\'s bij Library.')
@@ -299,11 +300,14 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
                  'Make a coherent sequence of natural 2-6 word phrases, each readable on its own. '
                  'When Raoul provides exact on-screen text, retain all of that wording in order, splitting at natural phrase boundaries. Do not invent dialogue. '
                  + ('Use a full-height frame, short conversational lowercase phrases, changing every 0.6-1.6 seconds (override the normal 2-second text grid). Let phrases start on shot cuts when practical. On roughly one in three phrases mark ONLY the final strong word with *asterisks* (e.g. having a lot of *passion*, wanted that *FREEDOM*). It appears on an oversized second row with contrast ink. Other phrases have NO marks. Avoid generic lime highlights.' if caption_style == 'cinematic-bold' else 'Use pure white captions without asterisks and a centered 4:3 film frame, favour wider compositions that can be cropped to 4:3, and small serif captions.'))
+    if footage_ids:
+        mode += '\nMANUAL FOOTAGE OVERRIDE: the library below is the exact set the user selected. Use EVERY listed video at least once. Never choose an unlisted ID. Manual selection overrides freshness, variety and other preferences. Arrange them meaningfully; use extra shots only if necessary.'
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
                                  f'LIBRARY (his footage):\n{lib_txt}', ask, strategy.label_instruction(brand)], max_tokens=8000, temperature=0.5)
 
 def revise(brand, item, feedback):
-    lib_txt = json.dumps([c for c in catalog() if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)   # reels: video only
+    selected_ids = (item.get('request') or {}).get('footage_ids') if not item.get('edited') else None
+    lib_txt = json.dumps([c for c in catalog(selected_ids) if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)   # reels: video only
     sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + writer(brand, feedback)
     if (item.get('plan') or {}).get('template') == 'btb':   # keep the magazine: layouts, photo counts, cover first and outro last
         sysp += '\n\n' + BTB
