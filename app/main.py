@@ -1034,7 +1034,7 @@ def viral_latest():
 
 @app.post('/api/viral/search')
 async def viral_search(req: Request):
-    try: return await asyncio.to_thread(viral.start_search, await req.json())
+    try: return await asyncio.to_thread(viral.start_search, await req.json(), jobs.brand())
     except viral.ViralError as e: raise HTTPException(400,str(e))
 
 @app.get('/api/viral/search/{search_id}')
