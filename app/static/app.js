@@ -1380,7 +1380,7 @@ $('#vrForm').onsubmit=async e=>{
   finally {VR_LOADING=false;vrButton();}
 };
 $('#vrQuery').addEventListener('input',vrButton);
-$('#viralPanel [data-query]').forEach(b=>b.onclick=()=>{$('#vrQuery').value=b.dataset.query;vrButton();$('#vrQuery').focus();});
+document.querySelectorAll('#viralPanel [data-query]').forEach(b=>b.onclick=()=>{$('#vrQuery').value=b.dataset.query;vrButton();$('#vrQuery').focus();});
 $('#vrSort').onchange=vrRenderSearch;
 function vrBack() {
   clearTimeout(VR_APOLL);VR_VERSION++;VR_CURRENT=null;VR_ANALYSIS=null;$('#vrDetail').classList.add('hidden');$('#vrSearchPane').classList.remove('hidden');
