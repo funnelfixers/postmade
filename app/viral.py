@@ -21,6 +21,39 @@ ACTOR = 'https://api.apify.com/v2/acts/deepmine~instagram-reels-search/runs'
 SEARCH_COLL = 'viral_searches'
 ANALYSIS_COLL = 'viral_analyses'
 RESULT_LIMIT = 50
+COUNTRY_ACTOR = 'https://api.apify.com/v2/acts/instagram-data-api~instagram-profile-scraper/runs'
+COUNTRY_COLL = 'viral_creator_country'
+COUNTRY_TTL = 14 * 86400
+UNKNOWN_COUNTRY_TTL = 6 * 3600
+MAX_PROFILE_LOOKUPS = 34
+REGIONAL_SEARCH_BUDGET = 0.05
+COUNTRY_BUDGET = 0.15
+# Accept explicitly reported account locations, not names, faces, language or reel geotags.
+REGION_COUNTRIES = {
+    'US':'United States', 'GB':'United Kingdom', 'AT':'Austria', 'BE':'Belgium',
+    'BG':'Bulgaria', 'HR':'Croatia', 'CY':'Cyprus', 'CZ':'Czechia', 'DK':'Denmark',
+    'EE':'Estonia', 'FI':'Finland', 'FR':'France', 'DE':'Germany', 'GR':'Greece',
+    'HU':'Hungary', 'IE':'Ireland', 'IT':'Italy', 'LV':'Latvia', 'LT':'Lithuania',
+    'LU':'Luxembourg', 'MT':'Malta', 'NL':'Netherlands', 'PL':'Poland', 'PT':'Portugal',
+    'RO':'Romania', 'SK':'Slovakia', 'SI':'Slovenia', 'ES':'Spain', 'SE':'Sweden',
+    'IS':'Iceland', 'LI':'Liechtenstein', 'NO':'Norway', 'CH':'Switzerland',
+    'AL':'Albania', 'AD':'Andorra', 'BA':'Bosnia and Herzegovina', 'XK':'Kosovo',
+    'MD':'Moldova', 'MC':'Monaco', 'ME':'Montenegro', 'MK':'North Macedonia',
+    'RS':'Serbia', 'SM':'San Marino', 'UA':'Ukraine', 'VA':'Vatican City',
+}
+COUNTRY_ALIASES = {name.casefold(): code for code,name in REGION_COUNTRIES.items()}
+COUNTRY_ALIASES.update({code.casefold(): code for code in REGION_COUNTRIES})
+COUNTRY_ALIASES.update({'usa':'US','united states of america':'US','u.s.':'US','uk':'GB',
+                        'great britain':'GB','united kingdom of great britain and northern ireland':'GB',
+                        'england':'GB','scotland':'GB','wales':'GB','northern ireland':'GB',
+                        'czech republic':'CZ','the netherlands':'NL','holland':'NL','republic of ireland':'IE',
+                        'republic of moldova':'MD','holy see':'VA'})
+DISCOVERY_TOPICS = (
+    (r'\b(ai|automation|automatisering|artificial intelligence|ai builders?)\b', 'AI automation'),
+    (r'\b(entrepreneurship|entrepreneur|ondernemen|business|building in public|startup|founder)\b', 'building in public'),
+    (r'\b(self[- ]improvement|self[- ]development|zelfontwikkeling|persoonlijke ontwikkeling|mindset|growth|habits)\b', 'self improvement'),
+    (r'\b(freedom|vrijheid|lifestyle|intentional living|bewust leven|offline)\b', 'intentional living'),
+)
 SEARCH_TTL = 6 * 3600
 RUN_BUDGET = 0.20
 MAX_DURATION = 180
@@ -94,14 +127,31 @@ def _share_code(url):
     raise ViralError('Deze deel-link kon ik niet openen. Plak de directe reel-link vanuit Instagram.')
 
 
-def validate_search(data):
+def discover_keywords(brand):
+    """Use only allowlisted public topics derived from the configured content mix."""
+    topics = []
+    for pillar in sorted(strategy.pillars(brand or {}), key=lambda p: p['target'], reverse=True):
+        for pattern, keyword in DISCOVERY_TOPICS:
+            if re.search(pattern, pillar['name'], re.I) and keyword not in topics:
+                topics.append(keyword)
+    return (topics or [keyword for _,keyword in DISCOVERY_TOPICS])[:4]
+
+
+def validate_search(data, brand=None):
     if not isinstance(data, dict): raise ViralError('Ongeldige zoekopdracht.')
-    query = _text(data.get('query'), 301)
-    if not query or len(query) > 300: raise ViralError('Vul een zoekterm of reel-link in.')
+    raw = data.get('query', '')
+    if not isinstance(raw, str): raise ViralError('Ongeldige zoekterm.')
+    query = _text(raw, 301)
+    if len(query) > 300: raise ViralError('Gebruik maximaal 300 tekens voor een reel-link.')
+    region = data.get('region', 'western')
+    if region not in ('western','all'): raise ViralError('Kies een geldige regio.')
     days, min_plays = data.get('days', 30), data.get('min_plays', 10000)
     if type(days) is not int or days not in (7, 30, 90): raise ViralError('Kies 7, 30 of 90 dagen.')
     if type(min_plays) is not int or min_plays not in (0, 10000, 50000, 100000, 500000):
         raise ViralError('Kies een bereikfilter.')
+    if not query:
+        return {'query':'','mode':'discover','keywords':discover_keywords(brand),
+                'days':days,'min_plays':min_plays,'direct':'','region':region}
     direct = ''
     if '://' in query or query.startswith(('www.instagram.com/', 'instagram.com/')):
         try:
@@ -120,14 +170,15 @@ def validate_search(data):
         raise ViralError('Gebruik maximaal 100 tekens voor je zoekterm.')
     else:
         query = ' '.join(query.split())
-    return {'query':query,'days':days if not direct else 0,'min_plays':min_plays if not direct else 0,'direct':direct}
+    return {'query':query,'days':days if not direct else 0,'min_plays':min_plays if not direct else 0,'direct':direct,'region':region if not direct else 'all'}
 
 
 def actor_input(spec, selected_url=''):
     url = selected_url or spec.get('direct')
     if url:
         return {'reelUrls':[url],'keywords':[],'maxResults':1,'includeDetails':True,'includeVideoUrl':True,'includeTranscript':bool(selected_url)}
-    return {'keywords':[spec['query']], 'maxResultsPerKeyword':RESULT_LIMIT, 'maxResults':RESULT_LIMIT,
+    keywords = spec.get('keywords') if spec.get('mode') == 'discover' else [spec['query']]
+    return {'keywords':keywords, 'maxResultsPerKeyword':math.ceil(RESULT_LIMIT/len(keywords)), 'maxResults':RESULT_LIMIT,
             'maxAgeDays':spec['days'], 'minPlays':spec['min_plays'], 'sortBy':'most_viewed',
             'includeDetails':True, 'includeRelatedTopics':True,'requireKeywordMatch':True,
             'skipPinnedPosts':True,'includeVideoUrl':True,'includeComments':False,'includeTranscript':False}
@@ -162,18 +213,18 @@ def _run_failure(run):
     return ViralError(f'Apify-run niet voltooid ({status}){detail}.' + suffix)
 
 
-def _actor(payload):
+def _actor(payload, *, endpoint=ACTOR, budget=RUN_BUDGET, run_timeout=300, limit=RESULT_LIMIT):
     if not config.APIFY_TOKEN: raise ViralError('APIFY_TOKEN ontbreekt in Railway.')
     # Same existing account/token, no additional subscription. Explicit search only.
     headers = {'Authorization': 'Bearer ' + config.APIFY_TOKEN}
     try:
-        r = httpx.post(ACTOR, headers=headers,
-                       params={'timeout':300,'maxTotalChargeUsd':RUN_BUDGET,'waitForFinish':10},
+        r = httpx.post(endpoint, headers=headers,
+                       params={'timeout':run_timeout,'maxTotalChargeUsd':budget,'waitForFinish':10},
                        json=payload, timeout=30)
         if r.status_code >= 300: raise ViralError(str(instagram.apify_error(r.status_code,r.text)))
         run = r.json()['data']; started = time.monotonic()
         while run.get('status') in ('READY','RUNNING'):
-            if time.monotonic() - started > 330: raise ViralError('Zoekrun duurt te lang. Probeer later opnieuw.')
+            if time.monotonic() - started > run_timeout + 30: raise ViralError('Zoekrun duurt te lang. Probeer later opnieuw.')
             r = httpx.get('https://api.apify.com/v2/actor-runs/' + run['id'],
                           headers=headers,params={'waitForFinish':30},timeout=45)
             if r.status_code >= 300: raise ViralError('Apify-status ophalen mislukt.')
@@ -181,7 +232,7 @@ def _actor(payload):
         if run.get('status') != 'SUCCEEDED':
             raise _run_failure(run)
         r = httpx.get('https://api.apify.com/v2/datasets/' + run['defaultDatasetId'] + '/items',
-                      headers=headers,params={'clean':1,'limit':RESULT_LIMIT},timeout=45)
+                      headers=headers,params={'clean':1,'limit':limit},timeout=45)
         if r.status_code >= 300: raise ViralError('Zoekresultaten ophalen bij Apify mislukt.')
         items = r.json()
         if not isinstance(items,list): raise ViralError('Onverwacht antwoord van Apify.')
@@ -189,6 +240,53 @@ def _actor(payload):
     except ViralError: raise
     except (httpx.HTTPError, KeyError, ValueError, TypeError):
         raise ViralError('Apify is niet bereikbaar of gaf een onleesbaar resultaat. Probeer later opnieuw.')
+
+
+def _country_code(row):
+    # The profile Actor's "About this account" country, not the reel's tagged place.
+    if not isinstance(row, dict) or row.get('error') or row.get('countryShared') is False:
+        return ''
+    country = _text(row.get('country'), 120).casefold()
+    return COUNTRY_ALIASES.get(country, '')
+
+
+def _regional_results(rows):
+    """One bounded batch checks uncached creators; omit all unverified/outside accounts."""
+    owners = list(dict.fromkeys(p['owner'].casefold() for p in rows))
+    countries, pending = {}, []
+    now = time.time()
+    for owner in owners:
+        record = db.get(COUNTRY_COLL,owner) or {}
+        country = record.get('country','')
+        ttl = COUNTRY_TTL if country else UNKNOWN_COUNTRY_TTL
+        if isinstance(record.get('checked_at'),(int,float)) and now-record['checked_at']<ttl:
+            countries[owner] = country if country in REGION_COUNTRIES else ''
+        else:
+            pending.append(owner)
+    check = pending[:MAX_PROFILE_LOOKUPS]
+    warning = ''
+    if check:
+        try:
+            profiles = _actor({'usernames':check,'includeAbout':True,'includeContacts':False,'includeRelated':False},
+                              endpoint=COUNTRY_ACTOR,budget=COUNTRY_BUDGET,run_timeout=150,limit=MAX_PROFILE_LOOKUPS)
+        except ViralError as exc:
+            # Never silently fall back to worldwide results.
+            profiles = []
+            warning = 'Landcontrole mislukt: ' + str(exc)[:155]
+        requested = set(check)
+        for profile in profiles:
+            if not isinstance(profile,dict) or profile.get('error'):
+                continue
+            username = _text(profile.get('username'),30).casefold()
+            if username not in requested:
+                continue
+            country = _country_code(profile)
+            countries[username] = country
+            db.put(COUNTRY_COLL,username,{'country':country,'checked_at':now})
+        _prune(COUNTRY_COLL,2000)
+    filtered = [{**p,'creator_country':REGION_COUNTRIES[countries[p['owner'].casefold()]]} for p in rows
+                if countries.get(p['owner'].casefold()) in REGION_COUNTRIES]
+    return filtered, {'candidates':len(rows),'kept':len(filtered),'warning':warning}
 
 
 def _baseline(owner,code,now):
@@ -265,9 +363,9 @@ def get_search(id=None):
     return public_search(next(iter(db.all(SEARCH_COLL)),None))
 
 
-def start_search(data):
+def start_search(data, brand=None):
     global _search_active
-    spec=validate_search(data)
+    spec=validate_search(data,brand)
     key=hashlib.sha256(json.dumps(spec,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     with _lock:
         old=next((x for x in db.all(SEARCH_COLL) if x.get('key')==key and
@@ -285,11 +383,17 @@ def start_search(data):
 def _search_worker(id,spec):
     global _search_active
     try:
-        rows=results(_actor(actor_input(spec)),spec)
-        db.update(SEARCH_COLL,id,status='ready',rows=rows,error='')
+        if spec.get('region')=='western' and not spec.get('direct'):
+            rows=results(_actor(actor_input(spec),budget=REGIONAL_SEARCH_BUDGET),spec)
+            db.update(SEARCH_COLL,id,step='Land van creators controleren…')
+            rows,geo=_regional_results(rows)
+        else:
+            rows=results(_actor(actor_input(spec)),spec)
+            geo=None
+        db.update(SEARCH_COLL,id,status='ready',rows=rows,error='',step='',geo=geo)
         _prune(SEARCH_COLL,MAX_SEARCHES)
     except Exception as e:
-        db.update(SEARCH_COLL,id,status='error',error=str(e)[:250] if isinstance(e,ViralError) else 'Zoeken mislukt. Probeer opnieuw.')
+        db.update(SEARCH_COLL,id,status='error',step='',error=str(e)[:250] if isinstance(e,ViralError) else 'Zoeken mislukt. Probeer opnieuw.')
     finally:
         with _lock: _search_active=None
 
