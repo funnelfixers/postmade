@@ -1312,23 +1312,30 @@ function vrSort(rows) {
     return (val(b)??-1)-(val(a)??-1);
   });
 }
+function vrButton() {
+  const working=VR_SEARCH?.status==='working';
+  $('#vrGo').disabled=VR_LOADING||working;
+  $('#vrGo').textContent=working||VR_LOADING?'Zoeken…':($('#vrQuery').value.trim()?'Zoek reels':'Ontdek reels');
+}
+function vrSearchName(spec) {
+  return spec.mode==='discover'?'Discover · '+(spec.keywords||[]).join(' · '):spec.query;
+}
 function vrRenderSearch() {
   const j=VR_SEARCH, working=j?.status==='working';
-  $('#vrGo').disabled=VR_LOADING||working;
-  $('#vrGo').textContent=working?'Zoeken…':'Zoek reels';
+  vrButton();
   $('#vrToolbar').classList.toggle('hidden',j?.status!=='ready');
   $('#vrFoot').classList.toggle('hidden',j?.status!=='ready'||!j.rows?.length);
-  $('#vrMessage').textContent=working?'Zoeken op Instagram. Je kunt ondertussen iets anders doen.':
+  $('#vrMessage').textContent=working?(j.step||'Zoeken op Instagram…')+' Je kunt ondertussen iets anders doen.':
     j?.status==='error'?(j.error||'Zoekopdracht mislukt.'):
-    j?.status==='ready'?`${j.rows.length} resultaten · ${j.spec.query}${j.cached?' · uit cache':''}`: '';
+    j?.status==='ready'?`${j.rows.length} resultaten · ${vrSearchName(j.spec)}${j.geo?' · '+j.geo.kept+' van '+j.geo.candidates+' reels in regio':!j.spec.direct&&j.spec.region==='all'?' · alle landen':''}${j.geo?.warning?' · '+j.geo.warning:''}${j.cached?' · uit cache':''}`: '';
   const xs=j?.status==='ready'?vrSort(j.rows):[];
   $('#vrResultsTitle').textContent='Resultaten';
   $('#vrGrid').innerHTML=xs.length?xs.map(p=>`<button type="button" class="vr-card" data-code="${esc(p.code)}">
-    ${vrPicture(p)}<div class="vr-card-info"><b>${esc(vrMetric(p))}</b><span>@${esc(p.owner)} · ${esc(vrAge(p))}</span>
+    ${vrPicture(p)}<div class="vr-card-info"><b>${esc(vrMetric(p))}</b><span>@${esc(p.owner)} · ${esc(vrAge(p))}${p.creator_country?' · '+esc(p.creator_country):''}</span>
     ${p.ratio!=null?`<span class="vr-metric">${esc(xf(p.ratio))} volgers</span>`:''}
     ${p.outlier!=null?`<span class="vr-metric">${esc(xf(p.outlier))} eigen mediaan</span>`:''}
     <p>${esc(p.caption || 'Bekijk de reel en analyseer het format.')}</p></div></button>`).join(''):
-    j?.status==='ready'?'<p class="vr-empty">Geen passende reels. Kies een ruimere periode, een lager bereikfilter of een andere zoekterm.</p>':'';
+    j?.status==='ready'?(j.geo?.candidates?'<p class="vr-empty">Geen reels met een bevestigde accountlocatie in de gekozen regio. Probeer een andere zoekterm of periode.</p>':'<p class="vr-empty">Geen passende reels. Kies een ruimere periode, een lager bereikfilter of een andere zoekterm.</p>'):'';
   vrBindPictures($('#vrGrid'));
   $$('#vrGrid [data-code]').forEach(b=>b.onclick=()=>vrOpen(b.dataset.code));
 }
@@ -1337,7 +1344,16 @@ async function showViral() {
   VR_LOADING=true;
   try {
     VR_SEARCH=await api('/api/viral/search');
-    if(VR_SEARCH?.spec){$('#vrQuery').value=VR_SEARCH.spec.query;if(!VR_SEARCH.spec.direct){$('#vrDays').value=String(VR_SEARCH.spec.days);$('#vrMin').value=String(VR_SEARCH.spec.min_plays);}}
+    if(VR_SEARCH?.spec){
+      const spec=VR_SEARCH.spec;
+      $('#vrQuery').value=spec.query||'';
+      if(!spec.direct){
+        $('#vrDays').value=String(spec.days);$('#vrMin').value=String(spec.min_plays);
+        $('#vrRegion').value=spec.region||'western';
+        // Old cached searches were worldwide and must not appear as region-verified.
+        if(!spec.region)VR_SEARCH=null;
+      }
+    }
     VR_READY=true;
   } catch(e){$('#vrMessage').textContent=e.message;}
   finally {VR_LOADING=false;vrRenderSearch();vrScheduleSearch();}
@@ -1358,12 +1374,13 @@ $('#vrForm').onsubmit=async e=>{
   e.preventDefault();if(VR_LOADING||VR_SEARCH?.status==='working')return;
   VR_LOADING=true;$('#vrGo').disabled=true;$('#vrMessage').textContent='Zoekopdracht starten…';
   try {
-    VR_SEARCH=await post('/api/viral/search',{query:$('#vrQuery').value,days:+$('#vrDays').value,min_plays:+$('#vrMin').value});
+    VR_SEARCH=await post('/api/viral/search',{query:$('#vrQuery').value,days:+$('#vrDays').value,min_plays:+$('#vrMin').value,region:$('#vrRegion').value});
     VR_READY=true;vrRenderSearch();vrScheduleSearch();
   } catch(e){$('#vrMessage').textContent=e.message;}
-  finally {VR_LOADING=false;$('#vrGo').disabled=VR_SEARCH?.status==='working';}
+  finally {VR_LOADING=false;vrButton();}
 };
-$$('#viralPanel [data-query]').forEach(b=>b.onclick=()=>{$('#vrQuery').value=b.dataset.query;$('#vrQuery').focus();});
+$('#vrQuery').addEventListener('input',vrButton);
+$('#viralPanel [data-query]').forEach(b=>b.onclick=()=>{$('#vrQuery').value=b.dataset.query;vrButton();$('#vrQuery').focus();});
 $('#vrSort').onchange=vrRenderSearch;
 function vrBack() {
   clearTimeout(VR_APOLL);VR_VERSION++;VR_CURRENT=null;VR_ANALYSIS=null;$('#vrDetail').classList.add('hidden');$('#vrSearchPane').classList.remove('hidden');
