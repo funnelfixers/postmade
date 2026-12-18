@@ -24,7 +24,7 @@ const capture = (() => {
     let rec, saved, url, busy=false;
     const panel = document.createElement('div');
     panel.className='capture hidden';
-    panel.innerHTML='<p role="status"></p><audio controls></audio><div><button type="button">Opnieuw omzetten</button><button type="button">Verwijder opname</button></div>';
+    panel.innerHTML='<p role="status"></p><audio controls></audio><div><button type="button">Retry transcription</button><button type="button">Delete recording</button></div>';
     (hint || target.parentElement).after(panel);
     const [retry, remove] = panel.querySelectorAll('button'), player=panel.querySelector('audio');
     const state = () => ({busy, recording:rec?.state === 'recording', pending:!!saved});
@@ -32,7 +32,7 @@ const capture = (() => {
       const current = state();
       if (main) {
         btn.setAttribute('aria-pressed',String(current.recording));
-        btn.setAttribute('aria-label',current.recording ? 'Stop de opname' : current.busy ? 'Pim is bezig' : current.pending ? 'Opname beschikbaar' : 'Inspreken met Pim');
+        btn.setAttribute('aria-label',current.recording ? 'Stop recording' : current.busy ? 'Pim is working' : current.pending ? 'Recording available' : 'Speak to Pim');
       }
       options.onState?.(current);
     };
@@ -57,35 +57,35 @@ const capture = (() => {
     async function send() {
       if (busy || !saved) return;
       lock(true); player.pause(); pim('scan');
-      if(hint) hint.textContent='Omzetten naar tekst…';
+      if(hint) hint.textContent='Transcribing…';
       const data=new FormData();
       data.append('audio',saved,saved.type.includes('mp4')?'voice.m4a':'voice.webm');
       try {
         const {text}=await api('/api/transcribe',{method:'POST',body:data});
-        if (!text?.trim()) throw new Error('Geen spraak herkend.');
-        if (!target.isConnected) throw new Error('Open je post opnieuw om de opname te herstellen.');
+        if (!text?.trim()) throw new Error('No speech detected.');
+        if (!target.isConnected) throw new Error('Reopen your post to recover the recording.');
         target.value=[target.value.trim(),text.trim()].filter(Boolean).join('\n');
         target.dispatchEvent(new Event('input',{bubbles:true})); target.dispatchEvent(new CustomEvent('spoken'));
         if(!main && options.persistText !== false) { try { localStorage.setItem(key,target.value); } catch {} }
         await audio(key,null).catch(()=>{});
         display(null); pim('done');
-        if(hint) hint.textContent='Klaar. Tik om verder in te spreken';
+        if(hint) hint.textContent='Ready. Tap to continue recording';
       } catch(e) {
         display(saved,e.message);
-        if(hint) hint.textContent='Je opname is nog beschikbaar';
+        if(hint) hint.textContent='Your recording is still available';
         pim('error');
       } finally { lock(false); btn.disabled=!!saved; }
     }
     retry.onclick=send;
     remove.onclick=async()=>{
-      if (!confirm('Deze opname van dit apparaat verwijderen?')) return;
+      if (!confirm('Delete this recording from this device?')) return;
       await audio(key,null).catch(()=>{});
       display(null);
-      if(hint) hint.textContent=main?'Tik op Pim om je idee in te spreken':'Tik om in te spreken';
+      if(hint) hint.textContent=main?'Tap Pim to record your idea':'Tap to record';
     };
     lock(true);
-    audio(key).then(blob=>{if(blob)display(blob,'Eerdere opname teruggevonden op dit apparaat.');})
-      .catch(()=>{if(hint)hint.textContent='Lokale opslag niet beschikbaar. Houd dit scherm open.';})
+    audio(key).then(blob=>{if(blob)display(blob,'Previous recording recovered on this device.');})
+      .catch(()=>{if(hint)hint.textContent='Local storage unavailable. Keep this screen open.';})
       .finally(()=>{lock(false);btn.disabled=!!saved;});
     btn.onclick=async()=>{
       if (busy || saved) return;
@@ -102,7 +102,7 @@ const capture = (() => {
           if (!e.data.size) return;
           chunks.push(e.data);
           const blob=new Blob(chunks,{type:rec.mimeType});
-          write=write.then(()=>audio(key,blob)).catch(()=>toast('Lokale opslag mislukt. Houd dit scherm open.'));
+          write=write.then(()=>audio(key,blob)).catch(()=>toast('Local storage failed. Keep this screen open.'));
         };
         rec.onstop=async()=>{
           lock(true); meter(); stream.getTracks().forEach(t=>t.stop()); btn.classList.remove('on');
@@ -110,12 +110,12 @@ const capture = (() => {
           saved=chunks.length?new Blob(chunks,{type:rec.mimeType}):null;
           lock(false);
           if(saved) await send();
-          else if(hint) hint.textContent='Geen audio ontvangen. Probeer opnieuw.';
+          else if(hint) hint.textContent='No audio received. Try again.';
         };
         rec.start(3000); meter=listenLevel(stream,btn,hint);
         btn.classList.add('on'); pim('listen'); haptic('light');
       } catch(e) {
-        stream?.getTracks().forEach(t=>t.stop()); toast('Opnemen lukt niet. Controleer je microfoon.');
+        stream?.getTracks().forEach(t=>t.stop()); toast('Could not record. Check your microphone.');
       } finally { lock(false); }
     };
     return {state, dispose() {

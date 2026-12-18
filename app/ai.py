@@ -20,14 +20,14 @@ def _claude(system, parts, max_tokens=6000, model=None):
     """(text, stop_reason). max_tokens is the room for the answer itself; THINK_ROOM is added on top. On 2026-12-13 a
     remake plan with 8000 tokens spent 5-8K of them thinking, so the plan JSON was cut off (or empty) every time."""
     if not config.ANTHROPIC_API_KEY:
-        raise AIError('ANTHROPIC_API_KEY ontbreekt in Railway Variables')
+        raise AIError('ANTHROPIC_API_KEY missing from Railway Variables')
     content = []
     for p in parts:
         if isinstance(p, tuple) and p[0] == 'image': content.append(_img_block(p[1]))
         elif p is not None and str(p).strip():   # the API rejects empty text blocks
             content.append({'type': 'text', 'text': str(p)})
     if not content:
-        raise AIError('Lege prompt: niets om naar Claude te sturen')
+        raise AIError('Empty prompt: nothing to send to Claude')
     r = httpx.post('https://api.anthropic.com/v1/messages', timeout=600,
                    headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
                    json={'model': model or config.CLAUDE_MODEL, 'max_tokens': max_tokens + THINK_ROOM, 'system': system,
@@ -43,7 +43,7 @@ def _claude(system, parts, max_tokens=6000, model=None):
 
 def _parse(txt):
     m = re.search(r'\{.*\}', txt, re.S)
-    if not m: raise ValueError('geen JSON')
+    if not m: raise ValueError('no JSON')
     s = m.group(0)
     try: return json.loads(s)
     except json.JSONDecodeError:
@@ -62,7 +62,7 @@ def claude_json(system, parts, tries=3, max_tokens=6000, temperature=None, model
             err = e; pos = getattr(e, 'pos', None)
             print(f'claude_json: try {i + 1}/{tries} unreadable ({e}); near: {txt[max(0, (pos or 0) - 120):(pos or 0) + 60]!r}' if pos else
                   f'claude_json: try {i + 1}/{tries} unreadable ({e}); start: {txt[:200]!r}', flush=True)
-    raise AIError(f'Claude gaf {tries}x geen leesbaar antwoord ({err})')
+    raise AIError(f'Claude returned an unreadable response {tries} times ({err})')
 
 # A Dutch prompt nudges Whisper to Dutch spelling and punctuation, and keeps English creator jargon as-is.
 TRANSCRIBE_PROMPT_NL = 'Gesproken Nederlands, met Engelse termen zoals reel, carousel, caption, hashtags, content en AI.'
@@ -77,7 +77,7 @@ def transcribe_params():
 
 def transcribe(path, filename='voice.webm'):
     if not config.OPENAI_API_KEY:
-        raise AIError('OPENAI_API_KEY ontbreekt in Railway Variables (nodig voor inspreken)')
+        raise AIError('OPENAI_API_KEY missing from Railway Variables (required for recording)')
     with open(path, 'rb') as f:
         r = httpx.post('https://api.openai.com/v1/audio/transcriptions', timeout=300,
                        headers={'Authorization': f'Bearer {config.OPENAI_API_KEY}'},
@@ -90,7 +90,7 @@ def transcribe_words(path, filename='voice.m4a', hint=''):
     """Whisper with a timestamp per word (talking-head captions and cuts): {'text', 'words': [{'w', 's', 'e'}], 'lang'}.
     Always whisper-1: the newer transcribe models give no word timestamps."""
     if not config.OPENAI_API_KEY:
-        raise AIError('OPENAI_API_KEY ontbreekt in Railway Variables (nodig voor de ondertiteling)')
+        raise AIError('OPENAI_API_KEY missing from Railway Variables (required for captions)')
     data = dict(transcribe_params(), model='whisper-1', response_format='verbose_json')
     data.pop('language', None); data.pop('prompt', None)   # he may talk English in a video: let Whisper hear which language it is
     data['timestamp_granularities[]'] = ['word', 'segment']

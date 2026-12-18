@@ -34,30 +34,30 @@ def clean_url(u):
     if re.match(r'/share/', path): m = _resolve_share(link)
     elif re.match(r'/(?:[\w.]+/)?(?:reels?/audio|audio)/', path):
         print(f'IG link rejected (audio): {raw}', flush=True)
-        raise IGError('Dit is een link naar een geluid, niet naar een post. Open de reel zelf en kies Delen > Link kopiëren.')
+        raise IGError('This links to a sound, not a post. Open the reel and choose Share > Copy link.')
     else: m = _POST.search(link)
     if not m:
         print(f'IG link rejected: {raw}', flush=True)
-        if not found: raise IGError(f'Dit is geen Instagram-link: {raw[:80]}')
-        if re.match(r'/stories/', path): raise IGError('Stories kan ik niet ophalen. Gebruik de link van een reel of post.')
-        if re.fullmatch(r'/[\w.]+/?', path): raise IGError('Dit is een link naar een profiel, niet naar een post. Open de reel of post en kies Delen > Link kopiëren.')
-        if re.match(r'/share/', path): raise IGError('Deze deel-link kon ik niet openen. Open de reel in Instagram, kies Delen > Link kopiëren en plak hem opnieuw.')
-        raise IGError(f'Deze Instagram-link herken ik niet als reel of post: {raw[:80]}')
+        if not found: raise IGError(f'This is not an Instagram link: {raw[:80]}')
+        if re.match(r'/stories/', path): raise IGError('Stories cannot be fetched. Use a reel or post link.')
+        if re.fullmatch(r'/[\w.]+/?', path): raise IGError('This links to a profile, not a post. Open the reel or post and choose Share > Copy link.')
+        if re.match(r'/share/', path): raise IGError('Could not open the share link. Open the reel in Instagram, choose Share > Copy link and paste it again.')
+        raise IGError(f'This Instagram link is not recognized as a reel or post: {raw[:80]}')
     kind = 'reel' if m.group(1) in ('reel', 'reels', 'tv') else 'p'
     return f'https://www.instagram.com/{kind}/{m.group(2)}/', m.group(2)
 
 def apify_error(status, text):
-    """Apify's answer in plain Dutch: an empty monthly budget must not look like a bad link."""
+    """Apify's answer in plain English: an empty monthly budget must not look like a bad link."""
     t = (text or '').lower()
     if status == 402 or 'hard limit' in t or 'usage limit' in t or 'platform-feature-disabled' in t or 'not enough' in t:
-        return IGError('Je Apify-tegoed voor deze maand is op, dus ik kan geen nieuwe Instagram-posts ophalen. '
-                       'Verhoog de limiet in Apify (Settings > Usage & billing) of wacht tot de nieuwe maand. Links die ik al eerder bekeek werken nog wel.')
-    if status in (401, 403) and 'token' in t: return IGError('Apify accepteert de sleutel niet meer (APIFY_TOKEN in Railway). ')
-    return IGError(f'Apify gaf een fout ({status}): {text[:200]}')
+        return IGError('Your Apify credits for this month are depleted, so no new Instagram posts can be fetched. '
+                       'Increase the limit in Apify (Settings > Usage & billing) or wait until next month. Previously analyzed links still work.')
+    if status in (401, 403) and 'token' in t: return IGError('Apify no longer accepts the key (APIFY_TOKEN in Railway). ')
+    return IGError(f'Apify returned an error ({status}): {text[:200]}')
 
 def fetch(url):
     """Returns the scraped post (caption, type, videoUrl, images, childPosts...)."""
-    if not config.APIFY_TOKEN: raise IGError('APIFY_TOKEN ontbreekt in Railway Variables')
+    if not config.APIFY_TOKEN: raise IGError('APIFY_TOKEN is missing from Railway Variables')
     u, code = clean_url(url)
     r = httpx.post('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items',
                    params={'token': config.APIFY_TOKEN, 'timeout': 180}, timeout=240,
@@ -65,13 +65,13 @@ def fetch(url):
     if r.status_code >= 300:
         print(f'Apify {r.status_code}: {r.text[:300]}', flush=True); raise apify_error(r.status_code, r.text)
     items = r.json()
-    if not items or items[0].get('error'): raise IGError(f'Post niet gevonden of privé: {u}')
+    if not items or items[0].get('error'): raise IGError(f'Post not found or private: {u}')
     it = items[0]; it['_code'] = code; it['_url'] = u
     return it
 
 def download(url, dst):
     with httpx.stream('GET', url, timeout=120, follow_redirects=True, headers={'User-Agent': 'Mozilla/5.0'}) as r:
-        if r.status_code >= 300: raise IGError(f'Download mislukt ({r.status_code})')
+        if r.status_code >= 300: raise IGError(f'Download failed ({r.status_code})')
         with open(dst, 'wb') as f:
             for chunk in r.iter_bytes(): f.write(chunk)
     return dst

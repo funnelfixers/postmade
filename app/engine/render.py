@@ -66,7 +66,7 @@ def selected_font_id():
 
 def select_font(key):
     if key != 'default' and key not in font_paths():
-        raise ValueError('Onbekend lettertype')
+        raise ValueError('Unknown font')
     os.makedirs(CUSTOM, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=CUSTOM, prefix='active-', delete=False) as fh:
         tmp = fh.name

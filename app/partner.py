@@ -9,7 +9,7 @@ happened, something someone said, a number, a scene. A vague topic ("work-life b
 
 Decide if the idea already holds such a moment.
 - If it does: ready = true, and give the opening line you would use (his language, max ~8 words, built only from what he said).
-- If it does not: ready = false, and ask ONE short question in Dutch that pulls the concrete moment out of him
+- If it does not: ready = false, and ask ONE short question in English that pulls the concrete moment out of him
   (e.g. "Wat gebeurde er vandaag waardoor je hieraan moest denken?", "Wat zei je dochter precies?"). Never ask about
   format, style or length. Never ask something he already answered.
 Never invent facts. Use FACTS, relevant approved dated notes and what he said."""
@@ -20,7 +20,7 @@ posts that are really in it: each one a different moment, lesson or observation 
 - Only what he said, what FACTS say or relevant approved dated notes. The braindump is the source of the distinct post ideas. Never invent events, numbers, quotes or results.
 - format: "reel" for a moment, a feeling or a scene (shown with his footage); "carousel" for a list, steps, a comparison
   or a lesson with several parts.
-- title: 2-5 words in Dutch, for him to recognise the idea.
+- title: 2-5 words in English, for him to recognise the idea.
 - hook: the opening on-screen line in the brand language, max ~8 words, with one *lime* span.
 - brief: 1-3 sentences in the brand language telling the post writer which part of the braindump this post is about,
   the angle, and the true details to use (quotes, numbers, places) exactly as he said them."""
@@ -32,7 +32,7 @@ def ask(brand, text):
     """{ready, question, hook}: one follow-up question while the idea is still vague."""
     r = ai.claude_json(ASK + '\n\n' + _brand(brand, text), [
         f'HIS IDEA (spoken, may be Dutch):\n{text}',
-        'Return {"ready": true|false, "question": the Dutch question or "", "hook": the opening line or ""}'],
+        'Return {"ready": true|false, "question": the English question or "", "hook": the opening line or ""}'],
         max_tokens=800, model=config.CLAUDE_MODEL)
     ready = bool(r.get('ready'))
     q = str(r.get('question') or '').strip()
@@ -62,11 +62,11 @@ TODAY = """You are Raoul's content partner. Suggest 3 posts he could make today.
 an approved dated PERSONAL KNOWLEDGE BANK note, a saved MEMORY, a FACT, one of his PILLARS, or WHAT WORKS FOR HIM. Prioritize a specific recent note when it fits the assigned pillar; connect to a real update instead of inventing one. Never invent events; an idea is an invitation for him
 to tell a true moment, so phrase it as what to tell or show, not as something that happened. Vary the pillars and
 formats, and avoid the topics of his RECENT POSTS. Lean towards what works for him when that is known.
-- title: 2-5 words in Dutch.
+- title: 2-5 words in English.
 - format: "reel" (a moment, shown with his footage) or "carousel" (a list, a lesson, a comparison).
-- start: one Dutch sentence in his own first person that starts the idea in the Maak box, e.g.
-  "Een reel over het moment dat ik om 4 uur mijn laptop dichtklap." (he adds the details by voice).
-- ask: one short Dutch question that pulls the concrete moment out of him."""
+- start: one English sentence in his own first person that starts the idea in the Home composer, e.g.
+  "A reel about the moment I close my laptop at 4 pm." (he adds the details by voice).
+- ask: one short English question that pulls the concrete moment out of him."""
 
 def today(brand, recent, slots=None, previous=None):
     import time as _t

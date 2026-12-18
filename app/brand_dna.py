@@ -4,11 +4,11 @@ import re
 
 def validate(brand):
     if not isinstance(brand, dict):
-        raise ValueError("Ongeldig profiel.")
+        raise ValueError("Invalid profile.")
     for key in ("positioning", "mix"):
         value = brand.get(key, "")
         if not isinstance(value, str) or len(value) > 2000:
-            raise ValueError("Gebruik maximaal 2000 tekens per strategieveld.")
+            raise ValueError("Use up to 2,000 characters per strategy field.")
     mix = brand.get("mix", "").strip()
     if not mix:
         return
@@ -19,14 +19,14 @@ def validate(brand):
             continue
         match = re.fullmatch(r"([1-9][0-9]{0,2})%\s+(.+)", line.strip())
         if not match:
-            raise ValueError("Schrijf één pijler per regel, bijvoorbeeld 40% Ondernemen.")
+            raise ValueError("Enter one pillar per line, e.g. 40% Entrepreneurship.")
         name = match[2].casefold()
         if name in seen:
-            raise ValueError("Gebruik elke pijler maar één keer.")
+            raise ValueError("Use each pillar only once.")
         seen.add(name)
         total += int(match[1])
     if total != 100:
-        raise ValueError(f"Je verdeling is {total}%. Maak er 100% van.")
+        raise ValueError(f"Your distribution is {total}%. Make it 100%.")
 
 
 def guidance(brand):

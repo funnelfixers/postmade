@@ -71,7 +71,7 @@ def _run(u, code, ev):
     try:
         r = _build(u, code); _failed.pop(code, None); return r
     except Exception as e:
-        _failed[code] = str(e) if isinstance(e, instagram.IGError) else 'Voorbeeld ophalen lukte niet'; raise
+        _failed[code] = str(e) if isinstance(e, instagram.IGError) else 'Could not fetch reference'; raise
     finally:
         with _lock: _running.pop(code, None)
         ev.set()
@@ -90,7 +90,7 @@ def get(url):
     if mine: return _run(u, code, ev), False
     ev.wait(timeout=420); r = cached(code)
     if r: return r, True
-    raise instagram.IGError(_failed.get(code) or 'Voorbeeld ophalen lukte niet')
+    raise instagram.IGError(_failed.get(code) or 'Could not fetch reference')
 
 _failed = {}     # shortcode -> why the last fetch failed
 

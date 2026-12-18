@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="nl">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -19,68 +19,68 @@
 <div id="login" class="login hidden">
   <form id="loginForm">
     <div class="brand big"><span class="mark"><svg class="pim idle" viewBox="-4 -15 243 239" aria-hidden="true"><g class="pb" fill="currentColor"><path d="M163.5 1.1 Q180 -4 180 13.5 V52 L68 90.5 Q56 94.5 56 106 V145 L16 158 Q0 163.5 0 146 V74 Q0 57 16 51 Z"/><path class="pf" d="M71.5 207.9 Q55 213 55 195.5 V157 L167 118.5 Q179 114.5 179 103 V64 L219 51 Q235 45.5 235 63 V135 Q235 152 219 158 Z"/></g></svg></span><div><b><img class="brand-wordmark" src="/static/wordmark-frame-light.svg" alt="Postmade"></b><em>Your personal content studio.</em></div></div>
-    <input type="password" name="password" placeholder="Wachtwoord" autocomplete="current-password" required>
-    <button class="btn primary" type="submit">Inloggen</button>
+    <input type="password" name="password" placeholder="Password" autocomplete="current-password" required>
+    <button class="btn primary" type="submit">Log in</button>
     <p class="err" id="loginErr"></p>
   </form>
 </div>
 
 <main id="app" class="hidden">
-  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="-4 -15 243 239" aria-hidden="true"><g class="pb" fill="currentColor"><path d="M163.5 1.1 Q180 -4 180 13.5 V52 L68 90.5 Q56 94.5 56 106 V145 L16 158 Q0 163.5 0 146 V74 Q0 57 16 51 Z"/><path class="pf" d="M71.5 207.9 Q55 213 55 195.5 V157 L167 118.5 Q179 114.5 179 103 V64 L219 51 Q235 45.5 235 63 V135 Q235 152 219 158 Z"/></g></svg></span><b><img class="brand-wordmark" src="/static/wordmark-frame-light.svg" alt="Postmade"></b><button class="keywarn hidden" id="keyWarn" type="button">Keys ontbreken</button><button class="profile-btn" data-tab="brand" type="button" aria-label="Merk en instellingen" title="Merk en instellingen"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></button></div>
+  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="-4 -15 243 239" aria-hidden="true"><g class="pb" fill="currentColor"><path d="M163.5 1.1 Q180 -4 180 13.5 V52 L68 90.5 Q56 94.5 56 106 V145 L16 158 Q0 163.5 0 146 V74 Q0 57 16 51 Z"/><path class="pf" d="M71.5 207.9 Q55 213 55 195.5 V157 L167 118.5 Q179 114.5 179 103 V64 L219 51 Q235 45.5 235 63 V135 Q235 152 219 158 Z"/></g></svg></span><b><img class="brand-wordmark" src="/static/wordmark-frame-light.svg" alt="Postmade"></b><button class="keywarn hidden" id="keyWarn" type="button">Missing API keys</button><button class="profile-btn" data-tab="brand" type="button" aria-label="Brand and settings" title="Brand and settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></button></div>
 
   <!-- MAAK -->
   <section id="tab-make" class="tab">
     <p id="stageNote" class="hidden hint"></p>
-    <header class="top"><h1>Wat wil je maken?</h1><p class="home-sub">Van een los idee naar jouw volgende post.</p></header>
+    <header class="top"><h1>What do you want to create?</h1><p class="home-sub">Turn a rough idea into your next post.</p></header>
     <div class="home-layout">
     <div class="home-create">
     <div class="mkhero">
-      <button id="recBtn" class="mic hero voice-orb" type="button" aria-label="Inspreken met Pim" aria-pressed="false" aria-describedby="recHint"><i class="lvl" aria-hidden="true"></i><span class="orb-sphere" aria-hidden="true"><span class="orb-fluid"></span></span><span class="orb-stop" aria-hidden="true"><i></i></span></button>
-      <p aria-live="polite" id="recHint" class="hint">Tik op Pim om je idee in te spreken</p>
+      <button id="recBtn" class="mic hero voice-orb" type="button" aria-label="Speak to Pim" aria-pressed="false" aria-describedby="recHint"><i class="lvl" aria-hidden="true"></i><span class="orb-sphere" aria-hidden="true"><span class="orb-fluid"></span></span><span class="orb-stop" aria-hidden="true"><i></i></span></button>
+      <p aria-live="polite" id="recHint" class="hint">Tap Pim to record your idea</p>
     </div>
     <div class="composer">
-      <textarea id="mkText" class="auto" rows="3" aria-label="Je contentidee" placeholder="Of schrijf hier je idee…"></textarea>
+      <textarea id="mkText" class="auto" rows="3" aria-label="Your content idea" placeholder="Or write your idea here…"></textarea>
     </div>
-    <label id="mkPillarWrap" class="pillar-field hidden"><span>Contentpijler</span><select id="mkPillar" aria-label="Contentpijler"><option value="">Automatisch</option></select></label>
+    <label id="mkPillarWrap" class="pillar-field hidden"><span>Content pillar</span><select id="mkPillar" aria-label="Content pillar"><option value="">Automatic</option></select></label>
     <div id="mkAsk" class="partner hidden" aria-live="polite"></div>
-    <button id="mkIdeas" class="addlink hidden" type="button"><span>✦</span> Haal er meerdere posts uit</button>
+    <button id="mkIdeas" class="addlink hidden" type="button"><span>✦</span> Turn this into multiple posts</button>
     <div id="mkIdeasBox" class="ideas hidden"></div>
     <div class="seg" id="mkMode">
-      <button data-v="make" class="on">Maken</button><button data-v="concept">Concept</button><button data-v="remake">Namaken</button>
+      <button data-v="make" class="on">Create</button><button data-v="concept">Concept</button><button data-v="remake">Recreate</button>
     </div>
-    <p class="hint" id="modeHint">Meteen een reel of carousel. Een link gebruik ik als voorbeeld.</p>
-    <details id="options"><summary>Vorm en stijl <span id="formatSummary">Automatisch</span></summary>
-    <div class="tplw" id="mkFx"><p class="lbl2">Kies een vorm</p><div class="tpl">
-      <button data-v="" class="on"><i class="tim" data-fx=""></i><span>Vrij</span></button><button data-v="silhouette"><i class="tim" data-fx="silhouette"></i><span>Silhouet</span></button><button data-v="btb"><i class="tim" data-fx="btb"></i><span>Behind the build</span></button><button data-v="textpost"><i class="tim" data-fx="textpost"></i><span>Tekstpost</span></button><button data-v="talkinghead"><i class="tim" data-fx="talkinghead"></i><span>Talking head</span></button><button data-v="cinematic-bold"><i class="tim" data-fx="cinematic-bold"></i><span>Cinematic Bold</span></button><button data-v="cinematic-film"><i class="tim" data-fx="cinematic-film"></i><span>Cinematic Film</span></button>
+    <p class="hint" id="modeHint">Create a reel or carousel right away. Add a link as a reference.</p>
+    <details id="options"><summary>Format and style <span id="formatSummary">Automatic</span></summary>
+    <div class="tplw" id="mkFx"><p class="lbl2">Choose a format</p><div class="tpl">
+      <button data-v="" class="on"><i class="tim" data-fx=""></i><span>Freeform</span></button><button data-v="silhouette"><i class="tim" data-fx="silhouette"></i><span>Silhouette</span></button><button data-v="btb"><i class="tim" data-fx="btb"></i><span>Behind the build</span></button><button data-v="textpost"><i class="tim" data-fx="textpost"></i><span>Text post</span></button><button data-v="talkinghead"><i class="tim" data-fx="talkinghead"></i><span>Talking head</span></button><button data-v="cinematic-bold"><i class="tim" data-fx="cinematic-bold"></i><span>Cinematic Bold</span></button><button data-v="cinematic-film"><i class="tim" data-fx="cinematic-film"></i><span>Cinematic Film</span></button>
     </div></div>
-    <div class="chips small" id="mkFmt"><button data-v="auto" class="on">Laat mij kiezen</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
+    <div class="chips small" id="mkFmt"><button data-v="auto" class="on">Choose for me</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
     </details>
-    <label class="field hidden" id="mkIgW"><span>Je Instagram-naam · voor je profielfoto en @handle</span><input id="mkIg" placeholder="@jouwnaam" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-    <button id="mkBg" class="bgpick hidden" type="button"><i id="mkBgTh"></i><span id="mkBgLbl">Kies achtergrondfoto</span></button>
-    <div id="mkSourceWrap" class="hidden"><p class="lbl2">Beelden en stem</p><div class="chips" id="mkSource"><button data-v="library" class="on">Automatisch uit library</button><button data-v="speech">Spreekvideo</button><button data-v="voiceover">AI-voice-over</button></div></div>
-    <div id="mkVoiceWrap" class="hidden"><label class="field"><span>Cinematic AI-stem</span><select id="mkNarrationVoice"><option value="cedar">Cedar — wijze verteller</option><option value="ash">Ash — rustige verteller</option><option value="my-voice" disabled>Mijn stem — ElevenLabs (nog koppelen)</option></select></label><button id="mkVoicePreview" class="btn small ghost" type="button">Beluister stem</button><audio id="mkVoiceAudio" controls preload="none" class="hidden"></audio><p id="mkVoiceErr" class="err" aria-live="polite"></p><p class="hint">Kies een AI-stem of je eigen gekoppelde ElevenLabs-stem. Je tekst blijft in de oorspronkelijke taal. De voice-over zit in de download; muziek voeg je in Instagram toe.</p></div>
-    <button id="mkVid" class="bgpick hidden" type="button"><i id="mkVidTh"></i><span id="mkVidLbl">Kies de video waarin je praat</span></button>
-    <button id="mkSound" class="bgpick hidden" type="button"><i aria-hidden="true" style="height:44px;display:grid;place-items:center;font-size:23px;font-style:normal">♫</i><span id="mkSoundLbl">Kies een viral Instagram-sound</span><span style="margin-left:auto" aria-hidden="true">›</span></button>
-    <button id="mkAddUrl" class="addlink" type="button"><span>+</span> Voorbeeld van Instagram toevoegen</button>
-    <label class="field hidden" id="urlWrap"><span id="urlLbl">Instagram-links, één per regel</span>
+    <label class="field hidden" id="mkIgW"><span>Your Instagram username · for your profile photo and @handle</span><input id="mkIg" placeholder="@yourname" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <button id="mkBg" class="bgpick hidden" type="button"><i id="mkBgTh"></i><span id="mkBgLbl">Choose background photo</span></button>
+    <div id="mkSourceWrap" class="hidden"><p class="lbl2">Visuals and voice</p><div class="chips" id="mkSource"><button data-v="library" class="on">Automatically from library</button><button data-v="speech">Talking video</button><button data-v="voiceover">AI-voice-over</button></div></div>
+    <div id="mkVoiceWrap" class="hidden"><label class="field"><span>Cinematic AI voice</span><select id="mkNarrationVoice"><option value="cedar">Cedar — wise narrator</option><option value="ash">Ash — calm narrator</option><option value="my-voice" disabled>My voice — ElevenLabs (not connected)</option></select></label><button id="mkVoicePreview" class="btn small ghost" type="button">Preview voice</button><audio id="mkVoiceAudio" controls preload="none" class="hidden"></audio><p id="mkVoiceErr" class="err" aria-live="polite"></p><p class="hint">Choose an AI voice or your connected ElevenLabs voice. Your text stays in its original language. The download includes the voice-over; add music in Instagram.</p></div>
+    <button id="mkVid" class="bgpick hidden" type="button"><i id="mkVidTh"></i><span id="mkVidLbl">Choose your talking video</span></button>
+    <button id="mkSound" class="bgpick hidden" type="button"><i aria-hidden="true" style="height:44px;display:grid;place-items:center;font-size:23px;font-style:normal">♫</i><span id="mkSoundLbl">Choose a viral Instagram sound</span><span style="margin-left:auto" aria-hidden="true">›</span></button>
+    <button id="mkAddUrl" class="addlink" type="button"><span>+</span> Add an Instagram reference</button>
+    <label class="field hidden" id="urlWrap"><span id="urlLbl">Instagram links, one per line</span>
       <textarea id="mkUrls" class="auto" rows="2" placeholder="https://www.instagram.com/reel/..."></textarea></label>
     <p class="subtle" id="pfHint" aria-live="polite"></p>
     <p class="err" id="mkErr"></p>
-    <div class="dock"><button id="mkGo" class="btn primary wide" disabled>Maak het</button></div>
+    <div class="dock"><button id="mkGo" class="btn primary wide" disabled>Create it</button></div>
     </div>
     <aside class="home-aside">
     <button class="home-discover kb-home" type="button" data-tab="knowledge">
       <span class="home-discover-icon"><svg viewBox="0 0 24 24"><path d="M4 5h10a3 3 0 0 1 3 3v12H7a3 3 0 0 1-3-3zM7 16h10M20 5v15"/></svg></span>
-      <span><b>Knowledge Bank</b><small>Spreek je dag, updates en inzichten in</small></span><svg class="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+      <span><b>Knowledge Bank</b><small>Record your day, updates and insights</small></span><svg class="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
     </button>
     <div class="today hidden" id="today">
-      <div class="insp-head"><h2>Voor vandaag</h2><button id="todayNew" class="refresh" type="button">Andere</button></div>
+      <div class="insp-head"><h2>For today</h2><button id="todayNew" class="refresh" type="button">Refresh ideas</button></div>
       <div id="strategyHome" class="hidden"></div>
       <div id="todayList"></div>
     </div>
     <button class="home-discover" type="button" data-tab="discover">
       <span class="home-discover-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg></span>
-      <span><b>Inspiratie nodig?</b><small>Bekijk trending posts en formats</small></span><svg class="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+      <span><b>Need inspiration?</b><small>Explore trending posts and formats</small></span><svg class="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
     </button>
     </aside>
     </div>
@@ -88,90 +88,90 @@
 
   <section id="tab-knowledge" class="tab hidden">
     <header class="top kb-top"><div><button class="sback" data-tab="make" type="button"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Home</button><h1>Knowledge Bank</h1></div></header>
-    <p class="home-sub">Wat gebeurde er vandaag? Leg echte momenten vast voordat je ze vergeet.</p>
+    <p class="home-sub">What happened today? Capture real moments before you forget them.</p>
     <form id="kbForm" class="kb-form">
-      <h2 id="kbHeading">Nieuwe notitie</h2>
-      <div class="kb-voice"><button id="kbRec" class="rec" type="button" aria-label="Notitie inspreken"><span></span></button><div><b>Spreek je gedachten in</b><p id="kbHint" class="hint" aria-live="polite">Tik om op te nemen</p></div></div>
-      <label class="field"><span>Categorie</span><select id="kbKind"><option value="day">Dagelijkse brain dump</option><option value="project">Projectupdate</option><option value="insight">Inzicht</option></select></label>
-      <label class="field"><span>Onderwerp (optioneel)</span><input id="kbTopic" maxlength="100" placeholder="Bijv. een project of beslissing"></label>
-      <label class="field"><span>Jouw verhaal</span><textarea id="kbText" rows="5" maxlength="12000" placeholder="Wat heb je gebouwd, geleerd of meegemaakt?"></textarea></label>
-      <label class="kb-consent"><input type="checkbox" id="kbUse"><span><b>Gebruik voor content</b><small>Deze notitie mag als context dienen voor nieuwe ideeën en posts. Anders blijft hij in je bank.</small></span></label>
-      <p class="hint">Je opname wordt met AI omgezet naar tekst. Niet-opgeslagen tekst wordt tijdelijk op dit apparaat bewaard.</p>
+      <h2 id="kbHeading">New note</h2>
+      <div class="kb-voice"><button id="kbRec" class="rec" type="button" aria-label="Record a note"><span></span></button><div><b>Record your thoughts</b><p id="kbHint" class="hint" aria-live="polite">Tap to record</p></div></div>
+      <label class="field"><span>Category</span><select id="kbKind"><option value="day">Daily brain dump</option><option value="project">Project update</option><option value="insight">Insight</option></select></label>
+      <label class="field"><span>Topic (optional)</span><input id="kbTopic" maxlength="100" placeholder="E.g. a project or decision"></label>
+      <label class="field"><span>Your story</span><textarea id="kbText" rows="5" maxlength="12000" placeholder="What have you built, learned or experienced?"></textarea></label>
+      <label class="kb-consent"><input type="checkbox" id="kbUse"><span><b>Use for content</b><small>Allow this note to provide context for new ideas and posts. Otherwise, it stays private in your bank.</small></span></label>
+      <p class="hint">AI transcribes your recording. Unsaved text is temporarily stored on this device.</p>
       <p id="kbError" class="err" role="status"></p>
-      <div class="row"><button id="kbSave" class="btn primary" type="submit" disabled>Bewaar notitie</button><button id="kbCancel" class="btn ghost hidden" type="button">Annuleer</button></div>
+      <div class="row"><button id="kbSave" class="btn primary" type="submit" disabled>Save note</button><button id="kbCancel" class="btn ghost hidden" type="button">Cancel</button></div>
     </form>
-    <div class="kb-list-head"><h2>Jouw notities</h2><span id="kbCount" class="hint"></span></div>
-    <div class="kb-filters"><input id="kbSearch" type="search" aria-label="Zoek notities" placeholder="Zoek in je notities…"><select id="kbFilter" aria-label="Filter op categorie"><option value="all">Alle categorieën</option><option value="day">Brain dumps</option><option value="project">Projectupdates</option><option value="insight">Inzichten</option></select></div>
-    <div id="kbList" class="kb-list" aria-live="polite"><p class="hint">Notities ophalen…</p></div>
+    <div class="kb-list-head"><h2>Your notes</h2><span id="kbCount" class="hint"></span></div>
+    <div class="kb-filters"><input id="kbSearch" type="search" aria-label="Search notes" placeholder="Search your notes…"><select id="kbFilter" aria-label="Filter by category"><option value="all">All categories</option><option value="day">Brain dumps</option><option value="project">Project updates</option><option value="insight">Insights</option></select></div>
+    <div id="kbList" class="kb-list" aria-live="polite"><p class="hint">Loading notes…</p></div>
   </section>
 
   <section id="tab-discover" class="tab hidden">
     <div class="insp" id="insp">
-      <header class="top"><h1>Discover</h1><button id="inRefresh" class="refresh" type="button">Ververs</button></header>
-      <div class="seg insrc" id="inSrc"><button data-v="disc" class="on">Ontdekt</button><button data-v="mine">Mijn accounts</button><button data-v="viral">Viral Search</button></div>
+      <header class="top"><h1>Discover</h1><button id="inRefresh" class="refresh" type="button">Refresh</button></header>
+      <div class="seg insrc" id="inSrc"><button data-v="disc" class="on">Discovered</button><button data-v="mine">My accounts</button><button data-v="viral">Viral Search</button></div>
       <div id="viralPanel" class="hidden">
         <div id="vrSearchPane">
-          <div class="vr-intro"><h2>Vind bewezen formats</h2><p class="hint">Ontdek reels voor jouw Brand DNA, zoek op onderwerp of plak een reel-link.</p></div>
+          <div class="vr-intro"><h2>Find proven formats</h2><p class="hint">Discover reels aligned with your Brand DNA, search by topic or paste a reel link.</p></div>
           <form id="vrForm" class="vr-form">
-            <label class="field"><span>Zoekterm of Instagram-reel (optioneel)</span><input id="vrQuery" maxlength="300" placeholder="Laat leeg voor Discover" autocomplete="off"></label>
-            <div class="vr-suggestions chips small"><button type="button" data-query="">Voor jou</button><button type="button" data-query="AI automation">AI automation</button><button type="button" data-query="building in public">Building in public</button><button type="button" data-query="intentional living">Intentional living</button></div>
+            <label class="field"><span>Search term or Instagram reel (optional)</span><input id="vrQuery" maxlength="300" placeholder="Leave empty to discover" autocomplete="off"></label>
+            <div class="vr-suggestions chips small"><button type="button" data-query="">For you</button><button type="button" data-query="AI automation">AI automation</button><button type="button" data-query="building in public">Building in public</button><button type="button" data-query="intentional living">Intentional living</button></div>
             <div class="vr-filters">
-              <label class="field"><span>Geplaatst in</span><select id="vrDays"><option value="7">7 dagen</option><option value="30" selected>30 dagen</option><option value="90">90 dagen</option></select></label>
-              <label class="field"><span>Minimum bereik</span><select id="vrMin"><option value="0">Alle reels</option><option value="10000" selected>10K</option><option value="50000">50K</option><option value="100000">100K</option><option value="500000">500K</option></select></label>
+              <label class="field"><span>Posted within</span><select id="vrDays"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
+              <label class="field"><span>Minimum reach</span><select id="vrMin"><option value="0">All reels</option><option value="10000" selected>10K</option><option value="50000">50K</option><option value="100000">100K</option><option value="500000">500K</option></select></label>
             </div>
-            <label class="field"><span>Regio van creators</span><select id="vrRegion"><option value="western" selected>VS, VK &amp; Europa · geverifieerd</option><option value="all">Alle landen</option></select></label>
-            <button type="submit" class="btn primary wide" id="vrGo">Ontdek reels</button>
-            <p class="hint">Maximaal 50 reels vóór landfilter. Onbekende accountlocaties worden in de regioselectie weggelaten. Herhaalde zoekopdrachten worden 6 uur hergebruikt.</p>
+            <label class="field"><span>Creator region</span><select id="vrRegion"><option value="western" selected>US, UK &amp; Europe · verified</option><option value="all">All countries</option></select></label>
+            <button type="submit" class="btn primary wide" id="vrGo">Discover reels</button>
+            <p class="hint">Up to 50 reels before region filtering. Unknown account locations are excluded when a region is selected. Repeat searches are cached for 6 hours.</p>
           </form>
           <p id="vrMessage" class="hint" role="status"></p>
-          <div id="vrToolbar" class="vr-toolbar hidden"><h3 id="vrResultsTitle">Resultaten</h3><select id="vrSort" aria-label="Sorteer reels"><option value="reach">Meeste bereik</option><option value="ratio">Bereik / volgers</option><option value="outlier">Vs. eigen mediaan</option><option value="new">Nieuwste</option></select></div>
+          <div id="vrToolbar" class="vr-toolbar hidden"><h3 id="vrResultsTitle">Results</h3><select id="vrSort" aria-label="Sort reels"><option value="reach">Highest reach</option><option value="ratio">Reach / followers</option><option value="outlier">Vs. creator median</option><option value="new">Newest</option></select></div>
           <div id="vrGrid" class="vr-grid"></div>
-          <p id="vrFoot" class="hint hidden">Bereik is plays (of views als plays ontbreken). Bereik/volgers is een indicatie; een eigen mediaan is er alleen bij minimaal vier eerder bekende, vergelijkbare reels.</p>
+          <p id="vrFoot" class="hint hidden">Reach means plays (or views when plays are unavailable). Reach per follower is an estimate; a creator median requires at least four previously known comparable reels.</p>
         </div>
         <div id="vrDetail" class="hidden">
-          <button type="button" id="vrBack" class="sback vr-back"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Zoekresultaten</button>
+          <button type="button" id="vrBack" class="sback vr-back"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Search results</button>
           <div id="vrSource"></div>
-          <div class="vr-block"><h2>Reel-analyse</h2><p class="hint">Spraak, hook, verhaallijn, montage en sound. Alleen deze reel wordt geanalyseerd (max. 3 min.).</p>
-            <button id="vrAnalyze" type="button" class="btn primary wide">Analyseer deze reel</button><p id="vrAnalysisState" class="hint" role="status"></p><div id="vrAnalysis"></div>
+          <div class="vr-block"><h2>Reel analysis</h2><p class="hint">Speech, hook, storyline, editing and sound. Only this reel is analyzed (max. 3 min.).</p>
+            <button id="vrAnalyze" type="button" class="btn primary wide">Analyze this reel</button><p id="vrAnalysisState" class="hint" role="status"></p><div id="vrAnalysis"></div>
           </div>
-          <div id="vrWriting" class="vr-block hidden"><h2>Maak jouw versie</h2><p class="hint">Een origineel script op basis van het format, jouw Brand DNA en goedgekeurde Knowledge Bank-notities.</p>
-            <label class="field"><span>Jouw eigen invalshoek (optioneel)</span><textarea rows="3" maxlength="3000" id="vrAngle" placeholder="Wat heb jij hierover meegemaakt of geleerd?"></textarea></label>
-            <button id="vrWrite" type="button" class="btn primary wide">Schrijf mijn script</button><p id="vrScriptState" class="hint" role="status"></p>
-            <div id="vrScriptBox" class="hidden"><h3 id="vrScriptTitle"></h3><p id="vrQuestion" class="hint"></p><label class="field"><span>Jouw voice-over script · bewerkbaar (max. 1000 tekens)</span><textarea id="vrScriptText" rows="8" maxlength="1000"></textarea></label>
-              <p id="vrScriptCount" class="hint"></p><div id="vrExtras"></div><button id="vrUse" class="btn primary wide" type="button">Naar Home · voice-over reel</button><button id="vrConcept" class="btn wide" type="button">Naar Home · contentconcept</button>
+          <div id="vrWriting" class="vr-block hidden"><h2>Create your version</h2><p class="hint">An original script based on the format, your Brand DNA and approved Knowledge Bank notes.</p>
+            <label class="field"><span>Your own angle (optional)</span><textarea rows="3" maxlength="3000" id="vrAngle" placeholder="What have you experienced or learned about this?"></textarea></label>
+            <button id="vrWrite" type="button" class="btn primary wide">Write my script</button><p id="vrScriptState" class="hint" role="status"></p>
+            <div id="vrScriptBox" class="hidden"><h3 id="vrScriptTitle"></h3><p id="vrQuestion" class="hint"></p><label class="field"><span>Your voice-over script · editable (max. 1,000 characters)</span><textarea id="vrScriptText" rows="8" maxlength="1000"></textarea></label>
+              <p id="vrScriptCount" class="hint"></p><div id="vrExtras"></div><button id="vrUse" class="btn primary wide" type="button">Send to Home · voice-over reel</button><button id="vrConcept" class="btn wide" type="button">Send to Home · content concept</button>
             </div>
           </div>
         </div>
       </div>
-      <details class="discover-prefs" id="inPrefs"><summary>Zoekvoorkeuren</summary>
+      <details class="discover-prefs" id="inPrefs"><summary>Search preferences</summary>
       <p class="hint" id="inState"></p>
       <div id="inDisc">
         <div class="chips small" id="inTerms"></div>
-        <form id="inTermF" class="inadd hidden"><input id="inTerm" placeholder="#hashtag, bijv. ochtendroutine" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="btn small primary" type="submit">Voeg toe</button></form>
+        <form id="inTermF" class="inadd hidden"><input id="inTerm" placeholder="#hashtag, e.g. morningroutine" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="btn small primary" type="submit">Add</button></form>
         <div id="inSugg"></div>
         <div id="inWant"></div>
-        <form id="inWantF" class="inadd hidden"><input id="inWantI" placeholder="Bijv. moody discipline- en creatorvideo's, voice-over op b-roll" autocomplete="off"><button class="btn small primary" type="submit">Bewaar</button></form>
+        <form id="inWantF" class="inadd hidden"><input id="inWantI" placeholder="E.g. moody discipline and creator videos, voice-over on B-roll" autocomplete="off"><button class="btn small primary" type="submit">Save</button></form>
         <p class="hint funnel" id="inFunnel"></p>
       </div>
       <div id="inMine" class="hidden">
         <div class="chips small" id="inAccs"></div>
-        <form id="inAddF" class="inadd hidden"><input id="inAdd" placeholder="@account of profiellink" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="btn small primary" type="submit">Voeg toe</button></form>
+        <form id="inAddF" class="inadd hidden"><input id="inAdd" placeholder="@account or profile link" autocapitalize="none" autocorrect="off" spellcheck="false"><button class="btn small primary" type="submit">Add</button></form>
         <div id="inAccInfo"></div>
       </div>
       </details>
       <div id="inSounds"></div>
-      <div class="chips" id="inSort"><button data-v="trend" class="on">Trending</button><button data-v="vf">Views/volgers</button><button data-v="new">Nieuwste</button><button data-v="reach">Meeste views</button><button data-v="er">Engagement</button></div>
-      <div class="chips small" id="inKind"><button data-v="all" class="on">Alles</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button></div>
+      <div class="chips" id="inSort"><button data-v="trend" class="on">Trending</button><button data-v="vf">Views/followers</button><button data-v="new">Newest</button><button data-v="reach">Most views</button><button data-v="er">Engagement</button></div>
+      <div class="chips small" id="inKind"><button data-v="all" class="on">All</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button></div>
       <div id="inGrid" class="igrid"></div>
     </div>
   </section>
 
   <!-- CONTENT -->
   <section id="tab-content" class="tab hidden">
-    <header class="top"><h1>Studio</h1><button class="vtog" id="vTog" type="button" aria-label="Wissel tussen grid en lijst"><svg class="g" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg><svg class="l" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></header>
-    <div class="chips" id="flt"><button data-v="all" class="on">Alles</button><button data-v="concept">Concepten</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button><button data-v="archived">Archief</button></div>
+    <header class="top"><h1>Studio</h1><button class="vtog" id="vTog" type="button" aria-label="Switch between grid and list"><svg class="g" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg><svg class="l" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></header>
+    <div class="chips" id="flt"><button data-v="all" class="on">All</button><button data-v="concept">Concepts</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button><button data-v="archived">Archive</button></div>
     <div id="list" class="list"></div>
-    <p class="hint swipehint" id="swipeHint">Swipe een item naar links om te archiveren of verwijderen.</p>
+    <p class="hint swipehint" id="swipeHint">Swipe left on an item to archive or delete it.</p>
   </section>
 
   <!-- PLANNING -->
@@ -184,85 +184,85 @@
   <!-- LIBRARY -->
   <section id="tab-lib" class="tab hidden">
     <header class="top"><h1>Media</h1>
-      <label class="upload addbtn" aria-label="Foto's en video's uploaden">
+      <label class="upload addbtn" aria-label="Upload photos and videos">
         <input type="file" id="libFiles" multiple accept="video/*,image/*">
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="libBtn"></span>
       </label></header>
     <div id="libGrid" class="pgrid"></div>
     <p id="libCount" class="pcount"></p>
-    <div class="lseg" id="libSeg" role="tablist"><button data-f="all" class="on">Alles</button><button data-f="photo">Foto's</button><button data-f="video">Video's</button></div>
+    <div class="lseg" id="libSeg" role="tablist"><button data-f="all" class="on">All</button><button data-f="photo">Photos</button><button data-f="video">Videos</button></div>
   </section>
 
   <!-- MERK: iOS-style settings: one short grouped list, every row opens its own screen -->
   <section id="tab-brand" class="tab hidden">
     <div id="setRoot">
-    <header class="top"><h1>Merk &amp; instellingen</h1></header>
-    <p class="sfoot" style="margin:-6px 4px 18px">Dit gebruik ik bij alles wat ik maak.</p>
-    <div class="sgroup"><button class="srow" data-go="voice" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2"/></svg></i><span class="sl">Jouw stem</span><span class="sv" id="svVoice"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="about" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></i><span class="sl">Brand DNA</span><span class="sv" id="svAbout"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="memory" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 4a6 6 0 00-6 6c0 2.5 1.5 3.8 2.5 5v3h7v-3c1-1.2 2.5-2.5 2.5-5a6 6 0 00-6-6zM9.5 21h5"/></svg></i><span class="sl">Geheugen</span><span class="sv" id="svMemory"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="results" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 19h16M7 16v-4M12 16V8M17 16v-7"/></svg></i><span class="sl">Wat werkt</span><span class="sv" id="svResults"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
-    <div class="sgroup"><button class="srow" data-go="look" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 000 16z" fill="currentColor"/></svg></i><span class="sl">Huislook</span><span class="sv" id="svLook"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="font" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M5 19L11 5h2l6 14M8 14h8"/></svg></i><span class="sl">Lettertype</span><span class="sv" id="svFont"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
-    <div class="sgroup"><button class="srow" data-go="share" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg></i><span class="sl">Uploaden via Delen</span><span class="sv" id="svShare"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="keys" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M9 15l6-6M10 6l1-1a4 4 0 016 6l-1 1M14 18l-1 1a4 4 0 01-6-6l1-1"/></svg></i><span class="sl">Verbindingen</span><span class="sv" id="svKeys"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <header class="top"><h1>Brand &amp; settings</h1></header>
+    <p class="sfoot" style="margin:-6px 4px 18px">Pim uses this for everything you create.</p>
+    <div class="sgroup"><button class="srow" data-go="voice" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2"/></svg></i><span class="sl">Your voice</span><span class="sv" id="svVoice"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="about" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></i><span class="sl">Brand DNA</span><span class="sv" id="svAbout"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="memory" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 4a6 6 0 00-6 6c0 2.5 1.5 3.8 2.5 5v3h7v-3c1-1.2 2.5-2.5 2.5-5a6 6 0 00-6-6zM9.5 21h5"/></svg></i><span class="sl">Memory</span><span class="sv" id="svMemory"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="results" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 19h16M7 16v-4M12 16V8M17 16v-7"/></svg></i><span class="sl">What works</span><span class="sv" id="svResults"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <div class="sgroup"><button class="srow" data-go="look" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 000 16z" fill="currentColor"/></svg></i><span class="sl">Brand look</span><span class="sv" id="svLook"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="font" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M5 19L11 5h2l6 14M8 14h8"/></svg></i><span class="sl">Font</span><span class="sv" id="svFont"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <div class="sgroup"><button class="srow" data-go="share" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg></i><span class="sl">Upload via Share</span><span class="sv" id="svShare"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="keys" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M9 15l6-6M10 6l1-1a4 4 0 016 6l-1 1M14 18l-1 1a4 4 0 01-6-6l1-1"/></svg></i><span class="sl">Connections</span><span class="sv" id="svKeys"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
     </div>
     <div class="spage hidden" data-page="voice">
-      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Jouw stem</h2></div>
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Your voice</h2></div>
       <h3 class="shead">Instagram</h3>
-      <div class="sgroup"><div class="scell when"><input id="igHandle" placeholder="@jouwnaam" autocapitalize="off" autocorrect="off" aria-label="Instagram-naam"><button class="btn small" id="igFetch" type="button">Haal posts op</button></div></div>
-      <p class="sfoot">Haalt je eigen captions op als voorbeelden.</p>
-      <h3 class="shead">Voorbeelden</h3>
-      <div class="sgroup"><textarea class="auto sta" rows="4" data-b="examples" aria-label="Voorbeelden" placeholder="Plak 5 tot 10 posts die echt als jou klinken"></textarea></div>
-      <p class="sfoot">Scheid posts met ---. Voorbeelden helpen het meest.</p>
-      <h3 class="shead">Stemkaart</h3>
-      <div class="sgroup"><textarea class="auto sta" rows="3" data-b="voice" aria-label="Stemkaart" placeholder="Nog leeg. Tik op Analyseer."></textarea>
-        <button class="srow sact" id="voiceGo" type="button">Analyseer mijn stem</button></div>
+      <div class="sgroup"><div class="scell when"><input id="igHandle" placeholder="@yourname" autocapitalize="off" autocorrect="off" aria-label="Instagram username"><button class="btn small" id="igFetch" type="button">Fetch posts</button></div></div>
+      <p class="sfoot">Fetch your own captions as examples.</p>
+      <h3 class="shead">Examples</h3>
+      <div class="sgroup"><textarea class="auto sta" rows="4" data-b="examples" aria-label="Examples" placeholder="Paste 5 to 10 posts that really sound like you"></textarea></div>
+      <p class="sfoot">Separate posts with ---. Examples are the most useful.</p>
+      <h3 class="shead">Voice profile</h3>
+      <div class="sgroup"><textarea class="auto sta" rows="3" data-b="voice" aria-label="Voice profile" placeholder="Empty. Tap Analyze."></textarea>
+        <button class="srow sact" id="voiceGo" type="button">Analyze my voice</button></div>
       <p class="sfoot" id="voiceEdits"></p>
     </div>
     <div class="spage hidden" data-page="about">
-      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Brand DNA</h2></div>
-      <p class="sfoot">Je strategie stuurt nieuwe ideeën, reels en captions. Een concrete opdracht krijgt voorrang.</p>
-      <button class="btn wide" type="button" id="dnaImport">Brand DNA importeren</button>
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Brand DNA</h2></div>
+      <p class="sfoot">Your strategy guides new ideas, reels and captions. Specific instructions take priority.</p>
+      <button class="btn wide" type="button" id="dnaImport">Import Brand DNA</button>
       <input hidden type="file" id="dnaFile" accept=".json,application/json">
       <div id="brandForm"></div>
     </div>
     <div class="spage hidden" data-page="memory">
-      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Geheugen</h2></div>
-      <div id="memNewW" class="hidden"><h3 class="shead">Nieuw uit wat je insprak</h3><div class="sgroup" id="memNew"></div></div>
-      <h3 class="shead">Wat ik onthoud</h3>
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Memory</h2></div>
+      <div id="memNewW" class="hidden"><h3 class="shead">New from your recordings</h3><div class="sgroup" id="memNew"></div></div>
+      <h3 class="shead">What I remember</h3>
       <div class="sgroup"><div id="memList"></div>
-        <form id="memAdd" class="scell when"><input id="memIn" placeholder="Bijv. Raoul bouwt Pinscale." autocomplete="off" aria-label="Iets om te onthouden"><button class="btn small" type="submit">Voeg toe</button></form></div>
-      <p class="sfoot">Uit wat je inspreekt stel ik dingen voor om te onthouden. Ik gebruik alleen wat je bewaart, en alleen als het bij een post past. Wat bij Brand DNA onder Nooit gebruiken staat, komt nooit in je content.</p>
+        <form id="memAdd" class="scell when"><input id="memIn" placeholder="E.g. Raoul is building Pinscale." autocomplete="off" aria-label="Something to remember"><button class="btn small" type="submit">Add</button></form></div>
+      <p class="sfoot">I suggest memories from your recordings. I only use what you save, and only when it fits a post. Anything under Never use in Brand DNA is excluded from your content.</p>
     </div>
     <div class="spage hidden" data-page="results">
-      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Wat werkt</h2></div>
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>What works</h2></div>
       <div id="resBody"></div>
-      <div class="sgroup"><button class="srow sact" id="resGo" type="button">Haal mijn resultaten op</button></div>
-      <p class="sfoot" id="resFoot">Ik haal je laatste 30 posts op en vergelijk elke post met wat normaal is voor jou. Wat werkt, neem ik mee in je volgende ideeën en posts. Elke keer ophalen is één Apify-run.</p>
+      <div class="sgroup"><button class="srow sact" id="resGo" type="button">Fetch my results</button></div>
+      <p class="sfoot" id="resFoot">I fetch your latest 30 posts and compare each one with your baseline. I use what works in your next ideas and posts. Each refresh uses one Apify run.</p>
     </div>
     <div class="spage hidden" data-page="look">
-      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Huislook</h2></div>
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Brand look</h2></div>
       <div class="looklab">
         <div class="lkst" id="lookSt" role="tablist"></div>
         <p class="lkdesc" id="lookStDesc"></p>
-        <div class="lookwrap"><canvas id="lookPrev"></canvas><span id="lookWait" class="hint hidden">Je laatste 9 posts in deze stijl laden…</span></div>
+        <div class="lookwrap"><canvas id="lookPrev"></canvas><span id="lookWait" class="hint hidden">Loading your last 9 posts in this style…</span></div>
         <div class="sgroup slk"><div id="lookSl"></div></div>
-        <div class="voicerow"><button class="btn small ghost" id="lookReset" type="button">Standaard</button><button class="btn small primary" id="lookSave" type="button" disabled>Bewaar look</button></div>
+        <div class="voicerow"><button class="btn small ghost" id="lookReset" type="button">Default</button><button class="btn small primary" id="lookSave" type="button" disabled>Save look</button></div>
       </div>
-      <p class="sfoot">Eén stijl voor je hele feed: elke reel, carousel en template. Je volgende content krijgt hem; oude posts houden hun look; zet ze per post in je huislook met de knop bij die post.</p>
+      <p class="sfoot">One style for your entire feed: every reel, carousel and template. New content uses it; existing posts keep their look. Apply your brand look to older posts individually.</p>
     </div>
     <div class="spage hidden" data-page="font">
-      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Lettertype</h2></div>
-      <div class="sgroup"><div class="scell"><span class="sl"><b id="fontName">Noto Serif Condensed</b><small id="fontNote">standaard</small></span><span class="sbtns"><label class="btn small" style="cursor:pointer;white-space:nowrap">Toevoegen<input id="fontFile" type="file" accept=".otf,.ttf,font/otf,font/ttf" hidden></label></span></div></div>
-      <div class="sgroup" id="fontChoices"></div><p class="sfoot">Kies een lettertype voor nieuwe renders. Eigen .otf- en .ttf-bestanden blijven op je eigen server.</p>
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Font</h2></div>
+      <div class="sgroup"><div class="scell"><span class="sl"><b id="fontName">Noto Serif Condensed</b><small id="fontNote">default</small></span><span class="sbtns"><label class="btn small" style="cursor:pointer;white-space:nowrap">Add<input id="fontFile" type="file" accept=".otf,.ttf,font/otf,font/ttf" hidden></label></span></div></div>
+      <div class="sgroup" id="fontChoices"></div><p class="sfoot">Choose a font for new renders. Custom .otf and .ttf files stay on your own server.</p>
     </div>
     <div class="spage hidden" data-page="share">
-      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Uploaden via Delen</h2></div>
-      <div class="sgroup"><div class="scell"><span class="sl">Adres</span><span id="scUrl" class="sv wrap"></span></div>
-        <div class="scell"><span class="sl">Sleutel</span><button id="scKey" class="btn small" type="button">Kopieer</button></div></div>
-      <p class="sfoot">Voor de iPhone-opdracht <b>Naar Postmade</b>: deel foto's en video's vanuit Foto's direct naar je library.</p>
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Upload via Share</h2></div>
+      <div class="sgroup"><div class="scell"><span class="sl">Address</span><span id="scUrl" class="sv wrap"></span></div>
+        <div class="scell"><span class="sl">Key</span><button id="scKey" class="btn small" type="button">Copy</button></div></div>
+      <p class="sfoot">For the iPhone shortcut <b>To Postmade</b>: share photos and videos from Photos straight to your library.</p>
     </div>
     <div class="spage hidden" data-page="keys">
-      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Merk</button><h2>Verbindingen</h2></div>
+      <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Connections</h2></div>
       <div id="keys" class="sgroup"></div>
     </div>
-    <div class="dock hidden"><button id="brandSave" class="btn primary wide" disabled>Opslaan</button></div>
+    <div class="dock hidden"><button id="brandSave" class="btn primary wide" disabled>Save</button></div>
   </section>
 
   <nav class="nav">
@@ -276,74 +276,74 @@
 
 <!-- ITEM DETAIL -->
 <div id="sheet" class="sheet hidden">
-  <header class="sheet-top"><button id="sheetBack" class="back" aria-label="Terug">←</button><h2 id="sTitle"></h2><span id="sStatus" class="pill"></span></header>
+  <header class="sheet-top"><button id="sheetBack" class="back" aria-label="Back">←</button><h2 id="sTitle"></h2><span id="sStatus" class="pill"></span></header>
   <div id="sBody" class="sheet-body"></div>
 </div>
 
 <!-- INSPIRATIE POST -->
 <div id="sndSheet" class="sheet hidden" style="z-index:11">
-  <header class="sheet-top"><button id="sndBack" class="back" aria-label="Terug">←</button><h2>Kies je geluid</h2></header>
+  <header class="sheet-top"><button id="sndBack" class="back" aria-label="Back">←</button><h2>Choose your sound</h2></header>
   <div id="sndBody" class="sheet-body"></div>
 </div>
 <div id="inSheet" class="sheet hidden">
-  <header class="sheet-top"><button id="inBack" class="back" aria-label="Terug">←</button><h2 id="inTitle"></h2></header>
+  <header class="sheet-top"><button id="inBack" class="back" aria-label="Back">←</button><h2 id="inTitle"></h2></header>
   <div id="inBody" class="sheet-body"></div>
 </div>
 
 <!-- CLIP DETAIL -->
 <div id="viewer" class="pv hidden">
   <div class="pv-track" id="pvTrack"></div>
-  <header class="pv-top"><button id="pvClose" class="pv-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    <div class="pv-when" id="pvWhen"></div><button id="pvDel" class="pv-ic" aria-label="Verwijderen"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg></button></header>
+  <header class="pv-top"><button id="pvClose" class="pv-ic" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="pv-when" id="pvWhen"></div><button id="pvDel" class="pv-ic" aria-label="Delete"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg></button></header>
 </div>
 
-<div id="reveal" class="rv hidden" role="dialog" aria-label="Je post staat klaar"></div>
+<div id="reveal" class="rv hidden" role="dialog" aria-label="Your post is ready"></div>
 <div id="toast" class="toast"></div>
 <div id="editor" class="ed hidden">
-  <header class="ed-top"><button id="edBack" class="ed-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><div class="ed-heading"><b>Reel editor</b><span id="edStatus">Alle wijzigingen opgeslagen</span></div><span class="sp"></span><button id="edAI" class="ed-ai" type="button" aria-label="Reel met AI aanpassen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>AI edit</span></button>
-    <button id="edUndo" class="ed-ic" aria-label="Ongedaan maken"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
-    <button id="edRedo" class="ed-ic" aria-label="Opnieuw"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
-    <button id="edDone" class="btn small primary">Bewaar</button></header>
+  <header class="ed-top"><button id="edBack" class="ed-ic" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><div class="ed-heading"><b>Reel editor</b><span id="edStatus">All changes saved</span></div><span class="sp"></span><button id="edAI" class="ed-ai" type="button" aria-label="Edit reel with AI"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>AI edit</span></button>
+    <button id="edUndo" class="ed-ic" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
+    <button id="edRedo" class="ed-ic" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
+    <button id="edDone" class="btn small primary">Save</button></header>
   <div class="ed-stage"><div class="ed-frame" id="edFrame"><div class="ed-bg" id="edBg"></div><video id="edA" class="on" muted playsinline preload="auto"></video><video id="edB" muted playsinline preload="auto"></video>
     <div class="ed-vig"></div><div class="ed-guide"></div><div class="ed-text" id="edText"></div></div><audio id="edAudio" preload="auto"></audio></div>
-  <div class="ed-ctl"><span class="ed-time"><b id="edT">0,0</b> / <span id="edDur"></span></span>
-    <button id="edPlay" class="ed-playbtn" aria-label="Afspelen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></button>
-    <button id="edSound" class="ed-ic small hidden" aria-label="Geluid"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button></div>
+  <div class="ed-ctl"><span class="ed-time"><b id="edT">0.0</b> / <span id="edDur"></span></span>
+    <button id="edPlay" class="ed-playbtn" aria-label="Play"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></button>
+    <button id="edSound" class="ed-ic small hidden" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button></div>
   <div class="ed-tlw"><div class="ed-tl" id="edTl"><div class="ed-ruler" id="edRuler"></div><div class="ed-track" id="edShots"></div><div class="ed-track txt" id="edBlocks"></div></div><div class="ed-head"></div></div>
   <aside class="ed-sidebar"><div class="ed-context" id="edContext" aria-live="polite"></div>
   <div class="ed-panel hidden" id="edPanel"></div>
-  <nav class="ed-tools" id="edTools" aria-label="Reel bewerken"></nav></aside>
+  <nav class="ed-tools" id="edTools" aria-label="Edit reel"></nav></aside>
 </div>
 <div id="carEd" class="ed car hidden">
-  <header class="ed-top"><button id="cBack" class="ed-ic" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><div class="ed-heading"><b>Carousel editor</b><span id="cStatus">Alle wijzigingen opgeslagen</span></div><span class="sp"></span><button id="cAI" class="ed-ai" type="button" aria-label="Carousel met AI aanpassen"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>AI edit</span></button>
-    <button id="cUndo" class="ed-ic" aria-label="Ongedaan maken"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
-    <button id="cRedo" class="ed-ic" aria-label="Opnieuw"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
-    <button id="cDone" class="btn small primary">Bewaar</button></header>
+  <header class="ed-top"><button id="cBack" class="ed-ic" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><div class="ed-heading"><b>Carousel editor</b><span id="cStatus">All changes saved</span></div><span class="sp"></span><button id="cAI" class="ed-ai" type="button" aria-label="Edit carousel with AI"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span>AI edit</span></button>
+    <button id="cUndo" class="ed-ic" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
+    <button id="cRedo" class="ed-ic" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
+    <button id="cDone" class="btn small primary">Save</button></header>
   <div class="ed-stage c-stage"><div class="ed-frame c-frame" id="cFrame"><video id="cV" muted playsinline preload="auto"></video><img id="cLook" class="c-look" alt=""><div class="c-grid" id="cGrid"></div>
     <div class="ed-guide"></div><div class="ed-text" id="cText"></div></div></div>
   <div class="c-count" id="cCount"></div>
   <div class="c-strip" id="cStrip"></div>
   <aside class="ed-sidebar"><div class="ed-context" id="cContext" aria-live="polite"></div>
-  <div class="ed-groups" id="cGroups" aria-label="Bewerkingscategorieën"><button type="button" data-group="text" class="on">Tekst</button><button type="button" data-group="media">Beeld</button><button type="button" data-group="slide">Slide</button></div>
+  <div class="ed-groups" id="cGroups" aria-label="Editing categories"><button type="button" data-group="text" class="on">Text</button><button type="button" data-group="media">Visual</button><button type="button" data-group="slide">Slide</button></div>
   <div class="ed-panel hidden" id="cPanel"></div>
-  <nav class="ed-tools" id="cTools" aria-label="Carousel bewerken"></nav></aside>
+  <nav class="ed-tools" id="cTools" aria-label="Edit carousel"></nav></aside>
 </div>
 <div id="edAIOverlay" class="ed-ai-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="edAITitle"></div>
 <div id="edTextEd" class="ed-texted hidden">
-  <div class="ed-tx-top"><button id="edTxCancel" class="btn small ghost">Annuleer</button><button id="edTxOk" class="btn small primary">Gereed</button></div>
-  <textarea id="edTx" rows="4" placeholder="Typ je tekst"></textarea>
-  <p class="ed-tx-hint">Zet *sterretjes* om het stuk dat lime moet worden.</p>
+  <div class="ed-tx-top"><button id="edTxCancel" class="btn small ghost">Cancel</button><button id="edTxOk" class="btn small primary">Done</button></div>
+  <textarea id="edTx" rows="4" placeholder="Enter your text"></textarea>
+  <p class="ed-tx-hint">Use *asterisks* around text to highlight it in lime.</p>
 </div>
 <div id="edPick" class="sheet hidden" style="z-index:12">
-  <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Terug">←</button><h2 id="edPickTitle">Kies een clip</h2>
-    <label class="upload addbtn" aria-label="Uit je telefoon"><input type="file" id="pkFiles" accept="image/*,video/*"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="pkBtn"></span></label></header>
+  <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Back">←</button><h2 id="edPickTitle">Choose a clip</h2>
+    <label class="upload addbtn" aria-label="From your phone"><input type="file" id="pkFiles" accept="image/*,video/*"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="pkBtn"></span></label></header>
   <div id="edPickBody" class="sheet-body"></div>
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/swipeback.js?v=1"></script>
-<script src="/static/capture.js?v=5"></script>
-<script src="/static/app.js?v=66"></script>
-<script src="/static/editor.js?v=26"></script>
+<script src="/static/capture.js?v=6"></script>
+<script src="/static/app.js?v=67"></script>
+<script src="/static/editor.js?v=27"></script>
 </body>
 </html>

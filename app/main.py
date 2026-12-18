@@ -28,7 +28,7 @@ async def guard(req: Request, call_next):
 @app.post('/api/login')
 async def login(password: str = Form(...)):
     if config.APP_PASSWORD and not hmac.compare_digest(password, config.APP_PASSWORD):
-        raise HTTPException(401, 'Wachtwoord klopt niet')
+        raise HTTPException(401, 'Incorrect password')
     r = JSONResponse({'ok': True}); r.set_cookie('pm', _sign('ok'), max_age=3600 * 24 * 365, httponly=True, samesite='lax', secure=True)
     return r
 
@@ -121,9 +121,9 @@ def font_info():
 @app.post('/api/brand/font')
 async def font_upload(file: UploadFile = File(...)):
     ext = (file.filename or '').rsplit('.', 1)[-1].lower()
-    if ext not in ('otf', 'ttf'): raise HTTPException(400, 'Kies een .otf- of .ttf-bestand')
+    if ext not in ('otf', 'ttf'): raise HTTPException(400, 'Choose an .otf or .ttf file')
     data = await file.read(8_000_001)
-    if len(data) > 8_000_000: raise HTTPException(400, 'Bestand te groot')
+    if len(data) > 8_000_000: raise HTTPException(400, 'File too large')
     os.makedirs(render.CUSTOM, exist_ok=True)
     import tempfile
     key = hashlib.sha256(data).hexdigest()
@@ -136,7 +136,7 @@ async def font_upload(file: UploadFile = File(...)):
         if f.getlength('Sorry. I’m busy.') <= 0: raise ValueError
         f.getname()
     except Exception:
-        os.remove(tmp); raise HTTPException(400, 'Dit is geen bruikbaar lettertype')
+        os.remove(tmp); raise HTTPException(400, 'Invalid font file')
     try:
         if key not in render.font_paths():
             os.replace(tmp, os.path.join(render.CUSTOM, f'{key}.{ext}'))
@@ -148,9 +148,9 @@ async def font_upload(file: UploadFile = File(...)):
 async def font_select(req: Request):
     b = await req.json()
     key = b.get('id') if isinstance(b, dict) else None
-    if not isinstance(key, str): raise HTTPException(400, 'Kies een lettertype')
+    if not isinstance(key, str): raise HTTPException(400, 'Choose a font')
     try: render.select_font(key)
-    except ValueError: raise HTTPException(400, 'Onbekend lettertype')
+    except ValueError: raise HTTPException(400, 'Unknown font')
     return _font_info()
 
 @app.delete('/api/brand/font')
@@ -163,7 +163,7 @@ def font_delete():
 def font_file(preset: str = ''):
     """The uploaded font for the editor preview (behind the login, like everything under /api)."""
     p = render.preset_font(preset) if preset in render.CAPTION_STYLES else render.custom_font()
-    if not p: raise HTTPException(404, 'Geen eigen lettertype')
+    if not p: raise HTTPException(404, 'No custom font')
     return FileResponse(p, media_type='font/otf' if p.endswith('otf') else 'font/ttf', headers={'Cache-Control': 'private, max-age=31536000'})
 
 # ---------- Merk > Huislook: one colour setting for the whole feed (look.feed) ----------
@@ -213,7 +213,7 @@ def look_base(style: str = ''):
     from .engine import look
     st = style if style in look.STYLES else look.style_key()
     tiles = _feed_tiles()
-    if not tiles: raise HTTPException(404, 'Nog geen posts')
+    if not tiles: raise HTTPException(404, 'No posts yet')
     key = hashlib.sha1(json.dumps([tiles, look.LOOK_V, st, 'nograin', [os.path.getmtime(f) for f, _ in tiles]]).encode()).hexdigest()[:12]
     d = os.path.join(config.DATA, 'brand'); p = os.path.join(d, f'look-base-{st}-{key}.jpg')
     with _base_locks.setdefault(st, threading.Lock()):   # the startup warm-up and a request never build the same grid twice
@@ -243,7 +243,7 @@ async def voice_examples(req: Request):
     b = await req.json()
     try: h, txt = voice.fetch_own_posts(b.get('handle') or '')
     except ai.AIError as e: raise HTTPException(400, str(e))
-    except Exception as e: raise HTTPException(502, f'Ophalen mislukt: {str(e)[:200]}')
+    except Exception as e: raise HTTPException(502, f'Fetch failed: {str(e)[:200]}')
     return {'handle': h, 'examples': txt}
 
 @app.delete('/api/brand/edits')
@@ -281,7 +281,7 @@ def lib_strip(lid: str):
         tmp = out + f'.{os.getpid()}.tmp.jpg'
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vf', f'fps={STRIP_FPS},scale={STRIP_W}:{STRIP_H}:force_original_aspect_ratio=increase,crop={STRIP_W}:{STRIP_H},tile={n}x1',
                         '-frames:v', '1', '-q:v', '5', tmp], capture_output=True)
-        if not os.path.exists(tmp): raise HTTPException(500, 'Filmstrip mislukt')
+        if not os.path.exists(tmp): raise HTTPException(500, 'Filmstrip generation failed')
         os.replace(tmp, out)
     return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
 
@@ -338,7 +338,7 @@ def lib_light(lid: str, t: float = 1, w: int = 540):
     for g in (f"lut3d='{render.LUT_VIDEO}'", render.look.vf(c['file'], render.LUT_VIDEO)):   # film LUT only | light + film + house look
         r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{t:.2f}', '-i', c['file'], '-frames:v', '1', '-vf',
                             f"scale={w}:-2,{g}", '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
-        if not r.stdout: raise HTTPException(500, 'Frame mislukt')
+        if not r.stdout: raise HTTPException(500, 'Frame extraction failed')
         tiles.append(r.stdout)
     import io
     from PIL import Image
@@ -369,7 +369,7 @@ async def upload_chunk(uid: str = Form(...), offset: int = Form(...), last: int 
                        note: str = Form(''), data: UploadFile = File(...)):
     """Chunked upload: the iPhone home-screen app chokes on one big multipart request with large videos.
     The client sends ~8 MB slices in order; on the last one the file becomes a library clip."""
-    if not _UID.match(uid): raise HTTPException(400, 'Ongeldige upload')
+    if not _UID.match(uid): raise HTTPException(400, 'Invalid upload')
     part = os.path.join(config.UP, uid + '.part')
     have = os.path.getsize(part) if os.path.exists(part) else 0
     if offset == 0: have = 0
@@ -401,7 +401,7 @@ def _covered(g, total):
 @app.post('/api/library/part')
 async def upload_part(uid: str = Form(...), offset: int = Form(...), data: UploadFile = File(...)):
     """Parallel chunked upload: slices arrive in any order and are written at their own offset."""
-    if not _UID.match(uid) or offset < 0: raise HTTPException(400, 'Ongeldige upload')
+    if not _UID.match(uid) or offset < 0: raise HTTPException(400, 'Invalid upload')
     part = os.path.join(config.UP, uid + '.part')
     buf = await data.read()
     fd = os.open(part, os.O_WRONLY | os.O_CREAT, 0o644)
@@ -412,7 +412,7 @@ async def upload_part(uid: str = Form(...), offset: int = Form(...), data: Uploa
 
 @app.post('/api/library/done')
 def upload_done(uid: str = Form(...), total: int = Form(...), name: str = Form(''), note: str = Form('')):
-    if not _UID.match(uid): raise HTTPException(400, 'Ongeldige upload')
+    if not _UID.match(uid): raise HTTPException(400, 'Invalid upload')
     part = os.path.join(config.UP, uid + '.part')
     g = _got(uid)
     if not os.path.exists(part) or not _covered(g, total):
@@ -435,12 +435,12 @@ def shortcut_info():
 
 @app.post('/api/shortcut/upload')
 async def shortcut_upload(req: Request, file: UploadFile = File(...), note: str = Form('')):
-    if not hmac.compare_digest(req.headers.get('x-postmade-key', ''), shortcut_key()): raise HTTPException(401, 'Verkeerde sleutel')
+    if not hmac.compare_digest(req.headers.get('x-postmade-key', ''), shortcut_key()): raise HTTPException(401, 'Incorrect key')
     lid = db.new_id(); ext = os.path.splitext(file.filename or '')[1].lower()
     if not ext: ext = '.jpg' if (file.content_type or '').startswith('image') else '.mov'
     p = os.path.join(config.UP, lid + ext)
     with open(p, 'wb') as fh: shutil.copyfileobj(file.file, fh, 1024 * 1024)
-    if not os.path.getsize(p): os.remove(p); raise HTTPException(400, 'Leeg bestand')
+    if not os.path.getsize(p): os.remove(p); raise HTTPException(400, 'Empty file')
     db.put('library', lid, {'name': file.filename, 'upload': p, 'note': note, 'status': 'queued', 'via': 'shortcut'}); jobs.enqueue('ingest', lid)
     return {'id': lid}
 
@@ -476,7 +476,7 @@ def item_thumb(iid: str):
     if not os.path.exists(out):
         tmp = out + f'.{os.getpid()}.tmp.jpg'
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', v, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', tmp], capture_output=True)
-        if not os.path.exists(tmp): raise HTTPException(500, 'Thumbnail mislukt')
+        if not os.path.exists(tmp): raise HTTPException(500, 'Thumbnail generation failed')
         os.replace(tmp, out)
     return FileResponse(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
 
@@ -526,7 +526,7 @@ async def new_items(req: Request):
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
     fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
     if fx in ('textpost','talkinghead','btb','cinematic-bold','cinematic-film') and urls:
-        raise HTTPException(400, 'Dit sjabloon ondersteunt geen voorbeeldlink.')
+        raise HTTPException(400, 'This template does not support reference links.')
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
     if fx == 'textpost':   # Tekstpost: his words on one photo, with profile picture and @handle
@@ -544,15 +544,15 @@ async def new_items(req: Request):
     if speech or cinematic:
         fmt, mode, urls = 'reel', 'make', []
         if speech:
-            if not isinstance(b.get('clip'), dict) or not b['clip'].get('clip_id'): raise HTTPException(400, 'Kies de video waarin je praat')
+            if not isinstance(b.get('clip'), dict) or not b['clip'].get('clip_id'): raise HTTPException(400, 'Choose your talking video')
             if not text.strip(): text = 'Talking head'
     for u in urls:
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
-    if mode == 'remake' and not urls: raise HTTPException(400, 'Plak minstens één Instagram-link om na te maken')
-    if not text.strip() and not urls: raise HTTPException(400, 'Spreek iets in of plak een link')
+    if mode == 'remake' and not urls: raise HTTPException(400, 'Paste at least one Instagram link to recreate')
+    if not text.strip() and not urls: raise HTTPException(400, 'Record an idea or paste a link')
     if len(urls)>1 and mode!='remake':
-        raise HTTPException(400, 'Kies één voorbeeld of kies Namaken voor een post per link.')
+        raise HTTPException(400, 'Choose one reference, or Recreate for one post per link.')
     snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or cinematic) and fmt != 'carousel' else None
     pillar = strategy.normalize(jobs.brand(), b.get('pillar'))
     batches = [[u] for u in urls] if mode == 'remake' else [urls]
@@ -576,7 +576,7 @@ async def narration_preview(req: Request):
     except ai.AIError as e: raise HTTPException(400,str(e))
     except Exception as e:
         print('narration preview failed:',type(e).__name__,flush=True)
-        raise HTTPException(502,'AI-stem kon niet worden gegenereerd. Probeer straks opnieuw.')
+        raise HTTPException(502,'AI voice generation failed. Try again shortly.')
     return {'audio':media_url(path)}
 
 # ---------- trending sounds in his niche, suggested before a reel is made ----------
@@ -587,7 +587,7 @@ async def sounds_suggest(req: Request):
     b = await req.json()
     try: out = await asyncio.to_thread(sounds.suggest, jobs.brand(), (b.get('text') or '')[:4000])
     except inspo.InspoError as e: raise HTTPException(400, str(e))
-    return {'sounds': out, 'empty': None if out else 'Ik haal de trending geluiden van vandaag nu op. Probeer het over een paar minuten opnieuw, of maak hem zonder muziek.'}
+    return {'sounds': out, 'empty': None if out else 'Fetching trending sounds for today. Try again in a few minutes or create without music.'}
 
 @app.get('/api/sounds/library')
 def sounds_library():
@@ -597,14 +597,14 @@ def sounds_library():
 async def sound_preview(req: Request):
     b = await req.json()
     sid = str(b.get('id') or '')[:200]
-    if not sid or not await asyncio.to_thread(sounds.request_preview, sid): raise HTTPException(404, 'Geluid niet meer gevonden')
+    if not sid or not await asyncio.to_thread(sounds.request_preview, sid): raise HTTPException(404, 'Sound no longer available')
     return {'ok': True}
 
 @app.post('/api/sounds/favorite')
 async def sound_favorite(req: Request):
     b = await req.json()
     sid = str(b.get('id') or '')[:200]
-    if not sid or not await asyncio.to_thread(sounds.set_favorite, sid, bool(b.get('enabled'))): raise HTTPException(404, 'Geluid niet meer gevonden')
+    if not sid or not await asyncio.to_thread(sounds.set_favorite, sid, bool(b.get('enabled'))): raise HTTPException(404, 'Sound no longer available')
     return {'ok': True}
 
 @app.get('/api/sounds/audio')
@@ -619,7 +619,7 @@ def sounds_audio(ids: str = ''):
 # ---------- content partner: one follow-up question, many posts from one braindump ----------
 def _partner_text(b):
     t = (b.get('text') or '').strip()
-    if not t: raise HTTPException(400, 'Spreek eerst iets in')
+    if not t: raise HTTPException(400, 'Record something first')
     return t[:12000]
 
 @app.post('/api/partner/ask')
@@ -633,7 +633,7 @@ async def partner_ideas(req: Request):
     t = _partner_text(await req.json())
     try: ideas = await asyncio.to_thread(partner.ideas, jobs.brand(), t)
     except ai.AIError as e: raise HTTPException(502, str(e))
-    if not ideas: raise HTTPException(422, 'Ik haal hier maar één post uit. Maak hem gewoon met Maak het.')
+    if not ideas: raise HTTPException(422, 'This contains only one post idea. Use Create it instead.')
     return {'ideas': ideas}
 
 @app.get('/api/strategy')
@@ -666,7 +666,7 @@ async def partner_make(req: Request):
     """{text: the braindump, ideas: [chosen {title, format, hook, brief}]}: one normal post per idea."""
     b = await req.json(); dump = _partner_text(b)
     chosen = [x for x in (b.get('ideas') or []) if isinstance(x, dict) and str(x.get('brief') or '').strip()][:6]
-    if not chosen: raise HTTPException(400, 'Kies minstens één idee')
+    if not chosen: raise HTTPException(400, 'Choose at least one idea')
     ids = []
     for x in chosen:
         x = {'title': str(x.get('title') or 'Idee')[:60], 'format': x.get('format') if x.get('format') in ('reel', 'carousel') else 'reel',
@@ -706,10 +706,10 @@ async def knowledge_edit(note_id: str, req: Request):
     try:
         body = await req.json()
         if not isinstance(body, dict):
-            raise ValueError('Ongeldige notitie.')
+            raise ValueError('Invalid note.')
         return knowledge.update(note_id, body)
     except KeyError:
-        raise HTTPException(404, 'Notitie niet gevonden.')
+        raise HTTPException(404, 'Note not found.')
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 
@@ -718,7 +718,7 @@ def knowledge_delete(note_id: str):
     try:
         knowledge.delete(note_id)
     except KeyError:
-        raise HTTPException(404, 'Notitie niet gevonden.')
+        raise HTTPException(404, 'Note not found.')
     return {'ok': True}
 
 
@@ -730,7 +730,7 @@ def memory_list():
 @app.post('/api/memory')
 async def memory_add(req: Request):
     t = ((await req.json()).get('text') or '').strip()
-    if not t: raise HTTPException(400, 'Lege herinnering')
+    if not t: raise HTTPException(400, 'Empty memory')
     return db.put('memory', db.new_id(), {'text': t[:300], 'status': 'saved', 'when': time.strftime('%Y-%m-%d')})
 
 @app.patch('/api/memory/{mid}')
@@ -771,14 +771,14 @@ async def set_item_pillar(iid: str, req: Request):
     it = db.get('items', iid)
     if not it: raise HTTPException(404)
     if it.get('status') in ('queued', 'working', 'rendering'):
-        raise HTTPException(409, 'Wacht tot de post klaar is.')
+        raise HTTPException(409, 'Wait until the post is ready.')
     b = await req.json()
-    if not isinstance(b, dict): raise HTTPException(422, 'Ongeldige contentpijler.')
+    if not isinstance(b, dict): raise HTTPException(422, 'Invalid content pillar.')
     value = b.get('pillar')
     brand = jobs.brand()
     label = strategy.normalize(brand, value)
     if not isinstance(value, str) or (value.strip() and not label):
-        raise HTTPException(422, 'Kies een bestaande contentpijler.')
+        raise HTTPException(422, 'Choose an existing content pillar.')
     db.update('items', iid, pillar=label)
     return {'pillar': label}
 
@@ -831,7 +831,7 @@ async def edit_timeline(iid: str, req: Request):
     shots, t = [], 0.0
     for s in b.get('shots') or []:
         c = db.get('library', s.get('clip_id') or '')
-        if not c or c.get('status') not in jobs.USABLE: raise HTTPException(400, 'Een clip in je tijdlijn bestaat niet meer')
+        if not c or c.get('status') not in jobs.USABLE: raise HTTPException(400, 'A clip in your timeline no longer exists')
         ln = round(min(30.0, max(0.2, float(s.get('len', 1)))), 3)
         sh = {'t0': round(t, 3), 't1': round(t + ln, 3), 'clip_id': c['id'], 'start': round(max(0.0, float(s.get('start', 0))), 3)}
         sp = s.get('speed')
@@ -845,14 +845,14 @@ async def edit_timeline(iid: str, req: Request):
         a = {k: round(max(-1.0, min(1.0, float(v))), 3) for k, v in (s.get('adj') or {}).items() if k in ('b', 'c', 's', 'w') and v}
         if a: sh['adj'] = a
         shots.append(sh); t += ln
-    if not shots: raise HTTPException(400, 'Zet minstens één shot in je tijdlijn')
+    if not shots: raise HTTPException(400, 'Add at least one shot to your timeline')
     th = None
     if (it['plan'] or {}).get('template') == 'talkinghead':   # his voice follows the edited cuts
         from . import talkinghead
         th = dict(it['plan'].get('th') or {}, runs=talkinghead.after_edit(it['plan'], shots))
     dur = round(t, 3); blocks = []
     nv = (it.get('plan') or {}).get('narration')
-    if nv and abs(dur-float(nv['dur']))>.12: raise HTTPException(400,'De voice-over bepaalt de lengte van deze reel. Houd de totale duur gelijk.')
+    if nv and abs(dur-float(nv['dur']))>.12: raise HTTPException(400,'The voice-over determines the length of this reel. Keep the total duration unchanged.')
     for x in b.get('blocks') or []:
         lines = [l for l in (x.get('lines') or []) if l.strip()]
         t0 = max(0.0, min(dur, float(x.get('t0', 0)))); t1 = max(0.0, min(dur, float(x.get('t1', dur))))
@@ -883,7 +883,7 @@ async def edit_slides(iid: str, req: Request):
     if not it or it.get('kind') != 'carousel' or not it.get('plan'): raise HTTPException(404)
     def ok(cid):
         c = db.get('library', cid or '')
-        if not c or c.get('status') not in jobs.USABLE: raise HTTPException(400, 'Een foto in je carousel bestaat niet meer')
+        if not c or c.get('status') not in jobs.USABLE: raise HTTPException(400, 'A photo in your carousel no longer exists')
         return c
     slides = []
     for s in (b.get('slides') or [])[:20]:
@@ -919,7 +919,7 @@ async def edit_slides(iid: str, req: Request):
         for k in jobs.BTB_KEYS:   # Behind The Build: layout, contents word, title and date line stay with their slide
             if isinstance(s.get(k), str) and s[k].strip(): sl[k] = s[k].strip()[:80]
         slides.append(sl)
-    if not slides: raise HTTPException(400, 'Een carousel heeft minstens één slide nodig')
+    if not slides: raise HTTPException(400, 'A carousel needs at least one slide')
     p = it['plan']; p['slides'] = slides
     if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True))
@@ -930,10 +930,10 @@ async def edit_slides(iid: str, req: Request):
 @app.post('/api/items/{iid}/feedback')
 async def feedback(iid: str, req: Request):
     b = await req.json()
-    if not (b.get('text') or '').strip(): raise HTTPException(400, 'Lege feedback')
+    if not (b.get('text') or '').strip(): raise HTTPException(400, 'Empty feedback')
     it = db.get('items', iid)
-    if not it or not it.get('plan'): raise HTTPException(404, 'Geen bewerkbare post')
-    if it.get('status') in ('queued','working','rendering'): raise HTTPException(409, 'Nog bezig')
+    if not it or not it.get('plan'): raise HTTPException(404, 'No editable post')
+    if it.get('status') in ('queued','working','rendering'): raise HTTPException(409, 'Still processing')
     jobs.enqueue('revise', iid, feedback=b['text']); return {'ok': True}
 
 def _relookable(it):
@@ -942,18 +942,18 @@ def _relookable(it):
 @app.post('/api/items/{iid}/relook')
 def relook(iid: str):
     it = db.get('items', iid)
-    if not _relookable(it): raise HTTPException(400, 'Deze post kan nu niet opnieuw gemaakt worden')
+    if not _relookable(it): raise HTTPException(400, 'This post cannot be rendered again right now')
     jobs.enqueue('render', iid, relook=True); return {'ok': True}
 
 @app.post('/api/items/{iid}/retry')
 def retry(iid: str, source: str = ''):
     it = db.get('items', iid)
-    if not it: raise HTTPException(404, 'Post niet gevonden')
-    if it.get('status') in ('queued','working','rendering'): raise HTTPException(409, 'Nog bezig')
+    if not it: raise HTTPException(404, 'Post not found')
+    if it.get('status') in ('queued','working','rendering'): raise HTTPException(409, 'Still processing')
     if source == 'library':
         request = dict(it.get('request') or {})
         if it.get('status') != 'error' or it.get('plan') or request.get('effect') not in render.CAPTION_STYLES:
-            raise HTTPException(400, 'Maak een nieuwe reel om de bron te wijzigen')
+            raise HTTPException(400, 'Create a new reel to change the source')
         request.pop('clip', None); request['source'] = 'library'; request['format'] = 'reel'
         db.update('items', iid, request=request)
         jobs.enqueue('create', iid)
@@ -978,8 +978,8 @@ def inspo_feed():
 
 @app.post('/api/inspo/refresh')
 def inspo_refresh():
-    if not inspo.accounts(): raise HTTPException(400, 'Voeg eerst een account toe')
-    if not config.APIFY_TOKEN: raise HTTPException(400, 'APIFY_TOKEN ontbreekt in Railway Variables')
+    if not inspo.accounts(): raise HTTPException(400, 'Add an account first')
+    if not config.APIFY_TOKEN: raise HTTPException(400, 'APIFY_TOKEN is missing from Railway Variables')
     if not inspo.busy(): inspo.refresh_bg()
     return {'ok': True}
 
@@ -1023,8 +1023,8 @@ async def inspo_want(req: Request):
 
 @app.post('/api/inspo/discover')
 def inspo_discover():
-    if not inspo.terms(): raise HTTPException(400, 'Voeg eerst een hashtag toe')
-    if not config.APIFY_TOKEN: raise HTTPException(400, 'APIFY_TOKEN ontbreekt in Railway Variables')
+    if not inspo.terms(): raise HTTPException(400, 'Add a hashtag first')
+    if not config.APIFY_TOKEN: raise HTTPException(400, 'APIFY_TOKEN is missing from Railway Variables')
     inspo.discover_bg(); return {'ok': True}
 
 # ---------- Viral Search: on-demand public reel research ----------
@@ -1040,7 +1040,7 @@ async def viral_search(req: Request):
 @app.get('/api/viral/search/{search_id}')
 def viral_search_status(search_id: str):
     result=viral.get_search(search_id)
-    if not result: raise HTTPException(404,'Zoekopdracht niet gevonden.')
+    if not result: raise HTTPException(404,'Search not found.')
     return result
 
 @app.get('/api/viral/analysis/{code}')
@@ -1051,14 +1051,14 @@ def viral_analysis_status(code: str):
 async def viral_analysis(req: Request):
     body=await req.json()
     if not isinstance(body,dict) or not isinstance(body.get('search_id'),str) or not isinstance(body.get('code'),str):
-        raise HTTPException(422,'Ongeldige reel.')
+        raise HTTPException(422,'Invalid reel.')
     try: return viral.start_analysis(body['search_id'],body['code'])
     except viral.ViralError as e: raise HTTPException(400,str(e))
 
 @app.post('/api/viral/script/{code}')
 async def viral_script(code: str, req: Request):
     body=await req.json()
-    if not isinstance(body,dict): raise HTTPException(422,'Ongeldige invalshoek.')
+    if not isinstance(body,dict): raise HTTPException(422,'Invalid angle.')
     try: return viral.start_script(code,body.get('angle',''),jobs.brand())
     except viral.ViralError as e: raise HTTPException(400,str(e))
 
@@ -1066,7 +1066,7 @@ async def viral_script(code: str, req: Request):
 @app.post('/api/items/{iid}/schedule')
 async def schedule(iid: str, req: Request):
     b = await req.json(); it = db.get('items', iid)
-    if not it or not it.get('outputs'): raise HTTPException(400, 'Nog niets gerenderd')
+    if not it or not it.get('outputs'): raise HTTPException(400, 'Nothing rendered yet')
     db.update('items', iid, publish={'status': 'planned', 'at': float(b['at'])}); return _item_view(db.get('items', iid))
 
 @app.post('/api/items/{iid}/unschedule')

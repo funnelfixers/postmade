@@ -85,15 +85,15 @@ def _ensure_ref_audio(item_id, it):
         post = instagram.fetch(ref['url']); folder = os.path.join(config.REF, post['_code'])
         ref = dict(ref, audio_src=instagram.download_audio(post, folder))
         ref['audio'] = refs.ref_audio(ref, folder)
-        if ref['audio']: db.update('items', item_id, ref=ref); log(item_id, 'Geluid van het voorbeeld opgehaald')
+        if ref['audio']: db.update('items', item_id, ref=ref); log(item_id, 'Reference audio fetched')
     except Exception: traceback.print_exc()
     return ref
 
 def _fetch_ref(item_id, url):
     """The example, fetched and analysed. Usually already done while he was talking (refs.prefetch), or by an earlier item."""
-    if refs.status(url) != 'ready': log(item_id, 'Voorbeeld bekijken')
+    if refs.status(url) != 'ready': log(item_id, 'Analyzing reference')
     ref, ready = refs.get(url)
-    log(item_id, f'Voorbeeld {"stond al klaar" if ready else "bekeken"}: @{ref.get("owner", "")} ({ref["kind"]})')
+    log(item_id, f'Voorbeeld {"already prepared" if ready else "analyzed"}: @{ref.get("owner", "")} ({ref["kind"]})')
     return dict(refs.fresh_cuts(dict(ref)))
 
 def _ref_text_form(p, kind, ref):
@@ -426,14 +426,14 @@ def create(item_id, **_):
             ref, ex = None, ''
             if req.get('urls'):   # look at the example for real (e.g. picked from Inspiratie), not just its link
                 try: ref = _fetch_ref(item_id, req['urls'][0]); ex = '\n\nUse this example post as inspiration (structure, hook, pacing), told with Raoul\'s own story:\n' + planner._ref_text(ref)
-                except Exception as e: log(item_id, f'Voorbeeld niet bekeken: {str(e)[:200]}'); ex = '\nExample links: ' + ' '.join(req['urls'])
+                except Exception as e: log(item_id, f'Reference not analyzed: {str(e)[:200]}'); ex = '\nExample links: ' + ' '.join(req['urls'])
             c = planner.concept(b, req.get('text', '') + ex)
-            if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
+            if voice.has_voice(b): log(item_id, 'Matching your voice')
             c = voice.polish(b, 'concept', c, req.get('text', ''))
             c['caption'], c['hashtags'] = split_tags(c.get('caption'), c.get('hashtags'))
             db.update('items', item_id, status='ready', pending=None, kind='concept', concept=c, ref=ref, title=c.get('title', 'Concept'), pillar=_post_pillar(item_id, b, c.get('pillar')),
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
-            log(item_id, 'Concept klaar'); return
+            log(item_id, 'Concept ready'); return
         if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
         if req.get('effect') == 'textpost': return _create_textpost(item_id, b, req)
         cinematic = req.get('effect') if req.get('effect') in render.CAPTION_STYLES else None
@@ -442,29 +442,29 @@ def create(item_id, **_):
         ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
-            try: log(item_id, 'Tekst van het voorbeeld opmeten'); ref = refs.reanalyse(req['urls'][0])
+            try: log(item_id, 'Measuring reference text'); ref = refs.reanalyse(req['urls'][0])
             except Exception: traceback.print_exc()
         if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
         else:
             kind = req.get('format')
             if kind in (None, 'auto'):
                 kind = studio.format_for(req.get('text') or '', planner.catalog(), rk)
-                log(item_id, 'Automatisch gekozen: ' + kind)
+                log(item_id, 'Automatically selected: ' + kind)
         post = kind == 'carousel' and rk == 'photo'   # one image, like the example: an Instagram post, not a carousel
         db.update('items', item_id, kind=kind, ref=ref, post=post)
         narr = None
         if cinematic and req.get('source') == 'voiceover':
-            log(item_id, 'AI-voice-over maken en woorden timen')
+            log(item_id, 'Creating AI voice-over and timing words')
             narr = narration.prepare(item_id, req.get('text',''), req.get('narration_voice','cedar'))
         snd, sinfo = None, None
         if req.get('sound') and kind == 'reel' and not ref:   # a trending sound he picked on Maak: the reel is cut on that music
             try:
-                log(item_id, f'Geluid ophalen: {req["sound"].get("song") or "trending sound"}')
+                log(item_id, f'Fetching sound: {req["sound"].get("song") or "trending sound"}')
                 snd = sounds.audio_for(req['sound'], log=lambda m: print(m, flush=True))
                 if snd: sinfo = sounds.info(snd) | {'song': req['sound'].get('song'), 'artist': req['sound'].get('artist')}
-                else: log(item_id, 'Geluid niet gevonden: reel zonder muziek-timing (kies het geluid zelf in Instagram)')
-            except Exception as e: traceback.print_exc(); log(item_id, 'Geluid niet opgehaald: ' + str(e)[:160])
-        log(item_id, f'Plan maken ({kind})')
+                else: log(item_id, 'Sound not found: reel has no music timing (choose the sound in Instagram)')
+            except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
+        log(item_id, f'Creating plan ({kind})')
         p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None)
         if narr: narration.fit_plan(p, narr, cinematic)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
@@ -485,7 +485,7 @@ def create(item_id, **_):
             except Exception: traceback.print_exc()
         elif kind == 'reel' and snd and not narr:
             if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])   # never longer than the sound
-            try: _beat_timing(p, snd); log(item_id, f'Cuts op de beat van het geluid ({sinfo.get("bpm") or "?"} BPM)')
+            try: _beat_timing(p, snd); log(item_id, f'Cuts aligned to the beat ({sinfo.get("bpm") or "?"} BPM)')
             except Exception: traceback.print_exc()
         if kind == 'reel':
             try: _whole_plan(p, ref, exact)
@@ -501,7 +501,7 @@ def create(item_id, **_):
             try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
             except Exception: traceback.print_exc()
         if not exact and not narr:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
-            if voice.has_voice(b): log(item_id, 'In jouw stem zetten' + (' (beelden renderen tegelijk)' if pre else ''))
+            if voice.has_voice(b): log(item_id, 'Matching your voice' + (' (rendering visuals in parallel)' if pre else ''))
             p = voice.polish(b, kind, p, req.get('text', ''))
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if pre: pre.join()
@@ -510,7 +510,7 @@ def create(item_id, **_):
         db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
         do_render(item_id)
     except Exception as e:
-        db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
+        db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Error: ' + str(e)[:300]); traceback.print_exc()
 
 def _cinematic_library_style(p, style, preserve_layout=False):
     """Style only: the normal library planner, music timing and editor remain in charge."""
@@ -532,14 +532,14 @@ def _create_btb(item_id, b, req):
     """Behind The Build: this week's issue as a magazine carousel (cover, chapters, outro). Links are not used."""
     import datetime
     y, w, _ = datetime.date.today().isocalendar()
-    db.update('items', item_id, kind='carousel'); log(item_id, f'Behind The Build maken (week {w})')
+    db.update('items', item_id, kind='carousel'); log(item_id, f'Creating Behind The Build (week {w})')
     p = planner.plan_btb(b, req.get('text', ''), w, y)
     h = (b.get('ig_handle') or '').strip().lstrip('@')
     p.update(template='btb', week=w, year=y, handle='@' + h if h else '')
     p['slides'] = [s for s in p.get('slides') or [] if s.get('grid')][:12]
-    if len(p['slides']) < 3: raise ai.AIError('Te weinig beelden voor een Behind The Build. Upload eerst de foto\'s en video\'s van deze week.')
+    if len(p['slides']) < 3: raise ai.AIError('Not enough visuals for Behind The Build. Upload photos and videos from this week first.')
     _prog(item_id, p)
-    if voice.has_voice(b): log(item_id, 'In jouw stem zetten')
+    if voice.has_voice(b): log(item_id, 'Matching your voice')
     p = voice.polish(b, 'carousel', p, req.get('text', ''))
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     voice.remember_draft(item_id, 'carousel', p)
@@ -551,14 +551,14 @@ def _create_textpost(item_id, b, req):
     Claude only writes the caption; the words on the image stay his."""
     db.update('items', item_id, kind='carousel', post=True)
     paras = [x.strip() for x in re.split(r'\n\s*\n|\n', req.get('text', '')) if x.strip()]
-    if not paras: raise ai.AIError('Typ de tekst voor je post')
+    if not paras: raise ai.AIError('Enter the text for your post')
     bg = req.get('bg') or {}
     c = _clip(bg.get('clip_id')) or next((x for x in (_clip(v['id']) for v in planner.catalog() if v.get('type') == 'photo') if x), None)
-    if not c: raise ai.AIError('Kies een achtergrondfoto (of upload er een in je library)')
+    if not c: raise ai.AIError('Choose a background photo (or upload one to your library)')
     t = float(bg['t']) if bg.get('t') is not None else (0.0 if c.get('kind') == 'photo' else float((c.get('best') or {}).get('s') or 0))
-    log(item_id, 'Profielfoto ophalen')
+    log(item_id, 'Fetching profile photo')
     prof = instagram.own_profile(b.get('ig_handle') or '')
-    log(item_id, 'Caption schrijven')
+    log(item_id, 'Writing caption')
     try: cap = planner.caption_textpost(b, '\n'.join(paras))
     except Exception: traceback.print_exc(); cap = {}
     p = {'template': 'textpost', 'kind': 'carousel', 'title': re.sub(r'\*', '', paras[0])[:60],
@@ -573,15 +573,15 @@ def _create_talkinghead(item_id, b, req):
     from . import talkinghead
     db.update('items', item_id, kind='reel')
     c = _clip((req.get('clip') or {}).get('clip_id'))
-    if not c: raise ai.AIError('De gekozen video staat niet meer in je library')
-    if c.get('kind') == 'photo': raise ai.AIError('Kies een video, geen foto')
+    if not c: raise ai.AIError('The selected video is no longer in your library')
+    if c.get('kind') == 'photo': raise ai.AIError('Choose a video, not a photo')
     if not (c.get('audio') and os.path.exists(c['audio'])):
-        raise ai.AIError('Deze video heeft geen geluid in je library. Upload hem opnieuw: sinds vandaag bewaar ik het geluid van nieuwe uploads.')
+        raise ai.AIError('This video has no audio in your library. Upload it again; new uploads preserve audio.')
     _prog(item_id, {'shots': [{'clip_id': c['id']}]})
-    log(item_id, 'Luisteren wat je zegt (Whisper)')
+    log(item_id, 'Transcribing your speech (Whisper)')
     tr = talkinghead.transcript(c)
-    if not tr or not tr.get('words'): raise ai.AIError('Ik hoor geen woorden in deze video')
-    log(item_id, f'Montage maken: stiltes en dubbele takes eruit, ondertiteling, zooms ({len(tr["words"])} woorden)')
+    if not tr or not tr.get('words'): raise ai.AIError('No speech detected in this video')
+    log(item_id, f'Editing: removing silence and duplicate takes, adding captions and zooms ({len(tr["words"])} words)')
     note = (req.get('text') or '').strip(); note = '' if note == 'Talking head' else note
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'))
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
@@ -594,14 +594,14 @@ FX_V = 2   # silhouette v2: several people from the library take turns as the wi
 def _pick_matte(item_id, p):
     """Silhouette effect: the library videos whose person becomes the window the reel plays through."""
     from .engine import effects
-    if not effects.available(): log(item_id, 'Silhouet-effect is niet beschikbaar op de server'); return
-    log(item_id, 'Silhouet zoeken in je library')
+    if not effects.available(): log(item_id, 'Silhouette effect is unavailable on the server'); return
+    log(item_id, 'Finding silhouettes in your library')
     lib = [dict(c, file=x['file']) for c in planner.catalog() for x in [_clip(c['id'])] if x and c.get('type') != 'photo']
     try: ms = effects.pick_mattes(lib)
     except Exception: traceback.print_exc(); ms = []
-    if not ms: log(item_id, 'Geen clip met een duidelijk silhouet gevonden: reel zonder effect'); return
+    if not ms: log(item_id, 'No clip with a clear silhouette found: creating reel without effect'); return
     p['effect'] = {'kind': 'silhouette', 'v': FX_V, 'mattes': ms}
-    log(item_id, f'Silhouet: {len(ms)} clips met jou erin')
+    log(item_id, f'Silhouette: {len(ms)} clips featuring you')
 
 def _clip(cid):
     c = db.get('library', cid)
@@ -649,7 +649,7 @@ def engine_plan(it):
             if p.get('caption_style') == 'cinematic-film': e['cinema'] = True
             if not e.get('fit'): e['fit'] = auto_fit(c)
             shots.append(e)
-        if not shots: raise RuntimeError('Geen bruikbare clips in het plan')
+        if not shots: raise RuntimeError('No usable clips in the plan')
         shots[-1]['t1'] = dur
         blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': b.get('y'),
                    'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx'), 'reveal': b.get('reveal')} for b in p.get('blocks', []) if b.get('lines')]
@@ -671,7 +671,7 @@ def engine_plan(it):
         return out
     if p.get('template') == 'textpost':   # one photo with his words, profile picture and @handle
         s = (p.get('slides') or [{}])[0]; c = _clip(s.get('clip_id'))
-        if not c: raise RuntimeError('De achtergrondfoto staat niet meer in je library')
+        if not c: raise RuntimeError('The background photo is no longer in your library')
         sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
         out = {'template': 'textpost', 'slides': [sl], **{k: p.get(k) for k in ('name', 'handle', 'avatar')}}
         prof = instagram.own_profile(brand().get('ig_handle') or '')   # his Instagram name from Merk wins, also for posts made before he filled it in (cached)
@@ -683,7 +683,7 @@ def engine_plan(it):
             g = [{'clip': c['file'], 't': min(float(x.get('t', 0)), max(0, c['dur'] - 0.1)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py')}
                  for x in (s.get('grid') or ([{'clip_id': s['clip_id'], 't': s.get('t', 0)}] if s.get('clip_id') else [])) for c in [_clip(x.get('clip_id'))] if c]
             if g: slides.append({'grid': g, 'lines': s.get('lines') or [], 'layers': layers_of(s), 'size': size, **{k: s[k] for k in BTB_KEYS if s.get(k)}})
-        if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
+        if not slides: raise RuntimeError('No usable photos in the plan')
         return {'template': 'btb', 'slides': slides, **{k: p[k] for k in ('week', 'year', 'handle', 'issue_title') if p.get(k)}}
     slides = []
     for pi, s in enumerate(p['slides'][:20]):
@@ -696,7 +696,7 @@ def engine_plan(it):
             c = _clip(s.get('clip_id'))
             if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'),
                                  **{k: s[k] for k in FRAMING if s.get(k) is not None}})
-    if not slides: raise RuntimeError('Geen bruikbare foto\'s in het plan')
+    if not slides: raise RuntimeError('No usable photos in the plan')
     return {'slides': slides}
 
 _base_locks = {}
@@ -729,7 +729,7 @@ def _beat_backfill(item_id, it):
     if not mus: return it
     try: _beat_timing(p, mus, _ref_cuts(ref) if mus == ref.get('audio') else None)
     except Exception: traceback.print_exc(); return it
-    log(item_id, 'Cuts op de beat gezet')
+    log(item_id, 'Cuts aligned to the beat')
     return db.update('items', item_id, plan=p)
 
 def do_render(item_id, relook=False, **_):
@@ -742,7 +742,7 @@ def do_render(item_id, relook=False, **_):
                 r2 = refs.fresh_cuts(it['ref'])
                 if r2 is not it['ref']:
                     p0 = dict(it.get('plan') or {}); p0['beat_v'] = 0   # a reel on its sound is timed again on the full set of cuts
-                    it = db.update('items', item_id, ref=r2, plan=p0); log(item_id, f'Cuts van het voorbeeld opnieuw gemeten: {len(r2["analysis"]["cuts"])}')
+                    it = db.update('items', item_id, ref=r2, plan=p0); log(item_id, f'Reference cuts measured again: {len(r2["analysis"]["cuts"])}')
             except Exception: traceback.print_exc()
         if not relook: it = _beat_backfill(item_id, it)
         th = (it.get('plan') or {}).get('template') == 'talkinghead'
@@ -756,7 +756,7 @@ def do_render(item_id, relook=False, **_):
                 if len(p['shots']) != n0 or old_v != START_V: _fresh_clips(p)
                 if len(p['shots']) != n0 or [x.get('clip_id') for x in p['shots']] != ids0 or old_v != START_V:
                     p['start_v'] = START_V
-                    log(item_id, f'Plan aangevuld: {n0} -> {len(p["shots"])} shots'); it = db.update('items', item_id, plan=p)
+                    log(item_id, f'Plan completed: {n0} -> {len(p["shots"])} shots'); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
         if not relook and (it.get('request') or {}).get('effect') == 'silhouette' and it.get('plan') and ((it['plan'].get('effect') or {}).get('v') or 1) < FX_V:
             try: p = it['plan']; _pick_matte(item_id, p); it = db.update('items', item_id, plan=p)
@@ -766,7 +766,7 @@ def do_render(item_id, relook=False, **_):
         ep = engine_plan(it); L = lambda m: log(item_id, m)
         if it['kind'] == 'reel':
             key = render.base_key(ep); have = os.path.exists(os.path.join(config.OUT, item_id, f'base-{key}.mp4'))
-            L(f'Tekst over de beelden (v{v})' if have else f'Reel renderen (v{v})')
+            L(f'Applying text to visuals (v{v})' if have else f'Rendering reel (v{v})')
             base = ensure_base(item_id, ep)
             voice_snd = None
             if th:
@@ -779,10 +779,10 @@ def do_render(item_id, relook=False, **_):
                         p0['th']['v'] = 2; it = db.update('items', item_id, plan=p0); ep = engine_plan(it)
                     except Exception: traceback.print_exc()
                 voice_snd = talkinghead.audio_for(item_id, it['plan'])
-                if not voice_snd: L('Geluid van de video niet gevonden: reel zonder stem')
+                if not voice_snd: L('Video sound not found: reel without voice')
             elif (it.get('plan') or {}).get('narration'):
                 voice_snd = it['plan']['narration'].get('file')
-                if not voice_snd or not os.path.isfile(voice_snd): raise ai.AIError('Voice-overbestand ontbreekt; maak de reel opnieuw')
+                if not voice_snd or not os.path.isfile(voice_snd): raise ai.AIError('Voice-over file missing; recreate the reel')
             silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), voice_snd, log=lambda m: None, base=base)
             out = {'video': silent}
             ref = _ensure_ref_audio(item_id, it) if not th else {}
@@ -799,15 +799,15 @@ def do_render(item_id, relook=False, **_):
                                 '-map','0:v','-map','[a]','-c:v','copy','-c:a','aac','-b:a','192k','-shortest',prev],
                                 capture_output=True, timeout=120)
                             if result.returncode == 0 and os.path.exists(prev): out['preview'] = prev
-                            else: L('Muziekvoorbeeld niet gelukt; je stem blijft beschikbaar')
-                        else: L('Geluid niet gevonden: voeg het toe in Instagram')
-                    except Exception: traceback.print_exc(); L('Muziekvoorbeeld niet beschikbaar; je stem blijft beschikbaar')
+                            else: L('Music preview failed; your voice remains available')
+                        else: L('Sound not found: add it in Instagram')
+                    except Exception: traceback.print_exc(); L('Music preview unavailable; your voice remains available')
             elif mus:
                 prev = os.path.join(folder, 'reel-preview.mp4')
                 os.system(f"ffmpeg -v error -y -i '{silent}' -i '{mus}' -map 0:v -map 1:a -c:v copy -c:a aac -shortest '{prev}'")
                 if os.path.exists(prev): out['preview'] = prev
         else:
-            L(f'Carousel renderen (v{v})')
+            L(f'Rendering carousel (v{v})')
             cdir = os.path.join(folder, 'zonder-tekst')
             files = render.render_carousel(ep, folder, log=lambda m: None, clean=cdir)
             zp = os.path.join(folder, 'carousel.zip')
@@ -826,7 +826,7 @@ def do_render(item_id, relook=False, **_):
             if got: it = db.update('items', item_id, plan=it['plan'])
         # write back the text positions the engine chose, so the editor shows them
         db.update('items', item_id, status='ready', pending=None, version=v, outputs=out, engine=ep, error=None, look=lk)
-        L('Klaar')
+        L('Ready')
         if it['kind'] == 'reel':
             from . import diag; threading.Thread(target=diag.base_report, args=(item_id,), daemon=True).start()
         if it['kind'] == 'reel':   # same reel without text (vignette and grain stay), for your own or Instagram's captions
@@ -836,12 +836,12 @@ def do_render(item_id, relook=False, **_):
                 if cur and cur.get('version') == v: db.update('items', item_id, outputs={**(cur.get('outputs') or {}), 'clean': clean})
             except Exception: traceback.print_exc()
     except Exception as e:
-        db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout bij renderen: ' + str(e)[:300]); traceback.print_exc()
+        db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Render error: ' + str(e)[:300]); traceback.print_exc()
 
 def do_revise(item_id, feedback='', **_):
     it = db.get('items', item_id)
     try:
-        db.update('items', item_id, status='working'); log(item_id, 'Feedback verwerken: ' + feedback[:120])
+        db.update('items', item_id, status='working'); log(item_id, 'Processing feedback: ' + feedback[:120])
         p = planner.revise(brand(), it, feedback)
         old = it.get('plan') or {}
         if old.get('template') == 'textpost':   # the template, profile picture and @handle are not Claude's to drop
@@ -863,7 +863,7 @@ def do_revise(item_id, feedback='', **_):
                   feedback=(it.get('feedback') or []) + [feedback])
         do_render(item_id)
     except Exception as e:
-        db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Fout: ' + str(e)[:300]); traceback.print_exc()
+        db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Error: ' + str(e)[:300]); traceback.print_exc()
 
 # ---------- publishing ----------
 def split_tags(caption, hashtags=None):
@@ -901,7 +901,7 @@ def worker(q=Q):
         except Exception:
             traceback.print_exc()
             if kind != 'ingest' and db.get('items', id):
-                db.update('items', id, status='error', error='Verwerking onderbroken. Probeer opnieuw.')
+                db.update('items', id, status='error', error='Processing interrupted. Try again.')
         finally:
             studio.local.item = None
             q.task_done()

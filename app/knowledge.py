@@ -15,21 +15,21 @@ MAX_NOTES = 8
 
 def validate(data):
     if not isinstance(data, dict):
-        raise ValueError('Ongeldige notitie.')
+        raise ValueError('Invalid note.')
     text = data.get('text')
     if not isinstance(text, str) or not text.strip():
-        raise ValueError('Schrijf of spreek eerst iets in.')
+        raise ValueError('Write or record something first.')
     if len(text.strip()) > MAX_TEXT:
-        raise ValueError(f'Een notitie mag maximaal {MAX_TEXT} tekens bevatten.')
+        raise ValueError(f'A note can contain up to {MAX_TEXT} characters.')
     kind = data.get('kind', 'day')
     if kind not in KINDS:
-        raise ValueError('Kies een categorie.')
+        raise ValueError('Choose a category.')
     topic = data.get('topic', '')
     if not isinstance(topic, str) or len(topic.strip()) > 100:
-        raise ValueError('Onderwerp mag maximaal 100 tekens bevatten.')
+        raise ValueError('Topic can contain up to 100 characters.')
     use = data.get('use_for_content', False)
     if not isinstance(use, bool):
-        raise ValueError('Ongeldige keuze voor gebruik in content.')
+        raise ValueError('Invalid choice for use in content.')
     return {'text': text.strip(), 'kind': kind, 'topic': topic.strip(), 'use_for_content': use}
 
 

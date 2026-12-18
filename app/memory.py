@@ -8,7 +8,7 @@ EXTRACT = """You keep a small memory of a creator's life so later posts can conn
 the facts worth remembering for weeks: ongoing situations, projects, people in his life (by role, e.g. "his daughter"),
 milestones, decisions, plans, recurring struggles. Skip one-off details of a single post, opinions about content, style
 wishes, and anything already in KNOWN or covered by NEVER USE. Never guess or add detail he did not say.
-Write each fact as one short Dutch sentence in the third person ("Raoul bouwt Pinscale."), max 15 words, with the month if
+Write each fact as one short English sentence in the third person ("Raoul is building Pinscale."), max 15 words, with the month if
 it is an event. 0 to 3 facts; return none when nothing lasting was said (most ideas)."""
 
 def saved():

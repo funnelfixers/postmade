@@ -47,14 +47,14 @@ def cache_key(script, voice):
 
 
 def validate(text, voice):
-    if voice not in VOICES: raise ai.AIError('Kies een geldige AI-stem')
-    if not clean(text): raise ai.AIError('Schrijf eerst de tekst voor je voice-over')
-    if len(clean(text)) > MAX_CHARS: raise ai.AIError(f'Voice-over: maximaal {MAX_CHARS} tekens per reel')
+    if voice not in VOICES: raise ai.AIError('Choose a valid AI voice')
+    if not clean(text): raise ai.AIError('Enter your voice-over text first')
+    if len(clean(text)) > MAX_CHARS: raise ai.AIError(f'Voice-over: max. {MAX_CHARS} characters per reel')
     if voice == CUSTOM_VOICE:
-        if not config.APP_PASSWORD: raise ai.AIError('Beveilig Postmade eerst met een wachtwoord voor gebruik van je eigen stem.')
+        if not config.APP_PASSWORD: raise ai.AIError('Protect Postmade with a password before using your own voice.')
         if not config.ELEVENLABS_API_KEY or not config.ELEVENLABS_VOICE_ID:
-            raise ai.AIError('Koppel eerst je ElevenLabs API-sleutel en stem-ID in Railway.')
-    if not config.OPENAI_API_KEY: raise ai.AIError('OPENAI_API_KEY ontbreekt voor AI-voice-over en woordtiming')
+            raise ai.AIError('Connect your ElevenLabs API key and voice ID in Railway first.')
+    if not config.OPENAI_API_KEY: raise ai.AIError('OPENAI_API_KEY missing for AI voice-over and word timing')
 
 def _generate(script, voice, path):
     if voice == CUSTOM_VOICE:
@@ -71,20 +71,20 @@ def _generate_elevenlabs(script, path):
             headers={'xi-api-key': config.ELEVENLABS_API_KEY, 'Accept': 'audio/mpeg'},
             json={'text':script, 'model_id': config.ELEVENLABS_MODEL, 'voice_settings': ELEVEN_SETTINGS}, timeout=90)
     except httpx.RequestError:
-        raise ai.AIError('ElevenLabs is niet bereikbaar. Probeer straks opnieuw.') from None
-    if response.status_code in (401, 403): raise ai.AIError('Controleer je ElevenLabs API-sleutel en toegang tot je stem.')
-    if response.status_code == 429: raise ai.AIError('ElevenLabs heeft een limiet bereikt. Controleer je credits en probeer later opnieuw.')
-    if response.status_code != 200: raise ai.AIError('ElevenLabs kon de stem niet genereren (HTTP %s).' % response.status_code)
-    if not response.content or len(response.content) > 20*1024*1024: raise ai.AIError('Geen bruikbaar ElevenLabs-geluid ontvangen')
+        raise ai.AIError('ElevenLabs is unavailable. Try again shortly.') from None
+    if response.status_code in (401, 403): raise ai.AIError('Check your ElevenLabs API key and access to your voice.')
+    if response.status_code == 429: raise ai.AIError('ElevenLabs has reached a limit. Check your credits and try again later.')
+    if response.status_code != 200: raise ai.AIError('ElevenLabs could not generate the voice (HTTP %s).' % response.status_code)
+    if not response.content or len(response.content) > 20*1024*1024: raise ai.AIError('No usable ElevenLabs audio received')
     tmp = path+'.tmp'
     try:
         subprocess.run(['ffmpeg','-v','error','-y','-i','pipe:0','-vn','-ac','1','-ar','24000','-c:a','pcm_s16le','-f','wav',tmp],
                        input=response.content, capture_output=True, timeout=60, check=True)
         with wave.open(tmp, 'rb') as f:
-            if f.getnframes() < 12000: raise ai.AIError('ElevenLabs-geluid is te kort')
+            if f.getnframes() < 12000: raise ai.AIError('ElevenLabs audio is too short')
         os.replace(tmp, path)
     except (OSError, EOFError, wave.Error, subprocess.SubprocessError):
-        raise ai.AIError('ElevenLabs-geluid kon niet worden verwerkt') from None
+        raise ai.AIError('Could not process ElevenLabs audio') from None
     finally:
         if os.path.exists(tmp): os.remove(tmp)
     studio.meter('elevenlabs:'+config.ELEVENLABS_MODEL, {'characters':len(script)})
@@ -100,10 +100,10 @@ def _generate_openai(script, voice, path):
         def send(obj): ws.send(json.dumps(obj))
         def receive():
             left = deadline-time.monotonic()
-            if left <= 0: raise ai.AIError('AI-voice-over duurde te lang')
+            if left <= 0: raise ai.AIError('AI voice-over timed out')
             ev = json.loads(ws.recv(timeout=min(left,60)))
             if ev.get('type') == 'error':
-                raise ai.AIError('AI-voice-over: '+str((ev.get('error') or {}).get('message') or 'API-fout')[:200])
+                raise ai.AIError('AI-voice-over: '+str((ev.get('error') or {}).get('message') or 'API error')[:200])
             return ev
         send({'type':'session.update','session':{'type':'realtime','instructions':INSTRUCTIONS,
               'output_modalities':['audio'],'audio':{'output':{'format':{'type':'audio/pcm','rate':24000},'voice':voice}}}})
@@ -116,7 +116,7 @@ def _generate_openai(script, voice, path):
             elif kind == 'response.output_audio_transcript.done': transcript = ev.get('transcript') or ''
             elif kind == 'response.done':
                 response = ev.get('response') or {}
-                if response.get('status') != 'completed': raise ai.AIError('AI-voice-over niet volledig gegenereerd')
+                if response.get('status') != 'completed': raise ai.AIError('AI voice-over was not fully generated')
                 usage = response.get('usage') or {}
                 audio_in = (usage.get('input_token_details') or {}).get('audio_tokens') or 0
                 audio_out = (usage.get('output_token_details') or {}).get('audio_tokens') or 0
@@ -125,10 +125,10 @@ def _generate_openai(script, voice, path):
                                      'audio_input_tokens':audio_in,'audio_output_tokens':audio_out})
                 break
     pcm = b''.join(chunks)
-    if len(pcm) < 24000 or len(pcm)%2: raise ai.AIError('Geen bruikbaar voice-overgeluid ontvangen')
+    if len(pcm) < 24000 or len(pcm)%2: raise ai.AIError('No usable voice-over audio received')
     expected, actual = tokens(script), tokens(transcript)
     if not actual or difflib.SequenceMatcher(None, expected, actual, autojunk=False).ratio() < .96:
-        raise ai.AIError('De AI-stem week af van je tekst. Probeer opnieuw of maak de tekst korter.')
+        raise ai.AIError('AI voice diverged from your text. Try again or shorten the text.')
     with wave.open(path+'.tmp','wb') as f:
         f.setnchannels(1); f.setsampwidth(2); f.setframerate(24000); f.writeframes(pcm)
     os.replace(path+'.tmp', path)
@@ -140,12 +140,12 @@ def prepare(item_id, text, voice):
     path = os.path.join(root,'narration-'+tag+'.wav'); meta = path+'.json'
     if not os.path.isfile(path): _generate(script,voice,path)
     dur = float(media.duration(path) or 0)
-    if not 0.5 <= dur <= 90: raise ai.AIError('Voice-over moet tussen 0,5 en 90 seconden zijn. Pas je tekst aan.')
+    if not 0.5 <= dur <= 90: raise ai.AIError('Voice-over must be between 0.5 and 90 seconds long. Adjust your text.')
     if os.path.isfile(meta):
         with open(meta) as f: words = json.load(f)
     else:
         words = ai.transcribe_words(path,filename='narration.wav',hint=script[:500]).get('words') or []
-        if not words: raise ai.AIError('Er zijn geen woordtijden gevonden voor de voice-over')
+        if not words: raise ai.AIError('No word timings found for this voice-over')
         with open(meta+'.tmp','w') as f: json.dump(words,f)
         os.replace(meta+'.tmp',meta)
     return {'file':path,'voice':voice,'text':script,'dur':dur,'words':words}
@@ -170,13 +170,13 @@ def blocks(narration, style):
     flush()
     for i,b in enumerate(out[:-1]):
         b['t1']=min(out[i+1]['t0'],max(b['t1'],min(b['t0']+.45,out[i+1]['t0'])))
-    if not out: raise ai.AIError('Voice-over heeft geen bruikbare ondertiteling')
+    if not out: raise ai.AIError('Voice-over has no usable captions')
     return [b for b in out if b['t1']>b['t0']]
 
 def fit_plan(p, narration, style):
     dur = round(narration['dur'],3)
     shots = sorted(p.get('shots') or [],key=lambda s:float(s['t0']))
-    if not shots: raise ai.AIError('Geen beelden gevonden voor je voice-over')
+    if not shots: raise ai.AIError('No visuals found for your voice-over')
     old = max(float(p.get('dur') or shots[-1]['t1']),.1)
     for i,s in enumerate(shots):
         s['t0']=round(float(s['t0'])*dur/old,3)

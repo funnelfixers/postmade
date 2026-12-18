@@ -103,7 +103,7 @@ class ViralTests(unittest.TestCase):
         with patch.object(viral,'_actor',side_effect=viral.ViralError('provider failed')):
             filtered, stats=viral._regional_results(rows)
             self.assertEqual(filtered,[])
-            self.assertIn('Landcontrole mislukt',stats['warning'])
+            self.assertIn('Location verification failed',stats['warning'])
 
     def test_regional_search_worker_preserves_budget(self):
         row=reel()
@@ -136,9 +136,9 @@ class ViralTests(unittest.TestCase):
     def test_actor_failure_reports_input_not_credit(self):
         run = {'id':'run123', 'status':'FAILED', 'statusMessage':'The Actor input is invalid. Check the input and try again.'}
         with patch.object(viral.httpx,'post',return_value=Mock(status_code=200,json=lambda:{'data':run})) as post:
-            with self.assertRaisesRegex(viral.ViralError, 'ongeldige input') as err:
+            with self.assertRaisesRegex(viral.ViralError, 'invalid input') as err:
                 viral._actor(viral.actor_input({'query':'focus','days':30,'min_plays':10000}))
-            self.assertNotIn('tegoed', str(err.exception))
+            self.assertNotIn('credit', str(err.exception))
             self.assertIn('run123', str(err.exception))
             self.assertEqual(post.call_count, 1)
 
@@ -147,7 +147,7 @@ class ViralTests(unittest.TestCase):
         self.assertNotIn('test-token', str(err))
         self.assertNotIn('apify_api_secret', str(err))
         self.assertIn('Unexpected provider error', str(err))
-        self.assertIn('niet op tijd', str(viral._run_failure({'status':'TIMED-OUT'})))
+        self.assertIn('timed out', str(viral._run_failure({'status':'TIMED-OUT'})))
 
     def test_run_budget(self):
         resp=Mock(status_code=200,json=lambda:{'data':{'status':'SUCCEEDED','defaultDatasetId':'test'}})

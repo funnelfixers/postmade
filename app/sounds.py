@@ -117,7 +117,7 @@ def refresh_trending(force=False):
                 rows[code] = {'owner': owner, 'code': code, 'ts': ts, 'views': views, 'dur': it.get('videoDuration'),
                               'music': {'id': str(mi.get('audio_id') or ''), 'song': mi.get('song_name'), 'artist': mi.get('artist_name'),
                                         'original': bool(mi.get('uses_original_audio'))}, 'pinned': bool(it.get('isPinned'))}
-            if not rows: raise RuntimeError('Geen recente creator-reels ontvangen')
+            if not rows: raise RuntimeError('No recent creator reels received')
             # Keep recent evidence from earlier scans when a source temporarily disappears.
             old = {x['code']: x for x in have.get('items', []) if 0 <= now-x['ts'] <= DAYS*86400}
             old.update(rows)
@@ -376,7 +376,7 @@ def suggest(brand, text, n=SUGGEST):
                 f'Pick the {n} that fit THIS reel best: its mood and energy, and his brand. Prioritize verified viral sounds, but include other proven niche tracks when appropriate: '
                 'choose based on actual recent niche reel evidence, repeat use and mood; never invent metrics. '
                 'Seasonal songs (Christmas etc.) only when the reel is about that season or moment. Give a mix of moods. '
-                'For each, one short reason in Dutch (max 12 words, plain, no hype). Return {"picks": [{"i": index, "why": "..."}]} best first.'],
+                'For each, one short reason in English (max 12 words, plain, no hype). Return {"picks": [{"i": index, "why": "..."}]} best first.'],
                 max_tokens=800)
             got = []
             for x in r.get('picks') or []:
@@ -505,9 +505,9 @@ def fetch(s, log=print):
                 src = instagram.download_audio(it, tmp)
                 if not src and it.get('videoUrl'):
                     v = instagram.download(it['videoUrl'], os.path.join(tmp, 'v.mp4')); src = v if media.has_audio(v) else None
-                if not src: err = f'@{owner}: geen geluidsspoor'; continue
+                if not src: err = f'@{owner}: no audio track'; continue
                 out = media.extract_audio(src, path(s['id']) + '.tmp.m4a')
-                if not out: err = 'geluid niet om te zetten'; continue
+                if not out: err = 'could not convert audio'; continue
                 os.replace(out, path(s['id']))
                 d = media.duration(path(s['id']))
                 db.put('sounds', k, {'sid': s['id'], 'song': s.get('song'), 'artist': s.get('artist'), 'code': code, 'owner': owner,
@@ -520,7 +520,7 @@ def fetch(s, log=print):
             finally:
                 for f in os.listdir(tmp): os.remove(os.path.join(tmp, f))
                 os.rmdir(tmp)
-        db.put('sounds', k, {'sid': s['id'], 'error': err or 'geen reel met dit geluid gevonden', 'at': time.time()})
+        db.put('sounds', k, {'sid': s['id'], 'error': err or 'no reel with this sound found', 'at': time.time()})
         return None
 
 def chosen(sound):

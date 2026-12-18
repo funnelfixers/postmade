@@ -38,7 +38,7 @@ def build_audio(snd, runs, out):
     tmp = out + '.part.m4a'
     r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', snd, '-filter_complex', ';'.join(graph), '-map', '[out]', '-ac', '2', '-c:a', 'aac', '-b:a', '192k', tmp],
                        capture_output=True, text=True)
-    if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('geluid knippen: ' + r.stderr[-400:])
+    if r.returncode != 0 or not os.path.exists(tmp): raise RuntimeError('audio editing: ' + r.stderr[-400:])
     os.replace(tmp, out)
     return out
 
@@ -145,7 +145,7 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None):
     drop = _ranges(e.get('drop'), n)
     if len(drop) > 0.6 * n: drop = set()   # never throw most of what he said away
     keep = [i for i in range(n) if i not in drop]
-    if not keep: raise RuntimeError('Ik hoor geen woorden in deze video')
+    if not keep: raise RuntimeError('No speech detected in this video')
 
     # runs of kept words without a long pause or a cut-out word in between
     runs = []; cur = [keep[0]]

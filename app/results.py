@@ -16,7 +16,7 @@ def _num(*xs):
     return None
 
 def fetch_posts(handle, n=30):
-    if not config.APIFY_TOKEN: raise ai.AIError('APIFY_TOKEN ontbreekt in Railway Variables')
+    if not config.APIFY_TOKEN: raise ai.AIError('APIFY_TOKEN is missing from Railway Variables')
     r = httpx.post('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items',
                    params={'token': config.APIFY_TOKEN, 'timeout': 180}, timeout=240,
                    json={'directUrls': [f'https://www.instagram.com/{handle}/'], 'resultsType': 'posts', 'resultsLimit': n, 'addParentData': False})
@@ -62,7 +62,7 @@ def _match_items(posts):
 READ = """You read a creator's own Instagram results and say plainly what works for HIS audience. Each post has its
 numbers and x = performance against his own median (1.0 = normal, 2.0 = twice his usual). Look at hook, topic/pillar,
 format, length of text, personal vs. advice, and timing. Base every point on specific posts; with few posts, say less.
-No generic social media advice. Dutch."""
+No generic social media advice. English."""
 
 def analyze(brand, posts):
     rows = [{k: p.get(k) for k in ('kind', 'ts', 'views', 'likes', 'comments', 'x')} | {'caption': p['caption'][:400]} for p in posts]

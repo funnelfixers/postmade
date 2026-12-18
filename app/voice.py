@@ -121,30 +121,30 @@ def edit_count():
 # ---------- the voice card ----------
 def analyze(brand):
     ex = (brand.get('examples') or '').strip(); ed = edits_text()
-    if not ex and not ed: raise ai.AIError('Plak eerst een paar van je eigen posts bij Voorbeelden, of haal ze op van Instagram.')
+    if not ex and not ed: raise ai.AIError('Paste a few of your own posts under Examples, or fetch them from Instagram first.')
     r = ai.claude_json('You are a sharp editor who can describe exactly how a writer sounds, so that someone else can write as them. '
                        'Concrete and specific, quoting his own words. No generic adjectives like "authentic" or "relatable".', [
         f'HIS REAL POSTS:\n{ex[:MAX_EXAMPLES * 2] or "-"}',
         f'HOW HE CORRECTED AI DRAFTS:\n{ed or "-"}',
         f'WHAT HE SAYS ABOUT HIS TONE:\n{brand.get("tone", "") or "-"}',
-        'Write his voice card in Dutch (quote his phrases in their original language). Cover: sentence length and rhythm; how he opens a post; '
+        'Write his voice card in English (quote his phrases in their original language). Cover: sentence length and rhythm; how he opens a post; '
         'how he ends one; words and phrases he uses a lot; words he never uses; punctuation, emoji and casing; humour; '
-        'how personal he gets; how on-screen text differs from captions. Then 3 short "zo wel / zo niet" pairs. Max 250 words, plain bullet lines starting with "- ". '
+        'how personal he gets; how on-screen text differs from captions. Then 3 short "do / do not" pairs. Max 250 words, plain bullet lines starting with "- ". '
         'Return {"voice": "the card as one string with newlines"}'], max_tokens=2000, model=config.WRITER_MODEL)
     return (r.get('voice') or '').strip()
 
 # ---------- his own posts from Instagram ----------
 def fetch_own_posts(handle, n=12):
     """Latest captions (and the text on the covers) of his own profile, as example text."""
-    if not config.APIFY_TOKEN: raise ai.AIError('APIFY_TOKEN ontbreekt in Railway Variables')
+    if not config.APIFY_TOKEN: raise ai.AIError('APIFY_TOKEN is missing from Railway Variables')
     h = handle.strip().lstrip('@').split('instagram.com/')[-1].strip('/').split('/')[0].split('?')[0]
-    if not h: raise ai.AIError('Vul je Instagram-naam in')
+    if not h: raise ai.AIError('Enter your Instagram username')
     r = httpx.post('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items',
                    params={'token': config.APIFY_TOKEN, 'timeout': 180}, timeout=240,
                    json={'directUrls': [f'https://www.instagram.com/{h}/'], 'resultsType': 'posts', 'resultsLimit': n, 'addParentData': False})
     if r.status_code >= 300: raise ai.AIError(f'Apify {r.status_code}: {r.text[:300]}')
     posts = [p for p in r.json() if not p.get('error') and (p.get('caption') or p.get('displayUrl'))][:n]
-    if not posts: raise ai.AIError(f'Geen posts gevonden voor @{h} (privé account?)')
+    if not posts: raise ai.AIError(f'No posts found for @{h} (private account?)')
     covers = _cover_texts(posts)
     out = []
     for i, p in enumerate(posts):

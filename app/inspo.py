@@ -46,7 +46,7 @@ def clean_username(s):
     m = re.search(r'instagram\.com/([A-Za-z0-9._]+)', s)
     u = (m.group(1) if m else s).lstrip('@').strip('/').lower()
     if not re.fullmatch(r'[a-z0-9._]{1,30}', u) or u in ('p', 'reel', 'reels', 'tv', 'explore', 'stories'):
-        raise InspoError(f'Geen geldige Instagram-naam: {s}')
+        raise InspoError(f'Invalid Instagram username: {s}')
     return u
 
 def accounts():
@@ -132,7 +132,7 @@ def _post(it, account, now):
 
 def refresh(only=None):
     """Fetch the newest posts (+ follower counts) of all accounts, or only of the given usernames."""
-    if not config.APIFY_TOKEN: raise InspoError('APIFY_TOKEN ontbreekt in Railway Variables')
+    if not config.APIFY_TOKEN: raise InspoError('APIFY_TOKEN is missing from Railway Variables')
     got = _lock.acquire(timeout=600) if only else _lock.acquire(blocking=False)   # a new account waits for a running refresh
     if not got: return False
     try:
@@ -161,7 +161,7 @@ def refresh(only=None):
             db.put('inspo', p['code'], p); got.add(u)
         for u in users:
             a = db.get('accounts', u)
-            if a and u not in got and not a.get('error'): db.update('accounts', u, error='Geen recente posts gevonden')
+            if a and u not in got and not a.get('error'): db.update('accounts', u, error='No recent posts found')
             elif a and u in got: db.update('accounts', u, error=None, fetched=now)
         for p in db.all('inspo'):   # prune old posts and posts of removed accounts
             if now - p.get('ts', 0) > KEEP_DAYS * 86400 or (not p.get('tags') and not db.get('accounts', p.get('account') or '')): _drop(p)
@@ -194,7 +194,7 @@ def clean_term(s):
     t = re.sub(r'[\s#]+', '', (s or '').strip().lower())
     m = re.search(r'explore/tags/([^/?#]+)', s or '')
     if m: t = m.group(1).lower()
-    if not re.fullmatch(r'\w{2,60}', t): raise InspoError(f'Geen geldige hashtag: {s}')
+    if not re.fullmatch(r'\w{2,60}', t): raise InspoError(f'Invalid hashtag: {s}')
     return t
 
 def terms():
@@ -261,7 +261,7 @@ def taste(force=False):
                  'and his own words, the brand profile is background. Cover: topics and themes, format (talking head, voice-over b-roll, text '
                  'on screen, list...), look (light, colour, framing, text style), tone, who it speaks to. Then what does NOT fit, even if '
                  'it looks related (e.g. other niches, comedy skits, product ads, app devlogs), as concrete as you can.\n'
-                 'Return {"text": "8-12 lines in English", "short": "max 12 words in Dutch, what he is looking for, no full stop"}')
+                 'Return {"text": "8-12 lines in English", "short": "max 12 words in English, what he is looking for, no full stop"}')
     r = ai.claude_json('You help a creator find small Instagram accounts whose reels went viral, in exactly his niche and style.', parts, max_tokens=900)
     t = {'key': key, 'at': time.time(), 'v': int(time.time()), 'text': str(r.get('text') or '')[:2500], 'short': str(r.get('short') or '')[:120]}
     d = db.get('settings', 'discover') or {}; d['taste'] = t; db.put('settings', 'discover', d)
@@ -353,7 +353,7 @@ def retune(new_want=None):
     if not _dlock.acquire(timeout=900): return
     try:
         if new_want is not None: set_want(new_want)
-        _set_dstate(status='working', step='Opnieuw kijken wat bij jou past', retune_at=time.time())
+        _set_dstate(status='working', step='Rechecking what fits your niche', retune_at=time.time())
         taste(force=True)
         todo = _unjudged()
         if todo: _apply_judge(todo)
@@ -380,13 +380,13 @@ def discover(only=None):
     (hashtag results are thin: many lack a view count or are old), 4. Claude drops what doesn't fit his niche.
     Makers are first triaged on their captions against his taste (followed accounts + his own words), deep-fetched reels
     must beat the maker's own median too, and at most a few reels per maker are kept, so one account can't flood the feed."""
-    if not config.APIFY_TOKEN: raise InspoError('APIFY_TOKEN ontbreekt in Railway Variables')
+    if not config.APIFY_TOKEN: raise InspoError('APIFY_TOKEN is missing from Railway Variables')
     got = _dlock.acquire(timeout=900) if only else _dlock.acquire(blocking=False)
     if not got: return False
     try:
         tags = [t for t in terms() if not only or t in only]
         if not tags: return True
-        _set_dstate(status='working', error=None, step='Hashtags doorzoeken')
+        _set_dstate(status='working', error=None, step='Searching hashtags')
         items = _apify([f'https://www.instagram.com/explore/tags/{t}/' for t in tags], 'reels', DISCOVER_PER_TAG)
         now = time.time(); cand = {}; owner_tag = {}; owner_caps = {}; n_items = 0
         def consider(it, tag):
@@ -402,20 +402,20 @@ def discover(only=None):
             owner_caps.setdefault(o, []).append(it.get('caption') or '')
             consider(it, tag)
         # 1b. which of these makers post the kind of thing he wants? (cheap text pass, before the paid lookups)
-        _set_dstate(step='Accounts uit jouw niche kiezen')
+        _set_dstate(step='Selecting accounts from your niche')
         tri = _triage(owner_caps)
         relevant = [o for o in owner_tag if tri.get(o, 10) >= MIN_TRIAGE]
         try:   # the sounds these niche makers use: Maak > Kies je geluid
             from . import sounds; sounds.tally(items, relevant)
         except Exception: traceback.print_exc()
-        _set_dstate(step='Volgers checken')
+        _set_dstate(step='Checking followers')
         prof = _profiles(relevant)
         small = [o for o in relevant if (prof.get(o) or {}).get('followers') and not prof[o].get('private') and prof[o]['followers'] <= MAX_FOLLOWERS]
         small.sort(key=lambda o: -tri.get(o, 0))   # best-fitting makers get the deep look first
         deep = [o for o in small if (db.get('profiles', o) or {}).get('deep_at', 0) < now - DEEP_TTL][:DEEP_ACCOUNTS]
         own = {}   # maker -> views of their own latest reels, to tell a real outlier from their normal
         if deep:
-            _set_dstate(step=f'Reels van {len(deep)} kleine accounts bekijken')
+            _set_dstate(step=f'Reviewing reels from {len(deep)} small accounts')
             deep_items = _apify([f'https://www.instagram.com/{o}/' for o in deep], 'posts', DEEP_PER_ACCOUNT)
             try:
                 from . import sounds; sounds.tally(deep_items, deep)
@@ -447,7 +447,7 @@ def discover(only=None):
                 db.put('inspo', p['code'], p); hits.append(p)
         todo = _unjudged()
         if todo:
-            _set_dstate(step='Kijken wat bij jou past en waarom het werkt')
+            _set_dstate(step='Finding what fits and why it works')
             try: _apply_judge(todo)
             except Exception: traceback.print_exc()   # unjudged discoveries just stay visible
         for p in db.all('inspo'):   # discoveries age out after DISCOVER_DAYS

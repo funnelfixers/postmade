@@ -48,19 +48,19 @@ _RETRO = dict(LIGHT_K=1.0, DARKEN=0.0, G_MAX=9.0, T_FADE=T_FADE, T_MID=T_MID, KN
               W_STRONG=W_STRONG, K_LO=K_LO, K_HI=K_HI, TOE=TOE, SAT_LO=SAT_LO, CEIL=CEIL, CEIL_K=CEIL_K,
               FILM='cine', GRAIN=1.0, VIG=1.0, FRINGE=True, C_L=(7.0, 47.0, 80.0), C_AB=(2.5, 8.0), C_CHROMA=9.0)
 STYLES = {
-    'retro': dict(name='Kodak retro', desc='Licht, warm en zacht, als een wegwerpcamera. Kodak Portra.'),
+    'retro': dict(name='Kodak retro', desc='Bright, warm and soft, like a disposable camera. Kodak Portra.'),
     # Dark cinematic: neutral shadows, muted cool colours and restrained warm light.
     # No retro film LUT before the grade; that is a different aesthetic.
-    'dark': dict(name='Dark aesthetic', desc='Cinematisch donker, neutrale schaduwen, warme lichtaccenten en natuurlijke huidtinten.',
+    'dark': dict(name='Dark aesthetic', desc='Dark cinematic style, neutral shadows, warm highlights and natural skin tones.',
                  FILM='none', T_MID=0.215, T_FADE=0.003, TOE=0.13, T_SAT=0.31, K_LO=0.35, K_HI=1.75, KNEE=0.47, TOP=0.87,
                  WARM_HI=np.array([0.020, 0.006, -0.017], np.float32), WARM_SH=np.zeros(3, np.float32),
                  GRAIN=1.0, VIG=0.9, FRINGE=False, LIGHT_K=0.25, DARKEN=0.52, G_MAX=2.2, W_MILD=0.55, W_STRONG=0.35,
                  SAT_LO=0.55, CEIL=0.48, CEIL_K=2.0, C_L=(3.0, 28.0, 64.0), C_AB=(1.2, 3.5), C_CHROMA=6.5),
-    'clean': dict(name='Helder & clean', desc='Licht en natuurlijk, zonder filmfilter. Weinig grain, geen vignet.',
+    'clean': dict(name='Bright & clean', desc='Bright and natural, without a film filter. Minimal grain, no vignette.',
                   FILM='none', T_MID=0.48, T_FADE=0.0, TOE=0.1, T_SAT=0.30, SAT_LO=0.4, CEIL=0.5,
                   WARM_HI=np.array([0.004, 0.002, -0.004], np.float32), WARM_SH=np.array([0.006, 0.002, -0.004], np.float32),
                   GRAIN=0.35, VIG=0.25, FRINGE=False, C_L=(5.0, 54.0, 86.0), C_AB=(1.0, 4.0), C_CHROMA=11.0),
-    'bw': dict(name='Zwart-wit film', desc='Zwart-wit met contrast, als Ilford.',
+    'bw': dict(name='Black and white film', desc='High-contrast black and white, inspired by Ilford.',
                T_MID=0.40, T_FADE=0.02, TOE=0.08, T_SAT=0.0, SAT_LO=0.0, CEIL=0.0, CEIL_K=0.0,
                WARM_HI=np.array([0.0, 0.0, 0.0], np.float32), WARM_SH=np.array([0.006, 0.003, 0.0], np.float32),
                GRAIN=1.9, VIG=1.3, FRINGE=False, C_L=(4.0, 45.0, 84.0), C_AB=(0.5, 1.0), C_CHROMA=0.0),
