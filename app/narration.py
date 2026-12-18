@@ -1,8 +1,13 @@
 """AI narration for cinematic library reels, cached per script and voice."""
-import base64, difflib, hashlib, json, os, re, time, wave, threading
+import base64, difflib, hashlib, json, os, re, time, wave, threading, subprocess
+import httpx
+from urllib.parse import quote
 from . import ai, config, media, studio
 
-VOICES = ('cedar', 'marin', 'ash')
+VOICES = ('cedar', 'marin', 'ash', 'my-voice')
+CUSTOM_VOICE = 'my-voice'
+ELEVEN_STYLE_VERSION = 'personal-voice-v1'
+ELEVEN_SETTINGS = {'stability': 0.45, 'similarity_boost': 0.8, 'style': 0.0, 'use_speaker_boost': True}
 MAX_CHARS = 1000
 MODEL = os.getenv('OPENAI_NARRATION_MODEL', 'gpt-realtime-2.1-mini')
 _preview_lock = threading.Lock()
@@ -23,13 +28,69 @@ def clean(text):
 def tokens(text):
     return re.findall(r"\w+(?:['’]\w+)*", str(text or '').lower())
 
+def custom_voice_ready():
+    # Never allow a personal voice clone to be used on an unprotected instance.
+    return bool(config.APP_PASSWORD and config.ELEVENLABS_API_KEY and config.ELEVENLABS_VOICE_ID and config.OPENAI_API_KEY)
+
+
+def voice_status():
+    return {'custom_ready': custom_voice_ready()}
+
+
+def cache_key(script, voice):
+    if voice == CUSTOM_VOICE:
+        identity = '|'.join(('elevenlabs', config.ELEVENLABS_MODEL, ELEVEN_STYLE_VERSION,
+                             config.ELEVENLABS_VOICE_ID, json.dumps(ELEVEN_SETTINGS, sort_keys=True)))
+    else:
+        identity = MODEL+'|'+STYLE_VERSION
+    return hashlib.sha256((identity+'|'+voice+'|'+script).encode()).hexdigest()[:20]
+
+
 def validate(text, voice):
     if voice not in VOICES: raise ai.AIError('Kies een geldige AI-stem')
     if not clean(text): raise ai.AIError('Schrijf eerst de tekst voor je voice-over')
     if len(clean(text)) > MAX_CHARS: raise ai.AIError(f'Voice-over: maximaal {MAX_CHARS} tekens per reel')
-    if not config.OPENAI_API_KEY: raise ai.AIError('OPENAI_API_KEY ontbreekt voor AI-voice-over')
+    if voice == CUSTOM_VOICE:
+        if not config.APP_PASSWORD: raise ai.AIError('Beveilig Postmade eerst met een wachtwoord voor gebruik van je eigen stem.')
+        if not config.ELEVENLABS_API_KEY or not config.ELEVENLABS_VOICE_ID:
+            raise ai.AIError('Koppel eerst je ElevenLabs API-sleutel en stem-ID in Railway.')
+    if not config.OPENAI_API_KEY: raise ai.AIError('OPENAI_API_KEY ontbreekt voor AI-voice-over en woordtiming')
 
 def _generate(script, voice, path):
+    if voice == CUSTOM_VOICE:
+        return _generate_elevenlabs(script, path)
+    return _generate_openai(script, voice, path)
+
+
+def _generate_elevenlabs(script, path):
+    validate(script, CUSTOM_VOICE)
+    # The voice identifier is set server-side, never taken from a request.
+    url = 'https://api.elevenlabs.io/v1/text-to-speech/'+quote(config.ELEVENLABS_VOICE_ID, safe='')
+    try:
+        response = httpx.post(url, params={'output_format': 'mp3_44100_128'},
+            headers={'xi-api-key': config.ELEVENLABS_API_KEY, 'Accept': 'audio/mpeg'},
+            json={'text':script, 'model_id': config.ELEVENLABS_MODEL, 'voice_settings': ELEVEN_SETTINGS}, timeout=90)
+    except httpx.RequestError:
+        raise ai.AIError('ElevenLabs is niet bereikbaar. Probeer straks opnieuw.') from None
+    if response.status_code in (401, 403): raise ai.AIError('Controleer je ElevenLabs API-sleutel en toegang tot je stem.')
+    if response.status_code == 429: raise ai.AIError('ElevenLabs heeft een limiet bereikt. Controleer je credits en probeer later opnieuw.')
+    if response.status_code != 200: raise ai.AIError('ElevenLabs kon de stem niet genereren (HTTP %s).' % response.status_code)
+    if not response.content or len(response.content) > 20*1024*1024: raise ai.AIError('Geen bruikbaar ElevenLabs-geluid ontvangen')
+    tmp = path+'.tmp'
+    try:
+        subprocess.run(['ffmpeg','-v','error','-y','-i','pipe:0','-vn','-ac','1','-ar','24000','-c:a','pcm_s16le','-f','wav',tmp],
+                       input=response.content, capture_output=True, timeout=60, check=True)
+        with wave.open(tmp, 'rb') as f:
+            if f.getnframes() < 12000: raise ai.AIError('ElevenLabs-geluid is te kort')
+        os.replace(tmp, path)
+    except (OSError, EOFError, wave.Error, subprocess.SubprocessError):
+        raise ai.AIError('ElevenLabs-geluid kon niet worden verwerkt') from None
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+    studio.meter('elevenlabs:'+config.ELEVENLABS_MODEL, {'characters':len(script)})
+
+
+def _generate_openai(script, voice, path):
     from websockets.sync.client import connect
     from urllib.parse import quote
     chunks = []; transcript = ''; deadline = time.monotonic() + 180
@@ -75,7 +136,7 @@ def _generate(script, voice, path):
 def prepare(item_id, text, voice):
     script = clean(text); validate(script, voice)
     root = os.path.join(config.OUT,item_id); os.makedirs(root,exist_ok=True)
-    tag = hashlib.sha256((MODEL+'|'+STYLE_VERSION+'|'+voice+'|'+script).encode()).hexdigest()[:20]
+    tag = cache_key(script, voice)
     path = os.path.join(root,'narration-'+tag+'.wav'); meta = path+'.json'
     if not os.path.isfile(path): _generate(script,voice,path)
     dur = float(media.duration(path) or 0)
@@ -125,10 +186,11 @@ def fit_plan(p, narration, style):
     return p
 
 def preview(voice):
-    script = 'One day you will realize that the things that mattered most were never the things you could buy. Slow down. Be present. Build a life you do not need to escape from.'
+    script = ('A little update from my desk. I have been working on a new project this week, and I wanted to show you what it looks like so far.'
+              if voice == CUSTOM_VOICE else 'One day you will realize that the things that mattered most were never the things you could buy. Slow down. Be present. Build a life you do not need to escape from.')
     validate(script, voice)
     root = os.path.join(config.DATA,'narration-previews'); os.makedirs(root,exist_ok=True)
-    tag = hashlib.sha256((MODEL+'|'+STYLE_VERSION+'|'+voice+'|'+script).encode()).hexdigest()[:20]
+    tag = cache_key(script, voice)
     path = os.path.join(root,tag+'.wav')
     with _preview_lock:
         if not os.path.isfile(path): _generate(script,voice,path)
