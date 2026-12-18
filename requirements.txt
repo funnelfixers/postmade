@@ -9,3 +9,4 @@ pillow-heif==0.21.0
 ai-edge-litert==1.4.0
 fonttools==4.69.1
 websockets==15.0.1
+boto3==1.36.26

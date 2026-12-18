@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, subprocess, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage
 from .engine import render
 
 Q = queue.Queue()
@@ -45,19 +45,29 @@ def ingest(lib_id, **_):
     grade, contact sheet and AI description after."""
     c = db.get('library', lib_id)
     try:
-        db.update('library', lib_id, status='working')
         dst = os.path.join(config.LIB, f'{lib_id}.mp4')
-        kind = media.normalize(c['upload'], dst)
-        snd = None
-        if kind != 'photo':   # the library clip is silent; the sound is kept next to it (talking heads, his voice)
-            try: snd = media.extract_audio(c['upload'], os.path.join(config.LIB, f'{lib_id}.m4a'))
-            except Exception: traceback.print_exc()
-        d = media.duration(dst); w, h = media.dims(dst)
-        media.frame_jpg(dst, min(d / 2, 1.0) if kind == 'photo' else d * 0.3, os.path.join(config.LIB, f'{lib_id}.thumb.jpg'))
-        for f in (c['upload'], c['upload'] + '.jpg'):
-            try: os.remove(f)
-            except OSError: pass
-        db.update('library', lib_id, file=dst, kind=kind, dur=d, w=w, h=h, status='analysing', audio=snd)
+        if c.get('status') == 'analysing' and c.get('file') and os.path.isfile(dst):
+            kind, d = c['kind'], c['dur']
+        else:
+            db.update('library', lib_id, status='working')
+            upload = c['upload']
+            is_photo = os.path.splitext(upload)[1].lower() in media.IMG_EXT
+            original = c.get('original')
+            if not original:
+                original = storage.archive_original(lib_id, upload, {} if is_photo else media.video_info(upload))
+                db.update('library', lib_id, original=original)
+            kind = media.normalize(upload, dst, proxy=not is_photo)
+            snd = None
+            if kind != 'photo':
+                try: snd = media.extract_audio(upload, os.path.join(config.LIB, f'{lib_id}.m4a'))
+                except Exception: traceback.print_exc()
+            d = media.duration(dst); w, h = media.dims(dst)
+            media.frame_jpg(dst, min(d / 2, 1.0) if kind == 'photo' else d * 0.3, os.path.join(config.LIB, f'{lib_id}.thumb.jpg'))
+            # Commit the verified master record and usable proxy before cleaning the upload.
+            db.update('library', lib_id, file=dst, kind=kind, dur=d, w=w, h=h, status='analysing', audio=snd, original=original, error=None)
+            for f in (upload, upload + '.jpg'):
+                try: os.remove(f)
+                except OSError: pass
         try: render.motion(dst)
         except Exception: traceback.print_exc()
         try: render.grade(dst)   # LUT once now, so every render of this clip skips it (until then renders grade on the fly)
@@ -824,17 +834,28 @@ def do_render(item_id, relook=False, **_):
                 if x.get('tt') is not None and x.get('pi') is not None and x['pi'] < len(ps) and ps[x['pi']].get('grid') and ps[x['pi']].get('tt') is None:
                     ps[x['pi']]['tt'] = x['tt']; got = True
             if got: it = db.update('items', item_id, plan=it['plan'])
-        # write back the text positions the engine chose, so the editor shows them
+        if it['kind'] == 'reel':   # same reel without text, for your own or Instagram's captions
+            try:
+                out['clean'] = render.render_reel({**ep, 'blocks': []}, os.path.join(folder, 'reel-zonder-tekst.mp4'), voice_snd, log=lambda m: None, base=base)
+            except Exception: traceback.print_exc()
+            # Generate the thumbnail while the original export is still on disk.
+            try:
+                subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', out['video'], '-frames:v', '1',
+                                '-vf', 'scale=480:-2', '-q:v', '4', os.path.join(folder, 'thumb-480.jpg')], capture_output=True)
+            except Exception: traceback.print_exc()
+        if storage.enabled():
+            # Only completed export artifacts, not the cached base or local thumbnails.
+            for root, _, files in os.walk(folder):
+                for name in files:
+                    if name.lower().endswith(('.mp4', '.zip', '.jpg', '.jpeg', '.png')) and not name.startswith('thumb-'):
+                        try: storage.archive_output(os.path.join(root, name))
+                        except Exception:
+                            traceback.print_exc(); L('Media archive incomplete; local export retained')
+        # Publish only after archiving to avoid racing downloads or user deletion.
         db.update('items', item_id, status='ready', pending=None, version=v, outputs=out, engine=ep, error=None, look=lk)
         L('Ready')
         if it['kind'] == 'reel':
             from . import diag; threading.Thread(target=diag.base_report, args=(item_id,), daemon=True).start()
-        if it['kind'] == 'reel':   # same reel without text (vignette and grain stay), for your own or Instagram's captions
-            try:
-                clean = render.render_reel({**ep, 'blocks': []}, os.path.join(folder, 'reel-zonder-tekst.mp4'), voice_snd, log=lambda m: None, base=base)
-                cur = db.get('items', item_id)
-                if cur and cur.get('version') == v: db.update('items', item_id, outputs={**(cur.get('outputs') or {}), 'clean': clean})
-            except Exception: traceback.print_exc()
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Render error: ' + str(e)[:300]); traceback.print_exc()
 
@@ -909,7 +930,7 @@ def worker(q=Q):
 def start():
     # resume unfinished work after a restart
     for c in db.all('library'):
-        if c.get('status') in ('queued', 'working', 'analysing') and c.get('upload') and os.path.exists(c['upload']): enqueue('ingest', c['id'])
+        if c.get('status') in ('queued', 'working', 'analysing') and ((c.get('upload') and os.path.exists(c['upload'])) or (c.get('status') == 'analysing' and c.get('file') and os.path.exists(c['file']))): enqueue('ingest', c['id'])
     for it in db.all('items'):
         if it.get('status') in ('queued', 'working', 'rendering'):
             action, args = studio.resume(it)
@@ -936,3 +957,4 @@ def grade_backlog():
         if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f):
             try: render.edit_copy(f)
             except Exception: traceback.print_exc()
+

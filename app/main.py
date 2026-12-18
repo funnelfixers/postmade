@@ -1,9 +1,9 @@
 """Postmade Studio: Raoul's content app. FastAPI + one background worker."""
 import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -43,15 +43,59 @@ def _safe(path):
 def media_url(path):
     return '/media/' + os.path.relpath(path, config.DATA) if path else None
 
+def _bucket_file(rec, req, filename=None):
+    """Same-origin, authenticated streaming incl. byte ranges for Safari video playback."""
+    from botocore.exceptions import ClientError
+    args = {'Bucket': storage.BUCKET, 'Key': rec['key']}
+    byte_range = req.headers.get('range')
+    if byte_range:
+        if not re.fullmatch(r'bytes=(?:[0-9]+-[0-9]*|-[0-9]+)', byte_range):
+            return Response(status_code=416, headers={'Content-Range': f"bytes */{rec['bytes']}"})
+        args['Range'] = byte_range
+    try:
+        obj = storage.client().get_object(**args)
+    except ClientError as e:
+        if e.response.get('Error', {}).get('Code') in ('InvalidRange', '416'):
+            return Response(status_code=416, headers={'Content-Range': f"bytes */{rec['bytes']}"})
+        raise HTTPException(503, 'Archived media is temporarily unavailable')
+    body = obj['Body']
+    def chunks():
+        try:
+            yield from body.iter_chunks(chunk_size=256 * 1024)
+        finally:
+            body.close()
+    headers = {'Accept-Ranges': 'bytes', 'Content-Length': str(obj['ContentLength']), 'Cache-Control': 'private, max-age=86400'}
+    if obj.get('ContentRange'): headers['Content-Range'] = obj['ContentRange']
+    if filename:
+        from urllib.parse import quote
+        headers['Content-Disposition'] = "attachment; filename*=UTF-8''" + quote(filename, safe='')
+    return StreamingResponse(chunks(), media_type=obj.get('ContentType', 'application/octet-stream'),
+                             status_code=206 if obj.get('ContentRange') else 200, headers=headers)
+
 @app.get('/media/{rel:path}')
-def get_media(rel: str):
-    return FileResponse(_safe(os.path.join(config.DATA, rel)))
+def get_media(rel: str, req: Request):
+    path = os.path.realpath(os.path.join(config.DATA, rel))
+    if not path.startswith(os.path.realpath(config.DATA) + os.sep) or path.endswith(('.bucket.json', '.bucket.json.part')):
+        raise HTTPException(404)
+    if os.path.exists(path):
+        return FileResponse(_safe(path))
+    rec = storage.output_record(path)
+    if rec: return _bucket_file(rec, req)
+    raise HTTPException(404)
+
+@app.get('/health/media')
+def media_health():
+    # Minimal public readiness probe: no storage identifiers or credentials.
+    if not storage.enabled(): return JSONResponse({'media_storage': 'local'}, status_code=503)
+    if not storage.ready(): return JSONResponse({'media_storage': 'unavailable'}, status_code=503)
+    return {'media_storage': 'ready'}
 
 # ---------- status ----------
 @app.get('/api/status')
 def status(req: Request):
     disk = shutil.disk_usage(config.DATA)
-    return {'stage':bool(os.environ.get('POSTMADE_STAGE')), 'storage':{'free':disk.free,'total':disk.total}, 'authed': authed(req), 'keys': {'claude': bool(config.ANTHROPIC_API_KEY), 'whisper': bool(config.OPENAI_API_KEY),
+    originals = [c.get('original') for c in db.all('library') if c.get('original')]
+    return {'stage':bool(os.environ.get('POSTMADE_STAGE')), 'storage':{'free':disk.free,'total':disk.total,'bucket':storage.enabled(),'original_count':len(originals),'original_bytes':sum(r.get('bytes',0) for r in originals)}, 'authed': authed(req), 'keys': {'claude': bool(config.ANTHROPIC_API_KEY), 'whisper': bool(config.OPENAI_API_KEY),
             'apify': bool(config.APIFY_TOKEN)},
             'queue': jobs.Q.qsize(), 'model': config.CLAUDE_MODEL, 'narration': narration.voice_status()}
 
@@ -265,7 +309,20 @@ def _lib_view(c):
     lk = hashlib.md5(json.dumps([render.look.LOOK_V, render.look.style_key(), render.look.feed()], sort_keys=True).encode()).hexdigest()[:6] if render.look.ON else '0'
     c['edit'] = f'/api/library/{c["id"]}/edit.mp4?v={v}.{render.EDIT_V}.{lk}' if c.get('file') and c.get('kind') != 'photo' else None
     c['strip'] = f'/api/library/{c["id"]}/strip.jpg?v={v}' + ('&g=1' if g else '') if c.get('file') else None
+    rec = c.pop('original', None)
+    if rec:
+        c['master'] = {'bytes': rec['bytes'], 'sha256': rec['sha256'], 'storage': rec['backend'], 'info': rec.get('info', {}),
+                       'download': f"/api/library/{c['id']}/original"}
     return c
+
+@app.get('/api/library/{lid}/original')
+def download_original(lid: str, req: Request):
+    c = db.get('library', lid) or {}
+    rec = c.get('original')
+    if not rec: raise HTTPException(404, 'No original retained; re-upload the original file')
+    name = c.get('name') or lid
+    if rec['backend'] == 'bucket': return _bucket_file(rec, req, name)
+    return FileResponse(_safe(rec['path']), filename=name)
 
 STRIP_FPS, STRIP_W, STRIP_H = 2, 36, 64   # editor filmstrip: one 36x64 frame per half second of source
 
@@ -458,7 +515,9 @@ async def patch_lib(lid: str, req: Request):
 @app.delete('/api/library/{lid}')
 def del_lib(lid: str):
     c = db.get('library', lid) or {}
-    for f in [c.get('file'), c.get('sheet'), c.get('audio'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg'),
+    if c.get('status') in ('working', 'queued', 'analysing'): raise HTTPException(409, 'Wait for upload processing to finish')
+    storage.remove_original(c.get('original'))
+    for f in [c.get('upload'), c.get('file'), c.get('sheet'), c.get('audio'), os.path.join(config.LIB, f'{lid}.thumb.jpg'), os.path.join(config.LIB, f'{lid}.strip.jpg'),
               os.path.join(config.LIB, f'{lid}.gstrip.jpg')] + ([render.graded_name(c['file']), render.edit_name(c['file']), render.light.json_name(c['file']), render.look.cube_name(c['file']), os.path.splitext(c['file'])[0] + '.motion.npy', os.path.splitext(c['file'])[0] + '.nfps'] if c.get('file') else []) + \
              [os.path.join(config.LIB, 'look', x) for x in (os.listdir(os.path.join(config.LIB, 'look')) if os.path.isdir(os.path.join(config.LIB, 'look')) else []) if x.startswith(lid + '-')]:
         try: os.remove(f or '')
@@ -471,11 +530,12 @@ def item_thumb(iid: str):
     """Still of a reel for the content list, made once per render. The list used to show a <video> per reel: on the iPhone that meant
     dozens of range requests and busy video decoders while he played a reel in the sheet, which made playback stutter."""
     it = db.get('items', iid); v = ((it or {}).get('outputs') or {}).get('video')
-    if not v or not os.path.exists(v): raise HTTPException(404)
+    if not v or not (os.path.exists(v) or storage.output_record(v)): raise HTTPException(404)
     out = os.path.join(os.path.dirname(v), 'thumb-480.jpg')   # sharp enough for a tile in the 3-column Content grid
     if not os.path.exists(out):
         tmp = out + f'.{os.getpid()}.tmp.jpg'
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', v, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', tmp], capture_output=True)
+        with storage.output_local(v) as source:
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', source, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', tmp], capture_output=True)
         if not os.path.exists(tmp): raise HTTPException(500, 'Thumbnail generation failed')
         os.replace(tmp, out)
     return FileResponse(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
@@ -484,7 +544,8 @@ def _clean_slides(o):
     """the carousel slides without text, as single images (the zip sits next to their folder)"""
     d = os.path.join(os.path.dirname(o['clean']), 'zonder-tekst') if o.get('clean') else None
     if not d or not os.path.isdir(d): return []
-    return [media_url(os.path.join(d, f)) for f in sorted(os.listdir(d)) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
+    names = {f.removesuffix('.bucket.json') for f in os.listdir(d)}
+    return [media_url(os.path.join(d, f)) for f in sorted(names) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
 
 def _item_view(it):
     it = dict(it); it.pop('pending', None); o = it.get('outputs') or {}
@@ -968,7 +1029,11 @@ def usage(iid: str):
 
 @app.delete('/api/items/{iid}')
 def del_item(iid: str):
-    shutil.rmtree(os.path.join(config.OUT, iid), ignore_errors=True); db.delete('items', iid); return {'ok': True}
+    it = db.get('items', iid) or {}
+    if it.get('status') in ('queued', 'working', 'rendering'): raise HTTPException(409, 'Wait for rendering to finish')
+    folder = os.path.join(config.OUT, iid)
+    storage.remove_outputs(folder)
+    shutil.rmtree(folder, ignore_errors=True); db.delete('items', iid); return {'ok': True}
 
 # ---------- inspiratie: recent posts of accounts Raoul follows for ideas, with traction ----------
 @app.get('/api/inspo')
@@ -1086,6 +1151,8 @@ def _start():
         if f.endswith(('.part', '.got')) and time.time() - os.path.getmtime(fp) > 2 * 86400:
             try: os.remove(fp)
             except OSError: pass
+    import threading
+    threading.Thread(target=storage.check_bucket, daemon=True).start()
     jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending()
     from . import diag; diag.start()   # one-off playback measurements in the deploy logs
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
@@ -1104,3 +1171,4 @@ def index():
 @app.get('/healthz')
 def health():
     return {'ok': True}
+

@@ -35,11 +35,13 @@ def photo_jpg(src):
     jpg = src + '.jpg'; im.convert('RGB').save(jpg, quality=95)
     return jpg
 
-def normalize(src, dst):
+def normalize(src, dst, proxy=False):
     """Any phone video/photo -> H.264 mp4 at most 1080 on the short side, in its own aspect ratio (photos become a 4s still clip).
     Nothing is cropped here: the editor and the render decide per shot how a clip fills the 9:16 frame."""
     ext = os.path.splitext(src)[1].lower()
     vf = "scale=w='2*trunc(min(iw,if(gt(iw,ih),1920,1080))/2)':h=-2:flags=lanczos,fps=30,format=yuv420p"
+    if proxy and ext not in IMG_EXT:
+        vf = "scale=w='2*trunc(min(iw,if(gt(iw,ih),960,540))/2)':h=-2:flags=lanczos,fps=30,format=yuv420p"
     if ext in IMG_EXT:
         try: src = photo_jpg(src)
         except Exception as e: print('photo_jpg failed, ffmpeg reads it as is:', e, flush=True)
@@ -52,7 +54,7 @@ def normalize(src, dst):
         # The library copy is the master every render starts from, so it keeps nearly all detail (crf 17 on faster, was 20 on veryfast).
         # iPhone video is HDR (HLG, 10 bit, BT.2020) by default: squeezed into 8 bit BT.709 without tone mapping it came out flat,
         # washed out and banded. Tone-mapped to SDR here, once.
-        cmd = ['ffmpeg', '-v', 'error', '-y', '-i', src, '-vf', (TONEMAP_VF + ',' if hdr else '') + vf, '-c:v', 'libx264', '-preset', 'faster', '-crf', '17',
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-i', src, '-vf', (TONEMAP_VF + ',' if hdr else '') + vf, '-c:v', 'libx264', '-preset', 'faster', '-crf', '23' if proxy else '17',
                *BT709, '-an', dst]
         kind = 'video'
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -228,3 +230,4 @@ def track(env, fr, off=0.0):
     while t >= 0: out.append(t); t = back[t]
     bt = [round(float((t + 1) / fr + off), 3) for t in out[::-1]]   # diff frame t+1, centre of its window
     return bt, round(float(P / fr), 4), hits
+

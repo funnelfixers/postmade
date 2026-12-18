@@ -18,6 +18,7 @@ from functools import lru_cache
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from . import safezone, light, look, thlook
+from .. import storage
 
 E = os.path.dirname(os.path.abspath(__file__))
 LUT_VIDEO = os.path.join(E, 'luts', 'Raoul-Kodak-Portra-Cine.cube')
@@ -420,6 +421,14 @@ def native_fps(clip):
     """The frame rate the clip was filmed at. Uploads are stored at 30 fps, so a 24 fps phone clip carries a repeated frame
     every 5th frame (25 fps: every 6th). Played at 30 fps that repeat is a visible hitch, several times a second.
     Returns 24, 25 or 30 (0 when it cannot tell: a photo, a static or very dark shot). Cached next to the clip."""
+    rec = storage.original_record(clip)
+    if rec:
+        try:
+            a, b = rec['info']['avg_frame_rate'].split('/')
+            actual = float(a) / float(b)
+            for f in (24, 25, 30):
+                if abs(actual - f) < 0.2: return f
+        except (KeyError, ValueError, ZeroDivisionError, TypeError): pass
     cache = os.path.splitext(clip)[0] + '.nfps'
     try:
         with open(cache) as f: return int(f.read().strip() or 0)
@@ -655,6 +664,9 @@ _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging)
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
+    for shot in sh:
+        rec = storage.original_record(shot['clip'])
+        if rec: shot['master_sha'] = rec['sha256']
     return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect'), any(x.get('th') for x in plan['shots']) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def render_base(plan, out, W=1080, H=1920):
@@ -673,8 +685,11 @@ def render_base(plan, out, W=1080, H=1920):
         if n > 0: jobs.append((len(jobs), s, n))
     if not jobs: raise RuntimeError('Geen shots om te renderen')
     from concurrent.futures import ThreadPoolExecutor
-    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as td:
-        with ThreadPoolExecutor(3) as ex: parts = list(ex.map(lambda j: _render_shot(j[1], j[2], W, H, fps, os.path.join(td, f'{j[0]:03d}.mp4')), jobs))
+    from contextlib import ExitStack
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as td, ExitStack() as stack:
+        masters = {clip: stack.enter_context(storage.original(clip)) for clip in {j[1]["clip"] for j in jobs}}
+        workers = 1 if any(masters.values()) else 3  # high-resolution decoding costs considerably more memory
+        with ThreadPoolExecutor(workers) as ex: parts = list(ex.map(lambda j: _render_shot(j[1], j[2], W, H, fps, os.path.join(td, f'{j[0]:03d}.mp4'), masters[j[1]["clip"]]), jobs))
         tmp = out + '.part.mp4'
         _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp)
     nf = sum(j[2] for j in jobs)
@@ -725,15 +740,20 @@ def _ff_error(what, r):
     if not msg: msg = f'gestopt met code {r.returncode}' + (' (afgebroken, waarschijnlijk te weinig geheugen)' if r.returncode < 0 else '')
     return f'{what}: {msg}'
 
-def _render_shot(s, n, W, H, fps, path):
+def _render_shot(s, n, W, H, fps, path, master=None):
     """One shot as exactly n frames at fps (graded, framed, retimed), high quality for the finish pass.
     Every output frame is a new picture of the clip: repeated frames are left out and the rest play one per frame (a 30 fps clip in a
     24 fps reel plays at 0.8x, smooth). A shot in which nothing moves gets a slow push-in, so it never looks like the video froze."""
-    g = graded(s['clip'])
+    g = graded(s['clip']) if master is None else None
+    original_path = master[0] if master else s['clip']
+    hdr = ''
+    if master:
+        from ..media import HDR_TRC, TONEMAP_VF
+        if master[1].get('color_transfer') in HDR_TRC: hdr = TONEMAP_VF + ','
     if s.get('sync'):   # talking head: every frame at its own time, in step with his voice (no repeat removal, no shifted start, no push-in)
         # from the ungraded clip: a talking head gets its own skin-first grade (thlook), not the house look
-        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.4f}", '-t', f'{n / fps + 0.5:.3f}', '-i', s['clip'],
-               '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=True, tag=0, fps=fps, dec=False)}[v]',
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.4f}", '-t', f'{n / fps + 0.5:.3f}', '-i', original_path,
+               '-filter_complex', f'[0:v]{hdr}{_shot_filter(s, n, W, H, lut=True, tag=0, fps=fps, dec=False)}[v]',
                '-map', '[v]', '-frames:v', str(n), '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode == 0 and video_ok(path): return path
@@ -745,12 +765,14 @@ def _render_shot(s, n, W, H, fps, path):
     if keep is not None and not s.get('cinema') and not s.get('zoom') and still < 0.3: s = dict(s, zoom=[1.0, round(1.0 + min(0.12, max(0.03, 3.0 * n / H)), 3)])
     # A cached stream may become unusable during a regrade or fail to decode.
     # Retry from the original with the current LUT, preserving this shot's timing.
-    for source, needs_lut in ([(g, False)] if g else []) + [(s['clip'], True)]:
-        for mode in ('keep', 'dec', 'plain'):
+    # A true native-rate master does not need the proxy's duplicate-frame removal.
+    direct = bool(master and native_fps(s['clip']) == fps)
+    for source, needs_lut in ([(g, False)] if g else []) + [(original_path, True)]:
+        for mode in (('plain',) if direct else ('keep', 'dec', 'plain')):
             if mode == 'keep' and not keep: continue
             src = (keep[-1] + 3) / SRC_FPS if mode == 'keep' else _src_need(s, n) / fps + 0.5
             cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{src:.3f}', '-i', source,
-                   '-filter_complex', f'[0:v]{_shot_filter(s, n, W, H, lut=needs_lut, tag=0, fps=fps, dec=mode == "dec", keep=keep if mode == "keep" else None)}[v]',
+                   '-filter_complex', f'[0:v]{hdr}{"fps=30," if master and not direct else ""}{_shot_filter(s, n, W, H, lut=needs_lut, tag=0, fps=fps, dec=mode == "dec", keep=keep if mode == "keep" else None)}[v]',
                    '-map', '[v]', '-frames:v', str(n), '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode == 0 and video_ok(path): return path
@@ -1066,9 +1088,15 @@ def photo(clip, t, W, H, s=None, fin=True):
     """One frame with the photo look. s carries the framing: cover=True for carousel slides (cover_vf), else fill/fit like a reel shot.
     fin=False: graded only (collage tiles get matched to each other and finished as one image)."""
     # 16 bit from the decode on: the look LUT and the collage match stretch dark footage, and in 8 bit that shows as bands
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', clip, '-frames:v', '1', '-vf',
-                          f"{slide_vf(s, clip, W, H)},format=rgb48le,{photo_grade_vf(clip)}", '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-'],
-                         capture_output=True).stdout
+    with storage.original(clip) as master:
+        hdr = ''
+        if master:
+            from ..media import HDR_TRC, TONEMAP_VF
+            if master[1].get('color_transfer') in HDR_TRC: hdr = TONEMAP_VF + ','
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(max(0, t)), '-i', master[0] if master else clip, '-frames:v', '1', '-vf',
+                              f"{hdr}{slide_vf(s, clip, W, H)},format=rgb48le,{photo_grade_vf(clip)}", '-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-'],
+                             capture_output=True).stdout
+        if master and not raw: raise RuntimeError('Could not decode the original video frame')
     a = np.frombuffer(raw, '<u2').reshape(H, W, 3).astype(np.float32) / 65535 if raw else np.zeros((H, W, 3), np.float32)
     if not fin: return a
     return finish(a, seed=int(t * 100) % 997) if look.ON else film_finish(a, seed=int(t * 100) % 997)
@@ -1269,3 +1297,4 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     p = os.path.join(out_dir, f'slide-{i:02d}.jpg')
     Image.fromarray(np.clip(retro_np(a), 0, 255).astype(np.uint8)).save(p, quality=93)
     return p
+
