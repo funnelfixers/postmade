@@ -111,16 +111,17 @@
       <div class="seg insrc" id="inSrc"><button data-v="disc" class="on">Ontdekt</button><button data-v="mine">Mijn accounts</button><button data-v="viral">Viral Search</button></div>
       <div id="viralPanel" class="hidden">
         <div id="vrSearchPane">
-          <div class="vr-intro"><h2>Vind bewezen formats</h2><p class="hint">Zoek openbare reels op onderwerp of plak een reel-link.</p></div>
+          <div class="vr-intro"><h2>Vind bewezen formats</h2><p class="hint">Ontdek reels voor jouw Brand DNA, zoek op onderwerp of plak een reel-link.</p></div>
           <form id="vrForm" class="vr-form">
-            <label class="field"><span>Zoekterm of Instagram-reel</span><input id="vrQuery" required maxlength="300" placeholder="Bijv. building in public" autocomplete="off"></label>
-            <div class="vr-suggestions chips small"><button type="button" data-query="AI automation">AI automation</button><button type="button" data-query="building in public">Building in public</button><button type="button" data-query="intentional living">Intentional living</button></div>
+            <label class="field"><span>Zoekterm of Instagram-reel (optioneel)</span><input id="vrQuery" maxlength="300" placeholder="Laat leeg voor Discover" autocomplete="off"></label>
+            <div class="vr-suggestions chips small"><button type="button" data-query="">Voor jou</button><button type="button" data-query="AI automation">AI automation</button><button type="button" data-query="building in public">Building in public</button><button type="button" data-query="intentional living">Intentional living</button></div>
             <div class="vr-filters">
               <label class="field"><span>Geplaatst in</span><select id="vrDays"><option value="7">7 dagen</option><option value="30" selected>30 dagen</option><option value="90">90 dagen</option></select></label>
               <label class="field"><span>Minimum bereik</span><select id="vrMin"><option value="0">Alle reels</option><option value="10000" selected>10K</option><option value="50000">50K</option><option value="100000">100K</option><option value="500000">500K</option></select></label>
             </div>
-            <button type="submit" class="btn primary wide" id="vrGo">Zoek reels</button>
-            <p class="hint">Maximaal 50 resultaten per zoekopdracht. Herhaalde zoekopdrachten worden 6 uur hergebruikt. Een nieuwe zoekopdracht gebruikt Apify-tegoed.</p>
+            <label class="field"><span>Regio van creators</span><select id="vrRegion"><option value="western" selected>VS, VK &amp; Europa · geverifieerd</option><option value="all">Alle landen</option></select></label>
+            <button type="submit" class="btn primary wide" id="vrGo">Ontdek reels</button>
+            <p class="hint">Maximaal 50 reels vóór landfilter. Onbekende accountlocaties worden in de regioselectie weggelaten. Herhaalde zoekopdrachten worden 6 uur hergebruikt.</p>
           </form>
           <p id="vrMessage" class="hint" role="status"></p>
           <div id="vrToolbar" class="vr-toolbar hidden"><h3 id="vrResultsTitle">Resultaten</h3><select id="vrSort" aria-label="Sorteer reels"><option value="reach">Meeste bereik</option><option value="ratio">Bereik / volgers</option><option value="outlier">Vs. eigen mediaan</option><option value="new">Nieuwste</option></select></div>
@@ -342,7 +343,7 @@
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/swipeback.js?v=1"></script>
 <script src="/static/capture.js?v=5"></script>
-<script src="/static/app.js?v=64"></script>
+<script src="/static/app.js?v=65"></script>
 <script src="/static/editor.js?v=26"></script>
 </body>
 </html>
