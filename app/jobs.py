@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, subprocess, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance
 from .engine import render
 
 Q = queue.Queue()
@@ -70,11 +70,15 @@ def ingest(lib_id, **_):
                 except OSError: pass
         try: render.motion(dst)
         except Exception: traceback.print_exc()
-        try: render.grade(dst)   # LUT once now, so every render of this clip skips it (until then renders grade on the fly)
-        except Exception: traceback.print_exc()
-        if kind != 'photo':
-            try: render.edit_copy(dst)   # small copy for the reel editor preview
-            except Exception: traceback.print_exc()
+        # A source-backed clip is rendered from its master, not the graded
+        # proxy. Build an editor preview only if the cache has headroom.
+        if maintenance.cache_has_room():
+            if kind == 'photo':
+                try: render.grade(dst)
+                except Exception: traceback.print_exc()
+            else:
+                try: render.edit_copy(dst)
+                except Exception: traceback.print_exc()
         sp = os.path.join(config.LIB, f'{lib_id}.sheet.jpg'); media.sheet(dst, sp, n=8 if kind == 'photo' else 16)
         db.update('library', lib_id, sheet=sp)
         try:
@@ -721,6 +725,7 @@ def ensure_base(item_id, ep):
                 if (f.startswith('base-') and f != os.path.basename(path)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:]):
                     try: os.remove(os.path.join(folder, f))
                     except OSError: pass
+    maintenance.touch(path)
     return path
 
 def _base_quiet(item_id, ep):
@@ -905,20 +910,24 @@ def caption_of(it):
 HANDLERS = {'ingest': ingest, 'create': create, 'render': do_render, 'revise': do_revise}
 
 def worker(q=Q):
+    from contextlib import nullcontext
     while True:
         kind, id, kw = q.get()
+        lock = storage.item_lock(id) if kind != 'ingest' else nullcontext()
         try:
-            if kind != 'ingest':
-                if not db.get('items', id): continue
-                studio.local.item = id
-            started = time.monotonic()
-            HANDLERS[kind](id, **kw)
-            if kind != 'ingest':
-                it = db.get('items', id)
-                if it and it.get('status') == 'ready' and it.get('version'):
-                    try: studio.prune(id, it['version'])
-                    except Exception: traceback.print_exc()
-                print(f'job={kind} item={id} seconds={time.monotonic()-started:.2f}', flush=True)
+            # Migration or deletion cannot race a live render of this item.
+            with lock:
+                if kind != 'ingest':
+                    if not db.get('items', id): continue
+                    studio.local.item = id
+                started = time.monotonic()
+                HANDLERS[kind](id, **kw)
+                if kind != 'ingest':
+                    it = db.get('items', id)
+                    if it and it.get('status') == 'ready' and it.get('version'):
+                        try: studio.prune(id, it['version'])
+                        except Exception: traceback.print_exc()
+                    print(f'job={kind} item={id} seconds={time.monotonic()-started:.2f}', flush=True)
         except Exception:
             traceback.print_exc()
             if kind != 'ingest' and db.get('items', id):
@@ -938,13 +947,15 @@ def start():
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=worker, args=(IQ,), daemon=True).start()
     threading.Thread(target=grade_backlog, daemon=True).start()
+    maintenance.start()
 
 def grade_backlog():
-    """Clips uploaded before grading at ingest existed (or after a LUT change): grade them in the background.
-    Until a clip is graded, renders apply the LUT on the fly (slower, same look)."""
+    """Refresh existing cached previews on a look change, but never refill
+    evicted previews just because the service restarted. Missing copies are
+    generated on demand; renders from original masters apply the LUT directly."""
     for c in db.all('library'):
         f = c.get('file')
-        if c.get('status') == 'ready' and f and os.path.exists(f) and not render.graded(f):
+        if c.get('status') == 'ready' and f and os.path.exists(f) and os.path.exists(render.graded_name(f)) and not render.graded(f) and maintenance.cache_has_room():
             try: render.grade(f)
             except Exception: traceback.print_exc()
     for c in db.all('library'):   # frame-change index of every video (repeated frames, still shots), so the first render is not slowed down
@@ -954,7 +965,7 @@ def grade_backlog():
             except Exception: traceback.print_exc()
     for c in db.all('library'):   # editor preview copies of older clips (render.edit_copy)
         f = c.get('file')
-        if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f):
+        if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f) and os.path.exists(render.edit_name(f)) and maintenance.cache_has_room():
             try: render.edit_copy(f)
             except Exception: traceback.print_exc()
 

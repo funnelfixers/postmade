@@ -1,4 +1,5 @@
 import os
+import io
 import shutil
 import subprocess
 import tempfile
@@ -24,6 +25,16 @@ class MockBucket:
     def download_file(self, bucket, key, path):
         with open(path, 'wb') as f:
             f.write(self.objects[key][0])
+
+    def get_object(self, Bucket, Key):
+        data, _ = self.objects[Key]
+        class Body(io.BytesIO):
+            def iter_chunks(self, chunk_size):
+                while True:
+                    chunk = self.read(chunk_size)
+                    if not chunk: break
+                    yield chunk
+        return {'Body': Body(data), 'ContentLength': len(data)}
 
     def delete_object(self, Bucket, Key):
         self.objects.pop(Key, None)

@@ -18,7 +18,7 @@ from functools import lru_cache
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from . import safezone, light, look, thlook
-from .. import storage
+from .. import storage, maintenance
 
 E = os.path.dirname(os.path.abspath(__file__))
 LUT_VIDEO = os.path.join(E, 'luts', 'Raoul-Kodak-Portra-Cine.cube')
@@ -602,15 +602,16 @@ def edit_copy(clip, build=True):
     # editor then played the raw clip. Then the copy is made from the clip with the current look cube applied (fast at 540p).
     g = graded(clip); out = edit_name(clip)
     src, lut = (g, None) if g else (clip, look.vf(clip, LUT_VIDEO) if look.ON else None)
+    if g: maintenance.touch(g)
     deps = [src] + ([look.cube_name(clip)] if lut and look.ON else [])
     try:
-        if os.path.getmtime(out) >= max(os.path.getmtime(x) for x in deps): return out
+        if os.path.getmtime(out) >= max(os.path.getmtime(x) for x in deps): maintenance.touch(out); return out
     except OSError: pass
     if not build: return None
     with _edit_lock: lk = _edit_locks.setdefault(out, threading.Lock())
     with lk:
         try:
-            if os.path.getmtime(out) >= max(os.path.getmtime(x) for x in deps): return out
+            if os.path.getmtime(out) >= max(os.path.getmtime(x) for x in deps): maintenance.touch(out); return out
         except OSError: pass
         tmp = out + f'.{os.getpid()}.part.mp4'
         r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src,
@@ -745,6 +746,7 @@ def _render_shot(s, n, W, H, fps, path, master=None):
     Every output frame is a new picture of the clip: repeated frames are left out and the rest play one per frame (a 30 fps clip in a
     24 fps reel plays at 0.8x, smooth). A shot in which nothing moves gets a slow push-in, so it never looks like the video froze."""
     g = graded(s['clip']) if master is None else None
+    if g: maintenance.touch(g)
     original_path = master[0] if master else s['clip']
     hdr = ''
     if master:

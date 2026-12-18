@@ -5,6 +5,8 @@ import mimetypes
 import os
 import shutil
 import tempfile
+import threading
+import time
 import uuid
 from contextlib import contextmanager
 from functools import lru_cache
@@ -112,16 +114,66 @@ def output_key(path):
     return 'renders/' + rel.replace(os.sep, '/')
 
 
+_item_locks = {}
+_locks_guard = threading.Lock()
+
+
+def item_lock(item_id):
+    with _locks_guard:
+        return _item_locks.setdefault(item_id, threading.RLock())
+
+
+def _identity(path):
+    st = os.stat(path, follow_symlinks=False)
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def verify_remote(rec):
+    """Read the whole object back, without using additional local disk."""
+    obj = client().get_object(Bucket=BUCKET, Key=rec['key'])
+    body = obj['Body']
+    sha = hashlib.sha256()
+    size = 0
+    try:
+        for chunk in body.iter_chunks(chunk_size=1024 * 1024):
+            sha.update(chunk)
+            size += len(chunk)
+    finally:
+        body.close()
+    if size != rec['bytes'] or sha.hexdigest() != rec['sha256']:
+        raise RuntimeError('Archived media read-back failed; local file retained')
+
+
 def archive_output(path):
-    """Archive a finished artifact. The small sidecar makes the existing media URL durable."""
-    if not enabled() or not os.path.isfile(path):
-        return
-    rec = put_verified(path, output_key(path))
+    """Move a finished artifact only after full byte-for-byte read-back.
+    The atomically written marker keeps every existing download URL working."""
+    if not enabled() or not os.path.isfile(path) or os.path.islink(path):
+        return 0
+    original = _identity(path)
+    rec = output_record(path)
+    # A previous run might have crashed after writing the marker; reconcile rather
+    # than uploading a duplicate. Missing or corrupt object is re-uploaded.
+    if rec and rec.get('bytes') == original[1] and rec.get('sha256') == digest(path):
+        try: verify_remote(rec)
+        except Exception: rec = None
+    else:
+        rec = None
+    if not rec:
+        rec = put_verified(path, output_key(path))
+        verify_remote(rec)
+    if _identity(path) != original:
+        raise RuntimeError('Export changed during migration; local file retained')
     marker = path + '.bucket.json'
     with open(marker + '.part', 'w') as f:
-        json.dump(rec, f)
+        json.dump(rec, f); f.flush(); os.fsync(f.fileno())
     os.replace(marker + '.part', marker)
+    # Persist the marker before unlinking the original across a service restart.
+    fd = os.open(os.path.dirname(path), os.O_DIRECTORY)
+    try: os.fsync(fd)
+    finally: os.close(fd)
     os.remove(path)
+    return original[1]
+
 
 
 def output_record(path):
@@ -132,6 +184,27 @@ def output_record(path):
         return rec if rec['key'] == key else None
     except (OSError, ValueError, KeyError):
         return None
+
+
+def pinned_file(path, **kw):
+    """Serve the opened inode even if migration/eviction unlinks its name.
+    Railway runs Linux; /proc/self/fd is private to the serving process."""
+    from starlette.responses import FileResponse
+    class PinnedFileResponse(FileResponse):
+        async def __call__(self, scope, receive, send):
+            try: await super().__call__(scope, receive, send)
+            finally: os.close(fd)
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        # Keep mtime stable because the render cache uses it for invalidation.
+        st = os.fstat(fd)
+        try: os.utime(fd, ns=(time.time_ns(), st.st_mtime_ns))
+        except OSError: pass
+        kw.setdefault('media_type', mimetypes.guess_type(path)[0] or 'application/octet-stream')
+        return PinnedFileResponse(f'/proc/self/fd/{fd}', stat_result=st, **kw)
+    except Exception:
+        os.close(fd)
+        raise
 
 
 @contextmanager

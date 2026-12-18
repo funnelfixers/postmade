@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -78,9 +78,17 @@ def get_media(rel: str, req: Request):
     if not path.startswith(os.path.realpath(config.DATA) + os.sep) or path.endswith(('.bucket.json', '.bucket.json.part')):
         raise HTTPException(404)
     if os.path.exists(path):
-        return FileResponse(_safe(path))
+        try: return storage.pinned_file(_safe(path))
+        except (FileNotFoundError, HTTPException): pass
     rec = storage.output_record(path)
     if rec: return _bucket_file(rec, req)
+    # Previously issued graded preview URLs still work even after cache eviction.
+    if os.path.dirname(path) == os.path.abspath(config.LIB) and path.endswith('.graded.mp4'):
+        lid = os.path.basename(path).removesuffix('.graded.mp4')
+        c = db.get('library', lid)
+        if c and c.get('file') and os.path.isfile(c['file']) and render.graded_name(c['file']) == path:
+            try: return storage.pinned_file(render.grade(c['file']))
+            except Exception: raise HTTPException(503, 'Preview is temporarily unavailable')
     raise HTTPException(404)
 
 @app.get('/health/media')
@@ -90,12 +98,18 @@ def media_health():
     if not storage.ready(): return JSONResponse({'media_storage': 'unavailable'}, status_code=503)
     return {'media_storage': 'ready'}
 
+@app.get('/health/maintenance')
+def maintenance_health():
+    # Public check reports no file names, counts, or storage credentials.
+    status = maintenance.state()['state']
+    return JSONResponse({'media_maintenance': status}, status_code=200 if status == 'ready' else 503)
+
 # ---------- status ----------
 @app.get('/api/status')
 def status(req: Request):
     disk = shutil.disk_usage(config.DATA)
     originals = [c.get('original') for c in db.all('library') if c.get('original')]
-    return {'stage':bool(os.environ.get('POSTMADE_STAGE')), 'storage':{'free':disk.free,'total':disk.total,'bucket':storage.enabled(),'original_count':len(originals),'original_bytes':sum(r.get('bytes',0) for r in originals)}, 'authed': authed(req), 'keys': {'claude': bool(config.ANTHROPIC_API_KEY), 'whisper': bool(config.OPENAI_API_KEY),
+    return {'stage':bool(os.environ.get('POSTMADE_STAGE')), 'storage':{'free':disk.free,'total':disk.total,'bucket':storage.enabled(),'original_count':len(originals),'original_bytes':sum(r.get('bytes',0) for r in originals), 'maintenance':maintenance.state()}, 'authed': authed(req), 'keys': {'claude': bool(config.ANTHROPIC_API_KEY), 'whisper': bool(config.OPENAI_API_KEY),
             'apify': bool(config.APIFY_TOKEN)},
             'queue': jobs.Q.qsize(), 'model': config.CLAUDE_MODEL, 'narration': narration.voice_status()}
 
@@ -332,6 +346,7 @@ def lib_strip(lid: str):
     c = db.get('library', lid)
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
     src = render.graded(c['file']) or c['file']
+    maintenance.touch(src)
     out = os.path.join(config.LIB, f'{lid}.{"g" if src != c["file"] else ""}strip.jpg')
     if not os.path.exists(out):
         n = max(1, min(1200, int(-(-float(c.get('dur') or 1) * STRIP_FPS // 1))))
@@ -340,7 +355,7 @@ def lib_strip(lid: str):
                         '-frames:v', '1', '-q:v', '5', tmp], capture_output=True)
         if not os.path.exists(tmp): raise HTTPException(500, 'Filmstrip generation failed')
         os.replace(tmp, out)
-    return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
+    return storage.pinned_file(out, headers={'Cache-Control': 'max-age=86400'})
 
 @app.get('/api/library/{lid}/edit.mp4')
 def lib_edit(lid: str, warm: int = 0):
@@ -349,8 +364,10 @@ def lib_edit(lid: str, warm: int = 0):
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
     try: out = render.edit_copy(c['file'])
     except Exception as e: raise HTTPException(500, str(e)[:200])
+    maintenance.touch(out)
     if warm: return Response(status_code=204)
-    return FileResponse(out, media_type='video/mp4', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+    try: return storage.pinned_file(out, media_type='video/mp4', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+    except FileNotFoundError: return storage.pinned_file(render.edit_copy(c['file']), media_type='video/mp4', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
 
 @app.get('/api/textfx.png')
 async def textfx(t: str):
@@ -383,7 +400,7 @@ def lib_look(lid: str, t: float = 0, w: int = 540, h: int = 720, c: int = 0):
         if cm and render.look.ON: a = render.finish(render.collage_match(render.photo(c['file'], t, w, h, {'fit': 'fill'}, fin=False)), vig=0)
         else: a = render.photo(c['file'], t, w, h, {'fit': 'fill'})   # cover crop; the editor asks the clip's own shape to show it whole
         tmp = out + f'.{os.getpid()}.tmp.jpg'; Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).save(tmp, quality=86); os.replace(tmp, out)
-    return FileResponse(out, headers={'Cache-Control': 'max-age=86400'})
+    return storage.pinned_file(out, headers={'Cache-Control': 'max-age=86400'})
 
 @app.get('/api/library/{lid}/light.jpg')
 def lib_light(lid: str, t: float = 1, w: int = 540):
@@ -531,14 +548,17 @@ def item_thumb(iid: str):
     dozens of range requests and busy video decoders while he played a reel in the sheet, which made playback stutter."""
     it = db.get('items', iid); v = ((it or {}).get('outputs') or {}).get('video')
     if not v or not (os.path.exists(v) or storage.output_record(v)): raise HTTPException(404)
-    out = os.path.join(os.path.dirname(v), 'thumb-480.jpg')   # sharp enough for a tile in the 3-column Content grid
-    if not os.path.exists(out):
-        tmp = out + f'.{os.getpid()}.tmp.jpg'
-        with storage.output_local(v) as source:
-            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', source, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', tmp], capture_output=True)
-        if not os.path.exists(tmp): raise HTTPException(500, 'Thumbnail generation failed')
-        os.replace(tmp, out)
-    return FileResponse(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+    out = os.path.join(os.path.dirname(v), 'thumb-480.jpg')
+    if os.path.isfile(out): return storage.pinned_file(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+    with storage.item_lock(iid):
+        if not os.path.exists(out):
+            tmp = out + f'.{os.getpid()}.tmp.jpg'
+            with storage.output_local(v) as source:
+                subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', source, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', tmp], capture_output=True)
+            if not os.path.exists(tmp): raise HTTPException(500, 'Thumbnail generation failed')
+            os.replace(tmp, out)
+        return storage.pinned_file(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+
 
 def _clean_slides(o):
     """the carousel slides without text, as single images (the zip sits next to their folder)"""
@@ -1029,11 +1049,15 @@ def usage(iid: str):
 
 @app.delete('/api/items/{iid}')
 def del_item(iid: str):
-    it = db.get('items', iid) or {}
-    if it.get('status') in ('queued', 'working', 'rendering'): raise HTTPException(409, 'Wait for rendering to finish')
-    folder = os.path.join(config.OUT, iid)
-    storage.remove_outputs(folder)
-    shutil.rmtree(folder, ignore_errors=True); db.delete('items', iid); return {'ok': True}
+    lock = storage.item_lock(iid)
+    if not lock.acquire(blocking=False): raise HTTPException(409, 'Wait for media processing to finish')
+    try:
+        it = db.get('items', iid) or {}
+        if it.get('status') in ('queued', 'working', 'rendering'): raise HTTPException(409, 'Wait for rendering to finish')
+        folder = os.path.join(config.OUT, iid)
+        storage.remove_outputs(folder)
+        shutil.rmtree(folder, ignore_errors=True); db.delete('items', iid); return {'ok': True}
+    finally: lock.release()
 
 # ---------- inspiratie: recent posts of accounts Raoul follows for ideas, with traction ----------
 @app.get('/api/inspo')
