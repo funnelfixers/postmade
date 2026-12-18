@@ -56,6 +56,12 @@ class ViralTests(unittest.TestCase):
         with patch.object(viral,'_share_code',return_value='abc123'):
             self.assertEqual(viral.validate_search({'query':'https://instagram.com/share/abc'})['direct'],s['direct'])
 
+    def test_discover_suggestion_binding_uses_a_collection(self):
+        from pathlib import Path
+        js = (Path(__file__).resolve().parents[1] / 'app/static/app.js').read_text(encoding='utf-8')
+        self.assertIn("document.querySelectorAll('#viralPanel [data-query]').forEach", js)
+        self.assertNotIn("\u0024('#viralPanel [data-query]').forEach", js)
+
     def test_discover_uses_public_brand_topics_and_single_bounded_run(self):
         brand={'mix':'40% Building with AI\n30% Entrepreneurship\n20% Self-improvement\n10% Freedom & lifestyle',
                'positioning':'Private example not sent to Apify'}
