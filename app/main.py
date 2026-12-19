@@ -1281,9 +1281,13 @@ async def posh_save_story(tid: str, cid: str):
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
 @app.post('/api/posh/threads/{tid}/cards/{cid}/create')
-async def posh_create(tid: str, cid: str):
-    """He tapped Create draft: one normal post through the usual create job. Tapping twice makes it once."""
+async def posh_create(tid: str, cid: str, req: Request):
+    """He tapped Create draft: one normal post through the usual create job. Tapping twice makes it once.
+    {sound?}: a reel is cut on the trending sound he picked, exactly like Create."""
     _posh_on(); t = _posh_thread(tid)
+    try: b = await req.json()
+    except ValueError: b = {}
+    if not isinstance(b, dict): b = {}
     async with _posh_locks.setdefault('create:' + tid, asyncio.Lock()):
         try: card = posh.find_card(tid, cid)
         except KeyError: raise HTTPException(404, 'Proposal not found')
@@ -1293,12 +1297,14 @@ async def posh_create(tid: str, cid: str):
         try: selected = footage.validate(p.get('footage_ids') or None, lambda c: db.get('library', c)) if fmt == 'reel' else []
         except ValueError: raise HTTPException(409, 'One of the proposed clips is no longer available. Ask Posh for other clips.')
         said = [m['text'] for m in t['messages'] if m['role'] == 'user']
+        snd = sounds.chosen(b.get('sound')) if fmt == 'reel' else None
         iid = db.new_id()
         db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
                               'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': None,
                                           'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid},
-                                          **({'footage_ids': [c['id'] for c in selected]} if selected else {})}, 'log': []})
-        posh.update_card(tid, cid, status='created', item_id=iid)
+                                          **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
+                                          **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
+        posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
         jobs.enqueue('create', iid)
         memory.suggest_later('\n'.join(said[-8:]))
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)

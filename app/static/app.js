@@ -402,9 +402,9 @@ $('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effec
 function sndActive(session) { return session === SND && !$('#sndSheet').classList.contains('hidden'); }
 function allSounds() { return [...SND.chart, ...(SND.niche || []), ...SND.favorites, ...SND.list]; }
 function sndPick(s) { SND.selected = s; haptic('light'); }
-async function openSounds(body, selectOnly = false) {
+async function openSounds(body, selectOnly = false, onPick = null) {   // onPick: someone else (Ask Posh) makes the post with the picked sound
   sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll);
-  SND = {body, selectOnly, list:[], chart:[], niche:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) ? MK_SOUND || null : null,
+  SND = {body, selectOnly, onPick, list:[], chart:[], niche:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) ? MK_SOUND || null : null,
     pending:new Set(), tried:0, genres:[], moods:[], genre:'', mood:'', bpm:'', query:'', sort:'rank', includeSeasonal:false,
     loading:true, chartLoading:true, chartTries:0};
   const session = SND;
@@ -489,7 +489,7 @@ function renderSounds() {
     }catch(err){toast(err.message);b.disabled=false;}
   });
   const go = s => { const body={...SND.body}; if(s)body.sound={id:s.id,song:s.song,artist:s.artist,original:s.original,link:s.link,from:s.from,code:s.code};
-    closeSounds(); if(SND.selectOnly){MK_SOUND=body.sound||null;mkState();return;} startMake(body); };
+    closeSounds(); if(SND.onPick){SND.onPick(body.sound||null);return;} if(SND.selectOnly){MK_SOUND=body.sound||null;mkState();return;} startMake(body); };
   if($('#sndGo'))$('#sndGo').onclick=()=>go(SND.selected);
   $('#sndNone').onclick=()=>go(null);
 }

@@ -128,6 +128,22 @@ class Api(unittest.TestCase):
         finally:
             db.delete('items', card['item_id'])
 
+    def test_create_reel_with_picked_sound(self):
+        with self.answer():
+            v = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'Reel'}).json()
+        cid = v['messages'][1]['cards'][0]['id']
+        snd = {'id': 'snd1', 'song': 'Viral song', 'artist': 'Someone', 'code': 'ABC', 'from': 'maker', 'evil': 'x'}
+        with patch.object(self.main.jobs, 'enqueue'), patch.object(self.main.memory, 'suggest_later'):
+            r = self.c.post(f'/api/posh/threads/{self.tid}/cards/{cid}/create', json={'sound': snd}).json()
+        card = r['messages'][1]['cards'][0]
+        it = db.get('items', card['item_id'])
+        try:
+            self.assertEqual(it['sound']['id'], 'snd1'); self.assertEqual(it['request']['sound']['song'], 'Viral song')
+            self.assertNotIn('evil', it['sound'])
+            self.assertEqual(card['sound']['song'], 'Viral song')
+        finally:
+            db.delete('items', card['item_id'])
+
     def test_create_refuses_clip_that_disappeared(self):
         with self.answer():
             v = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'Reel'}).json()
