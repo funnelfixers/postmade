@@ -250,3 +250,10 @@ body.pc .ed-blk:not(.tp),body.pc .ed-texted textarea{letter-spacing:0}
 .cb-main .cb-row{line-height:1.03;overflow-wrap:normal}
 .cb-main .cb-single{text-align:center;transform:translateX(-4.35%)}
 .cb-main .cb-emphasis{font-size:1.72em;line-height:1.03;text-shadow:none;mix-blend-mode:difference;color:#fff}
+
+/* sound picker from the editor: another sound, the reel is cut again on its beat */
+.ed-right{justify-self:end;display:flex;align-items:center;gap:6px;min-width:0}
+.ed-music{display:flex;align-items:center;gap:6px;max-width:150px;min-height:32px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;color:var(--text);font-size:12px;font-weight:600}
+.ed-music svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ed-music span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.editing #sndSheet{z-index:12!important}

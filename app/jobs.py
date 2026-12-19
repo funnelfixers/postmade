@@ -931,7 +931,25 @@ def caption_of(it):
     cap, tags = split_tags(it.get('caption'), it.get('hashtags'))
     return cap + ('\n\n' + ' '.join(tags) if tags else '')
 
-HANDLERS = {'ingest': ingest, 'create': create, 'render': do_render, 'revise': do_revise}
+def resound(item_id, **_):
+    """Another sound picked in the editor: the reel is cut again on its beat (every cut and text change onto its hits, never
+    longer than the sound), then rendered. A talking head or voice-over keeps its timing (the voice leads, the music sits under it).
+    No sound: the reel keeps its cuts and plays without music."""
+    it = db.get('items', item_id); p = it.get('plan') or {}; sd = it.get('sound')
+    if sd and it.get('kind') == 'reel' and p.get('template') != 'talkinghead' and not p.get('narration'):
+        try:
+            log(item_id, f'Fetching sound: {sd.get("song") or "trending sound"}')
+            snd = sounds.audio_for(sd, log=lambda m: print(m, flush=True))
+            if snd:
+                sinfo = sounds.info(snd)
+                if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])
+                _beat_timing(p, snd)
+                db.update('items', item_id, plan=p); log(item_id, f'Cuts aligned to the new beat ({sinfo.get("bpm") or "?"} BPM)')
+            else: log(item_id, 'Sound not found: reel keeps its cuts (choose the sound in Instagram)')
+        except Exception: traceback.print_exc()
+    return do_render(item_id)
+
+HANDLERS = {'ingest': ingest, 'create': create, 'render': do_render, 'revise': do_revise, 'resound': resound}
 
 def worker(q=Q):
     from contextlib import nullcontext
