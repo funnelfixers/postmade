@@ -10,6 +10,7 @@
   function target() {
     if (shown('#edPick')) return {el: $('#edPick'), back: $('#edPickBack')};
     if (['#editor', '#carEd', '#viewer', '#reveal', '#edTextEd'].some(shown)) return null;
+    if (shown('#poshSheet')) return {el: $('#poshSheet'), back: $('#poshSheet [data-close]')};
     for (const [s, b] of [['#sndSheet', '#sndBack'], ['#inSheet', '#inBack'], ['#sheet', '#sheetBack']])
       if (shown(s)) return {el: $(s), back: $(b)};
     if (shown('#tab-brand')) {

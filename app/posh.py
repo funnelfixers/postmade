@@ -79,7 +79,7 @@ def _selection(selection):
     return out
 
 
-def append_message(thread_id, turn_id, role, text, selection=None):
+def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False):
     """Serialize writes in the current single-process server.
 
     Each turn has one user message and at most one assistant message.
@@ -92,6 +92,8 @@ def append_message(thread_id, turn_id, role, text, selection=None):
         raise ValueError('Invalid role.')
     if role == 'assistant' and selection is not None:
         raise ValueError('Only a user message can attach a selection.')
+    if role == 'user' and (cards or cancelled):
+        raise ValueError('Only an assistant message can carry cards.')
     text = _text(text)
     with _lock:
         thread = _thread(thread_id)
@@ -119,8 +121,53 @@ def append_message(thread_id, turn_id, role, text, selection=None):
             raise ValueError('Conversation is full. Start a new conversation.')
         message = {'id': db.new_id(), 'turn_id': turn_id, 'role': role, 'text': text,
                    'selection': _selection(selection) if role == 'user' else None}
+        if role == 'assistant':
+            message['cards'] = list(cards or [])
+            if cancelled: message['cancelled'] = True
         db.update(COLLECTION, thread_id, messages=[*messages, message])
         return message
+
+
+def pending_turn(thread_id):
+    """The user message still waiting for an answer, or None."""
+    messages = _thread(thread_id)['messages']
+    return messages[-1] if messages and messages[-1]['role'] == 'user' else None
+
+
+def find_card(thread_id, card_id):
+    for m in _thread(thread_id)['messages']:
+        for c in m.get('cards') or []:
+            if c.get('id') == card_id:
+                return c
+    raise KeyError(card_id)
+
+
+def update_card(thread_id, card_id, **fields):
+    """Server-owned card state (status, item id). The proposal payload itself never changes."""
+    with _lock:
+        thread = _thread(thread_id)
+        for m in thread['messages']:
+            for c in m.get('cards') or []:
+                if c.get('id') == card_id:
+                    c.update(fields)
+                    db.update(COLLECTION, thread_id, messages=thread['messages'])
+                    return c
+    raise KeyError(card_id)
+
+
+def delete_thread(thread_id):
+    _thread(thread_id)
+    db.delete(COLLECTION, thread_id)
+
+
+def _with_cards(m):
+    """History text for the model: an assistant turn includes the proposals it made, so 'use other clips' refers to them."""
+    text = m['text']
+    for c in m.get('cards') or []:
+        p = c.get('payload') or {}
+        text += (f"\n[Proposed {p.get('format', 'post')} card {c['id']}: {p.get('title', '')} | hook: {p.get('hook', '')}"
+                 f" | clips: {', '.join(p.get('footage_ids') or []) or 'automatic'} | status: {c.get('status')}]")
+    return text
 
 
 def recent_messages(thread_id):
@@ -130,7 +177,9 @@ def recent_messages(thread_id):
     for m in reversed(_thread(thread_id)['messages'][-CONTEXT_MESSAGES:]):
         if remaining <= 0:
             break
-        text = m['text'][-remaining:]
+        if m.get('cancelled'):
+            continue
+        text = _with_cards(m)[-remaining:]
         result.append({'role': m['role'], 'text': text})
         remaining -= len(text)
     return list(reversed(result))

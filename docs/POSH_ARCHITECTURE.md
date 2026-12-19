@@ -57,7 +57,15 @@ The model is never a database writer. The server owns validation, actions, time,
 - Single-process write serialization matches the existing deployment design. If moving to multiple workers or users, replace with transactional writes and explicit workspace IDs before deployment.
 - No network calls, background jobs, routes, UI, production configuration or publication changes in Phase 1.
 
-### Phase 2 API contract (planned, not implemented)
+### Phase 2+3 (thin, implemented 2026-12-19)
+
+Built as one small step so the first chat can already act. Behind the `POSH=1` environment variable (default off: every /api/posh route returns 404 and Home stays the classic Create screen).
+- `app/posh_ai.py`: one turn = brand/voice/notes context + ready library videos (newest 60, with use counts) + recent posts + today's cached ideas + the conversation. The model returns a reply and 0-3 post cards; cards are validated server-side (format, real ready videos only, max 12 clips, server ids).
+- Routes in `app/main.py`: threads list/create/get/delete, `turns` (idempotent per turn_id; failed turn stays pending, retry or `cancel`), `cards/{id}/create` (creates one normal `make` item via the existing create job, once; stale clips -> 409).
+- Frontend `app/static/posh.js` + `posh.css`: chat Home, voice via the existing recorder, cards with clip thumbnails and live item status, conversation list with delete, link to the classic Create screen. Model spend per conversation shown under the chat.
+- Not yet: contextual Ask Posh from Studio/editor (selection is supported by the API), storyboard, scheduling actions, proactive briefings.
+
+### Phase 2 API contract (original plan)
 
 All endpoints under the existing authenticated /api guard. JSON responses with Cache-Control: no-store; maximum input length and explicit validation. Never return credentials, absolute storage paths or hidden/private note collections in chat cards.
 

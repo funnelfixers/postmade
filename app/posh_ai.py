@@ -1,0 +1,148 @@
+"""Ask Posh: one chat turn. The model reads the conversation plus what Postmade already knows (brand, voice, approved
+memory and notes, library, recent posts, today's ideas) and answers with text and, when it has a concrete post in mind,
+post cards. A card is only a proposal: the server validates it here, and nothing is made until the creator taps
+Create draft (see main.posh_create)."""
+import json
+import time
+from . import ai, config, db, planner, posh, strategy
+
+MAX_CARDS = 3
+MAX_CARD_CLIPS = 12
+LIB_ROWS = 60
+
+POSH = """You are Posh, Raoul's personal Head of Content inside Postmade, his app that turns his own footage into
+Instagram reels and carousels. You talk with him like a sharp, warm colleague: short, concrete, no hype, no AI tells.
+
+How you work:
+- Reply in the language he writes in (usually Dutch). Keep replies short: 1-4 sentences, no lists unless he asks.
+- A strong post opens on ONE specific, true moment (something that happened, something someone said, a number, a scene).
+  If his idea has no such moment yet, ask ONE short question that pulls it out of him, and make no card yet.
+  Never ask about format, style or length; you decide those. Never ask what he already told you.
+- When you know enough, propose 1 post card (at most 3 when he asks for options or several posts). He taps
+  "Create draft" to have it made; you never claim something is made, scheduled or posted.
+- If he asks "what should I post", use TODAY'S IDEAS, approved notes, memory, pillars and what works for him. Propose cards
+  only for ideas built on something real; otherwise ask what happened this week.
+- If he asks to change a proposal ("other clips", "shorter", "no zoom", "make it a carousel"), make a NEW card that
+  replaces it, keeping everything he did not ask to change.
+- Never invent events, quotes, numbers, results or trends. Only use what he said, FACTS, saved MEMORY and approved notes.
+- You cannot publish, delete, change settings or his brand. If he asks, tell him where in the app he can do it.
+
+Cards:
+- format: "reel" (a moment or a scene, made from his videos) or "carousel" (a list, steps, a lesson, a comparison).
+  Reels only ever use videos, never photos.
+- title: 2-5 words in his language, for him to recognise the post.
+- hook: the opening on-screen line in the brand language, max ~8 words, with exactly one *lime* span.
+- brief: 1-3 sentences in the brand language for the post writer: which moment, the angle, and the true details to use
+  (quotes, numbers, places) exactly as he said them.
+- footage_ids: for a reel, 0-8 ids from LIBRARY (videos only) that fit the moment, or [] to let the editor choose.
+  Prefer clips with low "used" counts unless he asks for specific ones. "Yesterday's clips" means the "added" day.
+- why: one short sentence in his language: why this post, now."""
+
+LIB_FIELDS = ('desc', 'tags', 'people', 'framing', 'light')
+
+
+def _ago(ts, now):
+    d = (now - (ts or now)) / 86400
+    return 'today' if d < 1 else 'yesterday' if d < 2 else f'{int(d)} days ago'
+
+
+def library(now=None):
+    """The ready videos, newest first, as the model sees them: short enough to send every turn."""
+    now = now or time.time()
+    used = planner.recent_use()
+    rows = [c for c in db.all('library') if c.get('kind') == 'video' and c.get('status') == 'ready' and c.get('file')]
+    rows.sort(key=lambda c: c.get('created') or 0, reverse=True)
+    out = []
+    for c in rows[:LIB_ROWS]:
+        row = {'id': c['id'], 'added': _ago(c.get('created'), now), 'dur': round(float(c.get('dur') or 0), 1), 'used': used.get(c['id'], 0)}
+        for k in LIB_FIELDS:
+            v = c.get(k)
+            if v:
+                row[k] = v[:6] if isinstance(v, list) else str(v)[:140]
+        out.append(row)
+    return out
+
+
+def recent_posts(items, n=10):
+    live = [i for i in items if not i.get('archived') and i.get('title')]
+    live.sort(key=lambda i: i.get('created') or 0, reverse=True)
+    return [{'title': i['title'], 'kind': i.get('kind'), 'status': i.get('status'), 'posted': (i.get('publish') or {}).get('status') == 'posted'} for i in live[:n]]
+
+
+def selection_text(sel):
+    if not sel:
+        return ''
+    if sel['kind'] == 'clip':
+        c = db.get('library', sel['id']) or {}
+        return f"HE IS LOOKING AT THIS CLIP (id {sel['id']}): {c.get('desc', '')}"
+    it = db.get('items', sel['id']) or {}
+    plan = it.get('plan') or {}
+    lines = [b.get('text', '') for b in plan.get('blocks') or plan.get('slides') or [] if isinstance(b, dict)]
+    return (f"HE IS LOOKING AT THIS POST (id {sel['id']}, {it.get('kind')}): {it.get('title', '')}\n"
+            f"Text: {' / '.join(x for x in lines if x)[:800]}\nCaption: {str(it.get('caption') or '')[:500]}")
+
+
+def clean_cards(raw, brand, valid_clip):
+    """Model output is untrusted: keep only well-formed post cards, real ready videos, and server-made ids."""
+    out = []
+    for x in raw if isinstance(raw, list) else []:
+        if not isinstance(x, dict):
+            continue
+        brief = str(x.get('brief') or '').strip()
+        if not brief:
+            continue
+        fmt = x.get('format') if x.get('format') in ('reel', 'carousel') else 'reel'
+        clips = []
+        if fmt == 'reel':
+            for cid in x.get('footage_ids') or []:
+                if isinstance(cid, str) and cid not in clips and valid_clip(cid):
+                    clips.append(cid)
+        payload = {'title': str(x.get('title') or 'Post').strip()[:60], 'format': fmt,
+                   'hook': str(x.get('hook') or '').strip()[:180], 'brief': brief[:1500],
+                   'footage_ids': clips[:MAX_CARD_CLIPS], 'why': str(x.get('why') or '').strip()[:240],
+                   'pillar': strategy.normalize(brand, x.get('pillar'))}
+        out.append({'id': db.new_id(), 'type': 'post', 'status': 'proposed', 'payload': payload})
+        if len(out) == MAX_CARDS:
+            break
+    return out
+
+
+def _valid_clip(cid):
+    c = db.get('library', cid)
+    return bool(c and c.get('kind') == 'video' and c.get('status') == 'ready' and c.get('file'))
+
+
+def reply(brand, thread_id):
+    """{text, cards} for the pending user turn. Raises ai.AIError when the model fails; the turn then stays pending."""
+    ctx = posh.prompt_context(thread_id, brand)
+    items = db.all('items')
+    today = db.get('settings', 'today') or {}
+    parts = [
+        f'NOW: {time.strftime("%A %d %B %Y, %H:%M")}',
+        'LIBRARY (his ready videos, newest first):\n' + json.dumps(library(), ensure_ascii=False),
+        'RECENT POSTS:\n' + json.dumps(recent_posts(items), ensure_ascii=False),
+    ]
+    if today.get('day') == time.strftime('%Y-%m-%d') and today.get('ideas'):
+        parts.append("TODAY'S IDEAS (already suggested on Home):\n" + json.dumps(
+            [{k: x.get(k) for k in ('title', 'format', 'start', 'ask', 'pillar')} for x in today['ideas']], ensure_ascii=False))
+    sel = selection_text(ctx['selection'])
+    if sel:
+        parts.append(sel)
+    convo = '\n\n'.join(f"{'RAOUL' if m['role'] == 'user' else 'POSH'}: {m['text']}" for m in ctx['messages'])
+    parts.append('CONVERSATION (the last RAOUL message is the one to answer):\n' + convo)
+    parts.append('Return {"reply": your message, "cards": [{"title", "format": "reel|carousel", "hook", "brief", '
+                 '"footage_ids": [], "why", "pillar"}]} (cards may be []).')
+    r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'], parts, max_tokens=2500, model=config.CLAUDE_MODEL)
+    text = str(r.get('reply') or '').strip()
+    cards = clean_cards(r.get('cards'), brand, _valid_clip)
+    if not text:
+        text = 'Hier is een voorstel.' if cards else 'Vertel me iets meer: wat gebeurde er precies?'
+    return {'text': text[:4000], 'cards': cards}
+
+
+def request_text(card, user_turns):
+    """What a confirmed card asks the normal post writer for: the angle first, his own words as the source of facts."""
+    p = card['payload']
+    said = '\n'.join(f'- {t}' for t in user_turns[-8:])
+    return (f"{p['brief']}\nOpen with (or close to): {p['hook']}\n\n"
+            f"SOURCE: what I told Posh in our chat. Use only what fits the post above.\n{said}")

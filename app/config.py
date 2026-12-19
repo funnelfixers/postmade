@@ -26,3 +26,4 @@ TRANSCRIBE_LANGUAGE = os.environ.get('TRANSCRIBE_LANGUAGE', 'nl')
 APIFY_TOKEN = os.environ.get('APIFY_TOKEN', '')
 
 TZ = os.environ.get('TZ_NAME', 'Europe/Amsterdam')
+POSH = os.environ.get('POSH', '').strip().lower() in ('1', 'true', 'on', 'yes')   # Ask Posh chat as Home (off until tested on staging)
