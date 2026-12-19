@@ -457,7 +457,7 @@ def native_fps(clip):
     except OSError: pass
     return nf
 
-BASE_V = 4     # bump when the way shots are cut changes, so old bases are not reused
+BASE_V = 5     # bump when the way shots are cut changes, so old bases are not reused
 # retro camera finish (v2 house look): red and blue a few pixels apart, the colour fringe of a cheap plastic lens. Applied
 # after the text, so the words get the same fringe as the picture (as if filmed through the same lens).
 # The finished reel is what gets downloaded and posted, so it is encoded for quality, not size: constant quality (crf 17) instead of
@@ -514,6 +514,27 @@ def _keep(clip, start, need):
     s1 = idx[0]; keep = [i - s1 for i in idx]
     seg = d[s1 + 1:s1 + 1 + max(2, keep[-1])]
     return keep, (float(np.median(seg)) if len(seg) else 0.0), (start if s1 == s0 else s1 / SRC_FPS)
+
+def _keep_master(src, start, need, length):
+    """keep for a shot read from the original master: the repeated frames measured on the master itself, decoded exactly the
+    way the shot is (-ss start, then fps=30), so frame n here is frame n of the render. The proxy's frame numbers do not line up
+    with that: the proxy puts the master's uneven low-light timestamps on a 30 fps grid counted from the start of the video, the
+    shot counts from its own start, and a frame on the edge between two slots lands in the other one. The proxy's keep then
+    dropped new pictures and kept repeats (2026-12-19: 2 freezes, reproduced at 8 of 10 repeats in a 40-frame shot).
+    Returns (keep, seconds to read) or None."""
+    w, h = 48, 85
+    for _ in range(3):
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{max(0, start):.3f}', '-t', f'{length:.3f}', '-i', src, '-vf',
+                            f'fps=30,scale={w}:{h},format=gray', '-f', 'rawvideo', '-'], capture_output=True)
+        a = np.frombuffer(r.stdout, np.uint8)
+        a = a[:a.size // (w * h) * w * h].reshape(-1, h, w).astype(np.float32)
+        if not len(a): return None
+        d = np.concatenate([[255.0], np.abs(np.diff(a, axis=0)).mean(axis=(1, 2))])
+        new = [i for i, x in enumerate(_dups(d)) if not x]
+        if len(new) >= need: return new[:need], length
+        if len(a) < int(length * SRC_FPS) - 2: return (new or [0]), length   # the clip ends here: the last picture is held
+        length *= 1.6
+    return (new or [0]), length
 
 def steady(clip, t, ln):
     """How well the stretch of a clip from t (ln seconds on screen) plays: the share of its stored frames that are new pictures.
@@ -779,8 +800,14 @@ def _render_shot(s, n, W, H, fps, path, master=None):
         for mode in (('plain',) if direct else ('keep', 'dec', 'plain')):
             if mode == 'keep' and not keep: continue
             src = (keep[-1] + 3) / SRC_FPS if mode == 'keep' else _src_need(s, n) / fps + 0.5
+            sel = keep
+            if mode == 'keep' and master and source == original_path:
+                try:
+                    m = _keep_master(source, s.get('start', 0), len(keep), src)
+                    if m: sel, src = m
+                except Exception as e: print(f'master keep {os.path.basename(s["clip"])}: {e}', flush=True)
             cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{src:.3f}', '-i', source,
-                   '-filter_complex', f'[0:v]{hdr}{"fps=30," if master and not direct else ""}{_shot_filter(s, n, W, H, lut=needs_lut, tag=0, fps=fps, dec=mode == "dec", keep=keep if mode == "keep" else None)}[v]',
+                   '-filter_complex', f'[0:v]{hdr}{"fps=30," if master and not direct else ""}{_shot_filter(s, n, W, H, lut=needs_lut, tag=0, fps=fps, dec=mode == "dec", keep=sel if mode == "keep" else None)}[v]',
                    '-map', '[v]', '-frames:v', str(n), '-r', str(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-an', path]
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode == 0 and video_ok(path): return path
