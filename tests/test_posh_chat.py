@@ -1,0 +1,132 @@
+import unittest
+from unittest.mock import patch
+
+from app import ai, config, db, posh, posh_ai
+
+
+def _clip(cid, **kw):
+    db.put('library', cid, {'kind': 'video', 'status': 'ready', 'file': '/tmp/' + cid + '.mp4', 'desc': 'laptop at night', **kw})
+
+
+class Cards(unittest.TestCase):
+    def tearDown(self):
+        for c in ('clipA', 'clipB', 'photoC'):
+            db.delete('library', c)
+
+    def test_clean_cards_keeps_only_real_videos_and_valid_posts(self):
+        _clip('clipA'); _clip('clipB'); db.put('library', 'photoC', {'kind': 'photo', 'status': 'ready', 'file': '/tmp/p.jpg'})
+        raw = [{'title': 'Queue fix', 'format': 'reel', 'hook': 'It *finally* works.', 'brief': 'The stuck queue.',
+                'footage_ids': ['clipA', 'photoC', 'nope', 'clipA', 'clipB'], 'why': 'Fresh.'},
+               {'title': 'Lessons', 'format': 'story', 'brief': 'Three lessons.', 'footage_ids': ['clipA']},
+               {'title': 'Empty', 'format': 'reel', 'brief': ''}, 'junk',
+               {'title': 'List', 'format': 'carousel', 'brief': 'Steps.', 'footage_ids': ['clipA']}]
+        out = posh_ai.clean_cards(raw, {}, posh_ai._valid_clip)
+        self.assertEqual([c['payload']['title'] for c in out], ['Queue fix', 'Lessons', 'List'])
+        self.assertEqual(out[0]['payload']['footage_ids'], ['clipA', 'clipB'])   # photo, unknown and duplicate dropped
+        self.assertEqual(out[1]['payload']['format'], 'reel')
+        self.assertEqual(out[2]['payload']['footage_ids'], [])                  # carousels choose their own media
+        self.assertTrue(all(c['status'] == 'proposed' and c['type'] == 'post' for c in out))
+        self.assertEqual(len({c['id'] for c in out}), 3)
+
+    def test_library_newest_first_and_ready_videos_only(self):
+        _clip('clipA'); _clip('clipB')
+        db.put('library', 'photoC', {'kind': 'photo', 'status': 'ready', 'file': '/tmp/p.jpg'})
+        ids = [r['id'] for r in posh_ai.library()]
+        self.assertIn('clipA', ids); self.assertNotIn('photoC', ids)
+        self.assertLess(ids.index('clipB'), ids.index('clipA'))
+
+    def test_request_text_has_brief_and_his_words(self):
+        card = {'payload': {'brief': 'The stuck queue.', 'hook': 'It *works*.'}}
+        t = posh_ai.request_text(card, ['De queue hing vast', 'Ik maakte upload los'])
+        self.assertTrue(t.startswith('The stuck queue.'))
+        self.assertIn('Ik maakte upload los', t)
+
+
+class Api(unittest.TestCase):
+    def setUp(self):
+        from app import main
+        from fastapi.testclient import TestClient
+        self.main = main
+        self.c = TestClient(main.app, base_url='https://testserver')
+        self.flag = patch.object(config, 'POSH', True); self.flag.start()
+        self.pw = patch.object(config, 'APP_PASSWORD', 'pw'); self.pw.start()
+        self.c.cookies.set('pm', main._sign('ok'))
+        _clip('clipA')
+        self.tid = self.c.post('/api/posh/threads', json={}).json()['id']
+
+    def tearDown(self):
+        self.flag.stop(); self.pw.stop()
+        db.delete('library', 'clipA'); db.delete(posh.COLLECTION, self.tid)
+
+    def answer(self, **kw):
+        r = {'reply': 'Goed verhaal. Zo zou ik het doen.', 'cards': [{'title': 'Queue fix', 'format': 'reel', 'hook': 'It *works*.',
+             'brief': 'The stuck queue.', 'footage_ids': ['clipA']}]}
+        r.update(kw)
+        return patch.object(ai, 'claude_json', return_value=r)
+
+    def test_off_by_default(self):
+        with patch.object(config, 'POSH', False):
+            self.assertEqual(self.c.get('/api/posh/threads').status_code, 404)
+
+    def test_needs_login(self):
+        self.c.cookies.clear()
+        self.assertEqual(self.c.get('/api/posh/threads').status_code, 401)
+
+    def test_turn_retry_answers_once(self):
+        with self.answer() as m:
+            a = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'De queue hing vast'})
+            b = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'De queue hing vast'})
+        self.assertEqual(a.status_code, 200); self.assertEqual(b.status_code, 200)
+        self.assertEqual(m.call_count, 1)
+        msgs = b.json()['messages']
+        self.assertEqual([x['role'] for x in msgs], ['user', 'assistant'])
+        self.assertEqual(msgs[1]['cards'][0]['clips'][0]['id'], 'clipA')
+        self.assertEqual(b.json()['title'], 'De queue hing vast')
+
+    def test_failed_turn_stays_pending_then_retry_or_cancel(self):
+        with patch.object(ai, 'claude_json', side_effect=ai.AIError('down')):
+            r = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'Hoi'})
+        self.assertEqual(r.status_code, 502)
+        self.assertTrue(self.c.get(f'/api/posh/threads/{self.tid}').json()['pending'])
+        # a different new message waits until this one is retried or cancelled
+        self.assertEqual(self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x2', 'text': 'Nog iets'}).status_code, 422)
+        v = self.c.post(f'/api/posh/threads/{self.tid}/turns/x1/cancel').json()
+        self.assertFalse(v['pending']); self.assertTrue(v['messages'][-1]['cancelled'])
+        with self.answer(cards=[]):
+            self.assertEqual(self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x2', 'text': 'Nog iets'}).status_code, 200)
+
+    def test_create_draft_once(self):
+        with self.answer():
+            v = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'De queue hing vast'}).json()
+        cid = v['messages'][1]['cards'][0]['id']
+        with patch.object(self.main.jobs, 'enqueue') as q, patch.object(self.main.memory, 'suggest_later'):
+            a = self.c.post(f'/api/posh/threads/{self.tid}/cards/{cid}/create').json()
+            b = self.c.post(f'/api/posh/threads/{self.tid}/cards/{cid}/create').json()
+        self.assertEqual(q.call_count, 1)
+        card = b['messages'][1]['cards'][0]
+        self.assertEqual(card['status'], 'created')
+        it = db.get('items', card['item_id'])
+        try:
+            self.assertEqual(it['request']['footage_ids'], ['clipA'])
+            self.assertEqual(it['request']['mode'], 'make')
+            self.assertIn('De queue hing vast', it['request']['text'])
+            self.assertEqual(card['item']['status'], 'queued')
+        finally:
+            db.delete('items', card['item_id'])
+
+    def test_create_refuses_clip_that_disappeared(self):
+        with self.answer():
+            v = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'Reel'}).json()
+        cid = v['messages'][1]['cards'][0]['id']
+        db.delete('library', 'clipA')
+        with patch.object(self.main.jobs, 'enqueue') as q:
+            r = self.c.post(f'/api/posh/threads/{self.tid}/cards/{cid}/create')
+        self.assertEqual(r.status_code, 409); q.assert_not_called()
+
+    def test_delete_conversation(self):
+        self.assertEqual(self.c.delete(f'/api/posh/threads/{self.tid}').status_code, 200)
+        self.assertEqual(self.c.get(f'/api/posh/threads/{self.tid}').status_code, 404)
+
+
+if __name__ == '__main__':
+    unittest.main()

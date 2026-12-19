@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -111,7 +111,7 @@ def status(req: Request):
     originals = [c.get('original') for c in db.all('library') if c.get('original')]
     return {'stage':bool(os.environ.get('POSTMADE_STAGE')), 'storage':{'free':disk.free,'total':disk.total,'bucket':storage.enabled(),'original_count':len(originals),'original_bytes':sum(r.get('bytes',0) for r in originals), 'maintenance':maintenance.state()}, 'authed': authed(req), 'keys': {'claude': bool(config.ANTHROPIC_API_KEY), 'whisper': bool(config.OPENAI_API_KEY),
             'apify': bool(config.APIFY_TOKEN)},
-            'queue': jobs.Q.qsize(), 'model': config.CLAUDE_MODEL, 'narration': narration.voice_status()}
+            'queue': jobs.Q.qsize(), 'model': config.CLAUDE_MODEL, 'posh': config.POSH, 'narration': narration.voice_status()}
 
 # ---------- voice ----------
 @app.post('/api/transcribe')
@@ -1176,6 +1176,113 @@ def unschedule(iid: str):
 def mark_posted(iid: str):
     it = db.get('items', iid); pub = it.get('publish') or {}; pub.update(status='posted', at_done=time.time())
     db.update('items', iid, publish=pub); return {'ok': True}
+
+# ---------- Ask Posh: chat that proposes posts; nothing is made until he taps Create draft ----------
+NO_STORE = {'Cache-Control': 'no-store'}
+_posh_locks = {}
+
+def _posh_on():
+    if not config.POSH: raise HTTPException(404, 'Ask Posh is not switched on')
+
+def _posh_thread(tid):
+    try: return posh.get_thread(tid)
+    except KeyError: raise HTTPException(404, 'Conversation not found')
+
+def _posh_view(t):
+    """Cards carry the live state of the post they made, so the chat shows Writing / Editing / Ready."""
+    items = {}
+    for m in t['messages']:
+        for c in m.get('cards') or []:
+            iid = c.get('item_id')
+            if iid and iid not in items:
+                it = db.get('items', iid)
+                items[iid] = None if not it else {'id': iid, 'status': it.get('status'), 'title': it.get('title'), 'kind': it.get('kind'),
+                                                  'thumb': f"/api/items/{iid}/thumb.jpg?v={it.get('version', 0)}&s=480" if (it.get('outputs') or {}).get('video') else
+                                                  media_url(((it.get('outputs') or {}).get('slides') or [None])[0])}
+    def clips(c):
+        out = []
+        for cid in (c.get('payload') or {}).get('footage_ids') or []:
+            r = db.get('library', cid)
+            out.append({'id': cid, 'thumb': _lib_view(r).get('thumb') if r else None, 'gone': not r})
+        return out
+    msgs = [{**m, 'cards': [{**c, 'item': items.get(c.get('item_id')), 'clips': clips(c)} for c in m.get('cards') or []]} if m['role'] == 'assistant' else m for m in t['messages']]
+    return {'id': t['id'], 'title': t['title'], 'updated': t['updated'], 'messages': msgs,
+            'pending': bool(msgs and msgs[-1]['role'] == 'user'), 'usage': studio.costs('posh:' + t['id'])}
+
+@app.get('/api/posh/threads')
+def posh_threads():
+    _posh_on(); return JSONResponse(posh.list_threads()[:50], headers=NO_STORE)
+
+@app.post('/api/posh/threads', status_code=201)
+async def posh_new(req: Request):
+    _posh_on()
+    b = await req.json() if (req.headers.get('content-type') or '').startswith('application/json') else {}
+    try: return posh.create_thread((b or {}).get('title') or 'New conversation')
+    except ValueError as e: raise HTTPException(422, str(e))
+
+@app.get('/api/posh/threads/{tid}')
+def posh_get(tid: str):
+    _posh_on(); return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+
+@app.delete('/api/posh/threads/{tid}')
+def posh_delete(tid: str):
+    _posh_on(); _posh_thread(tid); posh.delete_thread(tid); return {'ok': True}
+
+def _posh_answer(tid):
+    studio.local.item = 'posh:' + tid   # per-conversation model spend, shown in the chat
+    try: return posh_ai.reply(jobs.brand(), tid)
+    finally: studio.local.item = None
+
+@app.post('/api/posh/threads/{tid}/turns')
+async def posh_turn(tid: str, req: Request):
+    """{turn_id, text, selection?}: store his message, answer it. A retry with the same turn_id never answers twice."""
+    _posh_on(); _posh_thread(tid); b = await req.json()
+    lock = _posh_locks.setdefault(tid, asyncio.Lock())
+    if lock.locked(): raise HTTPException(409, 'Posh is still answering')
+    async with lock:
+        try:
+            user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'))
+        except ValueError as e: raise HTTPException(422, str(e))
+        t = _posh_thread(tid)
+        done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
+        if not done:
+            if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=user['text'][:60])
+            try: r = await asyncio.to_thread(_posh_answer, tid)
+            except ai.AIError as e: raise HTTPException(502, str(e))
+            posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r['cards'])
+        return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+
+@app.post('/api/posh/threads/{tid}/turns/{turn_id}/cancel')
+def posh_cancel(tid: str, turn_id: str):
+    """Give up on a turn that failed: recorded as cancelled, never as an invented answer."""
+    _posh_on(); _posh_thread(tid)
+    if (_posh_locks.get(tid) and _posh_locks[tid].locked()): raise HTTPException(409, 'Posh is still answering')
+    pend = posh.pending_turn(tid)
+    if not pend or pend['turn_id'] != turn_id: raise HTTPException(409, 'Nothing to cancel')
+    posh.append_message(tid, turn_id, 'assistant', 'Cancelled.', cancelled=True)
+    return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+
+@app.post('/api/posh/threads/{tid}/cards/{cid}/create')
+async def posh_create(tid: str, cid: str):
+    """He tapped Create draft: one normal post through the usual create job. Tapping twice makes it once."""
+    _posh_on(); t = _posh_thread(tid)
+    async with _posh_locks.setdefault('create:' + tid, asyncio.Lock()):
+        try: card = posh.find_card(tid, cid)
+        except KeyError: raise HTTPException(404, 'Proposal not found')
+        if card.get('item_id'): return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+        p = card['payload']; fmt = p['format']
+        try: selected = footage.validate(p.get('footage_ids') or None, lambda c: db.get('library', c)) if fmt == 'reel' else []
+        except ValueError: raise HTTPException(409, 'One of the proposed clips is no longer available. Ask Posh for other clips.')
+        said = [m['text'] for m in t['messages'] if m['role'] == 'user']
+        iid = db.new_id()
+        db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
+                              'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': None,
+                                          'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid},
+                                          **({'footage_ids': [c['id'] for c in selected]} if selected else {})}, 'log': []})
+        posh.update_card(tid, cid, status='created', item_id=iid)
+        jobs.enqueue('create', iid)
+        memory.suggest_later('\n'.join(said[-8:]))
+        return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
 # ---------- app ----------
 @app.on_event('startup')

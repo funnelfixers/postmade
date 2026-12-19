@@ -1,0 +1,85 @@
+/* Ask Posh: chat Home in the current app style (dark, cream text, lime accent via --acc) */
+#tab-posh{padding-bottom:170px}
+.posh-manual{display:block;margin:18px auto 0;color:var(--mute);font-size:14px;padding:8px}
+.posh-top{display:flex;align-items:center;gap:6px;margin:18px 0 8px}
+.posh-top h1{flex:1;font-family:var(--hf);font-weight:700;font-size:28px;letter-spacing:-.035em}
+.posh-ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--soft);border:1px solid var(--line);background:var(--card)}
+.posh-ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.posh-back{color:var(--mute);font-size:15px;padding:12px 0 0}
+
+.posh-hello{display:flex;flex-direction:column;align-items:center;text-align:center;padding:14px 0 22px;gap:4px}
+.posh-hello .pim{width:44px;height:44px;color:var(--text);margin-bottom:10px}
+.posh-hello h2{font-family:var(--hf);font-size:clamp(30px,8vw,40px);font-weight:700;letter-spacing:-.04em;line-height:1.05}
+.posh-hello p{color:var(--mute);font-size:17px}
+.posh-starts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.posh-starts button{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:13px;display:flex;flex-direction:column;gap:5px;min-height:92px;transition:border-color .2s,transform .12s}
+.posh-starts button:active{transform:scale(.98)}
+.posh-starts b{font-weight:600;font-size:15px;line-height:1.25;color:var(--text)}
+.posh-starts small{color:var(--mute);font-size:13px;line-height:1.35}
+
+.posh-log{display:flex;flex-direction:column;gap:14px;padding-top:6px}
+.pm-me{align-self:flex-end;max-width:84%;background:var(--card2);border-radius:20px 20px 6px 20px;padding:11px 15px;font-size:16px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+.pm-posh{display:flex;gap:10px;align-items:flex-start;max-width:100%}
+.pm-posh>div{flex:1;min-width:0}
+.pm-posh p{font-size:16px;line-height:1.45;margin:4px 0 0;overflow-wrap:anywhere}
+.pm-av{flex:none;width:30px;height:30px;border-radius:50%;background:var(--card);border:1px solid var(--line);display:grid;place-items:center}
+.pm-av .pim{width:17px;height:17px;color:var(--text)}
+.pm-posh.cancelled{opacity:.6}
+.pm-typing{display:flex;gap:5px;padding:10px 0}
+.pm-typing i{width:7px;height:7px;border-radius:50%;background:var(--mute);animation:pmDot 1.2s infinite ease-in-out}
+.pm-typing i:nth-child(2){animation-delay:.15s}.pm-typing i:nth-child(3){animation-delay:.3s}
+@keyframes pmDot{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+@media(prefers-reduced-motion:reduce){.pm-typing i{animation:none;opacity:.7}}
+.pm-err{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--card)}
+.pm-err p{color:var(--soft);font-size:14px;margin:0 0 10px}
+.pm-err div{display:flex;gap:8px}
+.pm-cost{color:var(--mute);font-size:12px;text-align:center;margin:6px 0 0}
+
+.posh-card{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.pc-top{display:flex;gap:6px;flex-wrap:wrap}
+.pc-kind,.pc-pill{font-size:12px;font-weight:600;letter-spacing:.02em;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--soft)}
+.pc-kind{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.posh-card h3{margin:2px 0 0;color:var(--text);font-family:var(--hf);font-size:20px;font-weight:700;letter-spacing:-.03em;line-height:1.15}
+.pc-hook{font-size:16px!important;color:var(--text)}
+.pc-hook .lime{color:#E8FE84}
+.pc-why{color:var(--mute);font-size:14px!important}
+.pc-auto{color:var(--mute);font-size:13px!important}
+.pc-clips{display:flex;gap:6px;overflow-x:auto;padding:2px 0}
+.pc-clips i{flex:none;width:46px;height:82px;border-radius:8px;background:var(--card2) center/cover}
+.posh-go{width:100%;margin-top:4px}
+.posh-made{display:flex;align-items:center;gap:12px;text-align:left;width:100%;background:var(--card2);border-radius:14px;padding:8px 12px 8px 8px;margin-top:4px}
+.posh-made>i{flex:none;width:40px;height:56px;border-radius:8px;background:#000 center/cover}
+.posh-made>.pim{flex:none;width:40px;height:40px;padding:8px;color:var(--text)}
+.posh-made span{flex:1;min-width:0;display:flex;flex-direction:column}
+.posh-made b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.posh-made small{color:var(--mute);font-size:13px}
+.posh-made small.bad{color:var(--red)}
+.posh-made em{font-style:normal;font-weight:600;font-size:14px;color:var(--text)}
+
+.posh-dock{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 62px);padding:8px 14px 10px;background:linear-gradient(to top,var(--bg) 70%,rgba(20,18,16,0));z-index:4}
+.posh-dock>*{max-width:640px;margin-left:auto;margin-right:auto}
+.posh-rechint{text-align:center;margin:0 0 6px}
+.posh-dock .capture{margin-bottom:8px}
+.posh-composer{display:flex;align-items:flex-end;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:24px;padding:6px 6px 6px 14px;transition:border-color .2s}
+.posh-composer:focus-within{border-color:var(--mute)}
+.posh-composer textarea{flex:1;background:none;border:0;padding:9px 0;font-size:17px;line-height:1.35;min-height:40px;max-height:160px;resize:none}
+.posh-composer textarea:focus{outline:0}
+.posh-mic,.posh-send{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center}
+.posh-mic{background:var(--acc);color:var(--on);transition:transform .15s}
+.posh-mic.on{transform:scale(calc(1 + var(--lvl,0) * .25))}
+.posh-mic.busy{opacity:.6}
+.posh-send{background:var(--text);color:var(--on)}
+.posh-send:disabled{opacity:.35}
+.posh-mic svg,.posh-send svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+
+.posh-threads{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--card)}
+.pt-row{display:flex;align-items:center;border-top:1px solid var(--line)}
+.pt-row:first-child{border-top:0}
+.pt-row>button:first-child{flex:1;min-width:0;text-align:left;padding:13px 14px;display:flex;flex-direction:column;gap:2px}
+.pt-row b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt-row small{color:var(--mute);font-size:13px}
+.pt-row.cur b::after{content:' ·';color:var(--acc)}
+.pt-del{color:var(--mute);font-size:13px;padding:8px 14px}
+.pt-del.sure{color:var(--red);font-weight:600}
+
+@media(min-width:900px){.posh-dock{left:max(190px,calc((100vw - 790px)/2));right:auto;width:min(640px,calc(100vw - 260px));bottom:16px;background:linear-gradient(to top,var(--bg) 70%,rgba(20,18,16,0))}.posh-dock>*{max-width:none}}

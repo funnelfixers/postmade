@@ -19,6 +19,7 @@
 </style>
 <link rel="stylesheet" href="/static/editor.css?v=20">
 <link rel="stylesheet" href="/static/feel.css?v=2">
+<link rel="stylesheet" href="/static/posh.css?v=1">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -36,6 +37,7 @@
   <!-- MAAK -->
   <section id="tab-make" class="tab">
     <p id="stageNote" class="hidden hint"></p>
+    <button id="backPosh" class="posh-back hidden" type="button">‹ Ask Posh</button>
     <header class="top"><h1>What do you want to create?</h1><p class="home-sub">Turn a rough idea into your next post.</p></header>
     <div class="home-layout">
     <div class="home-create">
@@ -288,6 +290,25 @@
     <div class="dock hidden"><button id="brandSave" class="btn primary wide" disabled>Save</button></div>
   </section>
 
+  <!-- ASK POSH (only when switched on) -->
+  <section id="tab-posh" class="tab hidden" aria-label="Ask Posh">
+    <header class="posh-top">
+      <h1>Ask Posh</h1>
+      <button id="poshManual" class="posh-ic" type="button" aria-label="Create manually" title="Create manually"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>
+      <button id="poshHist" class="posh-ic" type="button" aria-label="Conversations" title="Conversations"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+      <button id="poshNew" class="posh-ic" type="button" aria-label="New conversation" title="New conversation"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </header>
+    <div id="poshLog" class="posh-log" aria-live="polite"></div>
+    <div class="posh-dock">
+      <p id="recHintPosh" class="hint posh-rechint hidden"></p>
+      <div class="posh-composer">
+        <textarea id="poshText" class="auto" rows="1" aria-label="Message Posh" placeholder="Ask Posh anything…"></textarea>
+        <button id="poshMic" class="posh-mic" type="button" aria-label="Speak to Posh"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
+        <button id="poshSend" class="posh-send" type="button" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </div>
+    </div>
+  </section>
+
   <nav class="nav">
     <button data-tab="make" class="on" aria-current="page"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/></svg>Home</button>
     <button data-tab="discover"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>Discover</button>
@@ -296,6 +317,9 @@
     <button data-tab="lib"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 012 2v12"/><path d="M3 16l4-4 4 4 2-2 4 4"/></svg>Media</button>
   </nav>
 </main>
+
+<!-- ASK POSH: conversations -->
+<div id="poshSheet" class="sheet hidden" role="dialog" aria-label="Conversations"></div>
 
 <!-- ITEM DETAIL -->
 <div id="sheet" class="sheet hidden">
@@ -365,10 +389,11 @@
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
 <script src="/static/feel.js?v=1"></script>
-<script src="/static/swipeback.js?v=1"></script>
+<script src="/static/swipeback.js?v=2"></script>
 <script src="/static/capture.js?v=6"></script>
 <script src="/static/app.js?v=69"></script>
 <script src="/static/editor.js?v=29"></script>
+<script src="/static/posh.js?v=1"></script>
 </body>
 </html>
 
