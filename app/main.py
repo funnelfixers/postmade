@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -641,6 +641,8 @@ async def new_items(req: Request):
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Choose one reference, or Recreate for one post per link.')
     snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or cinematic) and fmt != 'carousel' else None
+    try: creative = reel_style.normalize(b.get('reel_style')) if mode == 'make' and fmt != 'carousel' and not speech else None
+    except ValueError as e: raise HTTPException(400, str(e))
     pillar = strategy.normalize(jobs.brand(), b.get('pillar'))
     batches = [[u] for u in urls] if mode == 'remake' else [urls]
     ids = []
@@ -653,6 +655,7 @@ async def new_items(req: Request):
                                           **({'source': 'speech' if speech else 'voiceover' if vo else 'library'} if cinematic else {}),
                                           **({'narration_voice': b.get('narration_voice','cedar')} if vo else {}),
                                           **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
+                                          **({'reel_style': creative} if creative else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
@@ -1202,4 +1205,5 @@ def index():
 @app.get('/healthz')
 def health():
     return {'ok': True}
+
 

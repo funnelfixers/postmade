@@ -2,7 +2,7 @@
 import json, os
 from . import ai, config, db, knowledge, media, memory, results, voice
 from .engine import look
-from . import brand_dna, strategy, footage
+from . import brand_dna, strategy, footage, reel_style
 
 RULES = """WRITING RULES (strict):
 - Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
@@ -243,7 +243,7 @@ def _ref_text(ref):
     a = ref.get('analysis', {})
     return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
 
-def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None, footage_ids=None):
+def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None, footage_ids=None, reel_options=None):
     lib = catalog(footage_ids)
     if kind == 'reel':   # Raoul 2026-12-13: a reel only ever shows video, never a photo
         lib = [c for c in lib if c.get('type') != 'photo']
@@ -300,6 +300,8 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
                  'Make a coherent sequence of natural 2-6 word phrases, each readable on its own. '
                  'When Raoul provides exact on-screen text, retain all of that wording in order, splitting at natural phrase boundaries. Do not invent dialogue. '
                  + ('Use a full-height frame, short conversational lowercase phrases, changing every 0.6-1.6 seconds (override the normal 2-second text grid). Let phrases start on shot cuts when practical. On roughly one in three phrases mark ONLY the final strong word with *asterisks* (e.g. having a lot of *passion*, wanted that *FREEDOM*). It appears on an oversized second row with contrast ink. Other phrases have NO marks. Avoid generic lime highlights.' if caption_style == 'cinematic-bold' else 'Use pure white captions without asterisks and a centered 4:3 film frame, favour wider compositions that can be cropped to 4:3, and small serif captions.'))
+    if kind == 'reel' and not exact:
+        mode += '\n' + reel_style.direction(reel_options)
     if footage_ids:
         mode += '\nMANUAL FOOTAGE OVERRIDE: the library below is the exact set the user selected. Use EVERY listed video at least once. Never choose an unlisted ID. Manual selection overrides freshness, variety and other preferences. Arrange them meaningfully; use extra shots only if necessary.'
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,

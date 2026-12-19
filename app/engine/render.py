@@ -90,6 +90,10 @@ def preset_font(style):
 def custom_font():
     """Path of the selected content font, or None for Noto."""
     style = getattr(_CAPTION, 'style', None)
+    override = getattr(_CAPTION, 'font', None)
+    if style != 'cinematic-bold':
+        if override == 'serif': return os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')
+        if override == 'sans': return font_paths().get('inter-tight-medium')
     return preset_font(style) if style in CAPTION_STYLES else font_paths().get(selected_font_id())
 
 def track():
@@ -453,7 +457,7 @@ def native_fps(clip):
     except OSError: pass
     return nf
 
-BASE_V = 2     # bump when the way shots are cut changes, so old bases are not reused
+BASE_V = 3     # bump when the way shots are cut changes, so old bases are not reused
 # retro camera finish (v2 house look): red and blue a few pixels apart, the colour fringe of a cheap plastic lens. Applied
 # after the text, so the words get the same fringe as the picture (as if filmed through the same lens).
 # The finished reel is what gets downloaded and posted, so it is encoded for quality, not size: constant quality (crf 17) instead of
@@ -745,7 +749,7 @@ def _render_shot(s, n, W, H, fps, path, master=None):
     """One shot as exactly n frames at fps (graded, framed, retimed), high quality for the finish pass.
     Every output frame is a new picture of the clip: repeated frames are left out and the rest play one per frame (a 30 fps clip in a
     24 fps reel plays at 0.8x, smooth). A shot in which nothing moves gets a slow push-in, so it never looks like the video froze."""
-    g = graded(s['clip']) if master is None else None
+    g = graded(s['clip']) if master is None and not s.get('original_color') else None
     if g: maintenance.touch(g)
     original_path = master[0] if master else s['clip']
     hdr = ''
@@ -764,7 +768,7 @@ def _render_shot(s, n, W, H, fps, path, master=None):
         keep, still, st = _keep(s['clip'], s.get('start', 0), _src_need(s, n))
         if st != s.get('start', 0): s = dict(s, start=st)
     except Exception as e: print(f'motion {os.path.basename(s["clip"])}: {e}', flush=True); keep, still = None, 1.0
-    if keep is not None and not s.get('cinema') and not s.get('zoom') and still < 0.3: s = dict(s, zoom=[1.0, round(1.0 + min(0.12, max(0.03, 3.0 * n / H)), 3)])
+    # Never invent a push-in: zoom is only a deliberate plan/editor setting.
     # A cached stream may become unusable during a regrade or fail to decode.
     # Retry from the original with the current LUT, preserving this shot's timing.
     # A true native-rate master does not need the proxy's duplicate-frame removal.
@@ -802,12 +806,14 @@ def warm_faces(plan, W=1080, H=1920):
     with ThreadPoolExecutor(4) as ex: list(ex.map(lambda s: _shot_faces(s, W, H), plan['shots']))
 
 def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
-    prev = getattr(_CAPTION, 'style', None)
+    prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None)
     try:
         _CAPTION.style = plan.get('caption_style')
+        _CAPTION.font = (plan.get('reel_style') or {}).get('font')
         return _render_reel(plan, out, audio, W, H, log, base)
     finally:
         _CAPTION.style = prev
+        _CAPTION.font = previous_font
 
 def bold_rows(lines):
     raw = ' '.join(lines).strip()
@@ -927,7 +933,8 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
             graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
         gr = max(0, round(4 * look.grain())) if look.ON else 4   # grain: style x Grain slider on Merk
-        graph.append(f'[w]{retro_vf()}' + (f'noise=c0s={gr}:c0f=t' if gr else 'null') + '[vout]')
+        if (plan.get('reel_style') or {}).get('grade') == 'original': graph.append('[w]null[vout]')
+        else: graph.append(f'[w]{retro_vf()}' + (f'noise=c0s={gr}:c0f=t' if gr else 'null') + '[vout]')
         cmd += ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
         cmd += ['-filter_complex_threads', '2', '-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(fps),
                 *FINAL_X264, '-pix_fmt', 'yuv420p', *BT709, '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out]
@@ -993,7 +1000,7 @@ def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True, keep=None):
         f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if dec and nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
     if s.get('speed') and n > 1: f += _speed_filters(s, n, fps)
     f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
-    if lut: f.append(thlook.vf(s['clip']) if s.get('th') else look.vf(s['clip'], LUT_VIDEO))
+    if lut and not s.get('original_color'): f.append(thlook.vf(s['clip']) if s.get('th') else look.vf(s['clip'], LUT_VIDEO))
     f += [adjust_vf(s)]
     if s.get('th'): f.append(th_vf(s['th'], W, H))
     z = s.get('zoom')
@@ -1299,4 +1306,5 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     p = os.path.join(out_dir, f'slide-{i:02d}.jpg')
     Image.fromarray(np.clip(retro_np(a), 0, 255).astype(np.uint8)).save(p, quality=93)
     return p
+
 

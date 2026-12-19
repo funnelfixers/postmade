@@ -12,6 +12,11 @@
 <link rel="manifest" href="/static/manifest.json?v=3">
 <meta name="apple-mobile-web-app-title" content="Postmade">
 <link rel="stylesheet" href="/static/app.css?v=41">
+<style>
+@font-face{font-family:PMReelSerif;src:url('/static/fonts/NotoSerifCondensed-Medium.woff2');font-display:swap}
+@font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
+#mkCreative{margin:12px 0} #mkCreative summary{cursor:pointer} .mk-style-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px} .mk-style-grid .field{margin:0;min-width:0} .mk-style-grid select{width:100%} .mk-style-check{display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0} .mk-style-check input{width:auto} .mk-style-preview{width:min(190px,100%);aspect-ratio:9/16;position:relative;overflow:hidden;border-radius:12px;background:#282c2c;margin:12px auto 4px;container-type:inline-size} #mkStyleStill{position:absolute;inset:0;background-size:cover;background-position:center;background-color:#292b2e} #mkStyleStill.push{transform:scale(1.06);transition:transform 2s ease-out} #mkStyleCaption{position:absolute;left:50%;top:50%;width:82%;transform:translate(-50%,-50%);text-align:center;color:#fff;text-shadow:0 1px 5px #000;line-height:1.28;font-family:PC,PMReelSerif,Georgia,serif;overflow-wrap:anywhere} #mkStyleCaption em{font-style:normal;color:#e8fe84} #mkStyleCaption[data-font=serif],#edFrame[data-reel-font=serif] .ed-blk,#edFrame[data-reel-font=serif] .ed-layer{font-family:PMReelSerif,Georgia,serif!important} #mkStyleCaption[data-font=sans],#edFrame[data-reel-font=sans] .ed-blk,#edFrame[data-reel-font=sans] .ed-layer{font-family:PMReelSans,Arial,sans-serif!important}
+</style>
 <link rel="stylesheet" href="/static/editor.css?v=20">
 <link rel="stylesheet" href="/static/feel.css?v=2">
 </head>
@@ -64,6 +69,19 @@
       <div id="mkFootageStrip" class="hidden" aria-label="Selected footage"></div>
       <button id="mkFootageClear" class="addlink hidden" type="button">Use automatic selection</button>
     </div>
+    <details id="mkCreative" class="hidden"><summary>Reel editing <span id="mkStyleSummary">Natural · centered</span></summary>
+      <div class="mk-style-grid">
+        <label class="field"><span>Text size</span><select id="mkStyleSize"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
+        <label class="field"><span>Text position</span><select id="mkStylePosition"><option value="center">Center</option><option value="upper">Upper</option><option value="lower">Lower</option><option value="auto">Avoid faces</option></select></label>
+        <label class="field"><span>Font</span><select id="mkStyleFont"><option value="brand">Brand / template</option><option value="serif">Editorial serif</option><option value="sans">Inter Tight</option></select></label>
+        <label class="field"><span>Editing pace</span><select id="mkStylePace"><option value="natural">Natural</option><option value="slow">Slow</option><option value="fast">Fast</option></select></label>
+        <label class="field"><span>Color</span><select id="mkStyleGrade"><option value="brand">Brand look</option><option value="original">Original footage</option></select></label>
+      </div>
+      <label class="mk-style-check"><input type="checkbox" id="mkStyleZoom"> Subtle push-in</label>
+      <label class="mk-style-check" id="mkHighlightWrap"><input type="checkbox" id="mkStyleHighlight"> Lime text highlight</label>
+      <div class="mk-style-preview" aria-label="Text layout preview"><div id="mkStyleStill"></div><div id="mkStyleCaption"></div></div>
+      <p class="hint" style="text-align:center">Layout preview · exact cuts and color are applied at render.</p>
+    </details>
     <button id="mkVid" class="bgpick hidden" type="button"><i id="mkVidTh"></i><span id="mkVidLbl">Choose your talking video</span></button>
     <button id="mkSound" class="bgpick hidden" type="button"><i aria-hidden="true" style="height:44px;display:grid;place-items:center;font-size:23px;font-style:normal">♫</i><span id="mkSoundLbl">Choose a viral Instagram sound</span><span style="margin-left:auto" aria-hidden="true">›</span></button>
     <button id="mkAddUrl" class="addlink" type="button"><span>+</span> Add an Instagram reference</button>
@@ -349,7 +367,8 @@
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/swipeback.js?v=1"></script>
 <script src="/static/capture.js?v=6"></script>
-<script src="/static/app.js?v=68"></script>
-<script src="/static/editor.js?v=28"></script>
+<script src="/static/app.js?v=69"></script>
+<script src="/static/editor.js?v=29"></script>
 </body>
 </html>
+

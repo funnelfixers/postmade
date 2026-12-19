@@ -50,7 +50,7 @@ const isSel = (type, i) => ED.sel && ED.sel.type === type && ED.sel.i === i;
 const BASE_F = 'brightness(.92) saturate(.95) sepia(.08)';   // rough stand-in for the LUT while a clip isn't graded yet
 const GRADED_F = 'brightness(.98) saturate(.95)';             // graded clips already carry the LUT; this is the render's light eq on top
 const srcOf = c => c.graded || c.url;
-const edSrc = c => c.edit || srcOf(c);   // reel preview: the small fast-seeking copy (render.edit_copy); the full master made every cut stutter on a phone
+const edSrc = c => ED.it?.plan?.reel_style?.grade === 'original' ? c.url : (c.edit || srcOf(c));   // reel preview: the small fast-seeking copy (render.edit_copy); the full master made every cut stutter on a phone
 function fitOf(s, v) {
   if (ED.it?.plan?.caption_style === 'cinematic-film' && !$('#editor').classList.contains('hidden')) return 'fill';
   if (s.fit) return s.fit;
@@ -66,7 +66,7 @@ function applyLook(v, k) {
   v.style.transformOrigin = '0 0';
   v.style.transform = `translate(${(s.flip ? px + sc * (1 - px) : px * (1 - sc)) * 100}%, ${py * (1 - sc) * 100}%) scale(${s.flip ? -sc : sc}, ${sc})`;
   const w = a.w || 0;
-  v.style.filter = `${clipOf(s)?.graded || clipOf(s)?.edit ? GRADED_F : BASE_F} brightness(${1 + (a.b || 0) * 0.25 * ADJ_R}) contrast(${1 + (a.c || 0) * 0.35 * ADJ_R}) saturate(${1 + (a.s || 0) * 0.7 * ADJ_R})` +
+  v.style.filter = `${ED.it?.plan?.reel_style?.grade==='original'?'':(clipOf(s)?.graded || clipOf(s)?.edit ? GRADED_F : BASE_F)} brightness(${1 + (a.b || 0) * 0.25 * ADJ_R}) contrast(${1 + (a.c || 0) * 0.35 * ADJ_R}) saturate(${1 + (a.s || 0) * 0.7 * ADJ_R})` +
     (w > 0 ? ` sepia(${w * 0.35 * ADJ_R})` : w < 0 ? ` hue-rotate(${-w * 12 * ADJ_R}deg) saturate(${1 + w * 0.2 * ADJ_R})` : '');
   if (v.classList.contains('on')) {
     const bg = $('#edBg'), c = clipOf(s);
@@ -104,6 +104,7 @@ async function openEditor(it) {
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
   ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
+  $('#edFrame').dataset.reelFont = p.caption_style==='cinematic-bold'?'brand':(p.reel_style?.font || 'brand');
   $('#edFrame').classList.toggle('cinematic-bold', p.caption_style === 'cinematic-bold');
   $('#edFrame').classList.toggle('cinematic-film', p.caption_style === 'cinematic-film');
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
@@ -1324,3 +1325,4 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); $('#edAIOverlay .ed-ai-close')?.click();
   }
 });
+

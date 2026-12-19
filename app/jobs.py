@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, subprocess, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style
 from .engine import render
 
 Q = queue.Queue()
@@ -480,7 +480,7 @@ def create(item_id, **_):
                 else: log(item_id, 'Sound not found: reel has no music timing (choose the sound in Instagram)')
             except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
         log(item_id, f'Creating plan ({kind})')
-        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'))
+        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
         if narr: narration.fit_plan(p, narr, cinematic)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if req.get('sound'):
@@ -517,6 +517,7 @@ def create(item_id, **_):
                     try: _rotate_reel_clips(p)
                     except Exception: traceback.print_exc()
             if req.get('effect') == 'silhouette': _pick_matte(item_id, p, req.get('footage_ids'))
+            if not exact: reel_style.apply(p, req.get('reel_style'))
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
             try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
@@ -525,6 +526,7 @@ def create(item_id, **_):
             if voice.has_voice(b): log(item_id, 'Matching your voice' + (' (rendering visuals in parallel)' if pre else ''))
             p = voice.polish(b, kind, p, req.get('text', ''))
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
+        if kind == 'reel' and not exact: reel_style.apply(p, req.get('reel_style'))
         if pre: pre.join()
         p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
         voice.remember_draft(item_id, kind, p)
@@ -670,6 +672,7 @@ def engine_plan(it):
             if s.get('sync') and s.get('clip_id') == c['id']: e['sync'] = True; e['th'] = s.get('th') or [0.5, 0.4]
             if sp: e['speed'] = sp
             if s.get('zoom'): e['zoom'] = s['zoom']
+            if (p.get('reel_style') or {}).get('grade') == 'original': e['original_color'] = True
             for k in FRAMING:
                 if s.get(k) is not None: e[k] = s[k]
             if p.get('caption_style') == 'cinematic-film': e['cinema'] = True
@@ -689,6 +692,9 @@ def engine_plan(it):
         if p.get('template') == 'talkinghead' and p.get('fps'): fps = int(p['fps'])   # the clip's own rate: every frame in step with his voice
         out = {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
         if p.get('caption_style') in render.CAPTION_STYLES: out['caption_style'] = p['caption_style']
+        if p.get('reel_style'):
+            out['reel_style'] = p['reel_style']
+            if p['reel_style'].get('grade') == 'original': out['vig'] = 0
         if p.get('template') == 'talkinghead': out['vig'] = 0.5   # a close-up face: half the house vignette (dark corners looked heavy)
         fx = p.get('effect') or {}
         if fx.get('kind') == 'silhouette':
@@ -899,6 +905,8 @@ def do_revise(item_id, feedback='', **_):
             footage.constrain(p, selected, _start_for)
         if old.get('caption_style') in render.CAPTION_STYLES and old.get('template') != 'talkinghead':
             _cinematic_library_style(p, old['caption_style'], preserve_layout=True)
+        if old.get('reel_style'): p['reel_style'] = old['reel_style']
+        if old.get('reel_style') and not it.get('edited'): reel_style.apply(p, old['reel_style'])
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))
         voice.remember_draft(item_id, it['kind'], p)   # his feedback shaped this version; only his own typing after it counts as a correction
         db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
@@ -984,4 +992,5 @@ def grade_backlog():
         if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f) and os.path.exists(render.edit_name(f)) and maintenance.cache_has_room():
             try: render.edit_copy(f)
             except Exception: traceback.print_exc()
+
 
