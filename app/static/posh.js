@@ -95,10 +95,18 @@ async function poshCancel() {
   poshRender();
 }
 
-async function poshCreate(cid, btn) {
+/* a reel first gets its music: the same trending/viral sound picker as Create, then Posh makes it on that beat */
+function poshPickSound(cid, btn) {
+  const card = (POSH.t?.messages || []).flatMap(m => m.cards || []).find(c => c.id === cid);
+  const p = card?.payload || {};
+  if (p.format === 'carousel') return poshCreate(cid, btn);
+  openSounds({text: [p.hook, p.brief].filter(Boolean).join('\n'), effect: '', source: 'library'}, false, sound => poshCreate(cid, btn, sound));
+}
+
+async function poshCreate(cid, btn, sound) {
   btn.disabled = true; btn.textContent = 'Starting…'; haptic('medium');
-  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/cards/${cid}/create`); pim('done'); loadItems(); }
-  catch (e) { toast(e.message); btn.disabled = false; btn.textContent = 'Create draft'; }
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/cards/${cid}/create`, sound ? {sound} : {}); pim('done'); loadItems(); }
+  catch (e) { toast(e.message); btn.disabled = false; btn.textContent = 'Try again'; }
   poshRender(); poshSchedule();
 }
 
@@ -129,9 +137,9 @@ function poshCard(c, old) {
   let foot;
   if (c.status === 'created' && it) {
     const st = P_STATE[it.status] || it.status;
-    foot = `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
+    foot = (c.sound ? `<p class="pc-auto">♪ ${esc(c.sound.song || 'Original audio')}${c.sound.artist ? ' · ' + esc(c.sound.artist) : ''}</p>` : (p.format === 'reel' ? '<p class="pc-auto">No music</p>' : '')) + `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
   } else if (c.status === 'created') foot = '<p class="hint">This post was deleted.</p>';
-  else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button">Create draft</button>`;
+  else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button">${p.format === 'carousel' ? 'Create draft' : 'Choose sound & create'}</button>`;
   return `<article class="posh-card">
     <div class="pc-top"><span class="pc-kind">${p.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${p.pillar ? `<span class="pc-pill">${esc(p.pillar)}</span>` : ''}</div>
     <h3>${esc(p.title)}</h3>
@@ -165,7 +173,7 @@ function poshRender(scroll) {
     poshSend(s.t);
   });
   log.querySelector('[data-manual]')?.addEventListener('click', () => tab('make'));
-  log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshCreate(b.dataset.create, b));
+  log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshPickSound(b.dataset.create, b));
   log.querySelectorAll('[data-story]').forEach(b => b.onclick = () => poshSaveStory(b.dataset.story, b));
   log.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openItem(b.dataset.open));
   log.querySelector('[data-retry]')?.addEventListener('click', poshRetry);
