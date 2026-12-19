@@ -33,5 +33,45 @@ class MasterFreeze(unittest.TestCase):
             _db.delete('library', 'freeze-test')
 
 
+    def test_uneven_low_light_master_at_any_start(self):
+        """Real low-light iPhone masters have uneven timestamps (frames 1/30 to 1/8 s apart). The proxy's repeated-frame numbers
+        do not line up with a shot read from such a master at another start: 2026-12-19 a reel still froze twice after the fix
+        above (starts 8.0 and 15.0). Before the fix this rendered 38 repeats in 7 shots."""
+        import random
+        from app import config, db, media, storage
+        from app.engine import render
+        td = tempfile.mkdtemp()
+        try:
+            src = os.path.join(td, 'src.mp4'); master = os.path.join(td, 'master.mp4'); fc = os.path.join(td, 'fc.txt')
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=180x320:r=120,format=yuv420p', '-t', '19',
+                            '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '1', src], check=True)
+            rnd = random.Random(3); idx = [0]
+            while idx[-1] < 120 * 18:
+                r = rnd.random(); idx.append(idx[-1] + (5 if r < .6 else 4 if r < .7 else 6 if r < .8 else rnd.choice([8, 10, 12, 15])))
+            open(fc, 'w').write("[0:v]select='" + '+'.join(f'eq(n,{i})' for i in idx) + "',setpts=PTS[v]")
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-filter_complex_script', fc, '-map', '[v]', '-fps_mode', 'vfr',
+                            '-video_track_timescale', '600', '-c:v', 'libx264', '-preset', 'ultrafast', master], check=True)
+            cid = 'freeze-test2'; dst = os.path.join(config.LIB, cid + '.mp4')
+            media.normalize(master, dst, proxy=True)
+            db.put('library', cid, {'kind': 'video', 'status': 'ready', 'file': dst, 'original': {
+                'backend': 'local', 'path': master, 'bytes': os.path.getsize(master), 'info': media.video_info(master), 'sha256': 'x'}})
+            bad = {}
+            for st in (5.2, 8.0, 13.59, 15.0):
+                out = os.path.join(td, f'shot{st}.mp4')
+                with storage.original(dst) as m:
+                    render._render_shot({'clip': dst, 'start': st, 't0': 0, 't1': 40 / 24}, 40, 180, 320, 24, out, m)
+                r = subprocess.run(['ffmpeg', '-v', 'error', '-i', out, '-vf', 'scale=96:170,format=gray', '-fps_mode', 'passthrough',
+                                    '-f', 'rawvideo', '-'], capture_output=True)
+                a = np.frombuffer(r.stdout, np.uint8).reshape(-1, 170, 96).astype(np.float32)
+                self.assertEqual(len(a), 40)
+                rep = list(np.where(np.abs(np.diff(a, axis=0)).mean(axis=(1, 2)) < 0.15)[0] + 1)
+                if rep: bad[st] = rep
+            self.assertEqual(bad, {})   # no repeated picture at any start
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+            from app import db as _db
+            _db.delete('library', 'freeze-test2')
+
+
 if __name__ == '__main__':
     unittest.main()
