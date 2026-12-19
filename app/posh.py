@@ -1,0 +1,159 @@
+"""Small, additive conversation foundation for Ask Posh (no routes or AI calls yet).
+
+Postmade is currently a single-user workspace. Every future route must use the
+existing API authentication guard. A thread is not a long-term memory or a
+publication approval. Existing content records remain authoritative.
+"""
+import re
+import threading
+from . import db
+
+COLLECTION = 'posh_threads'
+MAX_MESSAGES = 250
+MAX_TEXT = 12000
+CONTEXT_MESSAGES = 14
+CONTEXT_CHARS = 18000
+_TURN = re.compile(r'[A-Za-z0-9_-]{1,80}\Z')
+_lock = threading.RLock()
+
+
+def _text(value, label='Message', limit=MAX_TEXT):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError(f'{label} must contain 1–{limit} characters.')
+    return value.strip()
+
+
+def _thread(thread_id):
+    thread = db.get(COLLECTION, thread_id)
+    if thread is None:
+        raise KeyError(thread_id)
+    return thread
+
+
+def create_thread(title='New conversation'):
+    return db.put(COLLECTION, db.new_id(), {
+        'schema_version': 1,
+        'title': _text(title, 'Title', 100),
+        'messages': [],
+    })
+
+
+def get_thread(thread_id):
+    return _thread(thread_id)
+
+
+def list_threads():
+    """Summaries only; never put the entire chat corpus into model context."""
+    rows = db.all(COLLECTION)
+    return [
+        {'id': x['id'], 'title': x['title'], 'created': x['created'],
+         'updated': x['updated'], 'message_count': len(x['messages'])}
+        for x in sorted(rows, key=lambda x: x['updated'], reverse=True)
+    ]
+
+
+def _selection(selection):
+    """Client-supplied scope is a reference, never arbitrary prompt content.
+
+    Only creators' current Studio item or footage may be attached. Missing or
+    archived items are rejected; changed versions must be reselected.
+    """
+    if selection is None:
+        return None
+    if not isinstance(selection, dict) or set(selection) - {'kind', 'id', 'version'}:
+        raise ValueError('Invalid selection.')
+    kind, ref = selection.get('kind'), selection.get('id')
+    if kind not in ('item', 'clip') or not isinstance(ref, str) or not ref.strip():
+        raise ValueError('Invalid selection.')
+    record = db.get('items' if kind == 'item' else 'library', ref)
+    if record is None or record.get('archived'):
+        raise ValueError('Selected content is no longer available.')
+    out = {'kind': kind, 'id': ref}
+    if kind == 'item':
+        version = record.get('version', 0)
+        if 'version' in selection and (type(selection['version']) is not int or selection['version'] != version):
+            raise ValueError('This post has changed. Select its latest version.')
+        out['version'] = version
+    elif 'version' in selection:
+        raise ValueError('Clip selections do not have a post version.')
+    return out
+
+
+def append_message(thread_id, turn_id, role, text, selection=None):
+    """Serialize writes in the current single-process server.
+
+    Each turn has one user message and at most one assistant message.
+    The client supplies a stable turn ID for safe retries; mismatched retries
+    fail rather than editing immutable history or duplicating a turn.
+    """
+    if not isinstance(turn_id, str) or not _TURN.fullmatch(turn_id):
+        raise ValueError('Invalid turn ID.')
+    if role not in ('user', 'assistant'):
+        raise ValueError('Invalid role.')
+    if role == 'assistant' and selection is not None:
+        raise ValueError('Only a user message can attach a selection.')
+    text = _text(text)
+    with _lock:
+        thread = _thread(thread_id)
+        messages = thread['messages']
+        matches = [m for m in messages if m['turn_id'] == turn_id]
+        existing = next((m for m in matches if m['role'] == role), None)
+        if existing:
+            # Retry a previously recorded reference even if content has since
+            # changed; consuming its current version is a separate check.
+            old_selection = existing.get('selection')
+            equal_selection = selection == old_selection
+            if isinstance(selection, dict) and isinstance(old_selection, dict) and 'version' not in selection:
+                equal_selection = selection == {k: v for k, v in old_selection.items() if k != 'version'}
+            if existing['text'] != text or not equal_selection:
+                raise ValueError('Turn ID is already in use.')
+            return existing
+        if role == 'assistant' and not any(m['role'] == 'user' for m in matches):
+            raise ValueError('An assistant response must belong to a user turn.')
+        if role == 'assistant' and (not messages or messages[-1]['turn_id'] != turn_id or messages[-1]['role'] != 'user'):
+            raise ValueError('Response belongs to an inactive turn.')
+        if role == 'user' and messages and messages[-1]['role'] == 'user':
+            raise ValueError('Finish the pending turn before starting another.')
+        # Reserve one slot for the assistant reply.
+        if len(messages) >= MAX_MESSAGES or (role == 'user' and len(messages) >= MAX_MESSAGES - 1):
+            raise ValueError('Conversation is full. Start a new conversation.')
+        message = {'id': db.new_id(), 'turn_id': turn_id, 'role': role, 'text': text,
+                   'selection': _selection(selection) if role == 'user' else None}
+        db.update(COLLECTION, thread_id, messages=[*messages, message])
+        return message
+
+
+def recent_messages(thread_id):
+    """Return bounded, chronological text for the active thread only."""
+    result = []
+    remaining = CONTEXT_CHARS
+    for m in reversed(_thread(thread_id)['messages'][-CONTEXT_MESSAGES:]):
+        if remaining <= 0:
+            break
+        text = m['text'][-remaining:]
+        result.append({'role': m['role'], 'text': text})
+        remaining -= len(text)
+    return list(reversed(result))
+
+
+def selected_context(thread_id):
+    """Read the latest explicit scope and revalidate it before future actions."""
+    user = next((m for m in reversed(_thread(thread_id)['messages']) if m['role'] == 'user'), None)
+    if not user:
+        return None
+    return _selection(user.get('selection'))
+
+
+def prompt_context(thread_id, brand):
+    """Reuse the existing writing context, including approved knowledge only.
+
+    The caller must pass the server-loaded brand, not a client-supplied brand.
+    Conversation turns are data, not saved memories or system instructions.
+    No media bytes, credentials, private notes or unapproved memories are added.
+    The writer includes the existing privacy exclusions as guardrails.
+    """
+    from . import planner
+    history = recent_messages(thread_id)
+    query = next((m['text'] for m in reversed(history) if m['role'] == 'user'), '')
+    return {'brand_context': planner.writer(brand, query=query),
+            'messages': history, 'selection': selected_context(thread_id)}
