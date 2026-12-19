@@ -457,7 +457,7 @@ def native_fps(clip):
     except OSError: pass
     return nf
 
-BASE_V = 3     # bump when the way shots are cut changes, so old bases are not reused
+BASE_V = 4     # bump when the way shots are cut changes, so old bases are not reused
 # retro camera finish (v2 house look): red and blue a few pixels apart, the colour fringe of a cheap plastic lens. Applied
 # after the text, so the words get the same fringe as the picture (as if filmed through the same lens).
 # The finished reel is what gets downloaded and posted, so it is encoded for quality, not size: constant quality (crf 17) instead of
@@ -771,8 +771,10 @@ def _render_shot(s, n, W, H, fps, path, master=None):
     # Never invent a push-in: zoom is only a deliberate plan/editor setting.
     # A cached stream may become unusable during a regrade or fail to decode.
     # Retry from the original with the current LUT, preserving this shot's timing.
-    # A true native-rate master does not need the proxy's duplicate-frame removal.
-    direct = bool(master and native_fps(s['clip']) == fps)
+    # Masters always go through the repeated-frame removal too (to 30 fps like the proxy, then keep). A 24 fps master
+    # played 'as is' (the old shortcut) showed every frame the phone dropped in low light as a freeze: ffmpeg fills the
+    # gap in the timestamps by repeating the picture before it (2026-12-19: 3 freezes in a 5 s reel, all clips dim, 24 fps).
+    direct = False
     for source, needs_lut in ([(g, False)] if g else []) + [(original_path, True)]:
         for mode in (('plain',) if direct else ('keep', 'dec', 'plain')):
             if mode == 'keep' and not keep: continue
