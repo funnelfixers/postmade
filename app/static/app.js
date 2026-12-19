@@ -1541,7 +1541,7 @@ $('#vrConcept').onclick=()=>vrToHome(false);
 
 /* ---------- merk ---------- */
 // Over jou, in iOS-style groups; the hint is the placeholder, so the screen stays short
-const BF = [['Strategy', [['positioning', 'Positioning', 'What do you want to be known for?'], ['mix', 'Content mix', 'One per line, e.g. 40% Entrepreneurship. Total 100%.']]],
+const BF = [['Strategy', [['story', 'My story', 'Where you come from, where you are now, where you are going'], ['offer', 'What I offer', 'What you ultimately want to sell or offer, e.g. coaching'], ['positioning', 'Positioning', 'What do you want to be known for?'], ['mix', 'Content mix', 'One per line, e.g. 40% Entrepreneurship. Total 100%.']]],
   ['Basics', [['lang', 'Language', 'English or Dutch'], ['concept', 'Who I am', 'Where you are, what you do, and for whom'], ['audience', 'Target audience', 'Who you post for, e.g. fathers building a business'], ['values', 'Core values', 'E.g. freedom, family, health'], ['facts', 'Facts', 'Only these are treated as facts']]],
   ['Writing', [['tone', 'Tone', 'E.g. dry, honest, concise'], ['style', 'Style', 'E.g. short sentences'], ['dos', 'Do', ''], ['donts', 'Do not', ''], ['private', 'Never use', 'Names, places or topics that stay private']]],
   ['Topics', [['pillars', 'Additional topics', 'Details for your pillars'], ['hashtags', 'Default hashtags', '#example']]]];

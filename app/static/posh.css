@@ -83,3 +83,11 @@
 .pt-del.sure{color:var(--red);font-weight:600}
 
 @media(min-width:900px){.posh-dock{left:max(190px,calc((100vw - 790px)/2));right:auto;width:min(640px,calc(100vw - 260px));bottom:16px;background:linear-gradient(to top,var(--bg) 70%,rgba(20,18,16,0))}.posh-dock>*{max-width:none}}
+
+.pc-story{font-size:16px!important;line-height:1.5!important;color:var(--text)}
+.pc-why b{color:var(--soft);font-weight:600}
+.posh-old{margin-top:10px;border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:var(--bg)}
+.posh-old summary{cursor:pointer;color:var(--mute);font-size:14px;list-style:none}
+.posh-old summary::-webkit-details-marker{display:none}
+.posh-old[open] summary{margin-bottom:4px}
+.posh-old .posh-card{margin-top:8px;border:0;padding:0;background:none}

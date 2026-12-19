@@ -5,7 +5,7 @@ const POSH_START = [
   {t: 'What should I post today?', d: 'Ideas from your week, pillars and what works'},
   {t: 'I want to make a reel about…', d: 'Tell the moment, Posh picks the clips', fill: true},
   {t: 'Let me tell you about my day', d: 'One braindump, several posts', fill: true},
-  {t: 'Find inspiration', d: 'Trending reels in your niche', tab: 'discover'},
+  {t: 'My story', d: 'See and change how Posh tells your story', send: 'Laat mijn verhaal zien. Wat staat er nu over wie ik ben en wat ik wil aanbieden?'},
 ];
 const P_STATE = {queued: 'Queued', working: 'Writing…', rendering: 'Editing…', ready: 'Ready', error: 'Something went wrong'};
 
@@ -102,8 +102,28 @@ async function poshCreate(cid, btn) {
   poshRender(); poshSchedule();
 }
 
-function poshCard(c) {
+function poshStory(c) {
+  const p = c.payload || {}, saved = c.status === 'saved';
+  return `<article class="posh-card story">
+    <div class="pc-top"><span class="pc-kind">My story</span>${saved ? '<span class="pc-pill">Saved</span>' : ''}</div>
+    <p class="pc-story">${esc(p.story).replace(/\n/g, '<br>')}</p>
+    ${p.offer ? `<p class="pc-why"><b>What I offer:</b> ${esc(p.offer)}</p>` : ''}
+    ${saved ? '<p class="pc-auto">Saved. New posts and ideas use this story. You can also edit it in Brand.</p>'
+      : `<button class="btn primary posh-go" data-story="${esc(c.id)}" type="button">Save as my story</button><p class="pc-auto">Not right? Just say what to change.</p>`}
+  </article>`;
+}
+
+async function poshSaveStory(cid, btn) {
+  btn.disabled = true; btn.textContent = 'Saving…'; haptic('medium');
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/cards/${cid}/save-story`); pim('done'); toast('Your story is saved'); }
+  catch (e) { toast(e.message); btn.disabled = false; btn.textContent = 'Save as my story'; }
+  poshRender();
+}
+
+function poshCard(c, old) {
+  if (c.type === 'story') return poshStory(c);
   const p = c.payload || {}, it = c.item;
+  if (old && c.status === 'proposed') return `<details class="posh-old"><summary>Earlier proposal · ${esc(p.title)}</summary>${poshCard(c, false)}</details>`;
   const clips = (c.clips || []).filter(x => x.thumb).slice(0, 8)
     .map(x => `<i style="background-image:url('${esc(x.thumb)}')"></i>`).join('');
   let foot;
@@ -124,6 +144,7 @@ function poshCard(c) {
 
 function poshRender(scroll) {
   const log = $('#poshLog'), msgs = POSH.t?.messages || [];
+  const lastPosh = [...msgs].reverse().find(m => m.role === 'assistant' && (m.cards || []).length);   // older open proposals fold away
   if (!msgs.length) {
     log.innerHTML = `<div class="posh-hello">${PIM('idle')}<h2>${poshGreeting()}</h2><p>What are we making today?</p></div>
       <div class="posh-starts">${POSH_START.map((s, i) => `<button type="button" data-start="${i}"><b>${esc(s.t)}</b><small>${esc(s.d)}</small></button>`).join('')}</div>
@@ -131,7 +152,7 @@ function poshRender(scroll) {
   } else {
     log.innerHTML = msgs.map(m => m.role === 'user'
       ? `<div class="pm-me">${esc(m.text).replace(/\n/g, '<br>')}</div>`
-      : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${PIM('idle')}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(poshCard).join('')}</div></div>`).join('')
+      : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${PIM('idle')}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}</div></div>`).join('')
       + (POSH.busy ? `<div class="pm-posh"><span class="pm-av">${PIM('scan')}</span><div><p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
       + (!POSH.busy && POSH.t?.pending ? `<div class="pm-err"><p>${esc(POSH.err || 'Posh did not answer this one.')}</p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
       + (POSH.t?.usage?.estimated_model_usd ? `<p class="pm-cost">This conversation ≈ $${POSH.t.usage.estimated_model_usd.toFixed(2)} in AI</p>` : '');
@@ -139,11 +160,13 @@ function poshRender(scroll) {
   log.querySelectorAll('[data-start]').forEach(b => b.onclick = () => {
     const s = POSH_START[b.dataset.start];
     if (s.tab) return tab(s.tab);
+    if (s.send) return poshSend(s.send);
     if (s.fill) { const t = $('#poshText'); t.value = s.t.replace('…', ' '); t.focus(); t.setSelectionRange(t.value.length, t.value.length); grow(t); poshComposer(); return; }
     poshSend(s.t);
   });
   log.querySelector('[data-manual]')?.addEventListener('click', () => tab('make'));
   log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshCreate(b.dataset.create, b));
+  log.querySelectorAll('[data-story]').forEach(b => b.onclick = () => poshSaveStory(b.dataset.story, b));
   log.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openItem(b.dataset.open));
   log.querySelector('[data-retry]')?.addEventListener('click', poshRetry);
   log.querySelector('[data-cancel]')?.addEventListener('click', poshCancel);

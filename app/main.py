@@ -1262,6 +1262,24 @@ def posh_cancel(tid: str, turn_id: str):
     posh.append_message(tid, turn_id, 'assistant', 'Cancelled.', cancelled=True)
     return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
+@app.post('/api/posh/threads/{tid}/cards/{cid}/save-story')
+async def posh_save_story(tid: str, cid: str):
+    """He tapped Save as my story: the proposed text becomes Merk > My story / What I offer. Tapping twice saves once."""
+    from . import brand_dna
+    _posh_on(); _posh_thread(tid)
+    async with _posh_locks.setdefault('create:' + tid, asyncio.Lock()):
+        try: card = posh.find_card(tid, cid)
+        except KeyError: raise HTTPException(404, 'Proposal not found')
+        if card.get('type') != 'story': raise HTTPException(400, 'This is not a story proposal')
+        if card.get('status') != 'saved':
+            p = card['payload']; change = {'story': p['story']}
+            if p.get('offer'): change['offer'] = p['offer']
+            try: brand_dna.validate(change)
+            except ValueError as e: raise HTTPException(422, str(e))
+            br = jobs.brand(); br.pop('id', None); db.put('settings', 'brand', {**br, **change})
+            posh.update_card(tid, cid, status='saved', saved_at=time.time())
+        return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+
 @app.post('/api/posh/threads/{tid}/cards/{cid}/create')
 async def posh_create(tid: str, cid: str):
     """He tapped Create draft: one normal post through the usual create job. Tapping twice makes it once."""
@@ -1269,6 +1287,7 @@ async def posh_create(tid: str, cid: str):
     async with _posh_locks.setdefault('create:' + tid, asyncio.Lock()):
         try: card = posh.find_card(tid, cid)
         except KeyError: raise HTTPException(404, 'Proposal not found')
+        if card.get('type') != 'post': raise HTTPException(400, 'This proposal does not make a post')
         if card.get('item_id'): return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
         p = card['payload']; fmt = p['format']
         try: selected = footage.validate(p.get('footage_ids') or None, lambda c: db.get('library', c)) if fmt == 'reel' else []

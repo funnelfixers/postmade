@@ -5,7 +5,7 @@ import re
 def validate(brand):
     if not isinstance(brand, dict):
         raise ValueError("Invalid profile.")
-    for key in ("positioning", "mix"):
+    for key in ("positioning", "mix", "story", "offer"):
         value = brand.get(key, "")
         if not isinstance(value, str) or len(value) > 2000:
             raise ValueError("Use up to 2,000 characters per strategy field.")

@@ -28,6 +28,20 @@ class Cards(unittest.TestCase):
         self.assertTrue(all(c['status'] == 'proposed' and c['type'] == 'post' for c in out))
         self.assertEqual(len({c['id'] for c in out}), 3)
 
+    def test_story_card_replaces_post_cards(self):
+        raw = [{'type': 'post', 'title': 'X', 'brief': 'Y'}, {'type': 'story', 'story': 'Ik bouw Postmade.', 'offer': 'Coaching voor vaders.'}]
+        out = posh_ai.clean_cards(raw, {}, posh_ai._valid_clip)
+        self.assertEqual([c['type'] for c in out], ['story'])
+        self.assertEqual(out[0]['payload'], {'story': 'Ik bouw Postmade.', 'offer': 'Coaching voor vaders.'})
+        self.assertEqual(posh_ai.clean_cards([{'type': 'story', 'story': ''}], {}, posh_ai._valid_clip), [])
+
+    def test_writer_uses_his_story_not_a_stock_frame(self):
+        from app import planner
+        self.assertNotIn('He is halfway', planner.RULES)
+        t = planner.brand_text({'story': 'Ik ben vader en bouw een app.', 'offer': 'Een app voor creators.'})
+        self.assertIn('MY STORY', t); self.assertIn('Ik ben vader en bouw een app.', t)
+        self.assertIn('Een app voor creators.', t)
+
     def test_library_newest_first_and_ready_videos_only(self):
         _clip('clipA'); _clip('clipB')
         db.put('library', 'photoC', {'kind': 'photo', 'status': 'ready', 'file': '/tmp/p.jpg'})
@@ -122,6 +136,25 @@ class Api(unittest.TestCase):
         with patch.object(self.main.jobs, 'enqueue') as q:
             r = self.c.post(f'/api/posh/threads/{self.tid}/cards/{cid}/create')
         self.assertEqual(r.status_code, 409); q.assert_not_called()
+
+    def test_save_story_once_and_keeps_other_brand_fields(self):
+        before = self.main.jobs.brand(); before.pop('id', None)
+        db.put('settings', 'brand', {**before, 'tone': 'droog', 'story': 'oud verhaal'})
+        try:
+            with patch.object(ai, 'claude_json', return_value={'reply': 'Zo?', 'cards': [{'type': 'story', 'story': 'Nieuw verhaal.', 'offer': 'Coaching.'}]}):
+                v = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'Pas mijn verhaal aan'}).json()
+            card = v['messages'][1]['cards'][0]
+            self.assertEqual(card['type'], 'story')
+            self.assertEqual(self.main.jobs.brand()['story'], 'oud verhaal')   # nothing changes before he taps
+            # a story card never makes a post
+            self.assertEqual(self.c.post(f'/api/posh/threads/{self.tid}/cards/{card["id"]}/create').status_code, 400)
+            a = self.c.post(f'/api/posh/threads/{self.tid}/cards/{card["id"]}/save-story').json()
+            self.c.post(f'/api/posh/threads/{self.tid}/cards/{card["id"]}/save-story')
+            b = self.main.jobs.brand()
+            self.assertEqual((b['story'], b['offer'], b['tone']), ('Nieuw verhaal.', 'Coaching.', 'droog'))
+            self.assertEqual(a['messages'][1]['cards'][0]['status'], 'saved')
+        finally:
+            db.put('settings', 'brand', before)
 
     def test_delete_conversation(self):
         self.assertEqual(self.c.delete(f'/api/posh/threads/{self.tid}').status_code, 200)
