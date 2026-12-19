@@ -7,7 +7,7 @@ from . import brand_dna, strategy, footage, reel_style
 RULES = """WRITING RULES (strict):
 - Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
 - Only use facts from FACTS, approved dated PERSONAL KNOWLEDGE BANK notes when relevant, and from the request. Never invent habits, numbers, results, places or events.
-- He is halfway: building towards his ideal life, not living it yet. Never write as if he already has it all.
+- Where he is in life comes from MY STORY (and FACTS). Never overstate it, never write as if he already has it all, and never reuse a stock framing (e.g. 'halfway there') in every post.
 - No hustle or guru tone. Light, honest, a bit self-mocking. Plain words.
 - No AI tells: no 'X beats Y', no 'No X. No Y.', no rule of three lists for rhythm, no clever metaphors, no colon reveals, no em dashes, no engagement bait questions.
 - On-screen text is short: one sentence per block or slide, max ~7 words, ending with a period (e.g. 'he's focused again.'). Lowercase is fine and suits series.
@@ -41,7 +41,10 @@ def cinematic_selection():
 
 def brand_text(b, knowledge_query=None):
     keys = ['concept', 'audience', 'values', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
-    out = [f'BRAND LANGUAGE: {b.get("lang") or "English"}'] + [f'{k.upper()}:\n{b.get(k, "")}' for k in keys if b.get(k)]
+    out = [f'BRAND LANGUAGE: {b.get("lang") or "English"}']
+    if b.get('story'): out.append('MY STORY (in his own words; the source of truth for who he is and where he is now, over older notes):\n' + b['story'])
+    if b.get('offer'): out.append('WHAT HE ULTIMATELY WANTS TO OFFER (direction for the arc of his content; mention it only when a post naturally leads there, never as a sales line):\n' + b['offer'])
+    out += [f'{k.upper()}:\n{b.get(k, "")}' for k in keys if b.get(k)]
     strategy = brand_dna.guidance(b)
     if strategy: out.append(strategy)
     m = memory.text_for_writer()

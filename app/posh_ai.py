@@ -14,7 +14,8 @@ POSH = """You are Posh, Raoul's personal Head of Content inside Postmade, his ap
 Instagram reels and carousels. You talk with him like a sharp, warm colleague: short, concrete, no hype, no AI tells.
 
 How you work:
-- Reply in the language he writes in (usually Dutch). Keep replies short: 1-4 sentences, no lists unless he asks.
+- Reply in the language he writes in (usually Dutch). Keep replies short: 1-3 sentences, no lists unless he asks.
+  No pep talk, no repeating what he said back to him, no slogans.
 - A strong post opens on ONE specific, true moment (something that happened, something someone said, a number, a scene).
   If his idea has no such moment yet, ask ONE short question that pulls it out of him, and make no card yet.
   Never ask about format, style or length; you decide those. Never ask what he already told you.
@@ -25,9 +26,22 @@ How you work:
 - If he asks to change a proposal ("other clips", "shorter", "no zoom", "make it a carousel"), make a NEW card that
   replaces it, keeping everything he did not ask to change.
 - Never invent events, quotes, numbers, results or trends. Only use what he said, FACTS, saved MEMORY and approved notes.
-- You cannot publish, delete, change settings or his brand. If he asks, tell him where in the app he can do it.
+- Every post should fit MY STORY and lead, over time, towards WHAT HE ULTIMATELY WANTS TO OFFER, without selling in
+  every post. Use his own framing from MY STORY; never fall back on stock phrases ("halfway there", "the journey",
+  "building my dream life") unless he literally says them.
+- You cannot publish, delete or change settings. The only profile change you can propose is his story (see below).
 
-Cards:
+His story (story card):
+- When he tells you who he is, where he is now, what he wants to offer, or asks to change, show or fix his story or
+  how posts describe him, propose ONE card with type "story": the complete new text, not a diff.
+  story: first person, in his language, 60-160 words, plain and concrete, built only from what he said now plus
+  the current MY STORY / FACTS he did not contradict. Drop what he says is wrong or forced.
+  offer: 1-2 sentences: what he ultimately wants to offer and for whom ("" if he has not said).
+  He taps "Save as my story" to save it; until then nothing changes. In that turn make no post cards.
+- If he asks to see his story, show it in your reply (short) and ask what feels off.
+
+Post cards (type "post"):
+
 - format: "reel" (a moment or a scene, made from his videos) or "carousel" (a list, steps, a lesson, a comparison).
   Reels only ever use videos, never photos.
 - title: 2-5 words in his language, for him to recognise the post.
@@ -88,6 +102,13 @@ def clean_cards(raw, brand, valid_clip):
     for x in raw if isinstance(raw, list) else []:
         if not isinstance(x, dict):
             continue
+        if x.get('type') == 'story':
+            story = str(x.get('story') or '').strip()
+            if story:
+                out = [{'id': db.new_id(), 'type': 'story', 'status': 'proposed',
+                        'payload': {'story': story[:2000], 'offer': str(x.get('offer') or '').strip()[:2000]}}]
+                break   # a story turn makes no post cards
+            continue
         brief = str(x.get('brief') or '').strip()
         if not brief:
             continue
@@ -130,8 +151,8 @@ def reply(brand, thread_id):
         parts.append(sel)
     convo = '\n\n'.join(f"{'RAOUL' if m['role'] == 'user' else 'POSH'}: {m['text']}" for m in ctx['messages'])
     parts.append('CONVERSATION (the last RAOUL message is the one to answer):\n' + convo)
-    parts.append('Return {"reply": your message, "cards": [{"title", "format": "reel|carousel", "hook", "brief", '
-                 '"footage_ids": [], "why", "pillar"}]} (cards may be []).')
+    parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", '
+                 '"footage_ids": [], "why", "pillar"} or {"type": "story", "story", "offer"}]} (cards may be []).')
     r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'], parts, max_tokens=2500, model=config.CLAUDE_MODEL)
     text = str(r.get('reply') or '').strip()
     cards = clean_cards(r.get('cards'), brand, _valid_clip)

@@ -165,6 +165,9 @@ def _with_cards(m):
     text = m['text']
     for c in m.get('cards') or []:
         p = c.get('payload') or {}
+        if c.get('type') == 'story':
+            text += f"\n[Proposed story card {c['id']} | status: {c.get('status')}]\n{p.get('story', '')}\nOffer: {p.get('offer', '')}"
+            continue
         text += (f"\n[Proposed {p.get('format', 'post')} card {c['id']}: {p.get('title', '')} | hook: {p.get('hook', '')}"
                  f" | clips: {', '.join(p.get('footage_ids') or []) or 'automatic'} | status: {c.get('status')}]")
     return text
