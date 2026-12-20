@@ -65,6 +65,28 @@ def start():
     threading.Thread(target=run, daemon=True).start()
 
 
+def frame_scores(path):
+    # Decode once. Only retain small frame scores, even on videos over 900 frames.
+    w, h = 64, 112
+    proc = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:v:0', '-vf',
+                             f'scale={w}:{h},format=rgb24', '-fps_mode', 'passthrough',
+                             '-f', 'rawvideo', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    prev, diff, area = None, [], []
+    with proc, proc.stdout:
+        while True:
+            buf = proc.stdout.read(w*h*3)
+            if not buf: break
+            frame = np.frombuffer(buf, np.uint8).reshape(h,w,3).astype(np.int16)
+            if prev is None:
+                diff.append(0.); area.append(0.)
+            else:
+                change = np.abs(frame-prev).mean(axis=2)
+                diff.append(float(change.mean()))
+                area.append(float((change.reshape(8,14,8,8).mean(axis=(1,3)) > 2.5).mean()))
+            prev = frame
+    return np.array(diff), area, proc.returncode
+
+
 def measure(path, it, ep, version):
     """Check exact frame pairs on this render, before any output is published.
     A nearby cut must never satisfy two different planned boundaries.
@@ -85,26 +107,8 @@ def measure(path, it, ep, version):
     if len(shots) != plan_n or any(b <= a for a,b in zip(borders, ends)):
         bad.append('shots dropped')
     if missing: bad.append('example cuts missing')
-    # Decode once. Only retain small frame scores, even on videos over 900 frames.
-    w, h = 64, 112
-    proc = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:v:0', '-vf',
-                             f'scale={w}:{h},format=rgb24', '-fps_mode', 'passthrough',
-                             '-f', 'rawvideo', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    prev, diff, area = None, [], []
-    with proc, proc.stdout:
-        while True:
-            buf = proc.stdout.read(w*h*3)
-            if not buf: break
-            frame = np.frombuffer(buf, np.uint8).reshape(h,w,3).astype(np.int16)
-            if prev is None:
-                diff.append(0.); area.append(0.)
-            else:
-                change = np.abs(frame-prev).mean(axis=2)
-                diff.append(float(change.mean()))
-                area.append(float((change.reshape(8,14,8,8).mean(axis=(1,3)) > 2.5).mean()))
-            prev = frame
-    if proc.returncode or len(diff) != total or ends[-1] != total: bad.append('frame count')
-    d = np.array(diff)
+    d, area, code = frame_scores(path)
+    if code or len(d) != total or ends[-1] != total: bad.append('frame count')
     for i, (a, b) in enumerate(zip(borders, ends)):
         if not 0 <= a < b <= len(d): continue
         if a:
@@ -127,7 +131,7 @@ def measure(path, it, ep, version):
     if hits: bad.append('frozen frames')
     def seconds(seq): return [round(f/fps, 3) for f in seq]
     check = dict(v=version, fps=fps, plan_shots=plan_n, engine_shots=len(shots),
-                 frames_want=total, frames=len(diff), remake=bool(expected),
+                 frames_want=total, frames=len(d), remake=bool(expected),
                  want_cuts=len(want), seen_cuts=len(set(want) - set(missing) - set(unseen)),
                  unseen=seconds(unseen), extra_cuts=len(set(cuts)-set(want)),
                  hitches=len(hits), hitch_at=seconds(hits[:20]), bad=bad, ok=not bad)

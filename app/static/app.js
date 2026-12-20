@@ -740,13 +740,17 @@ function renderItem(it) {
   }
   if (it.status === 'error') {
     const err = String(it.error || '');
-    const msg = /ffmpeg|filtergraph|videostream/i.test(err)
+    const cutError = /^Could not verify the cut|^The render did not preserve the timeline|^The export lost frames|^Shot [0-9]+ decoded/.test(err);
+    const msg = cutError ? esc(err) : /ffmpeg|filtergraph|videostream/i.test(err)
       ? 'A video clip could not be processed. Retry the render.' : 'This post could not be created. Try again.';
     const libraryRetry = !it.plan && isCinematic(it.request?.effect) && !!it.request?.clip;
     h += `<div class="pimbox">${PIM('error')}<p>Something went wrong.</p><p class="err">${msg}</p><button class="btn small" id="retry" style="margin-top:12px">Try again</button>${libraryRetry ? '<button class="btn small" id="retryLibrary" style="margin-top:8px">Create with library visuals</button>' : ''}${err ? '<details class="render-details"><summary>Technical details</summary><p class="err">' + esc(err) + '</p></details>' : ''}</div>`;
   }
+  if (it.status === 'error' && it.kind === 'reel' && it.plan?.shots?.length) {
+    h += `<button class="btn" id="openEd">${EDIT_IC}Edit timeline</button>`;
+  }
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
-  const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
+  const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.voice ? `<p class="subtle">${it.media.ai_voice ? 'The download includes the AI voice-over. Disclose that the voice is AI-generated when posting.' : 'Your own voice is included in the download.'}${it.sound ? ' Add the chosen music in Instagram.' : ''}</p>` : it.sound && it.media.preview ? `<p class="subtle">Preview with ${esc(soundName(it.sound))}. Your download is silent: choose this sound in Instagram.</p>` : it.media.preview ? '<p class="subtle">Preview with the original sound. Your upload is silent.</p>' : it.ref ? `<p class="subtle">The reference${it.ref.kind === 'carousel' ? ' (a carousel)' : ''} has no audio we can include. Add music in Instagram.</p>` : ''}`;
   if (has && it.sound) h += itemSound(it);
   else if (has && reel && !it.media.voice && it.ref?.kind === 'reel' && it.media.audio) h += refSound(it);

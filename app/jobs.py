@@ -442,7 +442,7 @@ def _beat_timing(p, audio, cuts=None):
     there onto the hit in the music next to it. Without them, each boundary moves to the nearest clear hit, else the nearest beat."""
     bt, P, hits = media.beats(audio)
     dur = float(p.get('dur') or 0)
-    grid = [c for c in (cuts or []) if 0.1 <= c <= dur - 0.1] if len(cuts or []) >= 3 else []
+    grid = [c for c in (cuts or []) if 0.03 <= c <= dur - 0.03] if len(cuts or []) >= 3 else []
     if not grid and not bt and not hits: return
     cand = [(c, 0.06) for c in hits] + [(c, 0.03) for c in bt]   # (time, preference): a real hit wins over a tracked beat a few frames closer
     tol = max(0.15, min(0.4, 0.5 * P)) if P else 0.25
@@ -881,9 +881,11 @@ def _repair_moments(it, ep, check, attempt):
     fps = ep['fps']
     faults = {round(t*fps) for t in check['unseen'] + check['hitch_at']}
     changed = False
+    # A boundary can be hidden by either outgoing or incoming footage.
+    endings = {round(t*fps) for t in check['unseen']}
     for s, e in zip(it['plan']['shots'], ep['shots']):
         a, b = round(e['t0']*fps), round(e['t1']*fps)
-        if e.get('sync') or not any(a <= f < b for f in faults): continue
+        if e.get('sync') or (b not in endings and not any(a <= f < b for f in faults)): continue
         c = _clip(s.get('clip_id'))
         if not c: continue
         last = max(0., float(c['dur']) - render._src_need(e, b-a)/24 - .25)
@@ -892,12 +894,30 @@ def _repair_moments(it, ep, check, attempt):
         if abs(target-start) < .04: continue
         s['start'] = round(target, 3)
         changed = True
+    if attempt == 2 and endings and not (it.get('request') or {}).get('footage_ids'):
+        # Look-alike shots that remain indistinguishable after a slip edit:
+        # exchange two short, equally long inserts, retaining both clips.
+        shots = it['plan']['shots']
+        for i, shot in enumerate(shots):
+            if round(shot['t0']*fps) not in endings: continue
+            for j in (i, i-2):
+                if j < 0 or j+1 >= len(shots): continue
+                x, y = shots[j:j+2]
+                if (x['t1']-x['t0'] > .25 or x.get('sync') or y.get('sync')
+                        or abs(x['t1']-x['t0'] - (y['t1']-y['t0'])) > .002): continue
+                shots[j:j+2] = [dict(y,t0=x['t0'],t1=x['t1']), dict(x,t0=y['t0'],t1=y['t1'])]
+                changed = True
+                break
     return changed
 
 
 def checked_base(it, ep, version, relook):
     """Bound retries. Only the matching base and its current version can pass."""
-    locked = timing.reference_locked(it)
+    plan = it['plan']
+    locked = timing.reference_locked(it) or (
+        not it.get('custom_timing') and not plan.get('narration')
+        and plan.get('template') != 'talkinghead' and not any(s.get('sync') for s in ep['shots'])
+        and (not it.get('edited') or plan.get('beat_v')))
     for attempt in range(3):
         base = ensure_base(it['id'], ep)
         path = base
@@ -918,7 +938,7 @@ def checked_base(it, ep, version, relook):
     return ep, base, check
 
 
-def do_render(item_id, relook=False, **_):
+def do_render(item_id, relook=False, beat_prefix=None, **_):
     """relook: only bring the post into the current house look; its plan (clips, cuts, texts) stays exactly as it is."""
     it = db.get('items', item_id)
     try:
@@ -948,6 +968,8 @@ def do_render(item_id, relook=False, **_):
         if not relook and (it.get('request') or {}).get('effect') == 'silhouette' and it.get('plan') and ((it['plan'].get('effect') or {}).get('v') or 1) < FX_V:
             try: p = it['plan']; _pick_matte(item_id, p, manual); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
+        if beat_prefix:
+            timing.restore_prefix(it['plan'], beat_prefix)
         if timing.reference_locked(it):
             timing.conform(it['plan'], it['ref'], _split_shots, preserve=bool(manual or it.get('edited')))
         db.update('items', item_id, status='rendering'); lk = render.look_tag()
@@ -1153,10 +1175,16 @@ def start():
     # Archive the prior plan, version and media pointers before the first try.
     for it in db.all('items'):
         try:
-            if time.time() - it.get('updated', 0) < 86400 and timing.legacy_drift(it):
-                if db.insert_once('timing_backup', it['id'], {'item': it}):
-                    enqueue('render', it['id'])
-                    print('Queued legacy cut repair ' + it['id'], flush=True)
+            if time.time() - it.get('updated', 0) >= 86400: continue
+            prefix = timing.legacy_beat_prefix(it)
+            # One retry of an interrupted legacy repair with the new motion pass.
+            retry = (it.get('status') == 'error' and (it.get('error') or '').startswith('Could not verify the cut')
+                     and db.get('timing_backup', it['id']) and timing.legacy_drift(dict(it, status='ready')))
+            if prefix or retry or timing.legacy_drift(it):
+                db.insert_once('timing_backup', it['id'], {'item': it})
+                if db.insert_once('motion_repair', it['id'], {'version': it['version']}):
+                    enqueue('render', it['id'], beat_prefix=prefix)
+                    print('Queued motion repair ' + it['id'], flush=True)
         except Exception: traceback.print_exc()
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=worker, args=(IQ,), daemon=True).start()

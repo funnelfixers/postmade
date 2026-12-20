@@ -101,10 +101,53 @@ def legacy_drift(item):
     """Only unposted drafts with a failed current check and the old editor signature."""
     c = item.get('check') or {}
     shots = (item.get('plan') or {}).get('shots') or []
-    return (reference_locked(item) and item.get('edited') and not item.get('timing_v')
+    return (reference_locked(item) and not item.get('archived') and item.get('edited') and not item.get('timing_v')
             and item.get('status') == 'ready' and not (item.get('publish') or {}).get('status')
             and not item.get('sound') and not (item.get('request') or {}).get('sound')
             and c.get('v') == item.get('version') and c.get('ok') is False
             and len(c.get('missing_cuts') or []) >= max(2, (c.get('ref_cuts') or 0) / 2)
             and shots and abs(float(shots[0]['t1']) - .2) < .001
             and any(0 < float(t) < .2 for t in c.get('missing_cuts') or []))
+
+
+def legacy_beat_prefix(item):
+    """Recognise only a provable run of clamped opening shots on a beat edit.
+    Recover the old beat grid, keeping all subsequent manual trims intact.
+    """
+    plan = item.get('plan') or {}
+    ref = item.get('ref') or {}
+    check = item.get('check') or {}
+    if (item.get('archived') or item.get('timing_v') or item.get('custom_timing') or not item.get('edited')
+            or item.get('kind') != 'reel' or item.get('status') != 'ready'
+            or (item.get('publish') or {}).get('status') or item.get('sound')
+            or (item.get('request') or {}).get('mode') != 'make' or not plan.get('beat_v')
+            or plan.get('narration') or plan.get('template') == 'talkinghead'
+            or check.get('v') != item.get('version') or check.get('ok') is not False):
+        return []
+    analysis = ref.get('analysis') or {}
+    dur = float(analysis.get('duration') or 0)
+    grid = sorted(float(c) for c in analysis.get('cuts') or [] if .1 <= float(c) <= dur-.1)
+    shots = plan.get('shots') or []
+    if len(shots) != len(grid)+1: return []
+    n = 0
+    for s, t in zip(shots, grid):
+        if abs(s['t1']-s['t0']-.2) > .001 or t - (grid[n-1] if n else 0) > .201: break
+        n += 1
+    if n < 3: return []
+    drift = shots[n-1]['t1'] - grid[n-1]
+    if drift < .1 or abs(plan['dur'] - dur - drift) > .05: return []
+    if any(abs(s['t1'] - t - drift) > .13 for s,t in zip(shots[n:],grid[n:])): return []
+    return grid[:n]
+
+
+def restore_prefix(plan, prefix):
+    shots = plan['shots']
+    drift = shots[len(prefix)-1]['t1'] - prefix[-1]
+    prev = 0.
+    for i, s in enumerate(shots):
+        end = prefix[i] if i < len(prefix) else round(s['t1'] - drift, 3)
+        s.update(t0=prev, t1=end)
+        prev = end
+    plan['dur'] = prev
+    for b in plan.get('blocks') or []:
+        b['t1'] = min(b['t1'], prev)

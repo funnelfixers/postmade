@@ -457,7 +457,7 @@ def native_fps(clip):
     except OSError: pass
     return nf
 
-BASE_V = 7     # bump when the way shots are cut changes, so old bases are not reused
+BASE_V = 8     # bump when the way shots are cut changes, so old bases are not reused
 # retro camera finish (v2 house look): red and blue a few pixels apart, the colour fringe of a cheap plastic lens. Applied
 # after the text, so the words get the same fringe as the picture (as if filmed through the same lens).
 # The finished reel is what gets downloaded and posted, so it is encoded for quality, not size: constant quality (crf 17) instead of
@@ -703,6 +703,37 @@ def base_key(plan, W=1080, H=1920):
         if rec: shot['master_sha'] = rec['sha256']
     return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect'), any(x.get('th') for x in plan['shots']) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
+def _reserve(s, n):
+    # Only ordinary moving footage can borrow frames beyond the end.
+    # Preserve sync, zoom keyframes, speed ramps and intentional slow motion.
+    sp = s.get('speed') or 1
+    if n < 4 or s.get('sync') or s.get('zoom') or isinstance(sp, list) or sp < 1:
+        return 0
+    return min(24, max(3, (n+2)//3))
+
+
+def _moving_frames(part, n):
+    """Check the actual graded/retimed shot. Take n distinct frames in order,
+    drawing from its own reserve when the camera or encoder repeated frames.
+    Never borrow from another cut or renumber a neighbouring shot.
+    """
+    from ..diag import frame_scores
+    diff, _, code = frame_scores(part)
+    if code or len(diff) <= n: return None
+    diff[0] = 255
+    indices = np.arange(len(diff))
+    # Re-evaluate the local cadence after dropping repeats. Newly adjacent
+    # changes add up approximately, the completed base is checked independently.
+    for _ in range(3):
+        scores = np.add.reduceat(diff, indices)
+        drop = np.flatnonzero(_dups(scores, .8) | (scores < .2))
+        if not len(drop) or len(indices) <= n: break
+        if len(drop) > len(indices) - n:
+            drop = drop[np.argsort(scores[drop])[:len(indices)-n]]
+        indices = np.delete(indices, drop)
+    return set(indices[:n].tolist()) if indices[n-1] >= n else None
+
+
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
     shots = plan['shots']; dur = float(plan['dur']); fps = plan.get('fps') or FPS
@@ -723,9 +754,21 @@ def render_base(plan, out, W=1080, H=1920):
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as td, ExitStack() as stack:
         masters = {clip: stack.enter_context(storage.original(clip)) for clip in {j[1]["clip"] for j in jobs}}
         workers = 1 if any(masters.values()) else 3  # high-resolution decoding costs considerably more memory
-        with ThreadPoolExecutor(workers) as ex: parts = list(ex.map(lambda j: _render_shot(j[1], j[2], W, H, fps, os.path.join(td, f'{j[0]:03d}.mp4'), masters[j[1]["clip"]]), jobs))
+        def part(job):
+            i, shot, count = job
+            reserve = _reserve(shot, count)
+            if reserve:
+                # The safety margin must not move an editor's in-point earlier.
+                start = shot.get('start', 0)
+                usable = len(motion(shot['clip'])) - round(start * SRC_FPS)
+                while reserve and _src_need(shot, count+reserve) > usable:
+                    reserve -= 1
+            path = _render_shot(shot, count + reserve, W, H, fps, os.path.join(td, f'{i:03d}.mp4'), masters[shot['clip']])
+            return path, _moving_frames(path, count) if reserve else None
+        with ThreadPoolExecutor(workers) as ex:
+            parts, picks = zip(*ex.map(part, jobs))
         tmp = out + '.part.mp4'
-        _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp)
+        _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp, picks)
     nf = sum(j[2] for j in jobs)
     print(f'base: {len(jobs)} shots, {nf} frames at {fps} fps ({dur:.2f}s)', flush=True)
     fx = plan.get('effect')
@@ -740,9 +783,9 @@ def render_base(plan, out, W=1080, H=1920):
     os.replace(tmp, out)
     return out
 
-def _join_exact(parts, counts, W, H, fps, dst):
+def _join_exact(parts, counts, W, H, fps, dst, picks=None):
     """Join the shot files into one video of exactly sum(counts) frames: every shot decoded and fed as raw frames to one encoder,
-    each cut to (or held to) its own frame count. The concat demuxer joined by timestamps, and on the server's ffmpeg the joined
+    each cut to its own frame count. The concat demuxer joined by timestamps, and on the server's ffmpeg the joined
     base came out 35-45% short (a 7.3s remake had 4.8s of frames): every cut landed early, off the beat, and the sound was cut off."""
     fs = W * H * 3 // 2
     enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{W}x{H}', '-framerate', str(fps), '-i', '-',
@@ -752,16 +795,20 @@ def _join_exact(parts, counts, W, H, fps, dst):
         for i, (part, n) in enumerate(zip(parts, counts)):
             dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', part, '-map', '0:v:0', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'yuv420p',
                                     '-s', f'{W}x{H}', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            got, last = 0, None
+            got, index = 0, -1
+            keep = picks[i] if picks else None
             while got < n:
                 fr = dec.stdout.read(fs)
                 if len(fr) < fs: break
-                enc.stdin.write(fr); last = fr; got += 1
+                index += 1
+                if keep is not None and index not in keep: continue
+                enc.stdin.write(fr); got += 1
             dec.stdout.close(); dec.kill(); dec.wait()
             if got < n:
-                print(f'base: shot {i} gave {got}/{n} frames, held the last one', flush=True)
-                fill = last or bytes([16]) * (W * H) + bytes([128]) * (W * H // 2)
-                for _ in range(n - got): enc.stdin.write(fill)
+                enc.stdin.close()
+                enc.wait()
+                enc.stderr.close()
+                raise RuntimeError(f'Shot {i+1} decoded only {got} of {n} frames. Choose a longer clip.')
         enc.stdin.close()
     except BrokenPipeError: pass
     err = enc.stderr.read().decode(errors='replace'); enc.stderr.close(); enc.wait()
@@ -1024,14 +1071,19 @@ def _speed_filters(s, n, fps=FPS):
         else:
             k = int(round(1 / q)); b = a + -(-c // k) - 1
             pts = f'if(between(N,{a},{b}),{o}+(N-{a})*{k},{pts})'; sel.append(f'between(n,{a},{b})')
-    return [f"setpts='({pts})/{fps}/TB'", f"select='{'+'.join(sel)}'", f'fps={fps}']
+    # Fast cuts require only frame selection. Float timestamps followed by
+    # fps can introduce a second copy of the preceding frame.
+    select = f"select='{'+'.join(sel)}'"
+    if all(q >= 1 for _, _, q, _ in runs):
+        return [select, f'settb=1/{fps}', 'setpts=N']
+    return [f'settb=1/{fps}', f"setpts='{pts}'", select, f'fps={fps}']
 
 def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True, keep=None):
     """Filter chain for one shot: n output frames at fps, graded, sped up/down and zoomed like the old per-frame code.
     keep: source frame numbers to show, one per output frame (see _render_shot). Without it, a clip filmed at the reel's own rate
     (24/25) first loses the repeated frame the 30 fps upload added (decimate)."""
     if keep is not None:
-        f = ([f"select='{_sel(keep)}'"] if keep != list(range(len(keep))) else []) + [f'setpts=N/{fps}/TB', frame_vf(s, W, H, tag)]
+        f = ([f"select='{_sel(keep)}'"] if keep != list(range(len(keep))) else []) + [f'settb=1/{fps}', 'setpts=N', frame_vf(s, W, H, tag)]
     else:
         nf = native_fps(s['clip'])
         f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if dec and nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']

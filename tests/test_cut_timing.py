@@ -112,3 +112,43 @@ class Cuts(unittest.TestCase):
             self.assertGreater(c['hitches'],0)
             with patch.object(jobs,'ensure_base',return_value=path):
                 self.assertRaises(RuntimeError,jobs.checked_base,it,ep,1,True)
+
+    def test_beat_prefix_repair_keeps_other_edits(self):
+        it = fixture([.067,.133,.2,.267,.367,.533,.6,.8,2.233],3)
+        it.update(request={'mode':'make'},status='ready',version=3,check=dict(v=3,ok=False))
+        p = it['plan']
+        p['shots'] = p['shots'][:9]
+        p.update(beat_v=4, dur=3.57)
+        p['shots'][-2].update(t0=1.4,t1=2.833)
+        p['shots'][-1].update(t0=2.833,t1=3.57)
+        prefix = timing.legacy_beat_prefix(it)
+        self.assertEqual(len(prefix),7)
+        timing.restore_prefix(p,prefix)
+        self.assertEqual(p['dur'],2.97)
+        self.assertEqual(p['shots'][-1]['t0'],2.233)
+        self.assertFalse(timing.legacy_beat_prefix(it))
+
+    def test_encoded_frame_selection_and_exceptions(self):
+        import numpy as np
+        d = np.array([0,5,6,.05,7,5,.02,6,6,4,5,4.])
+        with patch.object(diag, 'frame_scores', return_value=(d, [], 0)):
+            self.assertEqual(render._moving_frames('file',9),{0,1,2,4,5,7,8,9,10})
+        for shot in (dict(sync=True),dict(speed=.5),dict(zoom=[1,1.3]),dict(speed=[1,2])):
+            self.assertEqual(render._reserve(shot,20),0)
+
+    def test_real_24fps_master_and_fast_playback(self):
+        with tempfile.TemporaryDirectory() as td:
+            master = os.path.join(td,'source.mp4')
+            proxy = os.path.join(td,'proxy.mp4')
+            path = os.path.join(td,'encoded.mp4')
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=108x192:r=24:d=5',master],check=True)
+            subprocess.run(['ffmpeg','-v','error','-i',master,'-vf','fps=30',proxy],check=True)
+            for speed in [1,2]:
+                shot = dict(t0=0,t1=1,clip=proxy,start=.255,gamma=1,original_color=True,speed=speed)
+                ep = dict(dur=1,fps=30,shots=[shot],blocks=[])
+                from contextlib import nullcontext
+                with patch.object(render.storage,'original',return_value=nullcontext((master,{}))):
+                    render.render_base(ep,path,108,192)
+                c = diag.measure(path,dict(id='test',kind='reel',plan=ep),ep,1)
+                self.assertTrue(c['ok'],c)
+                self.assertEqual(c['frames'],30)
