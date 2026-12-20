@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag
 from .engine import render
 
 Q = queue.Queue()
@@ -244,15 +244,10 @@ def _ref_blocks(p, ref):
 def _ref_timing(p, ref):
     """Exact reel remake: cuts and text changes on the exact frames of the example, so they land on the same beats of its sound.
     The planner only saw a contact sheet (a frame per ~0.5s), so its shot and text times could be several frames off."""
-    a = ref.get('analysis') or {}; dur = float(p.get('dur') or a.get('duration') or 0); cuts = sorted(float(c) for c in a.get('cuts') or [] if 0.05 < float(c) < dur - 0.05)
-    shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0']))
-    if shots and dur:
-        if len(shots) == len(cuts) + 1: bounds = cuts   # one shot per original shot: take the measured cuts as they are
-        else: bounds = [_snap(float(s['t1']), cuts, 0.4) for s in shots[:-1]]
-        t = 0.0
-        for s, b in zip(shots, bounds + [dur]):
-            s['t0'], s['t1'] = round(t, 3), round(max(t + 0.1, b), 3); t = s['t1']
-        p['shots'] = shots
+    timing.conform(p, ref, _split_shots)
+    a = ref.get('analysis') or {}
+    dur = float(p.get('dur') or a.get('duration') or 0)
+    cuts = _ref_cuts(ref)
     blocks = p.get('blocks') or []; src = a.get('text_blocks') or []
     if not blocks or not ref.get('video') or not os.path.exists(ref['video']): return
     bands = []
@@ -277,8 +272,9 @@ BEAT_V = 4   # bump when the beat timing improves, so reels made to a sound get 
 def _ref_cuts(ref):
     """The example's measured hard cuts (s), when it is a reel: its editor already cut them on its own sound."""
     a = (ref or {}).get('analysis') or {}
-    try: return sorted(float(c) for c in a.get('cuts') or [] if float(c) > 0.05) if ref.get('kind') == 'reel' else []
-    except (TypeError, ValueError): return []
+    if (ref or {}).get('kind') != 'reel': return []
+    fps = timing.fps_for(ref)
+    return [round(f / fps, 3) for f in timing.frames(ref, float(a.get('duration') or 86400), fps)]
 
 def _split_shots(shots, bounds):
     """Shots on exactly these boundaries. Each piece takes the planned shot it falls in; a later piece of the same planned shot
@@ -313,10 +309,8 @@ def _whole_plan(p, ref=None, exact=False):
     shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0'])); dur = float(p.get('dur') or 0)
     if not shots or not dur: return
     if exact and ref:
-        cuts = [c for c in _ref_cuts(ref) if 0.03 < c < dur - 0.03]
-        if cuts and len(shots) != len(cuts) + 1:
-            print(f'plan had {len(shots)} shots, example has {len(cuts) + 1}: split on every example cut', flush=True)
-            shots = _split_shots(shots, [0.0] + cuts + [dur])
+        timing.conform(p, ref, _split_shots)
+        shots, dur = p['shots'], float(p['dur'])
     spare = [c['id'] for c in planner.catalog() if c.get('type') != 'photo' and _clip(c['id'])]
     for i, s in enumerate(shots):
         c = _clip(s.get('clip_id'))
@@ -788,9 +782,9 @@ def engine_plan(it):
         # A reel cut on an example's cuts plays at the example's frame rate, so every cut lands on its own frame. At 24 fps the
         # 3-frame shots of a 30 fps example came out as 2, 3, 2, 3 frames: an uneven rhythm against the music.
         ref = it.get('ref') or {}; a = ref.get('analysis') or {}
-        if ref.get('kind') == 'reel' and len(a.get('cuts') or []) >= 3 and ((it.get('request') or {}).get('mode') == 'remake' or p.get('beat_v')):
-            rf = int(round(float(a.get('fps') or 30)))
-            if rf in (24, 25, 30): fps = rf
+        if ref.get('kind') == 'reel' and a.get('cuts') and ((it.get('request') or {}).get('mode') == 'remake' or p.get('beat_v')):
+            fps = timing.fps_for(ref)
+        if it.get('edited') and (it.get('engine') or {}).get('fps') and not timing.reference_locked(it): fps = it['engine']['fps']
         if p.get('template') == 'talkinghead' and p.get('fps'): fps = int(p['fps'])   # the clip's own rate: every frame in step with his voice
         out = {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
         if p.get('caption_style') in render.CAPTION_STYLES: out['caption_style'] = p['caption_style']
@@ -881,6 +875,49 @@ def mux_music_preview(video, audio, dst):
     return False
 
 
+def _repair_moments(it, ep, check, attempt):
+    """Move only a failed shot within its own source. Never undo a manual trim
+    or import footage from outside the selection to force a check to pass."""
+    fps = ep['fps']
+    faults = {round(t*fps) for t in check['unseen'] + check['hitch_at']}
+    changed = False
+    for s, e in zip(it['plan']['shots'], ep['shots']):
+        a, b = round(e['t0']*fps), round(e['t1']*fps)
+        if e.get('sync') or not any(a <= f < b for f in faults): continue
+        c = _clip(s.get('clip_id'))
+        if not c: continue
+        last = max(0., float(c['dur']) - render._src_need(e, b-a)/24 - .25)
+        start = float(e['start'])
+        target = (last if start < last/2 else 0.) if attempt == 1 else last/2
+        if abs(target-start) < .04: continue
+        s['start'] = round(target, 3)
+        changed = True
+    return changed
+
+
+def checked_base(it, ep, version, relook):
+    """Bound retries. Only the matching base and its current version can pass."""
+    locked = timing.reference_locked(it)
+    for attempt in range(3):
+        base = ensure_base(it['id'], ep)
+        path = base
+        if (ep.get('effect') or {}).get('kind') == 'silhouette':
+            path = os.path.join(os.path.dirname(base), 'cut-' + os.path.basename(base)[5:])
+        check = diag.measure(path, it, ep, version)
+        if check['ok']: break
+        if any(reason in check['bad'] for reason in ('shots dropped', 'example cuts missing', 'frame count')):
+            raise RuntimeError('The render did not preserve the timeline. Check shot lengths and retry.')
+        # Custom timelines can deliberately split a continuous clip. Report
+        # their measurements without moving the editor's chosen in-points.
+        if not locked: break
+        if relook or attempt == 2 or not _repair_moments(it, ep, check, attempt+1):
+            where = sorted(check['unseen'] + check['hitch_at'])[0]
+            raise RuntimeError(f'Could not verify the cut or movement at {where:.2f}s. Choose another clip or moment there.')
+        log(it['id'], 'Repairing a cut or repeated frames and checking again')
+        ep = engine_plan(it)
+    return ep, base, check
+
+
 def do_render(item_id, relook=False, **_):
     """relook: only bring the post into the current house look; its plan (clips, cuts, texts) stays exactly as it is."""
     it = db.get('items', item_id)
@@ -899,7 +936,7 @@ def do_render(item_id, relook=False, **_):
         if not relook and not manual and not th and it.get('kind') == 'reel' and not it.get('edited') and it.get('plan'):   # older plans too: nothing missing, nothing left out
             try:
                 p = it['plan']; n0 = len(p.get('shots') or []); ids0 = [x.get('clip_id') for x in p.get('shots') or []]
-                _whole_plan(p, it.get('ref'), (it.get('request') or {}).get('mode') == 'remake')
+                _whole_plan(p, it.get('ref'), timing.reference_locked(it))
                 # also once for every reel planned before START_V: its clips that come back get a new moment (they sat at the
                 # very end of the video), so 'Opnieuw maken' repairs an older reel
                 old_v = p.get('start_v')
@@ -911,13 +948,15 @@ def do_render(item_id, relook=False, **_):
         if not relook and (it.get('request') or {}).get('effect') == 'silhouette' and it.get('plan') and ((it['plan'].get('effect') or {}).get('v') or 1) < FX_V:
             try: p = it['plan']; _pick_matte(item_id, p, manual); it = db.update('items', item_id, plan=p)
             except Exception: traceback.print_exc()
+        if timing.reference_locked(it):
+            timing.conform(it['plan'], it['ref'], _split_shots, preserve=bool(manual or it.get('edited')))
         db.update('items', item_id, status='rendering'); lk = render.look_tag()
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
         ep = engine_plan(it); L = lambda m: log(item_id, m)
         if it['kind'] == 'reel':
             key = render.base_key(ep); have = os.path.exists(os.path.join(config.OUT, item_id, f'base-{key}.mp4'))
             L(f'Applying text to visuals (v{v})' if have else f'Rendering reel (v{v})')
-            base = ensure_base(item_id, ep)
+            ep, base, check = checked_base(it, ep, v, relook)
             voice_snd = None
             if th:
                 from . import talkinghead
@@ -985,6 +1024,9 @@ def do_render(item_id, relook=False, **_):
                 subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', out['video'], '-frames:v', '1',
                                 '-vf', 'scale=480:-2', '-q:v', '4', os.path.join(folder, 'thumb-480.jpg')], capture_output=True)
             except Exception: traceback.print_exc()
+        if it['kind'] == 'reel':
+            for path in {out.get(k) for k in ('video', 'preview', 'clean')} - {None}:
+                diag.verify_export(path, ep)
         if storage.enabled():
             # Only completed export artifacts, not the cached base or local thumbnails.
             for root, _, files in os.walk(folder):
@@ -994,10 +1036,11 @@ def do_render(item_id, relook=False, **_):
                         except Exception:
                             traceback.print_exc(); L('Media archive incomplete; local export retained')
         # Publish only after archiving to avoid racing downloads or user deletion.
-        db.update('items', item_id, status='ready', pending=None, version=v, outputs=out, engine=ep, error=None, look=lk)
+        verified = dict(plan=it['plan'], check=check, timing_v=2) if it['kind'] == 'reel' else {}
+        db.update('items', item_id, status='ready', pending=None, version=v, outputs=out, engine=ep, error=None, look=lk, **verified)
         L('Ready')
         if it['kind'] == 'reel':
-            from . import diag; threading.Thread(target=diag.base_report, args=(item_id,), daemon=True).start()
+            print(f"Cut export ready item={item_id} v={v} frames={check['frames']} cuts={check['seen_cuts']}/{check['want_cuts']} hitches={check['hitches']} preview={bool(out.get('preview'))}", flush=True)
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Render error: ' + str(e)[:300]); traceback.print_exc()
 
@@ -1023,6 +1066,8 @@ def do_revise(item_id, feedback='', **_):
             footage.constrain(p, selected, _start_for)
         if old.get('caption_style') in render.CAPTION_STYLES and old.get('template') != 'talkinghead':
             _cinematic_library_style(p, old['caption_style'], preserve_layout=True)
+        if timing.reference_locked(it) and p.get('shots'):
+            timing.conform(p, it['ref'], _split_shots, preserve=bool(it.get('edited') or (it.get('request') or {}).get('footage_ids')))
         if old.get('reel_style'): p['reel_style'] = old['reel_style']
         if old.get('reel_style') and not it.get('edited'): reel_style.apply(p, old['reel_style'])
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))
@@ -1062,7 +1107,7 @@ def resound(item_id, **_):
                 sinfo = sounds.info(snd)
                 if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])
                 _beat_timing(p, snd)
-                db.update('items', item_id, plan=p); log(item_id, f'Cuts aligned to the new beat ({sinfo.get("bpm") or "?"} BPM)')
+                db.update('items', item_id, plan=p, custom_timing=True); log(item_id, f'Cuts aligned to the new beat ({sinfo.get("bpm") or "?"} BPM)')
             else: log(item_id, 'Sound not found: reel keeps its cuts (choose the sound in Instagram)')
         except Exception: traceback.print_exc()
     return do_render(item_id)
@@ -1104,6 +1149,15 @@ def start():
         if it.get('status') in ('queued', 'working', 'rendering'):
             action, args = studio.resume(it)
             enqueue(action, it['id'], **args)
+    # Repair only recent, unposted drafts affected by the old 200ms clamp.
+    # Archive the prior plan, version and media pointers before the first try.
+    for it in db.all('items'):
+        try:
+            if time.time() - it.get('updated', 0) < 86400 and timing.legacy_drift(it):
+                if db.insert_once('timing_backup', it['id'], {'item': it}):
+                    enqueue('render', it['id'])
+                    print('Queued legacy cut repair ' + it['id'], flush=True)
+        except Exception: traceback.print_exc()
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=worker, args=(IQ,), daemon=True).start()
     threading.Thread(target=grade_backlog, daemon=True).start()

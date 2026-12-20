@@ -36,6 +36,7 @@ function momentRange(s, c) {
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(span) || span <= 0 || c.kind === 'photo') return null;
   return {span, max: Math.max(0, Math.floor((duration - span) * 100 + 1e-8) / 100)};
 }
+function minShot() { return Math.floor(1000 / (ED.it?.engine?.fps || 30)) / 1000; }
 function edLayout() { let t = 0; ED.shots.forEach(s => { s.t0 = t; t += s.len; s.t1 = t; }); ED.dur = t; }
 function shotAt(T) { for (let k = 0; k < ED.shots.length; k++) if (T < ED.shots[k].t1) return k; return ED.shots.length - 1; }
 function srcTime(k, T) {   // position inside the source clip, same maths as the render engine (linear speed ramp)
@@ -99,7 +100,7 @@ async function openEditor(it) {
   try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
   if (ED.openToken !== token || $('#editor').classList.contains('hidden')) return;
   const p = it.plan, raw = [...(p.shots || [])].sort((a, b) => a.t0 - b.t0), dur = +p.dur;
-  ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: Math.max(0.2, (i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)),
+  ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: ((i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)) || minShot(),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
   ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
@@ -120,10 +121,10 @@ function edMusic() {
   openSounds({text, effect: '', source: 'library'}, false, async sound => {
     edPause(); ED.saving = true; undoState();
     try {
-      if (ED.dirty) await put(`/api/items/${it.id}/timeline`, {render: false, text_size: ED.size,
+      if (ED.dirty) await put(`/api/items/${it.id}/timeline`, {timing_v: 2, render: false, text_size: ED.size,
         shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                     fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
       await put(`/api/items/${it.id}/sound`, {sound});
       ED.dirty = false; closeEditor(true);
       toast(!sound ? 'Rendering without music…' : p.template === 'talkinghead' || p.narration ? `Adding ${soundName(sound)} under your voice…` : `Cutting your reel on the beat of ${soundName(sound)}…`); refreshOpen(true);
@@ -151,10 +152,10 @@ async function saveEditor() {
   if (bad >= 0) { select('shot', bad); return toast(`Clip ${bad + 1} is no longer in your library. Replace it.`); }
   edPause(); ED.saving = true; undoState();
   try {
-    await put(`/api/items/${ED.it.id}/timeline`, {render: true, text_size: ED.size,
+    await put(`/api/items/${ED.it.id}/timeline`, {timing_v: 2, render: true, text_size: ED.size,
       shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                   fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
     ED.dirty = false; closeEditor(true); toast('Saving and rendering…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   ED.saving = false; undoState();
@@ -442,10 +443,10 @@ function trimShot(e, i, side) {
   const s = ED.shots[i], c = clipOf(s), a = avgSpeed(s), cd = c?.dur || 60, st0 = s.start, len0 = s.len, t0 = s.t0, old = ED.dur, el = e.target.closest('.ed-shot');
   drag(e, d => {
     if (side === 'r') {
-      s.len = clamp(len0 + d, 0.2, Math.max(0.2, (cd - s.start) / a - 0.04));
+      s.len = clamp(len0 + d, minShot(), Math.max(minShot(), (cd - s.start) / a - 0.04));
       fitBlocks(old); posTimeline(); showAt(s.t0 + s.len - 0.03);
     } else {   // the left edge follows the finger; the gap closes when you let go
-      const dd = clamp(d, -st0 / a, len0 - 0.2); s.start = st0 + dd * a; s.len = len0 - dd;
+      const dd = clamp(d, -st0 / a, len0 - minShot()); s.start = st0 + dd * a; s.len = len0 - dd;
       el.style.left = (t0 + dd) * ED.PX + 'px'; el.style.width = s.len * ED.PX + 'px';
       el.querySelector('.fs').style.backgroundPosition = `${-s.start * ED.PX / a}px 0`; showAt(t0 + 0.01);
     }
@@ -653,7 +654,7 @@ function speedPanel(i) {
   $$('#edPanel [data-v]').forEach(x => x.onclick = () => {
     edPush(); const old = ED.dur, span = s.len * avgSpeed(s);   // same footage, so faster = shorter, like CapCut
     s.speed = x.dataset.v === 'ramp' ? s.ramp : (+x.dataset.v === 1 ? null : +x.dataset.v);
-    s.len = Math.max(0.2, span / avgSpeed(s));
+    s.len = Math.max(minShot(), span / avgSpeed(s));
     fitBlocks(old); $$('#edPanel [data-v]').forEach(y => y.classList.toggle('on', y === x)); drawTimeline(); edSeek(Math.min(ED.T, ED.dur - 0.01));
   });
 }

@@ -2,7 +2,7 @@
 Runs once after start for the latest reels; reads files only. Remove when the cause is fixed."""
 import json, os, subprocess, threading, time, traceback
 import numpy as np
-from . import db
+from . import db, timing
 
 def _probe(path):
     r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type,r_frame_rate,avg_frame_rate,nb_frames,start_time,duration:format=start_time,duration',
@@ -61,54 +61,83 @@ def run():
                                             'repeats': m.get('repeats'), 'frames': m.get('frames'), 'repeat_at': m.get('repeat_at', [])[:30]}), flush=True)
     except Exception: traceback.print_exc()
 
-def base_report(item_id):
-    """After a reel render: frames and hitches of its base, to the deploy logs ('DIAG base ...')."""
-    try:
-        from . import config
-        d = os.path.join(config.OUT, item_id)
-        bases = sorted((f for f in os.listdir(d) if f.startswith('base-')), key=lambda f: os.path.getmtime(os.path.join(d, f)))
-        if not bases: return
-        it = db.get('items', item_id) or {}; ep = it.get('engine') or {}; ref = it.get('ref') or {}
-        cuts = [round(float(x['t1']), 3) for x in (ep.get('shots') or [])[:-1]]; fps = ep.get('fps') or 30
-        if os.path.exists(os.path.join(d, 'cut-' + bases[-1][5:])): bases[-1] = 'cut-' + bases[-1][5:]   # an effect reel: measure the plain cut
-        m = _dups(os.path.join(d, bases[-1]), cut_frames=[int(round(c * fps)) for c in cuts]); m.pop('diff', None); m.pop('repeat_at', None)
-        beat = {}
-        if ref.get('audio') and os.path.exists(ref['audio']):   # how far each cut (as rendered, on whole frames) is from a hit in the music
-            from . import media
-            bt, P, hits = media.beats(ref['audio'])
-            fr = [round(round(c * fps) / fps, 3) for c in cuts]
-            beat = {'period': P, 'hits': len(hits), 'cut_to_hit_ms': [round(1000 * min((abs(c - h) for h in hits), default=9)) for c in fr]}
-        # the self-check, measured on the rendered video itself: every planned shot rendered, the length right, and every cut
-        # that should be there (the example's for a remake, else the plan's) found back as a real cut in the picture
-        from . import media
-        plan_n = len((it.get('plan') or {}).get('shots') or []); a = ref.get('analysis') or {}; dur = float(ep.get('dur') or 0)
-        check = {'plan_shots': plan_n, 'engine_shots': len(ep.get('shots') or []), 'frames_want': int(round(dur * fps)), 'frames': m.get('frames', 0), 'fps': fps}
-        bad = []
-        if check['engine_shots'] != plan_n: bad.append('shots dropped')
-        if abs(m.get('frames', 0) - check['frames_want']) > 1: bad.append('frame count')
-        remake = (it.get('request') or {}).get('mode') == 'remake' and ref.get('kind') == 'reel'
-        want = [float(c) for c in a.get('cuts') or [] if 0.03 < float(c) < dur - 0.03] if remake else cuts
-        tol = 1.5 / fps
-        if remake:
-            miss = [c for c in want if min((abs(c - x) for x in cuts), default=9) > tol]
-            check['ref_cuts'] = len(want); check['missing_cuts'] = miss
-            if miss: bad.append('example cuts missing')
-        try:
-            seen = media.cuts(os.path.join(d, bases[-1]))
-            unseen = [round(c, 3) for c in want if min((abs(c - x) for x in seen), default=9) > tol]
-            check.update(want_cuts=len(want), seen_cuts=len(want) - len(unseen), unseen=unseen[:40], extra_cuts=len([x for x in seen if min((abs(c - x) for c in want), default=9) > tol]))
-            if len(unseen) > max(1, 0.1 * len(want)): bad.append('cuts not visible')   # a few can hide between two look-alike clips
-        except Exception: traceback.print_exc()
-        # pictures that stand still inside a moving shot (a shot that ran out of video, repeated frames), and where each shot comes from
-        check['hitches'] = m.get('hitches', 0); check['hitch_at'] = [round(f / fps, 2) for f in (m.get('hitch_at') or [])[:20]]
-        if check['hitches']: bad.append('frozen frames')
-        check['ok'] = not bad; check['bad'] = bad; check['v'] = it.get('version'); check['remake'] = bool(remake)
-        src = [[os.path.splitext(os.path.basename(x.get('clip') or ''))[0][-11:], round(float(x.get('start') or 0), 2)] for x in ep.get('shots') or []]
-        db.update('items', item_id, check=check)
-        print('DIAG check ' + json.dumps({'id': item_id, **check, 'src': src}), flush=True)
-        print('DIAG base ' + json.dumps({'id': item_id, 'file': bases[-1], **m, 'mode': (it.get('request') or {}).get('mode'),
-                                         'beat_v': (it.get('plan') or {}).get('beat_v'), 'cuts': cuts, **beat}), flush=True)
-    except Exception: traceback.print_exc()
-
 def start():
     threading.Thread(target=run, daemon=True).start()
+
+
+def measure(path, it, ep, version):
+    """Check exact frame pairs on this render, before any output is published.
+    A nearby cut must never satisfy two different planned boundaries.
+    """
+    from .engine import render
+    fps = ep['fps']
+    total = round(ep['dur'] * fps)
+    shots = ep['shots']
+    ends = [round(s['t1'] * fps) for s in shots]
+    borders = [0] + ends
+    locked = timing.reference_locked(it)
+    expected = timing.frames(it.get('ref'), ep['dur'], fps) if locked else []
+    cuts = ends[:-1]
+    want = expected or cuts
+    missing = sorted(set(expected) - set(cuts))
+    bad, unseen, hits = [], [], []
+    plan_n = len(it['plan']['shots'])
+    if len(shots) != plan_n or any(b <= a for a,b in zip(borders, ends)):
+        bad.append('shots dropped')
+    if missing: bad.append('example cuts missing')
+    # Decode once. Only retain small frame scores, even on videos over 900 frames.
+    w, h = 64, 112
+    proc = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', path, '-map', '0:v:0', '-vf',
+                             f'scale={w}:{h},format=rgb24', '-fps_mode', 'passthrough',
+                             '-f', 'rawvideo', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    prev, diff, area = None, [], []
+    with proc, proc.stdout:
+        while True:
+            buf = proc.stdout.read(w*h*3)
+            if not buf: break
+            frame = np.frombuffer(buf, np.uint8).reshape(h,w,3).astype(np.int16)
+            if prev is None:
+                diff.append(0.); area.append(0.)
+            else:
+                change = np.abs(frame-prev).mean(axis=2)
+                diff.append(float(change.mean()))
+                area.append(float((change.reshape(8,14,8,8).mean(axis=(1,3)) > 2.5).mean()))
+            prev = frame
+    if proc.returncode or len(diff) != total or ends[-1] != total: bad.append('frame count')
+    d = np.array(diff)
+    for i, (a, b) in enumerate(zip(borders, ends)):
+        if not 0 <= a < b <= len(d): continue
+        if a:
+            # Compare to movement within each neighbour only, never another cut.
+            sides = (d[max(borders[i-1]+1,a-4):a], d[a+1:min(b,a+5)])
+            baseline = min((np.median(x) for x in sides if len(x)), default=0.)
+            if not (d[a] >= max(3., baseline * 1.65) and (area[a] >= .32 or d[a] >= 16)):
+                unseen.append(a)
+        if b-a < 4: continue
+        seg = d[a:b].copy()
+        seg[0] = 255
+        held = render._dups(seg, 1.) | (seg < .12)
+        # Repetition deliberately specified by slow motion is not a dropped frame.
+        for start, count, rate, _ in render._runs(shots[i], b-a)[0]:
+            if rate < 1:
+                stride = round(1/rate)
+                held[start:start+count] &= np.arange(count) % stride == 0
+        hits.extend(a+int(j) for j in np.flatnonzero(held))
+    if unseen: bad.append('cuts not visible')
+    if hits: bad.append('frozen frames')
+    def seconds(seq): return [round(f/fps, 3) for f in seq]
+    check = dict(v=version, fps=fps, plan_shots=plan_n, engine_shots=len(shots),
+                 frames_want=total, frames=len(diff), remake=bool(expected),
+                 want_cuts=len(want), seen_cuts=len(set(want) - set(missing) - set(unseen)),
+                 unseen=seconds(unseen), extra_cuts=len(set(cuts)-set(want)),
+                 hitches=len(hits), hitch_at=seconds(hits[:20]), bad=bad, ok=not bad)
+    if expected: check.update(ref_cuts=len(expected), missing_cuts=seconds(missing))
+    print('DIAG check ' + json.dumps({'id': it['id'], **check}), flush=True)
+    return check
+
+
+def verify_export(path, ep):
+    """The final text/audio mux must retain every frame."""
+    video = next((s for s in _probe(path).get('streams', []) if s.get('codec_type') == 'video'), {})
+    if video.get('nb_frames') != str(round(ep['dur'] * ep['fps'])):
+        raise RuntimeError('The export lost frames. Retry the render.')

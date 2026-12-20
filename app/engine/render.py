@@ -457,7 +457,7 @@ def native_fps(clip):
     except OSError: pass
     return nf
 
-BASE_V = 6     # bump when the way shots are cut changes, so old bases are not reused
+BASE_V = 7     # bump when the way shots are cut changes, so old bases are not reused
 # retro camera finish (v2 house look): red and blue a few pixels apart, the colour fringe of a cheap plastic lens. Applied
 # after the text, so the words get the same fringe as the picture (as if filmed through the same lens).
 # The finished reel is what gets downloaded and posted, so it is encoded for quality, not size: constant quality (crf 17) instead of
@@ -513,7 +513,9 @@ def _keep(clip, start, need):
     if not idx: return list(range(need)), 0.0, start
     s1 = idx[0]; keep = [i - s1 for i in idx]
     seg = d[s1 + 1:s1 + 1 + max(2, keep[-1])]
-    return keep, (float(np.median(seg)) if len(seg) else 0.0), (start if s1 == s0 else s1 / SRC_FPS)
+    # Seeking between frames rounds forward in ffmpeg, while motion() uses
+    # the nearest frame. Seek exactly to the chosen index, never just after it.
+    return keep, (float(np.median(seg)) if len(seg) else 0.0), (s1 * 1000 // SRC_FPS) / 1000
 
 def _keep_master(src, start, need, length):
     """keep for a shot read from the original master: the repeated frames measured on the master itself, decoded exactly the
@@ -534,7 +536,7 @@ def _keep_master(src, start, need, length):
         # the repeats fps=30 adds are bit-identical copies, so their change is exactly 0. In a slow shot (a gentle pan, little
         # light) the real change between pictures is under _dups' floor and none were found: every 5th frame stood still
         # (2026-12-19, a new 4K clip after an editor swap: 26 hitches). Not in a shot where most frames are identical (a still).
-        same = d < 0.01
+        same = d < 0.10
         if same.mean() < 0.7: dup = dup | same
         new = [i for i, x in enumerate(dup) if not x]
         if len(new) >= need: return new[:need], length
@@ -762,7 +764,7 @@ def _join_exact(parts, counts, W, H, fps, dst):
                 for _ in range(n - got): enc.stdin.write(fill)
         enc.stdin.close()
     except BrokenPipeError: pass
-    err = enc.stderr.read().decode(errors='replace'); enc.wait()
+    err = enc.stderr.read().decode(errors='replace'); enc.stderr.close(); enc.wait()
     if enc.returncode != 0 or not os.path.exists(dst):
         raise RuntimeError(_ff_error('ffmpeg samenvoegen', subprocess.CompletedProcess([], enc.returncode, '', err)))
 
@@ -775,7 +777,7 @@ def _ff_error(what, r):
 def _render_shot(s, n, W, H, fps, path, master=None):
     """One shot as exactly n frames at fps (graded, framed, retimed), high quality for the finish pass.
     Every output frame is a new picture of the clip: repeated frames are left out and the rest play one per frame (a 30 fps clip in a
-    24 fps reel plays at 0.8x, smooth). A shot in which nothing moves gets a slow push-in, so it never looks like the video froze."""
+    24 fps reel plays at 0.8x, smooth). Zoom is opt-in."""
     g = graded(s['clip']) if master is None and not s.get('original_color') else None
     if g: maintenance.touch(g)
     original_path = master[0] if master else s['clip']
@@ -809,7 +811,7 @@ def _render_shot(s, n, W, H, fps, path, master=None):
             sel = keep
             if mode == 'keep' and master and source == original_path:
                 try:
-                    m = _keep_master(source, s.get('start', 0), len(keep), src)
+                    m = _keep_master(source, s.get('start', 0), _src_need(s, n), src)
                     if m: sel, src = m
                 except Exception as e: print(f'master keep {os.path.basename(s["clip"])}: {e}', flush=True)
             cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f"{max(0, s.get('start', 0)):.3f}", '-t', f'{src:.3f}', '-i', source,
@@ -1029,7 +1031,7 @@ def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True, keep=None):
     keep: source frame numbers to show, one per output frame (see _render_shot). Without it, a clip filmed at the reel's own rate
     (24/25) first loses the repeated frame the 30 fps upload added (decimate)."""
     if keep is not None:
-        f = ([f"select='{_sel(keep)}'"] if keep != list(range(keep[0], keep[0] + len(keep))) else []) + [f'setpts=N/{fps}/TB', frame_vf(s, W, H, tag)]
+        f = ([f"select='{_sel(keep)}'"] if keep != list(range(len(keep))) else []) + [f'setpts=N/{fps}/TB', frame_vf(s, W, H, tag)]
     else:
         nf = native_fps(s['clip'])
         f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if dec and nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']

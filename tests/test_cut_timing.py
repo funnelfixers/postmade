@@ -1,0 +1,114 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from app import config, db, diag, footage, jobs, main, timing
+from app.engine import render
+
+CUTS = [.033, .1, .6, 1.133, 1.8, 2.833, 3.367, 3.9, 4.167, 4.467, 5.467]
+
+
+def fixture(cuts=CUTS, dur=6.592, fps=30):
+    ref = dict(kind='reel', analysis=dict(cuts=cuts, duration=dur, fps=fps))
+    shots = [dict(t0=i*.2, t1=(i+1)*.2, clip_id=str(i), start=0.) for i in range(len(cuts)+1)]
+    return dict(id='test', kind='reel', request=dict(mode='remake'), ref=ref,
+                plan=dict(shots=shots, dur=dur, blocks=[]), edited=True)
+
+
+class Cuts(unittest.TestCase):
+    def test_same_count_drift_and_old_editor_roundtrip(self):
+        for fps in (24,25,30):
+            it = fixture([i/fps for i in range(1,151)], 160/fps, fps)
+            p = it['plan']
+            timing.conform(p, it['ref'], jobs._split_shots)
+            for modern in (False, True):
+                incoming = [dict(len=max(0 if modern else .2, s['t1']-s['t0'])) for s in p['shots']]
+                lengths = timing.editor_lengths(it, incoming, modern)
+                self.assertEqual([round(sum(lengths[:i])*fps) for i in range(1,151)], list(range(1,151)))
+                self.assertEqual(round(sum(lengths)*fps), 160)
+
+    def test_editor_save_and_intentional_trim(self):
+        it = fixture()
+        timing.conform(it['plan'], it['ref'], jobs._split_shots)
+        it['id'] = db.new_id()
+        iid = it['id']
+        db.put('items', iid, it)
+        self.addCleanup(db.delete, 'items', iid)
+        body = dict(shots=[dict(clip_id='clip', len=s['t1']-s['t0']) for s in it['plan']['shots']], timing_v=2)
+        client = TestClient(main.app)
+        get = db.get
+        with patch.object(config, 'APP_PASSWORD', ''), patch.object(jobs.voice, 'learn'), patch.object(db, 'get', side_effect=lambda coll,key: dict(id='clip',status='ready') if coll=='library' else get(coll,key)):
+            url = f'/api/items/{iid}/timeline'
+            r = client.put(url, json=body)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertTrue(timing.reference_locked(get('items',iid)))
+            self.assertEqual([x['t1'] for x in r.json()['plan']['shots'][:-1]], CUTS)
+            body['shots'][0]['len'] = .3
+            self.assertEqual(client.put(url,json=body).status_code, 200)
+            self.assertFalse(timing.reference_locked(get('items',iid)))
+
+    def test_feedback_inserts_and_selected_footage(self):
+        it = fixture()
+        p = it['plan']
+        p['shots'] += [dict(t0=4.5,t1=4.9,clip_id='a'),dict(t0=5,t1=5.5,clip_id='b')]
+        ids = [s['clip_id'] for s in p['shots']]
+        timing.conform(p,it['ref'],jobs._split_shots,preserve=True)
+        footage.constrain(p,[{'id':i} for i in ids],lambda *a:0.)
+        self.assertEqual([s['clip_id'] for s in p['shots']], ids)
+        self.assertTrue(set(CUTS) <= {s['t1'] for s in p['shots']})
+        self.assertEqual(p['dur'],6.6)
+
+    def test_missing_opening_and_bad_inputs(self):
+        it = fixture()
+        p = it['plan']
+        p['shots'].pop()
+        timing.conform(p,it['ref'],jobs._split_shots,preserve=True)
+        self.assertEqual([s['t1'] for s in p['shots'][:-1]], CUTS)
+        self.assertEqual(timing.frames(fixture([0,.033,.034,'bad',None,1])['ref'],1,30),[1])
+        self.assertRaises(ValueError,timing.editor_lengths,it,[{'len':float('nan')}],True)
+
+    def test_migration_is_guarded(self):
+        it = fixture()
+        it.update(status='ready',version=4,check=dict(v=4,ok=False,missing_cuts=CUTS,ref_cuts=11))
+        self.assertTrue(timing.legacy_drift(it))
+        for kw in [dict(timing_v=2),dict(version=5),dict(publish=dict(status='posted')),
+                   dict(custom_timing=True),dict(edited=False),dict(status='rendering')]:
+            self.assertFalse(timing.legacy_drift(dict(it,**kw)))
+
+    def test_real_render_and_verification(self):
+        it = fixture()
+        p = it['plan']
+        timing.conform(p,it['ref'],jobs._split_shots)
+        with tempfile.TemporaryDirectory() as td:
+            paths = [os.path.join(td,name+'.mp4') for name in ('a','b','base','final')]
+            for j,path in enumerate(paths[:2]):
+                subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=108x192:r=30:d=3',
+                                '-vf','negate' if j else 'null','-pix_fmt','yuv420p',path],check=True)
+            shots = [dict(s,clip=paths[i%2],gamma=1,original_color=True) for i,s in enumerate(p['shots'])]
+            ep = dict(dur=p['dur'],fps=30,shots=shots,blocks=[],reel_style={'grade':'original'})
+            render.render_base(ep,paths[2],108,192)
+            render.render_reel(ep,paths[3],W=108,H=192,base=paths[2])
+            diag.verify_export(paths[3],ep)
+            for path in paths[2:]:
+                c = diag.measure(path,it,ep,1)
+                self.assertTrue(c['ok'],c)
+                self.assertEqual((c['frames'],c['seen_cuts']),(198,11))
+            self.assertRaises(RuntimeError,diag.verify_export,paths[0],ep)
+            self.assertFalse(diag.measure(paths[0],it,ep,1)['ok'])
+
+    def test_static_source_is_not_verified(self):
+        it = fixture([.5],1)
+        p = it['plan']
+        timing.conform(p,it['ref'],jobs._split_shots)
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td,'still.mp4')
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=blue:s=96x160:r=30:d=1',path],check=True)
+            ep = dict(p,fps=30)
+            c = diag.measure(path,it,ep,1)
+            self.assertEqual(c['unseen'],[.5])
+            self.assertGreater(c['hitches'],0)
+            with patch.object(jobs,'ensure_base',return_value=path):
+                self.assertRaises(RuntimeError,jobs.checked_base,it,ep,1,True)

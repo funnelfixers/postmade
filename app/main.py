@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -920,11 +920,15 @@ async def edit_timeline(iid: str, req: Request):
     blocks: [{t0, t1, lines[], y?, size?}], text_size?, render: bool}. Shots run back to back."""
     b = await req.json(); it = db.get('items', iid)
     if not it or it.get('kind') != 'reel' or not it.get('plan'): raise HTTPException(404)
+    if it.get('status') in ('queued', 'working', 'rendering'):
+        raise HTTPException(409, 'Wait for the render to finish and reopen the editor.')
     shots, t = [], 0.0
-    for s in b.get('shots') or []:
+    raw = b.get('shots') or []
+    try: lengths = timing.editor_lengths(it, raw, b.get('timing_v') == 2)
+    except (ValueError, TypeError, OverflowError): raise HTTPException(400, 'Invalid shot duration')
+    for s, ln in zip(raw, lengths):
         c = db.get('library', s.get('clip_id') or '')
         if not c or c.get('status') not in jobs.USABLE: raise HTTPException(400, 'A clip in your timeline no longer exists')
-        ln = round(min(30.0, max(0.2, float(s.get('len', 1)))), 3)
         sh = {'t0': round(t, 3), 't1': round(t + ln, 3), 'clip_id': c['id'], 'start': round(max(0.0, float(s.get('start', 0))), 3)}
         sp = s.get('speed')
         if isinstance(sp, list) and len(sp) == 2: sh['speed'] = [max(0.25, min(4.0, float(v))) for v in sp]
@@ -960,10 +964,11 @@ async def edit_timeline(iid: str, req: Request):
     for bl in blocks:   # text never overlaps: a block starts where the previous one ends
         if flat: bl['t0'] = max(bl['t0'], flat[-1]['t1'])
         if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
+    custom = bool(it.get('custom_timing') or timing.changed(it, shots))
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
     if th: p['th'] = th
     if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
-    voice.learn(db.update('items', iid, plan=p, edited=True))
+    voice.learn(db.update('items', iid, plan=p, edited=True, custom_timing=custom, timing_v=2))
     if b.get('render'):
         jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))

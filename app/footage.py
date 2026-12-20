@@ -36,7 +36,7 @@ def constrain(plan, clips, choose_start):
     raw = sorted(plan.get('shots') or [], key=lambda s: float(s['t0']))
     for i, shot in enumerate(raw):
         end = dur if i == len(raw) - 1 else min(dur, float(shot['t1']))
-        if end - t < 0.06:
+        if end - t < 0.03:
             continue
         shots.append(dict(shot, t0=round(t, 3), t1=round(end, 3)))
         t = end
