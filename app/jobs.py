@@ -496,6 +496,10 @@ def _post_pillar(item_id, b, generated):
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
+        if req.get('knowledge_token') is not None:
+            from . import knowledge
+            if req['knowledge_token'] != knowledge.fingerprint():
+                raise ValueError('Content notes changed. Ask Posh for a fresh proposal.')
         db.update('items', item_id, status='working', prog=None)   # a new making-of: no clips from an earlier run
         if not req.get('session') and not it.get('memo'):   # lasting facts from his idea become suggestions in Merk > Geheugen (once per item)
             db.update('items', item_id, memo=True); memory.suggest_later(req.get('text'), item_id)
