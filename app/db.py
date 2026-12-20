@@ -18,6 +18,24 @@ def put(coll, id, data):
         _db.execute('insert or replace into docs values (?,?,?,?,?)', (coll, id, data['created'], now, json.dumps(data)))
         _db.commit(); return data
 
+def insert_once(coll, id, data):
+    """Atomic unique claim used by the daily scheduler."""
+    with _lock:
+        now = time.time()
+        data = {**data, 'id': id, 'created': now, 'updated': now}
+        with _db:
+            return _db.execute('insert or ignore into docs values (?,?,?,?,?)',
+                               (coll,id,now,now,json.dumps(data))).rowcount == 1
+
+def put_many(entries):
+    """Commit a related item and daily reservation in one SQLite transaction."""
+    with _lock, _db:
+        now = time.time()
+        for coll,id,data in entries:
+            row = _db.execute('select created from docs where coll=? and id=?',(coll,id)).fetchone()
+            data = {**data, 'id':id, 'created':data.get('created',row[0] if row else now), 'updated':now}
+            _db.execute('insert or replace into docs values (?,?,?,?,?)',(coll,id,data['created'],now,json.dumps(data)))
+
 def get(coll, id):
     with _lock:
         r = _db.execute('select data from docs where coll=? and id=?', (coll, id)).fetchone()
