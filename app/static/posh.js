@@ -34,6 +34,7 @@ function poshInit() {
     onState: s => { $('#recHintPosh').classList.toggle('hidden', !(s.recording || s.busy || s.pending)); poshComposer(); }});
   tab('posh');
   poshLoad();
+  if (typeof dailyInit === 'function') dailyInit(); else setTimeout(() => { if (typeof dailyInit === 'function') dailyInit(); }, 500);
 }
 
 function poshComposer() {
