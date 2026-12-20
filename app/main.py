@@ -1224,7 +1224,7 @@ def _posh_view(t):
             r = db.get('library', cid)
             out.append({'id': cid, 'thumb': _lib_view(r).get('thumb') if r else None, 'gone': not r})
         return out
-    msgs = [{**m, 'cards': [{**c, 'item': items.get(c.get('item_id')), 'clips': clips(c)} for c in m.get('cards') or []]} if m['role'] == 'assistant' else m for m in t['messages']]
+    msgs = [{**m, 'cards': [{**c, 'item': items.get(c.get('item_id')), 'clips': clips(c), 'coverage': posh_ai.coverage(c)} for c in m.get('cards') or []]} if m['role'] == 'assistant' else m for m in t['messages']]
     return {'id': t['id'], 'title': t['title'], 'updated': t['updated'], 'messages': msgs,
             'pending': bool(msgs and msgs[-1]['role'] == 'user'), 'usage': studio.costs('posh:' + t['id'])}
 
@@ -1299,6 +1299,53 @@ async def posh_save_story(tid: str, cid: str):
             posh.update_card(tid, cid, status='saved', saved_at=time.time())
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
+@app.post('/api/posh/threads/{tid}/cards/{cid}/save-project')
+async def posh_save_project(tid: str, cid: str, req: Request):
+    _posh_on(); t = _posh_thread(tid); b = await req.json()
+    if not isinstance(b, dict) or type(b.get('use_for_content')) is not bool:
+        raise HTTPException(422, 'Choose private or content use.')
+    async with _posh_locks.setdefault('create:' + tid, asyncio.Lock()):
+        try: card = posh.find_card(tid, cid)
+        except KeyError: raise HTTPException(404, 'Proposal not found')
+        if card.get('type') != 'project': raise HTTPException(400, 'Not a project update')
+        if card.get('status') == 'proposed':
+            p = card['payload']
+            turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
+            source = next(m['id'] for m in t['messages'] if m['turn_id'] == turn and m['role'] == 'user')
+            note_id = 'posh-project-' + cid
+            if not db.get('knowledge', note_id):
+                data = knowledge.validate({'kind': 'project', 'topic': p['project'], 'text': p['text'], 'use_for_content': b['use_for_content']})
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                db.put('knowledge', note_id, {**data, 'date': datetime.now(ZoneInfo(config.TZ)).date().isoformat(),
+                                               'stage': p['stage'], 'source_message_id': source, 'source_thread_id': tid})
+            saved = db.get('knowledge', note_id)
+            posh.update_card(tid, cid, status='saved', note_id=note_id, shared=saved['use_for_content'])
+        return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+
+
+@app.post('/api/posh/threads/{tid}/cards/{cid}/attach-shot')
+async def posh_attach_shot(tid: str, cid: str, req: Request):
+    _posh_on(); _posh_thread(tid); b = await req.json()
+    async with _posh_locks.setdefault('create:' + tid, asyncio.Lock()):
+        try: card = posh.find_card(tid, cid)
+        except KeyError: raise HTTPException(404, 'Proposal not found')
+        if card.get('type') != 'post' or card.get('status') != 'proposed':
+            raise HTTPException(409, 'This proposal cannot be changed.')
+        shots = (card.get('payload') or {}).get('shotlist') or []
+        if not isinstance(b, dict) or type(b.get('index')) is not int or not 0 <= b['index'] < len(shots):
+            raise HTTPException(422, 'Invalid shot.')
+        clip_id = b.get('clip_id')
+        clip = db.get('library', clip_id) if isinstance(clip_id, str) else None
+        from . import media
+        pending_video = clip and clip.get('status') in ('queued', 'working') and not clip.get('kind') and os.path.splitext(clip.get('name') or '')[1].lower() not in media.IMG_EXT
+        if not clip or (clip.get('kind') != 'video' and not pending_video) or clip.get('status') == 'error':
+            raise HTTPException(422, 'Choose an available video.')
+        mapping = {**(card.get('shot_clips') or {}), str(b['index']): clip_id}
+        posh.update_card(tid, cid, shot_clips=mapping)
+        return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+
+
 @app.post('/api/posh/threads/{tid}/cards/{cid}/create')
 async def posh_create(tid: str, cid: str, req: Request):
     """He tapped Create draft: one normal post through the usual create job. Tapping twice makes it once.
@@ -1313,14 +1360,24 @@ async def posh_create(tid: str, cid: str, req: Request):
         if card.get('type') != 'post': raise HTTPException(400, 'This proposal does not make a post')
         if card.get('item_id'): return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
         p = card['payload']; fmt = p['format']
-        try: selected = footage.validate(p.get('footage_ids') or None, lambda c: db.get('library', c)) if fmt == 'reel' else []
+        if card.get('knowledge_token') is not None and card['knowledge_token'] != knowledge.fingerprint():
+            raise HTTPException(409, 'Your content notes changed. Ask Posh for a fresh proposal.')
+        coverage = posh_ai.coverage(card)
+        if any(not s['ready'] for s in coverage):
+            raise HTTPException(409, 'Attach a ready video for each required shot first.')
+        clip_ids = list(dict.fromkeys([s['clip_id'] for s in coverage] + (p.get('footage_ids') or [])))
+        try: selected = footage.validate(clip_ids or None, lambda c: db.get('library', c)) if fmt == 'reel' else []
         except ValueError: raise HTTPException(409, 'One of the proposed clips is no longer available. Ask Posh for other clips.')
-        said = [m['text'] for m in t['messages'] if m['role'] == 'user']
+        source_turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
+        said = []
+        for m in posh.content_messages(tid):
+            if m['role'] == 'user': said.append(m['text'])
+            if m['turn_id'] == source_turn and m['role'] == 'assistant': break
         snd = sounds.chosen(b.get('sound')) if fmt == 'reel' else None
         iid = db.new_id()
         db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
                               'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': None,
-                                          'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid},
+                                          'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                           **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
