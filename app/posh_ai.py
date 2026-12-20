@@ -4,7 +4,7 @@ post cards. A card is only a proposal: the server validates it here, and nothing
 Create draft (see main.posh_create)."""
 import json
 import time
-from . import ai, config, db, planner, posh, strategy
+from . import ai, config, db, planner, posh, strategy, knowledge
 
 MAX_CARDS = 3
 MAX_CARD_CLIPS = 12
@@ -29,7 +29,16 @@ How you work:
 - Every post should fit MY STORY and lead, over time, towards WHAT HE ULTIMATELY WANTS TO OFFER, without selling in
   every post. Use his own framing from MY STORY; never fall back on stock phrases ("halfway there", "the journey",
   "building my dream life") unless he literally says them.
-- You cannot publish, delete or change settings. The only profile change you can propose is his story (see below).
+- You cannot publish, delete or change settings. When he explicitly wants to log a project update, make a single
+  type "project" card instead of a post. Project is Postmade, Pinscale, VYTL OS, Aivy or a name he supplies.
+  stage is idea, prototype, working, or released (only use working/released if he explicitly confirms it).
+  text is a short factual summary in his own language. Ask if the project or stage is unclear.
+  The user chooses Save privately or Save for content. Never save automatically.
+- Product showcases need a concrete demo of that exact feature. For The Build reel, supply one to three required
+  shots (shotlist array of specific short filming instructions, e.g. "Record selecting two clips in Postmade").
+  A generic laptop shot never proves a feature. The creator explicitly selects or uploads the evidence clip.
+  For other reels include required shots only when indispensable. Do not invent evidence, figures or a release.
+  Include project name when relevant.
 
 His story (story card):
 - When he tells you who he is, where he is now, what he wants to offer, or asks to change, show or fix his story or
@@ -102,6 +111,14 @@ def clean_cards(raw, brand, valid_clip):
     for x in raw if isinstance(raw, list) else []:
         if not isinstance(x, dict):
             continue
+        if x.get('type') == 'project':
+            project = str(x.get('project') or '').strip()[:100]
+            summary = str(x.get('text') or '').strip()[:2000]
+            stage = x.get('stage')
+            if project and summary and stage in ('idea', 'prototype', 'working', 'released'):
+                return [{'id': db.new_id(), 'type': 'project', 'status': 'proposed',
+                         'payload': {'project': project, 'text': summary, 'stage': stage}}]
+            continue
         if x.get('type') == 'story':
             story = str(x.get('story') or '').strip()
             if story:
@@ -122,7 +139,14 @@ def clean_cards(raw, brand, valid_clip):
                    'hook': str(x.get('hook') or '').strip()[:180], 'brief': brief[:1500],
                    'footage_ids': clips[:MAX_CARD_CLIPS], 'why': str(x.get('why') or '').strip()[:240],
                    'pillar': strategy.normalize(brand, x.get('pillar'))}
-        out.append({'id': db.new_id(), 'type': 'post', 'status': 'proposed', 'payload': payload})
+        shots = x.get('shotlist')
+        shots = [s.strip()[:160] for s in shots[:3] if isinstance(s, str) and s.strip()] if isinstance(shots, list) and fmt == 'reel' else []
+        if fmt == 'reel' and payload['pillar'] == 'The Build' and not shots:
+            shots = ['Record the actual product, experiment or result described in this proposal.']
+        payload['project'] = str(x.get('project') or '').strip()[:100]
+        payload['shotlist'] = shots
+        out.append({'id': db.new_id(), 'type': 'post', 'status': 'proposed', 'payload': payload,
+                    'knowledge_token': knowledge.fingerprint(), 'shot_clips': {}})
         if len(out) == MAX_CARDS:
             break
     return out
@@ -135,6 +159,7 @@ def _valid_clip(cid):
 
 def reply(brand, thread_id):
     """{text, cards} for the pending user turn. Raises ai.AIError when the model fails; the turn then stays pending."""
+    token = knowledge.fingerprint()
     ctx = posh.prompt_context(thread_id, brand)
     items = db.all('items')
     today = db.get('settings', 'today') or {}
@@ -152,18 +177,32 @@ def reply(brand, thread_id):
     convo = '\n\n'.join(f"{'RAOUL' if m['role'] == 'user' else 'POSH'}: {m['text']}" for m in ctx['messages'])
     parts.append('CONVERSATION (the last RAOUL message is the one to answer):\n' + convo)
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", '
-                 '"footage_ids": [], "why", "pillar"} or {"type": "story", "story", "offer"}]} (cards may be []).')
+                 '"footage_ids": [], "why", "pillar", "project", "shotlist": []} or {"type": "story", "story", "offer"} '
+                 'or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
     r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'], parts, max_tokens=2500, model=config.CLAUDE_MODEL)
     text = str(r.get('reply') or '').strip()
     cards = clean_cards(r.get('cards'), brand, _valid_clip)
+    for c in cards:
+        if c.get('type') == 'post': c['knowledge_token'] = token
     if not text:
         text = 'Hier is een voorstel.' if cards else 'Vertel me iets meer: wat gebeurde er precies?'
     return {'text': text[:4000], 'cards': cards}
+
+
+def coverage(card):
+    """The creator explicitly confirms each required clip; ready media is checked again on create."""
+    shots = (card.get('payload') or {}).get('shotlist') or []
+    mapping = card.get('shot_clips') or {}
+    return [{'index': i, 'instruction': shot, 'clip_id': mapping.get(str(i)),
+             'ready': bool(mapping.get(str(i)) and _valid_clip(mapping[str(i)])),
+             'status': (db.get('library', mapping[str(i)]) or {}).get('status') if mapping.get(str(i)) else None}
+            for i, shot in enumerate(shots)]
 
 
 def request_text(card, user_turns):
     """What a confirmed card asks the normal post writer for: the angle first, his own words as the source of facts."""
     p = card['payload']
     said = '\n'.join(f'- {t}' for t in user_turns[-8:])
-    return (f"{p['brief']}\nOpen with (or close to): {p['hook']}\n\n"
+    evidence = '\n'.join(f"Required shot: {s['instruction']} (use video {s['clip_id']})" for s in coverage(card))
+    return (f"{evidence}\n{p['brief']}\nOpen with (or close to): {p['hook']}\n\n"
             f"SOURCE: what I told Posh in our chat. Use only what fits the post above.\n{said}")
