@@ -1,6 +1,6 @@
 """Example posts: fetched and analysed once per post, and already while Raoul is still talking.
 The analysis only depends on the post itself, so it is kept per shortcode and reused by every item that uses that link."""
-import os, threading, traceback
+import os, subprocess, tempfile, threading, traceback
 from . import config, db, instagram, media, planner
 
 _lock = threading.Lock()
@@ -35,6 +35,40 @@ def _build(url, code):
         db.put('refs', code, ref)
         return ref
 
+def visual_reel(url):
+    """Worker-only: resolve the share link and analyse video, without fetching a soundtrack."""
+    url, code = instagram.clean_url(url)
+    saved = db.get('visual_refs', code)
+    if _complete(saved):
+        return fresh_cuts(saved)
+    with _slots:
+        folder = os.path.join(config.REF, 'posh-visual', code)
+        os.makedirs(folder, exist_ok=True)
+        existing = cached(code)
+        if existing and existing['kind'] == 'reel':
+            ref = {k: existing.get(k) for k in ('url', 'kind', 'owner', 'caption', 'likes', 'plays', 'analysis')}
+            src = existing['video']
+        else:
+            post = instagram.fetch(url)
+            if not post.get('videoUrl') or post.get('type') == 'Sidecar':
+                raise instagram.IGError('No reel video found. Send a public Instagram reel link.')
+            ref = {'kind': 'reel', 'url': url, 'owner': post.get('ownerUsername', ''),
+                   'caption': post.get('caption') or '', 'plays': post.get('videoPlayCount'),
+                   'likes': post.get('likesCount')}
+            src = None
+        ref.update(video=os.path.join(folder, 'ref.mp4'), visual_only=True, music=None)
+        with tempfile.TemporaryDirectory() as tmp:
+            if not src:
+                src = instagram.download(post['videoUrl'], os.path.join(tmp, 'video.mp4'))
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-c:v', 'copy',
+                            '-an', ref['video']], check=True, timeout=120, capture_output=True)
+        if (ref.get('analysis') or {}).get('v', 1) < 3:
+            planner.analyze_reference(ref, folder)
+        ref = fresh_cuts(ref)
+        db.put('visual_refs', code, ref)
+        return ref
+
+
 def fresh_cuts(ref):
     """The example's cuts measured with the current detector (media.CUTS_V). Older analyses missed cuts between look-alike
     shots; they are measured again once from the saved video and kept, on this ref and in the cache."""
@@ -48,8 +82,10 @@ def fresh_cuts(ref):
     fps = round(media.video_fps(v), 3)
     ref = dict(ref, analysis=dict(a, cuts=cuts, cuts_v=media.CUTS_V, fps=fps))
     try:
-        _, code = instagram.clean_url(ref.get('url') or ''); r = db.get('refs', code)
-        if r and r.get('analysis'): r['analysis'] = dict(r['analysis'], cuts=cuts, cuts_v=media.CUTS_V, fps=fps); db.put('refs', code, r)
+        _, code = instagram.clean_url(ref.get('url') or '')
+        collection = 'visual_refs' if ref.get('visual_only') else 'refs'
+        r = db.get(collection, code)
+        if r and r.get('analysis'): r['analysis'] = dict(r['analysis'], cuts=cuts, cuts_v=media.CUTS_V, fps=fps); db.put(collection, code, r)
     except Exception: traceback.print_exc()
     return ref
 

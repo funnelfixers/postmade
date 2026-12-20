@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, daily
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -1196,7 +1196,7 @@ def mark_posted(iid: str):
     it = db.get('items', iid); pub = it.get('publish') or {}; pub.update(status='posted', at_done=time.time())
     db.update('items', iid, publish=pub); return {'ok': True}
 
-# ---------- Ask Posh: chat that proposes posts; nothing is made until he taps Create draft ----------
+# ---------- Ask Posh: proposals and explicit Instagram remake commands ----------
 NO_STORE = {'Cache-Control': 'no-store'}
 _posh_locks = {}
 
@@ -1216,6 +1216,7 @@ def _posh_view(t):
             if iid and iid not in items:
                 it = db.get('items', iid)
                 items[iid] = None if not it else {'id': iid, 'status': it.get('status'), 'title': it.get('title'), 'kind': it.get('kind'),
+                                                  'hint': posh_remake.status_hint(it) if (it.get('request') or {}).get('visual_only') else None,
                                                   'thumb': f"/api/items/{iid}/thumb.jpg?v={it.get('version', 0)}&s=480" if (it.get('outputs') or {}).get('video') else
                                                   media_url(((it.get('outputs') or {}).get('slides') or [None])[0])}
     def clips(c):
@@ -1266,9 +1267,17 @@ async def posh_turn(tid: str, req: Request):
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
         if not done:
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=user['text'][:60])
-            try: r = await asyncio.to_thread(_posh_answer, tid)
-            except ai.AIError as e: raise HTTPException(502, str(e))
-            posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r['cards'])
+            r = posh_remake.answer(t['messages'])
+            item = None
+            if r is None:
+                try: r = await asyncio.to_thread(_posh_answer, tid)
+                except ai.AIError as e: raise HTTPException(502, str(e))
+            elif r.get('url'):
+                card, item = posh_remake.draft(tid, r['url'])
+                r['cards'] = [card]
+            posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_item=item)
+            if item:
+                jobs.enqueue('create', item['id'])
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
 @app.post('/api/posh/threads/{tid}/turns/{turn_id}/cancel')

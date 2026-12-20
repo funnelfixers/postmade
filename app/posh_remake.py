@@ -1,0 +1,82 @@
+"""Explicit reel commands from the creator. No model output can start a remake."""
+import re
+from . import db
+
+# Keep share tokens intact. Resolving iPhone links can take seconds, so only
+# validate the path here and let the normal item worker resolve the redirect.
+_LINK = re.compile(
+    r'(?<![\w@./:=?-])(?:https?://)?(?:(?:www|m)\.)?(?:instagram\.com|instagr\.am)/'
+    r'([^\s?#<>“”‘’"\']*)(?:[?#][^\s<>“”‘’"\']*)?', re.I)
+_PATH = re.compile(r'(?:(?:[\w.]+/)?(?:reels?|tv|p)|share(?:/reels?|/p)?)/([\w-]+)/?', re.ASCII)
+_COMMAND = re.compile(
+    r'(?:(?:hey |hi )?posh[,!]? )?(?:please )?'
+    r'(?:(?:maak|doe) (?:(?:deze|dit|die|hem|de|het)(?: (?:reel|video|filmpje))? )?(?:even |eens |ff )?na'
+    r'|(?:kan|kun|wil|zou) je (?:deze|dit|die|hem|de)(?: (?:reel|video|filmpje))? (?:even |ff )?'
+    r'(?:voor mij )?(?:kunnen )?namaken'
+    r'|(?:deze |dit |die )?(?:reel )?namaken'
+    r'|(?:can you )?(?:remake|recreate)(?: (?:this|that|it|the)(?: (?:one|reel|video))?)?)'
+    r'(?: voor mij| met (?:mijn|m’n|m\x27n) (?:eigen )?(?:beelden|footage|clips))?(?: aub| alsjeblieft| please)?', re.I)
+_TRIM = ' \n\t.,!?:;…–—-()[]<>"\'“”‘’'
+
+
+def _parse(text):
+    links = []
+    for match in _LINK.finditer(text):
+        path = match[1].rstrip(_TRIM.replace('-', ''))
+        m = _PATH.fullmatch(path)
+        links.append('https://www.instagram.com/' + path if m and m[1] != 'audio' else None)
+    words = ' '.join(_LINK.sub(' ', text).strip(_TRIM).split())
+    return links, words
+
+
+def answer(messages):
+    """Handle a link with an instruction, or two consecutive turns in this thread."""
+    links, words = _parse(messages[-1]['text'])
+    command = _COMMAND.fullmatch(words)
+    if words and not command:
+        return None
+    if len(messages) >= 3 and not messages[-2].get('cancelled') and not messages[-2].get('cards'):
+        prior_links, prior_words = _parse(messages[-3]['text'])
+        if command and not links and not prior_words:
+            links = prior_links
+        elif links and not words and not prior_links:
+            command = _COMMAND.fullmatch(prior_words)
+            if command:
+                words = prior_words
+    if not links:
+        return {'text': 'Stuur me de Instagram-link van de reel die je wilt namaken.'} if command else None
+    if len(links) != 1:
+        return {'text': 'Welke reel wil je namaken? Stuur één link per bericht.'}
+    if not links[0]:
+        return {'text': 'Stuur de link van de reel zelf via Delen → Link kopiëren in Instagram.'}
+    if not command:
+        return {'text': 'Ik heb de link. Wil je dat ik deze reel namaak met jouw beelden? Zeg dan “maak deze na”.'}
+    english = re.search(r'\b(?:remake|recreate)\b', words, re.I)
+    return {'url': links[0], 'text': "Okay, I’ll get started with your footage." if english else
+            'Oké, is goed. Ik ga beginnen met jouw beelden.'}
+
+
+def draft(tid, url):
+    """Return a linked Studio item and chat card for one atomic write."""
+    iid, cid = db.new_id(), db.new_id()
+    title = 'Instagram remake'
+    card = {'id': cid, 'type': 'post', 'status': 'created', 'item_id': iid,
+            'payload': {'title': title, 'format': 'reel', 'mode': 'remake'}}
+    item = {'id': iid, 'title': title, 'kind': 'reel', 'status': 'queued', 'log': [],
+            'request': {'mode': 'remake', 'format': 'reel', 'urls': [url], 'text': '', 'effect': None,
+                        'visual_only': True, 'posh': {'thread': tid, 'card': cid}}}
+    return card, item
+
+
+def status_hint(item):
+    """Only show actionable, safe errors in chat, never a provider response."""
+    if item.get('status') != 'error':
+        return None
+    error = item.get('error') or ''
+    if error.startswith(('Could not open the share link', 'Post not found or private', 'No reel video found')):
+        return 'Instagram gaf geen video terug. Controleer of de reel openbaar is en stuur de directe /reel/-link.'
+    if error.startswith('Your Apify credits'):
+        return 'Het Apify-tegoed is op. Vul het aan en probeer opnieuw in Studio.'
+    if 'je library' in error.lower():
+        return 'Upload eerst een video in Library en probeer opnieuw in Studio.'
+    return 'Het maken is gestopt. Open het concept in Studio voor details en probeer het opnieuw.'

@@ -79,7 +79,7 @@ def _selection(selection):
     return out
 
 
-def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False):
+def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False, *, new_item=None):
     """Serialize writes in the current single-process server.
 
     Each turn has one user message and at most one assistant message.
@@ -124,7 +124,14 @@ def append_message(thread_id, turn_id, role, text, selection=None, cards=None, c
         if role == 'assistant':
             message['cards'] = list(cards or [])
             if cancelled: message['cancelled'] = True
-        db.update(COLLECTION, thread_id, messages=[*messages, message])
+        thread['messages'].append(message)
+        if new_item is not None:
+            # A retry must find both the answer and its resumable job, or neither.
+            if role != 'assistant' or not any(c.get('item_id') == new_item['id'] for c in message['cards']):
+                raise ValueError('Missing draft card.')
+            db.put_many([(COLLECTION, thread_id, thread), ('items', new_item['id'], new_item)])
+        else:
+            db.update(COLLECTION, thread_id, messages=thread['messages'])
         return message
 
 

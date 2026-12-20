@@ -1,4 +1,4 @@
-/* Ask Posh: a chat Home that proposes posts. Posh only proposes; a post is made when he taps Create draft.
+/* Ask Posh: a chat Home that proposes posts. Explicit Instagram remake commands start a draft directly.
    Shown only when the server says Posh is switched on (POSH=1); otherwise the classic Home stays. */
 const POSH = {id: localStorage.poshThread || null, t: null, busy: false, err: null, poll: null, rec: null, lastTurn: null};
 const POSH_START = [
@@ -72,6 +72,7 @@ async function poshSend(text) {
     POSH.t.messages = [...POSH.t.messages, {role: 'user', text, turn_id: turn.turn_id}];
     poshRender(true);
     POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, turn);
+    if (POSH.t.messages.at(-1)?.cards?.some(c => c.item_id)) loadItems();
     pim('done');
   } catch (e) {
     if (e.message === 'login') return;
@@ -86,7 +87,7 @@ async function poshRetry() {
   POSH.busy = true; POSH.err = null; poshRender(true);
   try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined}); }
   catch (e) { POSH.err = e.message; }
-  finally { POSH.busy = false; poshRender(true); }
+  finally { POSH.busy = false; poshRender(true); poshSchedule(); }
 }
 
 async function poshCancel() {
@@ -205,10 +206,14 @@ function poshCard(c, old) {
     .map(x => `<i style="background-image:url('${esc(x.thumb)}')"></i>`).join('');
   let foot;
   if (c.status === 'created' && it) {
-    const st = P_STATE[it.status] || it.status;
+    const st = it.hint || (p.mode === 'remake' && it.status === 'working' ? 'Making your reel…' : P_STATE[it.status] || it.status);
     foot = (c.sound ? `<p class="pc-auto">♪ ${esc(c.sound.song || 'Original audio')}${c.sound.artist ? ' · ' + esc(c.sound.artist) : ''}</p>` : (p.format === 'reel' ? '<p class="pc-auto">No music</p>' : '')) + `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
   } else if (c.status === 'created') foot = '<p class="hint">This post was deleted.</p>';
   else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button" ${(c.coverage || []).some(s => !s.ready) ? 'disabled' : ''}>${p.format === 'carousel' ? 'Create draft' : 'Choose sound & create'}</button>`;
+  if (p.mode === 'remake') return `<article class="posh-card">
+    <div class="pc-top"><span class="pc-kind">Reel remake</span><span class="pc-pill">Your footage</span></div>
+    ${foot}
+  </article>`;
   return `<article class="posh-card">
     <div class="pc-top"><span class="pc-kind">${p.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${p.pillar ? `<span class="pc-pill">${esc(p.pillar)}</span>` : ''}</div>
     <h3>${esc(p.title)}</h3>

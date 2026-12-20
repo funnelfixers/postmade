@@ -138,6 +138,7 @@ def ingest(lib_id, **_):
 def _ensure_ref_audio(item_id, it):
     """Items fetched while only the silent video track was saved: fetch the example's sound once more."""
     ref = it.get('ref') or {}
+    if ref.get('visual_only'): return ref
     if ref.get('kind') != 'reel' or not ref.get('url') or (ref.get('audio') and os.path.exists(ref['audio'])): return ref
     try:
         post = instagram.fetch(ref['url']); folder = os.path.join(config.REF, post['_code'])
@@ -501,7 +502,7 @@ def create(item_id, **_):
             if req['knowledge_token'] != knowledge.fingerprint():
                 raise ValueError('Content notes changed. Ask Posh for a fresh proposal.')
         db.update('items', item_id, status='working', prog=None)   # a new making-of: no clips from an earlier run
-        if not req.get('session') and not it.get('memo'):   # lasting facts from his idea become suggestions in Merk > Geheugen (once per item)
+        if not req.get('session') and not it.get('memo') and req.get('text'):   # lasting facts from his idea become suggestions in Merk > Geheugen (once per item)
             db.update('items', item_id, memo=True); memory.suggest_later(req.get('text'), item_id)
         b = brand()
         if req['mode'] == 'concept':
@@ -522,9 +523,13 @@ def create(item_id, **_):
         if req.get('effect') == 'talkinghead' or (cinematic and (req.get('source') == 'speech' or (req.get('source') is None and req.get('clip')))):
             return _create_talkinghead(item_id, b, req)
         selected = footage.validate(req.get('footage_ids'), lambda cid: db.get('library', cid))
-        ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
+        if req.get('visual_only'):
+            log(item_id, 'Analyzing reference')
+            ref = refs.visual_reel(req['urls'][0])
+        else:
+            ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
-        if exact and ref and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
+        if exact and ref and not req.get('visual_only') and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
             try: log(item_id, 'Measuring reference text'); ref = refs.reanalyse(req['urls'][0])
             except Exception: traceback.print_exc()
         if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
