@@ -97,11 +97,31 @@ def _ensure_ref_audio(item_id, it):
     if ref.get('kind') != 'reel' or not ref.get('url') or (ref.get('audio') and os.path.exists(ref['audio'])): return ref
     try:
         post = instagram.fetch(ref['url']); folder = os.path.join(config.REF, post['_code'])
-        ref = dict(ref, audio_src=instagram.download_audio(post, folder))
+        ref = dict(ref, audio_src=instagram.download_audio(post, folder), music=ref.get('music') or instagram.music(post))
         ref['audio'] = refs.ref_audio(ref, folder)
         if ref['audio']: db.update('items', item_id, ref=ref); log(item_id, 'Reference audio fetched')
     except Exception: traceback.print_exc()
     return ref
+
+_MUSIC_TRY = set()
+def ref_music_later(item_id, it):
+    """Examples fetched before the song name was kept: look it up once in the background (one Apify call), so the item can
+    say which sound the reel was cut to. The next look at the item shows it."""
+    ref = it.get('ref') or {}
+    if ref.get('kind') != 'reel' or 'music' in ref or not ref.get('url') or not config.APIFY_TOKEN or item_id in _MUSIC_TRY: return
+    _MUSIC_TRY.add(item_id)
+    def run():
+        try:
+            m = instagram.music(instagram.fetch(ref['url']))
+            cur = db.get('items', item_id) or {}
+            if cur.get('ref'): db.update('items', item_id, ref=dict(cur['ref'], music=m))
+            try:
+                _, code = instagram.clean_url(ref['url']); r = db.get('refs', code)
+                if r: r['music'] = m; db.put('refs', code, r)
+            except Exception: pass
+            print(f'example sound of {item_id}: {m}', flush=True)
+        except Exception as e: print(f'example sound of {item_id} not found: {str(e)[:160]}', flush=True)
+    threading.Thread(target=run, daemon=True).start()
 
 def _fetch_ref(item_id, url):
     """The example, fetched and analysed. Usually already done while he was talking (refs.prefetch), or by an earlier item."""

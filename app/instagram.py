@@ -76,6 +76,13 @@ def download(url, dst):
             for chunk in r.iter_bytes(): f.write(chunk)
     return dst
 
+def music(it):
+    """The sound a post uses, as Instagram names it (Apify musicInfo): {id, song, artist, original} or None."""
+    mi = it.get('musicInfo') or {}
+    if not (mi.get('audio_id') or mi.get('song_name') or mi.get('artist_name')): return None
+    return {'id': str(mi.get('audio_id') or ''), 'song': mi.get('song_name') or '', 'artist': mi.get('artist_name') or '',
+            'original': bool(mi.get('uses_original_audio'))}
+
 def download_audio(it, folder):
     """Instagram now serves reels as separate DASH tracks: videoUrl has no sound, the sound is at audioUrl."""
     if not it.get('audioUrl'): return None

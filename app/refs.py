@@ -29,7 +29,7 @@ def _build(url, code):
         folder = os.path.join(config.REF, code)
         ref = instagram.download_post(it, folder)
         ref.update({'url': it['_url'], 'caption': it.get('caption', ''), 'owner': it.get('ownerUsername', ''),
-                    'plays': it.get('videoPlayCount'), 'likes': it.get('likesCount')})
+                    'plays': it.get('videoPlayCount'), 'likes': it.get('likesCount'), 'music': instagram.music(it)})
         if ref['kind'] == 'reel': ref['audio'] = ref_audio(ref, folder)
         planner.analyze_reference(ref, folder)
         db.put('refs', code, ref)

@@ -110,7 +110,7 @@ async function openEditor(it) {
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
   const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
-  $('#edMusicName').textContent = it.sound ? soundName(it.sound) : 'Sound';
+  $('#edMusicName').textContent = it.sound ? soundName(it.sound) : it.ref?.music ? soundName(it.ref.music) : it.ref?.kind === 'reel' && it.media?.audio ? 'Example sound' : 'Sound';
   ED.loading = false; undoState(); redraw(); edSeek(0); warmCopies();
 }
 /* Another sound: the reel is cut again on its beat (server side) and rendered. Unsaved edits are saved first, so they stay. */

@@ -575,7 +575,7 @@ def _item_view(it):
     it['media']['audio'] = media_url(o.get('preview') or o.get('video')) if o.get('voice') else (media_url(ra) if ra else None)
     if it.get('ref'):
         r = it['ref']; it['ref'] = {'url': r.get('url'), 'owner': r.get('owner'), 'kind': r.get('kind'), 'plays': r.get('plays'), 'likes': r.get('likes'),
-                                     'summary': (r.get('analysis') or {}).get('summary')}
+                                     'summary': (r.get('analysis') or {}).get('summary'), 'music': r.get('music')}
     it['caption_full'] = jobs.caption_of(it)
     it['old_look'] = bool(it.get('plan') and it.get('status') == 'ready' and it.get('look') != render.look_tag())   # made before the current Merk > Huislook
     pr = it.get('prog')
@@ -598,6 +598,7 @@ def items(compact: bool=False):
 def item(iid: str):
     it = db.get('items', iid)
     if not it: raise HTTPException(404)
+    if it.get('status') == 'ready': jobs.ref_music_later(iid, it)
     return {**_item_view(it), 'usage':studio.costs(iid), 'pillar_options': strategy.pillars(jobs.brand())}
 
 @app.post('/api/items')

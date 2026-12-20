@@ -532,6 +532,12 @@ function itemSound(it) {
     <div class="row"><button class="btn small" id="itCopySnd">Copy name</button>${s.link ? `<a class="btn small ghost" href="${esc(s.link)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}</div>
     <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' ? 'Your voice stays in the download. Add this sound in Instagram at low volume.' : 'Your reel is cut to this sound. Choose it in Instagram; the popular section is usually ready to use.') : 'Add this sound to your carousel in Instagram.'}</p></div></div>`;
 }
+function refSound(it) {   // a reel on the example's own sound: which song it is, and where to pick it in Instagram
+  const m = it.ref.music, name = m ? (m.original ? `Original audio · ${m.artist || '@' + (it.ref.owner || '')}` : soundName(m)) : `Sound of @${it.ref.owner || 'the example'}`;
+  return `<div class="sec"><h3>Sound</h3><div class="box sndbox"><p><b>${esc(name)}</b><br><span class="kv">from the example by @${esc(it.ref.owner || '')}</span></p>
+    <div class="row">${m ? '<button class="btn small" id="itCopySnd">Copy name</button>' : ''}${it.ref.url ? `<a class="btn small ghost" href="${esc(it.ref.url)}" target="_blank" rel="noopener">Open example in Instagram</a>` : ''}</div>
+    <p class="hint" style="margin-bottom:0">Your reel is cut to this sound. In Instagram, tap the sound name under the example and choose Use audio.</p></div></div>`;
+}
 async function copySound(m) { const t = m.original ? `${m.artist} original audio` : `${m.song} ${m.artist}`; try { await navigator.clipboard.writeText(t.trim()); toast('Sound copied'); } catch (e) { toast(t); } }
 
 
@@ -743,6 +749,7 @@ function renderItem(it) {
   const reel = it.kind === 'reel', has = !busy && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.voice ? `<p class="subtle">${it.media.ai_voice ? 'The download includes the AI voice-over. Disclose that the voice is AI-generated when posting.' : 'Your own voice is included in the download.'}${it.sound ? ' Add the chosen music in Instagram.' : ''}</p>` : it.sound && it.media.preview ? `<p class="subtle">Preview with ${esc(soundName(it.sound))}. Your download is silent: choose this sound in Instagram.</p>` : it.media.preview ? '<p class="subtle">Preview with the original sound. Your upload is silent.</p>' : it.ref ? `<p class="subtle">The reference${it.ref.kind === 'carousel' ? ' (a carousel)' : ''} has no audio we can include. Add music in Instagram.</p>` : ''}`;
   if (has && it.sound) h += itemSound(it);
+  else if (has && reel && !it.media.voice && it.ref?.kind === 'reel' && it.media.audio) h += refSound(it);
   if (has && reel) h += checkView(it);
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
   if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Share to Instagram</button></div>
@@ -931,7 +938,7 @@ function bindItem(it) {
   on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); loadItems(); loadStrategy(); });
   on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Marked as posted'); refreshOpen(true); loadItems(); loadStrategy(); });
   on('#share', () => shareNow(it, capText()));
-  on('#itCopySnd', () => copySound(it.sound));
+  on('#itCopySnd', () => copySound(it.sound || it.ref?.music));
   // Download: on a phone the share sheet with the real photo/video files offers "Save N afbeeldingen" / "Save video",
   // so it lands in the camera roll in full quality. Where files can't be shared (desktop) the link downloads the file/zip as before.
   const saveTap = (sel, clean) => on(sel, e => {
