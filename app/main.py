@@ -967,6 +967,24 @@ async def edit_timeline(iid: str, req: Request):
         jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
 
+@app.put('/api/items/{iid}/sound')
+async def change_sound(iid: str, req: Request):
+    """Editor: another sound ({sound} from the picker, or null for no music). The reel is cut again on its beat and rendered."""
+    b = await req.json(); it = db.get('items', iid)
+    if not it or it.get('kind') != 'reel' or not it.get('plan'): raise HTTPException(404)
+    if it.get('status') in ('queued', 'working', 'rendering'): raise HTTPException(409, 'This reel is still being made. Try again in a moment.')
+    snd = sounds.chosen(b.get('sound'))
+    if b.get('sound') and not snd: raise HTTPException(400, 'Unknown sound')
+    p = it['plan']
+    if snd:
+        nm = snd.get('song') or 'origineel geluid'; ar = snd.get('artist'); p['sound'] = nm + (f' · {ar}' if ar else '')
+    else: p.pop('sound', None)
+    rq = dict(it.get('request') or {}); rq['sound'] = snd
+    # edited: the reel is now timed on this sound; the automatic re-plans of an untouched reel (example cuts) leave it alone
+    db.update('items', iid, sound=snd, request=rq, plan=p, edited=True)
+    jobs.enqueue('resound', iid)
+    return _item_view(db.get('items', iid))
+
 @app.put('/api/items/{iid}/slides')
 async def edit_slides(iid: str, req: Request):
     """Carousel editor save: {slides: [{clip_id, t, lines[], y?, size?} | {grid: [{clip_id, t}], lines, y?}], text_size?, render: bool}."""

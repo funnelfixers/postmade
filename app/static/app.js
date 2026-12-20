@@ -402,9 +402,9 @@ $('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effec
 function sndActive(session) { return session === SND && !$('#sndSheet').classList.contains('hidden'); }
 function allSounds() { return [...SND.chart, ...(SND.niche || []), ...SND.favorites, ...SND.list]; }
 function sndPick(s) { SND.selected = s; haptic('light'); }
-async function openSounds(body, selectOnly = false, onPick = null) {   // onPick: someone else (Ask Posh) makes the post with the picked sound
+async function openSounds(body, selectOnly = false, onPick = null, labels = null) {   // labels: {go, none} button texts   // onPick: someone else (Ask Posh) makes the post with the picked sound
   sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll);
-  SND = {body, selectOnly, onPick, list:[], chart:[], niche:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) ? MK_SOUND || null : null,
+  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) ? MK_SOUND || null : null,
     pending:new Set(), tried:0, genres:[], moods:[], genre:'', mood:'', bpm:'', query:'', sort:'rank', includeSeasonal:false,
     loading:true, chartLoading:true, chartTries:0};
   const session = SND;
@@ -473,8 +473,8 @@ function renderSounds() {
       '</div><button class="sndfav '+(isFav?'saved':'')+'" data-i="'+i+'" aria-label="'+(isFav?'Remove favorite':'Save favorite')+'">'+(isFav?'♥':'♡')+'</button></div>';
   }).join('');
   if (!L.length) h += '<p class="hint sndempty">'+esc(SND.tab==='viral'&&!SND.chartLoading?'No proven viral sounds yet. Browse All sounds.':SND.tab==='suggest'?(SND.loading?'Loading suggestions…':SND.empty||'No suggestions found.'):SND.chartLoading?'Scanning reels in your niche…':SND.chartError|| (SND.tab==='fav'?'No favorites match your filters yet.':SND.tab==='niche'?'No niche sounds match these filters.':SND.chart.length?'No sounds match these filters.':'No suitable sounds with enough niche evidence yet. Generic music is not used as filler.'))+'</p>';
-  h += '<div class="sndgo">'+(SND.selected?'<div class="sndchosen">'+esc(SND.selected.song||'Original audio')+' · '+esc(SND.selected.artist||'')+'</div><button class="btn primary wide" id="sndGo">'+(SND.selectOnly?'Choose this sound':'Create with this sound')+'</button>':'')+
-    '<button class="btn wide '+(SND.selected?'ghost':'primary')+'" id="sndNone">'+(SND.selectOnly?'Choose no music':'Create without music')+'</button></div>';
+  h += '<div class="sndgo">'+(SND.selected?'<div class="sndchosen">'+esc(SND.selected.song||'Original audio')+' · '+esc(SND.selected.artist||'')+'</div><button class="btn primary wide" id="sndGo">'+(SND.labels?.go||(SND.selectOnly?'Choose this sound':'Create with this sound'))+'</button>':'')+
+    '<button class="btn wide '+(SND.selected?'ghost':'primary')+'" id="sndNone">'+(SND.labels?.none||(SND.selectOnly?'Choose no music':'Create without music'))+'</button></div>';
   $('#sndBody').innerHTML = h;
   $$('.sndtabs button').forEach(x=>x.onclick=()=>{sndStop(); SND.tab=x.dataset.tab; SND.query=''; SND.genre=''; SND.mood=''; SND.bpm=''; renderSounds();});
   const holiday=$('#sndSeasonal'); if(holiday) holiday.onchange=()=>{sndStop(); SND.includeSeasonal=holiday.checked; if(!holiday.checked && SND.selected?.seasonal) SND.selected=null; renderSounds();};

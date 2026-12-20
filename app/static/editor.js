@@ -110,7 +110,26 @@ async function openEditor(it) {
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
   const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
+  $('#edMusicName').textContent = it.sound ? soundName(it.sound) : 'Sound';
   ED.loading = false; undoState(); redraw(); edSeek(0); warmCopies();
+}
+/* Another sound: the reel is cut again on its beat (server side) and rendered. Unsaved edits are saved first, so they stay. */
+function edMusic() {
+  if (ED.loading || ED.saving) return;
+  const it = ED.it, p = it.plan || {}, text = (p.blocks || []).flatMap(b => b.lines || []).join(' ') || it.title || '';
+  openSounds({text, effect: '', source: 'library'}, false, async sound => {
+    edPause(); ED.saving = true; undoState();
+    try {
+      if (ED.dirty) await put(`/api/items/${it.id}/timeline`, {render: false, text_size: ED.size,
+        shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
+                                    fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
+        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(2), t1: +b.t1.toFixed(2), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+      await put(`/api/items/${it.id}/sound`, {sound});
+      ED.dirty = false; closeEditor(true);
+      toast(!sound ? 'Rendering without music…' : p.template === 'talkinghead' || p.narration ? `Adding ${soundName(sound)} under your voice…` : `Cutting your reel on the beat of ${soundName(sound)}…`); refreshOpen(true);
+    } catch (e) { toast(e.message); }
+    ED.saving = false; undoState();
+  }, {go: 'Cut my reel to this sound', none: 'No music'});
 }
 async function warmCopies() {   // make sure every clip of this reel has its editor copy, in timeline order, before playback reaches it
   const seen = new Set();
@@ -1319,6 +1338,7 @@ function openAIEdit(kind) {
   close.focus();
 }
 $('#edAI').onclick = () => openAIEdit('reel');
+$('#edMusic').onclick = edMusic;
 $('#cAI').onclick = () => openAIEdit('carousel');
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && AI_EDIT && !$('#edAIOverlay').classList.contains('hidden')) {
