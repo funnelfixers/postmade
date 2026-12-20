@@ -165,6 +165,9 @@ def _with_cards(m):
     text = m['text']
     for c in m.get('cards') or []:
         p = c.get('payload') or {}
+        if c.get('type') == 'project':
+            text += f"\n[Project update {p.get('project', '')} | {c.get('status')}]"
+            continue
         if c.get('type') == 'story':
             text += f"\n[Proposed story card {c['id']} | status: {c.get('status')}]\n{p.get('story', '')}\nOffer: {p.get('offer', '')}"
             continue
@@ -173,11 +176,18 @@ def _with_cards(m):
     return text
 
 
+def content_messages(thread_id):
+    """Exclude project-capture turns until explicitly shared; private turns stay out of future prompts."""
+    messages = _thread(thread_id)['messages']
+    hidden = {m['turn_id'] for m in messages if any(c.get('type') == 'project' for c in m.get('cards') or [])}
+    return [m for m in messages if m['turn_id'] not in hidden]
+
+
 def recent_messages(thread_id):
     """Return bounded, chronological text for the active thread only."""
     result = []
     remaining = CONTEXT_CHARS
-    for m in reversed(_thread(thread_id)['messages'][-CONTEXT_MESSAGES:]):
+    for m in reversed(content_messages(thread_id)[-CONTEXT_MESSAGES:]):
         if remaining <= 0:
             break
         if m.get('cancelled'):
