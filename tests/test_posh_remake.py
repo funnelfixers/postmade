@@ -48,7 +48,8 @@ class Remake(unittest.TestCase):
         self.assertEqual(item['request']['mode'], 'remake')
         self.assertEqual(item['request']['urls'], [REEL])
         self.assertEqual(item['request']['posh'], {'thread': self.tid, 'card': card['id']})
-        self.assertTrue(item['request']['visual_only'])
+        self.assertFalse(item['request'].get('visual_only'))
+        self.assertEqual(card['item']['source_audio']['state'], 'pending')
         self.assertEqual(card['item']['status'], 'queued')
         db.update('items', card['item_id'], status='ready')
         self.assertEqual(self.client.get(self.path).json()['messages'][-1]['cards'][0]['item']['status'], 'ready')
@@ -115,3 +116,83 @@ class Remake(unittest.TestCase):
             fetch.assert_called_once_with(REEL)
             download.assert_called_once()
             self.assertEqual(download.call_args.args[0], 'visual')
+
+
+    def test_existing_draft_audio_state_and_original_sound_retry(self):
+        card = self.send(REEL + ' maak deze na')['cards'][0]
+        iid = card['item_id']
+        it = db.get('items', iid)
+        req = dict(it['request'], visual_only=True)
+        reference = {'kind': 'reel', 'url': REEL, 'visual_only': True, 'analysis': {'duration': 3}}
+        plan = {'dur': 3, 'shots': [{'t0': 0, 't1': 3, 'clip_id': 'mine'}]}
+        db.update('items', iid, request=req, ref=reference, plan=plan, status='ready')
+        same = self.client.get(self.path).json()['messages'][-1]['cards'][0]['item']
+        self.assertEqual(same['source_audio']['state'], 'unavailable')
+        self.assertTrue(same['source_audio']['retry'])
+        self.queue.reset_mock()
+        self.assertEqual(self.client.post('/api/items/' + iid + '/relook', json={}).status_code, 200)
+        self.queue.assert_called_once_with('render', iid, relook=True)
+        self.assertEqual(db.get('items', iid)['plan'], plan)
+        with tempfile.TemporaryDirectory() as td:
+            audio = os.path.join(td, 'audio.m4a')
+            open(audio, 'wb').close()
+            music = {'song': 'Test tone', 'artist': 'Test'}
+            with patch.object(refs, 'cached', return_value={'kind': 'reel', 'audio': audio, 'music': music}):
+                repaired = jobs._ensure_ref_audio(iid, db.get('items', iid))
+            self.assertEqual(repaired['audio'], audio)
+            self.assertEqual(repaired['analysis'], reference['analysis'])
+            self.assertEqual(db.get('items', iid)['plan'], plan)
+            db.update('items', iid, outputs={'video': 'video.mp4', 'preview': 'preview.mp4'})
+            state = self.client.get(self.path).json()['messages'][-1]['cards'][0]['item']['source_audio']
+            self.assertEqual(state, {'state': 'available', 'music': music, 'retry': False})
+            self.assertIn('reference analyzed: True', posh.recent_messages(self.tid)[-1]['text'])
+            self.assertIn('original audio preview: available', posh.recent_messages(self.tid)[-1]['text'])
+            db.update('items', iid, sound=None, request=dict(req, sound=None), outputs={'video':'video.mp4'})
+            with patch.object(instagram, 'fetch') as get:
+                manual = db.get('items', iid)
+                jobs._ensure_ref_audio(iid, manual)
+                self.assertIsNone(jobs.music_of(manual))
+                get.assert_not_called()
+            self.assertEqual(posh_remake.audio_state(manual)['state'], 'off')
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
+    def test_reference_sound_can_be_previewed_without_changing_download(self):
+        with tempfile.TemporaryDirectory() as d:
+            silent, tone, preview = (os.path.join(d, name) for name in ('silent.mp4', 'tone.m4a', 'preview.mp4'))
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=96x160:rate=30',
+                            '-t', '2', '-c:v', 'libx264', silent], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+                            '-c:a', 'aac', tone], check=True)
+            self.assertTrue(jobs.mux_music_preview(silent, tone, preview))
+            self.assertTrue(media.has_audio(preview))
+            self.assertFalse(media.has_audio(silent))
+            self.assertAlmostEqual(media.duration(silent), media.duration(preview), delta=0.15)
+            self.assertFalse(jobs.mux_music_preview(silent, os.path.join(d, 'absent.m4a'), preview))
+            self.assertFalse(os.path.exists(preview))
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
+    def test_legacy_repair_uses_separate_or_embedded_audio_and_keeps_visual_reference(self):
+        for separate in (True, False):
+            with self.subTest(separate=separate), tempfile.TemporaryDirectory() as td:
+                self.addCleanup(db.delete, 'items', 'legacy-audio')
+                video = os.path.join(td, 'original.mp4')
+                tone = os.path.join(td, 'tone.m4a')
+                subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=96x160:rate=30',
+                                '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-t', '1',
+                                '-c:v', 'libx264', '-c:a', 'aac', video], check=True)
+                media.extract_audio(video, tone)
+                oldref = {'kind': 'reel', 'url': REEL, 'visual_only': True, 'analysis': {'duration': 1}}
+                it = db.put('items', 'legacy-audio', {'kind': 'reel', 'ref': oldref,
+                            'request': {'mode': 'remake', 'posh': {'thread':'1'}, 'visual_only': True}})
+                post = {'_url': REEL, '_code': 'Ab_c-D1', 'videoUrl': 'video',
+                        'musicInfo': {'song_name': 'Test tone', 'audio_id': 123}}
+                with patch.object(config, 'REF', td), patch.object(refs, 'cached', return_value=None), \
+                     patch.object(instagram, 'fetch', return_value=post) as fetch, \
+                     patch.object(instagram, 'download_audio', return_value=tone if separate else None), \
+                     patch.object(instagram, 'download', return_value=video) as download:
+                    repaired = jobs._ensure_ref_audio('legacy-audio', it)
+                    fetch.assert_called_once_with(REEL)
+                    self.assertEqual(download.call_count, 0 if separate else 1)
+                self.assertTrue(media.has_audio(repaired['audio']))
+                self.assertEqual(repaired['analysis'], oldref['analysis'])
+                self.assertEqual(repaired['music']['song'], 'Test tone')

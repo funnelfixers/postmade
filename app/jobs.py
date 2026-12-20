@@ -1,5 +1,5 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
-import os, queue, re, shutil, subprocess, threading, time, traceback, zipfile
+import os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
 from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style
 from .engine import render
 
@@ -138,13 +138,36 @@ def ingest(lib_id, **_):
 def _ensure_ref_audio(item_id, it):
     """Items fetched while only the silent video track was saved: fetch the example's sound once more."""
     ref = it.get('ref') or {}
-    if ref.get('visual_only'): return ref
+    req = it.get('request') or {}
+    posh_remake = req.get('mode') == 'remake' and bool(req.get('posh'))
+    if posh_remake and 'sound' in req: return ref  # explicit editor choice takes priority, including no music
     if ref.get('kind') != 'reel' or not ref.get('url') or (ref.get('audio') and os.path.exists(ref['audio'])): return ref
+    legacy = bool(ref.get('visual_only'))
+    if legacy and not posh_remake: return ref
     try:
-        post = instagram.fetch(ref['url']); folder = os.path.join(config.REF, post['_code'])
+        # Legacy muted references can reuse a previously downloaded Studio sound
+        # without sending the visual reference through the AI planner again.
+        if legacy:
+            _, code = instagram.clean_url(ref['url'])
+            full = refs.cached(code) or {}
+            if full.get('audio') and os.path.exists(full['audio']):
+                ref = dict(ref, music=full.get('music'), audio=full['audio'])
+                db.update('items', item_id, ref=ref)
+                log(item_id, 'Reference audio fetched')
+                return ref
+        post = instagram.fetch(ref['url'])
+        folder = os.path.join(config.REF, 'posh-visual', post['_code']) if legacy else os.path.join(config.REF, post['_code'])
+        os.makedirs(folder, exist_ok=True)
         ref = dict(ref, audio_src=instagram.download_audio(post, folder), music=ref.get('music') or instagram.music(post))
         ref['audio'] = refs.ref_audio(ref, folder)
-        if ref['audio']: db.update('items', item_id, ref=ref); log(item_id, 'Reference audio fetched')
+        if legacy and not ref['audio'] and post.get('videoUrl'):
+            # Some providers embed audio in the video rather than returning audioUrl.
+            # Only extract audio; the existing reference and the user's edit stay intact.
+            with tempfile.TemporaryDirectory() as tmp:
+                source = instagram.download(post['videoUrl'], os.path.join(tmp, 'source.mp4'))
+                ref['audio'] = refs.ref_audio({'video': source}, folder)
+        db.update('items', item_id, ref=ref)
+        if ref['audio']: log(item_id, 'Reference audio fetched')
     except Exception: traceback.print_exc()
     return ref
 
@@ -414,6 +437,8 @@ def music_of(it):
     if sd and it.get('kind') == 'reel':
         a = sounds.ready(sd.get('id'))
         if a: return a
+    req = it.get('request') or {}
+    if req.get('posh') and req.get('mode') == 'remake' and 'sound' in req: return None
     ra = (it.get('ref') or {}).get('audio')
     return ra if ra and os.path.exists(ra) else None
 
@@ -523,14 +548,18 @@ def create(item_id, **_):
         if req.get('effect') == 'talkinghead' or (cinematic and (req.get('source') == 'speech' or (req.get('source') is None and req.get('clip')))):
             return _create_talkinghead(item_id, b, req)
         selected = footage.validate(req.get('footage_ids'), lambda cid: db.get('library', cid))
-        if req.get('visual_only'):
+        if req.get('visual_only') and not req.get('posh'):
             log(item_id, 'Analyzing reference')
             ref = refs.visual_reel(req['urls'][0])
         else:
-            ref = _fetch_ref(item_id, req['urls'][0]) if req.get('urls') else None
+            url = req['urls'][0] if req.get('urls') else None
+            if url and req.get('posh'): url, _ = instagram.clean_url(url)  # resolve share links once inside the worker
+            ref = _fetch_ref(item_id, url) if url else None
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
-        if exact and ref and not req.get('visual_only') and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
-            try: log(item_id, 'Measuring reference text'); ref = refs.reanalyse(req['urls'][0])
+        if exact and req.get('posh') and rk != 'reel':
+            raise instagram.IGError('No reel video found. Send a public Instagram reel link.')
+        if exact and ref and not ref.get('visual_only') and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
+            try: log(item_id, 'Measuring reference text'); ref = refs.reanalyse(ref.get('url') or req['urls'][0])
             except Exception: traceback.print_exc()
         if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
         else:
@@ -838,6 +867,20 @@ def _beat_backfill(item_id, it):
     log(item_id, 'Cuts aligned to the beat')
     return db.update('items', item_id, plan=p)
 
+def mux_music_preview(video, audio, dst):
+    """Preview only: keep the complete visual cut even if the sound is shorter."""
+    try:
+        result = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', video, '-i', audio,
+                                 '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy',
+                                 '-c:a', 'aac', '-b:a', '192k', '-af', 'apad', '-shortest', dst],
+                                capture_output=True, timeout=120)
+        if result.returncode == 0 and os.path.isfile(dst) and media.has_audio(dst): return True
+    except Exception: traceback.print_exc()
+    try: os.unlink(dst)
+    except OSError: pass
+    return False
+
+
 def do_render(item_id, relook=False, **_):
     """relook: only bring the post into the current house look; its plan (clips, cuts, texts) stays exactly as it is."""
     it = db.get('items', item_id)
@@ -911,8 +954,10 @@ def do_render(item_id, relook=False, **_):
                     except Exception: traceback.print_exc(); L('Music preview unavailable; your voice remains available')
             elif mus:
                 prev = os.path.join(folder, 'reel-preview.mp4')
-                os.system(f"ffmpeg -v error -y -i '{silent}' -i '{mus}' -map 0:v -map 1:a -c:v copy -c:a aac -shortest '{prev}'")
-                if os.path.exists(prev): out['preview'] = prev
+                if mux_music_preview(silent, mus, prev): out['preview'] = prev
+                else: L('Music preview unavailable; add the original sound in Instagram')
+            elif (it.get('request') or {}).get('posh') and (it.get('request') or {}).get('mode') == 'remake' and 'sound' not in (it.get('request') or {}):
+                L('Original audio unavailable; use the reference sound in Instagram')
         else:
             L(f'Rendering carousel (v{v})')
             cdir = os.path.join(folder, 'zonder-tekst')

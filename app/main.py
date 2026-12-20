@@ -1216,7 +1216,8 @@ def _posh_view(t):
             if iid and iid not in items:
                 it = db.get('items', iid)
                 items[iid] = None if not it else {'id': iid, 'status': it.get('status'), 'title': it.get('title'), 'kind': it.get('kind'),
-                                                  'hint': posh_remake.status_hint(it) if (it.get('request') or {}).get('visual_only') else None,
+                                                  'hint': posh_remake.status_hint(it) if (it.get('request') or {}).get('mode') == 'remake' else None,
+                                                  'source_audio': posh_remake.audio_state(it),
                                                   'thumb': f"/api/items/{iid}/thumb.jpg?v={it.get('version', 0)}&s=480" if (it.get('outputs') or {}).get('video') else
                                                   media_url(((it.get('outputs') or {}).get('slides') or [None])[0])}
     def clips(c):

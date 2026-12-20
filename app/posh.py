@@ -178,6 +178,14 @@ def _with_cards(m):
         if c.get('type') == 'story':
             text += f"\n[Proposed story card {c['id']} | status: {c.get('status')}]\n{p.get('story', '')}\nOffer: {p.get('offer', '')}"
             continue
+        if p.get('mode') == 'remake' and c.get('item_id'):
+            from . import posh_remake
+            it = db.get('items', c['item_id']) or {}
+            audio = posh_remake.audio_state(it) or {}
+            text += (f"\n[Live remake: {it.get('title', p.get('title'))} | status: {it.get('status', 'deleted')}"
+                     f" | reference analyzed: {bool((it.get('ref') or {}).get('analysis'))}"
+                     f" | original audio preview: {audio.get('state', 'unknown')}]")
+            continue
         text += (f"\n[Proposed {p.get('format', 'post')} card {c['id']}: {p.get('title', '')} | hook: {p.get('hook', '')}"
                  f" | clips: {', '.join(p.get('footage_ids') or []) or 'automatic'} | status: {c.get('status')}]")
     return text

@@ -52,8 +52,8 @@ def answer(messages):
     if not command:
         return {'text': 'Ik heb de link. Wil je dat ik deze reel namaak met jouw beelden? Zeg dan “maak deze na”.'}
     english = re.search(r'\b(?:remake|recreate)\b', words, re.I)
-    return {'url': links[0], 'text': "Okay, I’ll get started with your footage." if english else
-            'Oké, is goed. Ik ga beginnen met jouw beelden.'}
+    return {'url': links[0], 'text': "Okay, I’ll get started with your footage and look for the original sound." if english else
+            'Oké, is goed. Ik ga beginnen met jouw beelden en zoek de originele sound erbij.'}
 
 
 def draft(tid, url):
@@ -64,7 +64,7 @@ def draft(tid, url):
             'payload': {'title': title, 'format': 'reel', 'mode': 'remake'}}
     item = {'id': iid, 'title': title, 'kind': 'reel', 'status': 'queued', 'log': [],
             'request': {'mode': 'remake', 'format': 'reel', 'urls': [url], 'text': '', 'effect': None,
-                        'visual_only': True, 'posh': {'thread': tid, 'card': cid}}}
+                        'posh': {'thread': tid, 'card': cid}}}
     return card, item
 
 
@@ -80,3 +80,23 @@ def status_hint(item):
     if 'je library' in error.lower():
         return 'Upload eerst een video in Library en probeer opnieuw in Studio.'
     return 'Het maken is gestopt. Open het concept in Studio voor details en probeer het opnieuw.'
+
+
+def audio_state(item):
+    """Live preview state, not the sound choice stored on the historical card."""
+    req = item.get('request') or {}
+    if req.get('mode') != 'remake' or not req.get('posh'):
+        return None
+    music = item.get('sound') if 'sound' in req else (item.get('ref') or {}).get('music')
+    if item.get('status') in ('queued', 'working', 'rendering'):
+        state = 'pending'
+    elif item.get('status') != 'ready':
+        state = 'unavailable'
+    elif (item.get('outputs') or {}).get('preview'):
+        state = 'available'
+    elif 'sound' in req and not item.get('sound'):
+        state = 'off'
+    else:
+        state = 'unavailable'
+    return {'state': state, 'music': music, 'retry': state == 'unavailable' and item.get('status') == 'ready'
+            and bool(item.get('plan')) and 'sound' not in req}

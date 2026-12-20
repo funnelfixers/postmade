@@ -207,7 +207,13 @@ function poshCard(c, old) {
   let foot;
   if (c.status === 'created' && it) {
     const st = it.hint || (p.mode === 'remake' && it.status === 'working' ? 'Making your reel…' : P_STATE[it.status] || it.status);
-    foot = (c.sound ? `<p class="pc-auto">♪ ${esc(c.sound.song || 'Original audio')}${c.sound.artist ? ' · ' + esc(c.sound.artist) : ''}</p>` : (p.format === 'reel' ? '<p class="pc-auto">No music</p>' : '')) + `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
+    const sa = it.source_audio;
+    const label = sa ? (sa.state === 'pending' ? 'Finding original sound…' :
+      sa.state === 'available' ? '♪ ' + (sa.music?.song || 'Original audio') + (sa.music?.artist ? ' · ' + sa.music.artist : '') :
+      sa.state === 'off' ? 'No music' : 'Original audio unavailable · add in Instagram') :
+      (c.sound ? '♪ ' + (c.sound.song || 'Original audio') + (c.sound.artist ? ' · ' + c.sound.artist : '') : p.format === 'reel' ? 'No music' : '');
+    foot = (label ? `<p class="pc-auto">${esc(label)}</p>` : '') + `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
+    if (sa?.retry) foot += `<button class="btn small ghost" type="button" data-remake-sound="${esc(it.id)}">Retry original sound</button>`;
   } else if (c.status === 'created') foot = '<p class="hint">This post was deleted.</p>';
   else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button" ${(c.coverage || []).some(s => !s.ready) ? 'disabled' : ''}>${p.format === 'carousel' ? 'Create draft' : 'Choose sound & create'}</button>`;
   if (p.mode === 'remake') return `<article class="posh-card">
@@ -253,6 +259,11 @@ function poshRender(scroll) {
   log.querySelectorAll('[data-knowledge]').forEach(b => b.onclick = () => tab('knowledge'));
   log.querySelectorAll('[data-shot-card]').forEach(b => b.onclick = () => poshShotPicker(b.dataset.shotCard, Number(b.dataset.shotIndex)));
   log.querySelectorAll('[data-story]').forEach(b => b.onclick = () => poshSaveStory(b.dataset.story, b));
+  log.querySelectorAll('[data-remake-sound]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await post(`/api/items/${b.dataset.remakeSound}/relook`); await poshLoad(); loadItems(); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  });
   log.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openItem(b.dataset.open));
   log.querySelector('[data-retry]')?.addEventListener('click', poshRetry);
   log.querySelector('[data-cancel]')?.addEventListener('click', poshCancel);
