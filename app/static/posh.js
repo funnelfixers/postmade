@@ -5,6 +5,7 @@ const POSH_START = [
   {t: 'What should I post today?', d: 'Ideas from your week, pillars and what works'},
   {t: 'I want to make a reel about…', d: 'Tell the moment, Posh picks the clips', fill: true},
   {t: 'Let me tell you about my day', d: 'One braindump, several posts', fill: true},
+  {t: 'Log a project update…', d: 'Postmade, Pinscale, VYTL OS, Aivy or another project', fill: true},
   {t: 'My story', d: 'See and change how Posh tells your story', send: 'Laat mijn verhaal zien. Wat staat er nu over wie ik ben en wat ik wil aanbieden?'},
 ];
 const P_STATE = {queued: 'Queued', working: 'Writing…', rendering: 'Editing…', ready: 'Ready', error: 'Something went wrong'};
@@ -52,7 +53,7 @@ async function poshLoad() {
 
 function poshSchedule() {
   clearTimeout(POSH.poll);
-  const busy = (POSH.t?.messages || []).some(m => (m.cards || []).some(c => c.item && BUSY.includes(c.item.status)));
+  const busy = (POSH.t?.messages || []).some(m => (m.cards || []).some(c => (c.item && BUSY.includes(c.item.status)) || (c.status === 'proposed' && (c.coverage || []).some(s => s.clip_id && !s.ready && ['queued','working','analysing','processing','converting','uploading'].includes(s.status)))));
   if (busy) POSH.poll = setTimeout(() => { if (!$('#tab-posh').classList.contains('hidden') && !POSH.busy) poshLoad(); else poshSchedule(); }, 5000);
 }
 
@@ -128,7 +129,74 @@ async function poshSaveStory(cid, btn) {
   poshRender();
 }
 
+function poshProject(c) {
+  const p = c.payload || {};
+  return `<article class="posh-card story">
+    <div class="pc-top"><span class="pc-kind">Project update</span><span class="pc-pill">${esc(p.stage)}</span></div>
+    <h3>${esc(p.project)}</h3><p class="pc-story">${esc(p.text)}</p>
+    ${c.status === 'saved' ? `<p class="pc-auto">Saved in Knowledge Bank · ${c.shared ? 'Available for content' : 'Private'}</p><button class="btn small ghost" data-knowledge>View notes</button>` :
+      `<div class="row"><button class="btn primary" type="button" data-project-save="${esc(c.id)}" data-share="yes">Save for content</button><button class="btn ghost" type="button" data-project-save="${esc(c.id)}" data-share="no">Save privately</button></div><p class="pc-auto">Review the summary before saving. Only shared notes inform future content.</p>`}
+  </article>`;
+}
+
+async function poshSaveProject(btn) {
+  const tid = POSH.id;
+  btn.disabled = true;
+  try {
+    const t = await post(`/api/posh/threads/${tid}/cards/${btn.dataset.projectSave}/save-project`, {use_for_content: btn.dataset.share === 'yes'});
+    if (POSH.id === tid) { POSH.t = t; poshRender(); }
+    toast('Project update saved');
+  } catch (e) { toast(e.message); btn.disabled = false; }
+}
+
+function poshShots(c) {
+  const shots = c.coverage || [];
+  if (!shots.length || c.status !== 'proposed') return '';
+  return `<div class="pc-shotlist"><b>Shotlist · ${shots.filter(s => s.ready).length}/${shots.length} ready</b>${shots.map(s => `
+    <div style="margin:10px 0">
+      <p class="pc-why">${s.ready ? '✓ ' : ''}${esc(s.instruction)}</p>
+      ${s.clip_id && !s.ready ? '<p class="pc-auto">Clip processing or unavailable. You can replace it.</p>' : ''}
+      <button class="btn small ghost" type="button" data-shot-card="${esc(c.id)}" data-shot-index="${s.index}">${s.clip_id ? 'Replace clip' : 'Choose or upload clip'}</button>
+    </div>`).join('')}</div>`;
+}
+
+async function poshShotPicker(cid, index) {
+  const tid = POSH.id, sh = $('#poshSheet');
+  const card = (POSH.t?.messages || []).flatMap(m => m.cards || []).find(c => c.id === cid);
+  const shot = card?.coverage?.find(s => s.index === index);
+  if (!shot) return;
+  sh.innerHTML = `<header class="sheet-top"><button class="back" data-close>←</button><h2>Required shot</h2></header>
+    <div class="sheet-body"><p>${esc(shot.instruction)}</p><p class="hint">Only select footage that shows this exact shot and is safe to share.</p>
+    <label class="btn primary">Upload video<input type="file" accept="video/*" data-shot-upload style="display:none"></label>
+    <p class="hint" data-progress></p><div data-video-list>Loading videos…</div></div>`;
+  sh.classList.remove('hidden');
+  sh.querySelector('[data-close]').onclick = () => sh.classList.add('hidden');
+  const attach = async id => {
+    const t = await post(`/api/posh/threads/${tid}/cards/${cid}/attach-shot`, {index, clip_id:id});
+    if (POSH.id === tid) { POSH.t = t; poshRender(); poshSchedule(); }
+    sh.classList.add('hidden');
+  };
+  sh.querySelector('[data-shot-upload]').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    e.target.disabled = true;
+    const progress = sh.querySelector('[data-progress]');
+    try { const id = await uploadFile(f, shot.instruction, pct => progress.textContent = `Uploading… ${pct}%`); await attach(id); }
+    catch (err) { progress.textContent = err.message; e.target.disabled = false; }
+  };
+  try {
+    const list = await api('/api/library');
+    const vids = list.filter(c => c.kind === 'video' && c.url && c.status === 'ready');
+    const root = sh.querySelector('[data-video-list]');
+    root.innerHTML = vids.length ? vids.map(c => `<button class="posh-made" type="button" data-pick-shot="${esc(c.id)}">${c.thumb ? `<i style="background-image:url('${esc(c.thumb)}')"></i>` : ''}<span><b>${esc((c.note || c.desc || c.name || 'Video').slice(0,100))}</b><small>${Math.round(c.dur || 0)}s</small></span><em>Select</em></button>`).join('') : '<p class="hint">No ready videos yet. Upload one above.</p>';
+    root.querySelectorAll('[data-pick-shot]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await attach(b.dataset.pickShot); } catch (err) { toast(err.message); b.disabled = false; }
+    });
+  } catch (e) { const root = sh.querySelector('[data-video-list]'); if(root) root.textContent=e.message; }
+}
+
 function poshCard(c, old) {
+  if (c.type === 'project') return poshProject(c);
   if (c.type === 'story') return poshStory(c);
   const p = c.payload || {}, it = c.item;
   if (old && c.status === 'proposed') return `<details class="posh-old"><summary>Earlier proposal · ${esc(p.title)}</summary>${poshCard(c, false)}</details>`;
@@ -139,13 +207,14 @@ function poshCard(c, old) {
     const st = P_STATE[it.status] || it.status;
     foot = (c.sound ? `<p class="pc-auto">♪ ${esc(c.sound.song || 'Original audio')}${c.sound.artist ? ' · ' + esc(c.sound.artist) : ''}</p>` : (p.format === 'reel' ? '<p class="pc-auto">No music</p>' : '')) + `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
   } else if (c.status === 'created') foot = '<p class="hint">This post was deleted.</p>';
-  else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button">${p.format === 'carousel' ? 'Create draft' : 'Choose sound & create'}</button>`;
+  else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button" ${(c.coverage || []).some(s => !s.ready) ? 'disabled' : ''}>${p.format === 'carousel' ? 'Create draft' : 'Choose sound & create'}</button>`;
   return `<article class="posh-card">
     <div class="pc-top"><span class="pc-kind">${p.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${p.pillar ? `<span class="pc-pill">${esc(p.pillar)}</span>` : ''}</div>
     <h3>${esc(p.title)}</h3>
     ${p.hook ? `<p class="pc-hook">${lime(p.hook)}</p>` : ''}
     ${p.why ? `<p class="pc-why">${esc(p.why)}</p>` : ''}
     ${clips ? `<div class="pc-clips" aria-label="${(c.clips || []).length} clips">${clips}</div>` : p.format === 'reel' ? '<p class="pc-auto">Clips: Posh picks from your library</p>' : ''}
+    ${poshShots(c)}
     ${foot}
   </article>`;
 }
@@ -174,6 +243,9 @@ function poshRender(scroll) {
   });
   log.querySelector('[data-manual]')?.addEventListener('click', () => tab('make'));
   log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshPickSound(b.dataset.create, b));
+  log.querySelectorAll('[data-project-save]').forEach(b => b.onclick = () => poshSaveProject(b));
+  log.querySelectorAll('[data-knowledge]').forEach(b => b.onclick = () => tab('knowledge'));
+  log.querySelectorAll('[data-shot-card]').forEach(b => b.onclick = () => poshShotPicker(b.dataset.shotCard, Number(b.dataset.shotIndex)));
   log.querySelectorAll('[data-story]').forEach(b => b.onclick = () => poshSaveStory(b.dataset.story, b));
   log.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openItem(b.dataset.open));
   log.querySelector('[data-retry]')?.addEventListener('click', poshRetry);
