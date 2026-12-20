@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, daily
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -1385,6 +1385,50 @@ async def posh_create(tid: str, cid: str, req: Request):
         memory.suggest_later('\n'.join(said[-8:]))
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
+# ---------- daily editorial routine ----------
+@app.get('/api/daily')
+def daily_view():
+    _posh_on(); return JSONResponse(daily.view(), headers=NO_STORE)
+
+@app.put('/api/daily/settings')
+async def daily_settings(req: Request):
+    _posh_on()
+    try: daily.configure(await req.json())
+    except ValueError as e: raise HTTPException(422,str(e))
+    return JSONResponse(daily.view(),headers=NO_STORE)
+
+@app.post('/api/daily/run')
+async def daily_run(req: Request):
+    _posh_on()
+    b=await req.json()
+    try: daily.request(retry=isinstance(b,dict) and b.get('retry') is True)
+    except ValueError as e: raise HTTPException(409,str(e))
+    return JSONResponse(daily.view(),headers=NO_STORE)
+
+@app.post('/api/daily/{run_id}/attach')
+async def daily_attach(run_id: str, req: Request):
+    _posh_on(); b=await req.json()
+    if not isinstance(b,dict): raise HTTPException(422,'Invalid shot.')
+    try: daily.attach(run_id,b.get('index'),b.get('clip_id'))
+    except ValueError as e: raise HTTPException(409,str(e))
+    return JSONResponse(daily.view(),headers=NO_STORE)
+
+@app.post('/api/daily/{run_id}/action')
+async def daily_action(run_id: str, req: Request):
+    _posh_on(); b=await req.json()
+    if not isinstance(b,dict): raise HTTPException(422,'Invalid action.')
+    try: daily.action(run_id,b.get('action'),b.get('version'))
+    except ValueError as e: raise HTTPException(409,str(e))
+    return JSONResponse(daily.view(),headers=NO_STORE)
+
+@app.post('/api/daily/use')
+async def daily_use(req: Request):
+    _posh_on(); b=await req.json()
+    if not isinstance(b,dict): raise HTTPException(422,'Choose a Reel.')
+    try: daily.use(b.get('item_id'))
+    except ValueError as e: raise HTTPException(409,str(e))
+    return JSONResponse(daily.view(),headers=NO_STORE)
+
 # ---------- app ----------
 @app.on_event('startup')
 def _start():
@@ -1395,7 +1439,7 @@ def _start():
             except OSError: pass
     import threading
     threading.Thread(target=storage.check_bucket, daemon=True).start()
-    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending()
+    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); daily.start()
     from . import diag; diag.start()   # one-off playback measurements in the deploy logs
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
         from .engine import look
