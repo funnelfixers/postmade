@@ -457,7 +457,7 @@ def native_fps(clip):
     except OSError: pass
     return nf
 
-BASE_V = 5     # bump when the way shots are cut changes, so old bases are not reused
+BASE_V = 6     # bump when the way shots are cut changes, so old bases are not reused
 # retro camera finish (v2 house look): red and blue a few pixels apart, the colour fringe of a cheap plastic lens. Applied
 # after the text, so the words get the same fringe as the picture (as if filmed through the same lens).
 # The finished reel is what gets downloaded and posted, so it is encoded for quality, not size: constant quality (crf 17) instead of
@@ -530,7 +530,13 @@ def _keep_master(src, start, need, length):
         a = a[:a.size // (w * h) * w * h].reshape(-1, h, w).astype(np.float32)
         if not len(a): return None
         d = np.concatenate([[255.0], np.abs(np.diff(a, axis=0)).mean(axis=(1, 2))])
-        new = [i for i, x in enumerate(_dups(d)) if not x]
+        dup = _dups(d)
+        # the repeats fps=30 adds are bit-identical copies, so their change is exactly 0. In a slow shot (a gentle pan, little
+        # light) the real change between pictures is under _dups' floor and none were found: every 5th frame stood still
+        # (2026-12-19, a new 4K clip after an editor swap: 26 hitches). Not in a shot where most frames are identical (a still).
+        same = d < 0.01
+        if same.mean() < 0.7: dup = dup | same
+        new = [i for i, x in enumerate(dup) if not x]
         if len(new) >= need: return new[:need], length
         if len(a) < int(length * SRC_FPS) - 2: return (new or [0]), length   # the clip ends here: the last picture is held
         length *= 1.6

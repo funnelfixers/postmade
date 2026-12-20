@@ -73,5 +73,34 @@ class MasterFreeze(unittest.TestCase):
             _db.delete('library', 'freeze-test2')
 
 
+    def test_slow_pan_master(self):
+        """A slow 24 fps shot (a gentle pan): the change between pictures is under the repeat detector's floor, so the copies
+        fps=30 adds were kept and every 5th frame stood still (2026-12-19: 26 hitches in one shot). Before the fix: 42 repeats."""
+        from app import config, db, media, storage
+        from app.engine import render
+        td = tempfile.mkdtemp()
+        try:
+            master = os.path.join(td, 'pan.mp4')
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'gradients=s=600x900:speed=0.002:seed=4,format=yuv420p',
+                            '-vf', "noise=alls=3:allf=t,crop=360:640:x='t*4':y='t*2'", '-r', '24', '-t', '9',
+                            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '18', master], check=True)
+            cid = 'freeze-test3'; dst = os.path.join(config.LIB, cid + '.mp4')
+            media.normalize(master, dst, proxy=True)
+            db.put('library', cid, {'kind': 'video', 'status': 'ready', 'file': dst, 'original': {
+                'backend': 'local', 'path': master, 'bytes': os.path.getsize(master), 'info': media.video_info(master), 'sha256': 'x'}})
+            out = os.path.join(td, 'shot.mp4')
+            with storage.original(dst) as m:
+                render._render_shot({'clip': dst, 'start': 1.03, 't0': 0, 't1': 120 / 24}, 120, 180, 320, 24, out, m)
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-i', out, '-vf', 'format=gray', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'],
+                               capture_output=True)
+            a = np.frombuffer(r.stdout, np.uint8).reshape(-1, 320, 180).astype(np.float32)
+            self.assertEqual(len(a), 120)
+            self.assertEqual(list(np.where(np.abs(np.diff(a, axis=0)).mean(axis=(1, 2)) < 0.05)[0] + 1), [])
+        finally:
+            shutil.rmtree(td, ignore_errors=True)
+            from app import db as _db
+            _db.delete('library', 'freeze-test3')
+
+
 if __name__ == '__main__':
     unittest.main()
