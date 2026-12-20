@@ -756,7 +756,10 @@ def engine_plan(it):
                 c = next((x for x in (_clip(v['id']) for v in planner.catalog() if v.get('type') != 'photo' and v['id'] not in inplan) if x), None) \
                     or next((x for x in (_clip(y.get('clip_id')) for y in raw[i + 1:] + raw[:i][::-1]) if x and x.get('kind') != 'photo'), None)
                 if not c: continue
-                s = dict(s, start=0.0); print(f'engine_plan: clip {s.get("clip_id")} gone, shot {s.get("t0")} uses {c["id"]}', flush=True)
+                print(f'engine_plan: clip {s.get("clip_id")} gone, shot {s.get("t0")} uses {c["id"]}', flush=True)
+                # Keep the saved editor plan consistent with the rendered replacement.
+                s.update(clip_id=c['id'], start=0.0)
+                s.pop('sync', None)
             t0 = 0.0 if not shots else shots[-1]['t1']; t1 = dur if i == len(raw) - 1 else min(dur, float(s['t1']))
             if t0 >= dur - 0.03:   # shots past the reel's end (a silhouette remake had 8.3s of shots on a 6.9s reel: 249 frames instead of 206, sound gone at the end)
                 print(f'engine_plan: {len(raw) - i} shots after the end ({dur}s) left out', flush=True); break
@@ -875,9 +878,35 @@ def mux_music_preview(video, audio, dst):
     return False
 
 
-def _repair_moments(it, ep, check, attempt):
-    """Move only a failed shot within its own source. Never undo a manual trim
-    or import footage from outside the selection to force a check to pass."""
+def _replace_repeat(it, ep, shot, count):
+    """Last resort for a repeated, frozen source in an automatic montage.
+    Keep the full set of footage, using a moving interval of another clip
+    already in the plan. Explicit selections and unique shots are protected.
+    """
+    shots = it['plan']['shots']
+    if (it.get('request') or {}).get('footage_ids'): return False
+    if sum(s['clip_id'] == shot['clip_id'] for s in shots) < 2: return False
+    i = shots.index(shot)
+    nearby = {s['clip_id'] for s in shots[max(0,i-1):i+2]}
+    for alt, eng in zip(shots, ep['shots']):
+        if alt['clip_id'] in nearby or alt.get('sync'): continue
+        c = _clip(alt['clip_id'])
+        if not c: continue
+        other = dict(eng, speed=shot.get('speed'))
+        last = float(c['dur']) - render._src_need(other, count)/24 - .3
+        if last < .2: continue
+        avoid = [x['start'] for x in ep['shots'] if x['clip'] == eng['clip']]
+        st = render.moving_start(other, count, last, avoid)
+        if st is None: continue
+        for key in FRAMING: shot.pop(key, None)
+        shot.update(clip_id=alt['clip_id'], start=round(st,3))
+        print(f"Replaced frozen repeated shot at {shot['t0']}s with another planned clip", flush=True)
+        return True
+    return False
+
+
+def _repair_moments(it, ep, check, attempt, tried):
+    """Repair failed shots without importing footage or moving cut points."""
     fps = ep['fps']
     faults = {round(t*fps) for t in check['unseen'] + check['hitch_at']}
     changed = False
@@ -890,7 +919,15 @@ def _repair_moments(it, ep, check, attempt):
         if not c: continue
         last = max(0., float(c['dur']) - render._src_need(e, b-a)/24 - .25)
         start = float(e['start'])
-        target = (last if start < last/2 else 0.) if attempt == 1 else last/2
+        tried.setdefault(a, []).append(start)
+        target = None
+        if any(a < f < b for f in faults):
+            target = render.moving_start(e, b-a, last, tried[a])
+            if (target is None or attempt == 2) and _replace_repeat(it, ep, s, b-a):
+                changed = True
+                continue
+        if target is None:
+            target = (last if start < last/2 else 0.) if attempt == 1 else last/2
         if abs(target-start) < .04: continue
         s['start'] = round(target, 3)
         changed = True
@@ -918,6 +955,7 @@ def checked_base(it, ep, version, relook):
         not it.get('custom_timing') and not plan.get('narration')
         and plan.get('template') != 'talkinghead' and not any(s.get('sync') for s in ep['shots'])
         and (not it.get('edited') or plan.get('beat_v')))
+    tried = {}
     for attempt in range(3):
         base = ensure_base(it['id'], ep)
         path = base
@@ -930,7 +968,7 @@ def checked_base(it, ep, version, relook):
         # Custom timelines can deliberately split a continuous clip. Report
         # their measurements without moving the editor's chosen in-points.
         if not locked: break
-        if relook or attempt == 2 or not _repair_moments(it, ep, check, attempt+1):
+        if relook or attempt == 2 or not _repair_moments(it, ep, check, attempt+1, tried):
             where = sorted(check['unseen'] + check['hitch_at'])[0]
             raise RuntimeError(f'Could not verify the cut or movement at {where:.2f}s. Choose another clip or moment there.')
         log(it['id'], 'Repairing a cut or repeated frames and checking again')
@@ -1176,13 +1214,14 @@ def start():
     for it in db.all('items'):
         try:
             if time.time() - it.get('updated', 0) >= 86400: continue
-            if (it.get('status') == 'error' and it.get('error') == 'The export lost frames. Retry the render.'
+            if (it.get('status') == 'error' and (it.get('error') or '').startswith(
+                    ('The export lost frames.', 'Could not verify the cut or movement'))
                     and not it.get('archived') and not (it.get('publish') or {}).get('status')
                     and db.get('timing_backup', it['id'])
-                    and db.insert_once('export_clock_repair', it['id'], {'version': it['version']})):
+                    and db.insert_once('moving_window_repair', it['id'], {'version': it['version']})):
                 action, args = studio.resume(it)
                 enqueue(action, it['id'], **args)
-                print('Retrying fractional frame export ' + it['id'], flush=True)
+                print('Retrying verified export ' + it['id'], flush=True)
                 continue
             prefix = timing.legacy_beat_prefix(it)
             if prefix or timing.legacy_drift(it):

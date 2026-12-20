@@ -165,3 +165,44 @@ class Cuts(unittest.TestCase):
                 render.render_reel(ep,out,audio=track,W=108,H=192,base=base)
                 diag.verify_export(out,ep)
                 self.assertEqual(diag.frame_scores(out)[0].size,31)
+
+    def test_motion_repair_skips_static_head_middle_and_tail(self):
+        import numpy as np
+        d = np.zeros(1800)
+        d[300:390] = 4.
+        d[310:390:5] = .01
+        s = dict(clip='proxy',start=22.,speed=2)
+        with patch.object(render,'motion',return_value=d):
+            start = render.moving_start(s,14,57,[22.,0.,28.5])
+            self.assertTrue(9.9 <= start < 13.,start)
+            self.assertNotEqual(start,render.moving_start(s,14,57,[start]))
+            d[:] = 0.
+            self.assertIsNone(render.moving_start(s,14,57))
+
+    def test_missing_clip_resolved_in_saved_plan_not_only_in_export(self):
+        it = fixture([.5],1)
+        p = it['plan']
+        timing.conform(p,it['ref'],jobs._split_shots)
+        def clip(cid):
+            return dict(id=cid,kind='video',file=f'{cid}.mp4',dur=8.,w=1080,h=1920) if cid != '0' else None
+        with patch.object(jobs,'_clip',side_effect=clip), patch.object(jobs.planner,'catalog',return_value=[dict(id='new')]), patch.object(render,'reel_fps',return_value=30):
+            ep = jobs.engine_plan(it)
+        self.assertEqual(p['shots'][0]['clip_id'],'new')
+        self.assertEqual(ep['shots'][0]['clip'],'new.mp4')
+        self.assertEqual(ep['shots'][0]['t1'],.5)
+
+    def test_static_repeat_fallback_preserves_selection(self):
+        it = fixture([.2,.4,.6,.8],1)
+        shots = it['plan']['shots']
+        shots[-1]['clip_id'] = shots[0]['clip_id']
+        ep = dict(shots=[dict(s,clip=s['clip_id']+'.mp4') for s in shots])
+        selected = {s['clip_id'] for s in shots}
+        with patch.object(jobs,'_clip',return_value=dict(dur=6)),patch.object(render,'moving_start',return_value=1.5):
+            it['request']['footage_ids'] = list(selected)
+            self.assertFalse(jobs._replace_repeat(it,ep,shots[-1],6))
+            it['request'].pop('footage_ids')
+            self.assertFalse(jobs._replace_repeat(it,ep,shots[1],6))
+            self.assertTrue(jobs._replace_repeat(it,ep,shots[-1],6))
+            self.assertEqual(selected,{s['clip_id'] for s in shots})
+            self.assertEqual(shots[-1]['t0'],.8)
+            self.assertNotEqual(shots[-1]['clip_id'],shots[-2]['clip_id'])

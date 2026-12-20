@@ -544,6 +544,32 @@ def _keep_master(src, start, need, length):
         length *= 1.6
     return (new or [0]), length
 
+def moving_start(shot, count, last, avoid=()):
+    """Rank real moving stretches of the proxy for a failed shot.
+
+    Ignore phone frame repeats, prefer consistent activity over isolated
+    jumps, and reserve enough footage for the requested speed.
+    """
+    d = motion(shot['clip'])
+    need = max(3, _src_need(shot, count))
+    if len(d) < need: return None
+    limit = min(int(last*SRC_FPS), len(d)-need)
+    # Search a fixed number of candidate windows, even for long uploads.
+    best, choice = None, None
+    for start in range(0, limit+1, max(2,limit//240)):
+        t = start / SRC_FPS
+        if any(abs(t - a) < .15 for a in avoid): continue
+        w = d[start+1:start+1+int(need*1.35)]
+        moving = w[w > .25][:need]
+        if len(moving) < need*.7: continue
+        low, med, high = np.percentile(moving, [20,50,80])
+        score = (len(moving) >= need-1, min(1.,low/max(.3,high)*2),
+                 min(7.,med), -abs(t-shot['start']))
+        if best is None or score > best:
+            best, choice = score, t
+    return choice
+
+
 def steady(clip, t, ln):
     """How well the stretch of a clip from t (ln seconds on screen) plays: the share of its stored frames that are new pictures.
     About 0.8 for a 24 fps clip stored at 30, 1.0 for 30 fps and for a tripod shot, under 0.6 where the phone dropped frames in
