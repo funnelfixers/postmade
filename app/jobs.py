@@ -1176,15 +1176,19 @@ def start():
     for it in db.all('items'):
         try:
             if time.time() - it.get('updated', 0) >= 86400: continue
+            if (it.get('status') == 'error' and it.get('error') == 'The export lost frames. Retry the render.'
+                    and not it.get('archived') and not (it.get('publish') or {}).get('status')
+                    and db.get('timing_backup', it['id'])
+                    and db.insert_once('export_clock_repair', it['id'], {'version': it['version']})):
+                action, args = studio.resume(it)
+                enqueue(action, it['id'], **args)
+                print('Retrying fractional frame export ' + it['id'], flush=True)
+                continue
             prefix = timing.legacy_beat_prefix(it)
-            # One retry of an interrupted legacy repair with the new motion pass.
-            retry = (it.get('status') == 'error' and (it.get('error') or '').startswith('Could not verify the cut')
-                     and db.get('timing_backup', it['id']) and timing.legacy_drift(dict(it, status='ready')))
-            if prefix or retry or timing.legacy_drift(it):
-                db.insert_once('timing_backup', it['id'], {'item': it})
-                if db.insert_once('motion_repair', it['id'], {'version': it['version']}):
+            if prefix or timing.legacy_drift(it):
+                if db.insert_once('timing_backup', it['id'], {'item': it}):
                     enqueue('render', it['id'], beat_prefix=prefix)
-                    print('Queued motion repair ' + it['id'], flush=True)
+                    print('Queued legacy cut repair ' + it['id'], flush=True)
         except Exception: traceback.print_exc()
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=worker, args=(IQ,), daemon=True).start()

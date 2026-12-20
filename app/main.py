@@ -1455,7 +1455,6 @@ def _start():
     import threading
     threading.Thread(target=storage.check_bucket, daemon=True).start()
     jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); daily.start()
-    from . import diag; diag.start()   # one-off playback measurements in the deploy logs
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
         from .engine import look
         for st in [look.style_key()] + [k for k in look.STYLES if k != look.style_key()]:   # every style, the saved one first

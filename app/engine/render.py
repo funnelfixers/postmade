@@ -1019,9 +1019,13 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         gr = max(0, round(4 * look.grain())) if look.ON else 4   # grain: style x Grain slider on Merk
         if (plan.get('reel_style') or {}).get('grade') == 'original': graph.append('[w]null[vout]')
         else: graph.append(f'[w]{retro_vf()}' + (f'noise=c0s={gr}:c0f=t' if gr else 'null') + '[vout]')
-        cmd += ['-f', 'lavfi', '-t', str(dur), '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
+        # The video owns the clock. -shortest on millisecond audio durations
+        # can discard the last video frame (e.g. 1.033 s -> 30 instead of 31).
+        length = f'{N/fps:.9f}'
+        cmd += ['-f', 'lavfi', '-t', length, '-i', 'anullsrc=r=44100:cl=stereo'] if not audio else ['-i', audio]
         cmd += ['-filter_complex_threads', '2', '-filter_complex', ';'.join(graph), '-map', '[vout]', '-map', f'{k}:a', '-r', str(fps),
-                *FINAL_X264, '-pix_fmt', 'yuv420p', *BT709, '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', out]
+                *FINAL_X264, '-pix_fmt', 'yuv420p', *BT709, '-af', f'apad,atrim=duration={length}',
+                '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0 or not os.path.exists(out): raise RuntimeError(_ff_error('ffmpeg tekst', r))
     try:

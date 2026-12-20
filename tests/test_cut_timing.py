@@ -152,3 +152,16 @@ class Cuts(unittest.TestCase):
                 c = diag.measure(path,dict(id='test',kind='reel',plan=ep),ep,1)
                 self.assertTrue(c['ok'],c)
                 self.assertEqual(c['frames'],30)
+
+    def test_fractional_duration_and_short_voice_track(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = os.path.join(td,'base.mp4')
+            out = os.path.join(td,'final.mp4')
+            voice = os.path.join(td,'voice.wav')
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=108x192:r=30','-frames:v','31',base],check=True)
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','sine=frequency=300:duration=0.4',voice],check=True)
+            ep = dict(dur=1.033,fps=30,blocks=[],shots=[dict(t0=0,t1=1.033)],reel_style={'grade':'original'})
+            for track in (None,voice):
+                render.render_reel(ep,out,audio=track,W=108,H=192,base=base)
+                diag.verify_export(out,ep)
+                self.assertEqual(diag.frame_scores(out)[0].size,31)
