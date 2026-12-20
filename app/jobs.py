@@ -15,7 +15,51 @@ def brand():
         env = os.environ.get('BRAND_JSON')   # private brand profile lives in a Railway variable, not in the (public) repo
         b = json.loads(env) if env else json.load(open(os.path.join(os.path.dirname(__file__), 'brand_seed.json')))
         db.put('settings', 'brand', b)
+    # One-time upgrade. Preserve the complete prior profile for recovery and
+    # retain every unmodified field (including private facts, look and voice).
+    if not b.get('content_strategy_v2'):
+        with _brand_upgrade_lock:
+            b = db.get('settings', 'brand') or b
+            if not b.get('content_strategy_v2'):
+                if not db.get('settings', 'brand_before_strategy_v2'):
+                    db.put('settings', 'brand_before_strategy_v2', {'profile': dict(b)})
+                b = {**b, **_strategy_v2_fields(), 'content_strategy_v2': True}
+                from . import brand_dna
+                brand_dna.validate(b)
+                b = db.put('settings', 'brand', b)
+                print('Brand strategy v2 applied; prior profile saved', flush=True)
     return b
+
+
+_brand_upgrade_lock = threading.RLock()
+
+
+def _strategy_v2_fields():
+    """Editorial direction shared by the existing planner and Ask Posh."""
+    return {
+        'positioning': 'Building cool things with AI. Documenting the journey.',
+        'concept': ('A modern builder documenting real projects and entrepreneurial life. '
+                    'Build a community of curious, ambitious, like-minded people who enjoy creating together. '
+                    'VYTL is a long-term direction, never a compulsory reference.'),
+        'audience': ('Curious builders, founders and creators who want more control over their time '
+                     'and enjoy building things together.'),
+        'lang': 'English',
+        'tone': ('First person, conversational, curious, understated and ambitious. Use concrete details '
+                 'from real updates. Show one experiment, decision, trade-off or result. '
+                 'Avoid guru language, generic motivational quotes, invented wins and hype. '
+                 'Never claim a feature works unless supported by supplied facts or actual footage. '
+                 'Respect the creator’s specific brief and creative freedom.'),
+        'mix': '70% The Build\n20% The Journey\n10% Creative Experiments',
+        'pillars': ('THE BUILD: one real problem, AI-powered product or feature, and a tangible result. '
+                    'Lead with the result or problem, show actual product footage where available. '
+                    'If key footage or evidence is missing, ask for it; do not imply generic laptop footage proves a feature.\n'
+                    'THE JOURNEY: tell one real personal moment, choice, setback or lesson from building a life and business. '
+                    'Use personal B-roll or an authentic voice; avoid abstract motivational filler.\n'
+                    'CREATIVE EXPERIMENTS: free creative space with no required script.\n'
+                    'These are subject categories, not creation methods. A reference-inspired remix, a Posh idea '
+                    'or a manual creation can belong to any category. Classify each by its actual subject once. '
+                    'Use the mix only for open suggestions. Honor user-selected footage and explicit briefs.'),
+    }
 
 def log(item_id, msg):
     it = db.get('items', item_id) or {}
