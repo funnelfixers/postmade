@@ -891,7 +891,7 @@ async def edit_item(iid: str, req: Request):
                 arr[i]['lines'] = [l for l in lines if l.strip()]
                 if len(arr[i].get('ls') or []) != len(arr[i]['lines']): arr[i].pop('ls', None)   # row sizes only fit the same rows
         for i, y in enumerate(b.get('ys', [])):
-            if i < len(arr): arr[i]['y'] = y
+            if i < len(arr): arr[i]['y'] = 0.5 if y is None and it['kind'] == 'reel' else y
         if 'text_size' in b: p['text_size'] = b['text_size']
         upd['plan'] = p
     voice.learn(db.update('items', iid, **upd))
@@ -953,7 +953,7 @@ async def edit_timeline(iid: str, req: Request):
         lines = [l for l in (x.get('lines') or []) if l.strip()]
         t0 = max(0.0, min(dur, float(x.get('t0', 0)))); t1 = max(0.0, min(dur, float(x.get('t1', dur))))
         if not lines or t1 - t0 < 0.1: continue
-        bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': x.get('y')}
+        bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': 0.5 if x.get('y') is None else x['y']}
         if x.get('size'): bl['size'] = x['size']
         if isinstance(x.get('reveal'), list) and len(x['reveal']) <= 100 and all(isinstance(v, (int, float)) and 0 <= v < 1 for v in x['reveal']): bl['reveal'] = sorted(x['reveal'])
         if isinstance(x.get('ls'), list) and len(x['ls']) == len(lines): bl['ls'] = x['ls']   # words in different sizes (remake)

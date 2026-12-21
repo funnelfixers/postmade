@@ -103,7 +103,7 @@ async function openEditor(it) {
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: ((i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)) || minShot(),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
-  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? null, size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
+  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
   $('#edFrame').dataset.reelFont = p.caption_style==='cinematic-bold'?'brand':(p.reel_style?.font || 'brand');
   $('#edFrame').classList.toggle('cinematic-bold', p.caption_style === 'cinematic-bold');
@@ -124,7 +124,7 @@ function edMusic() {
       if (ED.dirty) await put(`/api/items/${it.id}/timeline`, {timing_v: 2, render: false, text_size: ED.size,
         shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                     fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
       await put(`/api/items/${it.id}/sound`, {sound});
       ED.dirty = false; closeEditor(true);
       toast(!sound ? 'Rendering without music…' : p.template === 'talkinghead' || p.narration ? `Adding ${soundName(sound)} under your voice…` : `Cutting your reel on the beat of ${soundName(sound)}…`); refreshOpen(true);
@@ -155,7 +155,7 @@ async function saveEditor() {
     await put(`/api/items/${ED.it.id}/timeline`, {timing_v: 2, render: true, text_size: ED.size,
       shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                   fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
     ED.dirty = false; closeEditor(true); toast('Saving and rendering…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   ED.saving = false; undoState();
@@ -595,7 +595,7 @@ function tool(k) {
   }
   if (b) {
     if (k === 'edit') return openTextEd(i);
-    if (k === 'center') { edPush(); b.y = null; return drawText(); }
+    if (k === 'center') { edPush(); b.y = 0.5; return drawText(); }
     if (k === 'fx') { if (!fishOk(b)) return toast('Fisheye works with one text layer. Remove extra text layers first.'); edPush(); b.fx = b.fx ? null : 'fish'; drawTools(); return drawText(ED.T, true); }
     if (k === 'addl') return b.fx ? toast('Fisheye supports one text layer. Turn it off to add more text.') : askText('', lines => {   // one more text at the same moment, free to drag anywhere
       if (!lines.length) return;
@@ -789,8 +789,8 @@ $('#edText').addEventListener('pointerdown', e => {
     if (TPZ.pinched || ev.pointerId !== e.pointerId) return;
     if (!moved && Math.abs(ev.clientY - y0) < 5) return;
     if (!moved) { moved = true; edPush(); }
-    const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;   // snaps to the centre (= Auto)
-    b.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#edFrame').classList.toggle('snap', snapped); el.style.top = (b.y ?? 0.5) * 100 + '%';
+    const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;   // snaps to the fixed centre
+    b.y = snapped ? 0.5 : +clamp(y, 0.12, 0.88).toFixed(3); $('#edFrame').classList.toggle('snap', snapped); el.style.top = (b.y ?? 0.5) * 100 + '%';
   };
   const up = ev => {
     if (ev.pointerId !== e.pointerId) return;
@@ -822,7 +822,7 @@ function openTextEd(i) {
       if (!lines.length) return;
       edPush(); const pl = placeText(ED.T);
       if (!pl) { ED.hist.pop(); undoState(); return toast('No more room for text. Shorten another layer.'); }
-      const nb = {t0: pl[0], t1: pl[1], lines, y: null, size: null};
+      const nb = {t0: pl[0], t1: pl[1], lines, y: 0.5, size: null};
       ED.blocks.push(nb); ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(nb)}; redraw(); return edSeek(nb.t0 + 0.01);
     }
     edPush();
@@ -1239,7 +1239,7 @@ $('#cText').addEventListener('pointerdown', e => {
       el.style.left = s.x * 100 + '%'; el.style.top = s.y * 100 + '%'; return;
     }
     const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;
-    s.y = snapped ? null : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); el.style.top = (s.y ?? 0.5) * 100 + '%';
+    s.y = snapped ? 0.5 : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); el.style.top = (s.y ?? 0.5) * 100 + '%';
   };
   const up = ev => { if (ev.pointerId !== e.pointerId) return; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); $('#cFrame').classList.remove('snap');
     if (TPZ.pinched || moved) done(true); else { CS.moved = Date.now(); cTool('text'); } };

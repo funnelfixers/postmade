@@ -779,7 +779,7 @@ def engine_plan(it):
             shots.append(e)
         if not shots: raise RuntimeError('No usable clips in the plan')
         shots[-1]['t1'] = dur
-        blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': b.get('y'),
+        blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': 0.5 if it.get('edited') and b.get('y') is None else b.get('y'),
                    'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx'), 'reveal': b.get('reveal')} for b in p.get('blocks', []) if b.get('lines')]
         fps = render.reel_fps(shots)
         # A reel cut on an example's cuts plays at the example's frame rate, so every cut lands on its own frame. At 24 fps the
@@ -1021,7 +1021,7 @@ def do_render(item_id, relook=False, beat_prefix=None, **_):
             if th:
                 from . import talkinghead
                 p0 = it['plan']
-                if (p0.get('th') or {}).get('v', 1) < 2 and p0.get('blocks'):   # made before captions dodged a close-up face: one height again
+                if not it.get('edited') and (p0.get('th') or {}).get('v', 1) < 2 and p0.get('blocks'):   # made before captions dodged a close-up face: one height again
                     try:
                         y = talkinghead.caption_y(ep['shots'][0]['clip'], [s for s in p0['shots'] if s.get('sync')], 64)
                         for bl in p0['blocks']: bl['y'] = y

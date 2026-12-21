@@ -50,6 +50,33 @@ class Cuts(unittest.TestCase):
             self.assertEqual(client.put(url,json=body).status_code, 200)
             self.assertFalse(timing.reference_locked(get('items',iid)))
 
+    def test_editor_text_position_roundtrip(self):
+        it = fixture([], 2)
+        it['id'] = db.new_id()
+        iid = it['id']
+        it['plan']['shots'][0].update(t1=2)
+        db.put('items', iid, it)
+        self.addCleanup(db.delete, 'items', iid)
+        body = dict(shots=[dict(clip_id='clip', len=2)], timing_v=2,
+                    blocks=[dict(t0=0, t1=.4, lines=['CENTER'], y=.5),
+                            dict(t0=.4, t1=.8, lines=['LEGACY CENTER'], y=None),
+                            dict(t0=.8, t1=1.2, lines=['TOP'], y=.25),
+                            dict(t0=1.2, t1=2, lines=['BOTTOM'], y=.75)])
+        get = db.get
+        clip = dict(id='clip', status='ready', file='clip.mp4', dur=5, w=1080, h=1920)
+        with patch.object(config, 'APP_PASSWORD', ''), patch.object(jobs.voice, 'learn'), patch.object(db, 'get', side_effect=lambda coll,key: clip if coll=='library' else get(coll,key)):
+            r = TestClient(main.app).put(f'/api/items/{iid}/timeline', json=body)
+            self.assertEqual(r.status_code, 200, r.text)
+            saved = get('items', iid)
+            self.assertEqual([b['y'] for b in saved['plan']['blocks']], [.5,.5,.25,.75])
+            with patch.object(jobs, '_clip', return_value=clip), patch.object(render, 'reel_fps', return_value=30):
+                ep = jobs.engine_plan(saved)
+                self.assertEqual([b['y'] for b in ep['blocks']], [.5,.5,.25,.75])
+                saved['plan']['blocks'][0]['y'] = None
+                self.assertEqual(jobs.engine_plan(saved)['blocks'][0]['y'], .5)
+                saved['edited'] = False
+                self.assertIsNone(jobs.engine_plan(saved)['blocks'][0]['y'])
+
     def test_feedback_inserts_and_selected_footage(self):
         it = fixture()
         p = it['plan']
