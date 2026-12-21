@@ -42,6 +42,7 @@ def font_paths():
     for weight in ('Regular', 'Medium', 'SemiBold', 'Bold'):
         path = os.path.join(E, 'fonts', f'InterTight-{weight}.ttf')
         if os.path.isfile(path): out[f'inter-tight-{weight.lower()}'] = path
+    if 'inter-tight-bold' in out: out['soft-bold'] = out['inter-tight-bold']
     for ext in ('otf', 'ttf'):
         p = os.path.join(CUSTOM, f'content.{ext}')
         if os.path.isfile(p):
@@ -96,6 +97,12 @@ def custom_font():
         if override == 'serif': return os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')
         if override == 'sans': return font_paths().get('inter-tight-medium')
     return preset_font(style) if style in CAPTION_STYLES else font_paths().get(selected_font_id())
+
+def soft_bold_active():
+    style = getattr(_CAPTION, 'style', None)
+    override = getattr(_CAPTION, 'font', None)
+    return style != 'cinematic-bold' and (override == 'soft-bold' or
+        (override in (None, 'brand') and style not in CAPTION_STYLES and selected_font_id() == 'soft-bold'))
 
 def track():
     """Letter spacing of content text: the uploaded font as designed, the Noto fallback a bit tighter."""
@@ -251,7 +258,7 @@ def draw_text(a, items, anchor, fx=None):
             d = ImageDraw.Draw(m)
             for ch, fc, ad in zip(txt, fs, adv): d.text((x, y + asc), ch, font=fc, fill=255, anchor='ls'); x += ad   # shared baseline
         if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
-        soft = getattr(_CAPTION, 'font', None) == 'soft-bold' and getattr(_CAPTION, 'style', None) != 'cinematic-bold'
+        soft = soft_bold_active()
         # Scale the optical softness with the actual type size, including small previews.
         radius = max((it['size'] for it in items), default=54) / 54
         if soft: m = m.filter(ImageFilter.GaussianBlur(0.35 * radius))

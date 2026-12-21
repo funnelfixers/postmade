@@ -105,7 +105,7 @@ async function openEditor(it) {
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
   ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
-  $('#edFrame').dataset.reelFont = p.caption_style==='cinematic-bold'?'brand':(p.reel_style?.font || 'brand');
+  $('#edFrame').dataset.reelFont = p.caption_style==='cinematic-bold'?'brand':((!p.reel_style?.font || p.reel_style.font === 'brand') && window.SOFT_BOLD_BRAND && !p.caption_style ? 'soft-bold' : (p.reel_style?.font || 'brand'));
   $('#edFrame').classList.toggle('cinematic-bold', p.caption_style === 'cinematic-bold');
   $('#edFrame').classList.toggle('cinematic-film', p.caption_style === 'cinematic-film');
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
@@ -202,7 +202,7 @@ const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map
 const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim()));
 /* the words as HTML; with an effect (fisheye) the server's exact render of them lies on top of the invisible words (render.text_png) */
 function textInner(b, size, sc, w) {
-  const soft = !$('#editor').classList.contains('hidden') && ED.it?.plan?.reel_style?.font === 'soft-bold' && ED.it?.plan?.caption_style !== 'cinematic-bold';
+  const soft = !$('#editor').classList.contains('hidden') && $('#edFrame').dataset.reelFont === 'soft-bold';
   if (!b.fx && !soft) return rowsHtml(b);
   const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), reel_font: soft ? 'soft-bold' : null, caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
   return `<div class="fxw">${rowsHtml(b)}</div><img class="fx" src="/api/textfx.png?t=${q}" style="width:${1080 * sc}px" alt="">`;

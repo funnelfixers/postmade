@@ -159,7 +159,7 @@ def _font_info():
     for key, path in paths.items():
         try:
             fam, sty = ImageFont.truetype(path, 20).getname()
-            choices.append({'id': key, 'name': f'{fam} {sty}'.replace(' Regular', '').strip()})
+            choices.append({'id': key, 'name': 'Soft Bold · Inter Tight Bold' if key == 'soft-bold' else f'{fam} {sty}'.replace(' Regular', '').strip()})
         except (OSError, ValueError):
             continue
     p = paths.get(active)
@@ -167,7 +167,7 @@ def _font_info():
     fam, sty = ImageFont.truetype(p, 20).getname()
     cov = render.coverage(p) or set()
     missing = sorted({c for c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?\'"’‘“”–—…éëèêáàäóöüïçÉËÈ' if cov and ord(c) not in cov})
-    return {'font': f'{fam} {sty}'.replace(' Regular', '').strip(), 'v': f'{active}-{os.stat(p).st_mtime_ns}',
+    return {'font': 'Soft Bold · Inter Tight Bold' if active == 'soft-bold' else f'{fam} {sty}'.replace(' Regular', '').strip(), 'v': f'{active}-{os.stat(p).st_mtime_ns}',
             'active': active, 'fonts': choices,
             'subst': {c: r for c in missing if (r := render.SUBST.get(c)) and all(ord(x) in cov for x in r)},
             'missing': ''.join(c for c in missing if c not in render.SUBST)}
