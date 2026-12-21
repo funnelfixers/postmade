@@ -1138,8 +1138,8 @@ def del_item(iid: str):
 
 # ---------- inspiratie: recent posts of accounts Raoul follows for ideas, with traction ----------
 @app.get('/api/inspo')
-def inspo_feed():
-    inspo.maybe_refresh()
+def inspo_feed(peek: bool = False):
+    if not peek: inspo.maybe_refresh()   # Home only reads what is there: opening the app must not start a paid scan
     return inspo.feed()
 
 @app.post('/api/inspo/refresh')

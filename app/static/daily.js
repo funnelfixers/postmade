@@ -48,10 +48,10 @@ function dailyCard(r,old=false){
 function dailyRender(){
   const root=$('#dailyToday'),d=DAILY.data;if(!root||!d)return;
   const wasOpen=root.querySelector('details')?.open;
-  root.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;margin:8px 0"><b>Today</b><button type="button" class="btn small ghost" data-daily-action="settings">${d.settings.enabled?'Daily · '+esc(d.settings.time):'Daily off'} · Settings</button></div>
-    ${d.today?dailyCard(d.today):`<div class="posh-card"><p class="pc-why">${d.full?'Review an earlier draft to free up space.':d.settings.enabled?'Posh prepares one Reel each day if an approved update is available.':'Prepare a Reel now or enable the morning routine.'}</p><div class="row">${!d.full?dailyButton('Prepare today’s Reel','run',null,true):''}${dailyButton('Use my own Reel','use',null)}</div></div>`}
+  root.innerHTML=`<div class="dl"><div class="dl-top"><b>Daily Reel</b><span>${d.settings.enabled?'Every day at '+esc(d.settings.time):'Off'}</span><button type="button" data-daily-action="settings">Settings</button></div>
+    ${d.today?dailyCard(d.today):`<p>${d.full?'Review an earlier draft to free up space.':d.settings.enabled?'Posh prepares one Reel each day if an approved update is available.':'Prepare a Reel now or enable the morning routine.'}</p><div class="row">${!d.full?dailyButton('Prepare today’s Reel','run',null,true):''}${dailyButton('Use my own Reel','use',null)}</div>`}
     ${d.today&&!['pending','planning','rendering'].includes(d.today.state)?`<div style="margin-bottom:8px">${dailyButton('Use my own Reel','use',null)}</div>`:''}
-    ${d.backlog.length?`<details ${wasOpen||d.full?'open':''}><summary>Earlier drafts · ${d.backlog.length}</summary>${d.backlog.map(x=>dailyCard(x,true)).join('')}</details>`:''}`;
+    ${d.backlog.length?`<details ${wasOpen||d.full?'open':''}><summary>Earlier drafts · ${d.backlog.length}</summary>${d.backlog.map(x=>dailyCard(x,true)).join('')}</details>`:''}</div>`;
   root.querySelectorAll('[data-daily-action]').forEach(b=>b.onclick=()=>dailyAction(b));
   root.querySelectorAll('[data-daily-shot]').forEach(b=>b.onclick=()=>dailyPicker(b.dataset.run,Number(b.dataset.dailyShot)));
 }
