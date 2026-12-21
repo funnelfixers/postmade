@@ -261,7 +261,7 @@ def draw_text(a, items, anchor, fx=None):
         soft = soft_bold_active()
         # Scale the optical softness with the actual type size, including small previews.
         radius = max((it['size'] for it in items), default=54) / 54
-        if soft: m = m.filter(ImageFilter.GaussianBlur(0.35 * radius))
+        if soft: m = m.filter(ImageFilter.GaussianBlur(0.85 * radius))
         M = np.asarray(m, np.float32)[..., None] / 255
         # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)
         Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
@@ -272,7 +272,8 @@ def draw_text(a, items, anchor, fx=None):
         # (accent only: a glow on white words washed them out on a light background)
         a = a * (1 - Sh)
         if soft:
-            G = np.asarray(m.filter(ImageFilter.GaussianBlur(1.6 * radius)), np.float32)[..., None] / 255 * 0.22
+            G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(2.4 * radius)), np.float32)[..., None] / 255 * 0.48
+                        + np.asarray(m.filter(ImageFilter.GaussianBlur(5 * radius)), np.float32)[..., None] / 255 * 0.18, 0, 0.62)
             a = a * (1 - G) + C * G
         if col == ACCENT and ACCENT_GLOW:
             G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)

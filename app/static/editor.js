@@ -205,7 +205,7 @@ function textInner(b, size, sc, w) {
   const soft = !$('#editor').classList.contains('hidden') && $('#edFrame').dataset.reelFont === 'soft-bold';
   if (!b.fx && !soft) return rowsHtml(b);
   const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), reel_font: soft ? 'soft-bold' : null, caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
-  return `<div class="fxw">${rowsHtml(b)}</div><img class="fx" src="/api/textfx.png?t=${q}" style="width:${1080 * sc}px" alt="">`;
+  return `<div class="fxw">${rowsHtml(b)}</div><img class="fx" src="/api/textfx.png?v=soft-bold-2&t=${q}" style="width:${1080 * sc}px" alt="">`;
 }
 function layerHtml(t, attrs, sc, size, sel) {
   const sz = t.size || size, w = t.w || 0.8;
