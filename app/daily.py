@@ -101,7 +101,7 @@ def _plan(run):
     note = _note(run)
     token = knowledge.fingerprint()
     if not note:
-        return {'state':'needs_input','question':'Tell Posh what happened or what you built recently, then save the update for content.',
+        return {'state':'needs_input','question':'Tell Cue what happened or what you built recently, then save the update for content.',
                 'reason':'No unused approved update from the last 30 days.'}
     brand = jobs.brand()
     desired = strategy.next_pillars(strategy.summary(brand, db.all('items')))
@@ -230,7 +230,7 @@ def tick():
     try: fields=_plan(run)
     except Exception:
         traceback.print_exc()
-        fields={'state':'error','question':'Posh could not prepare a draft. Try again.'}
+        fields={'state':'error','question':'Cue could not prepare a draft. Try again.'}
     with _lock:
         latest=db.get(COLL,d)
         if not latest or latest.get('state')!='planning' or latest.get('attempts')!=attempt: return

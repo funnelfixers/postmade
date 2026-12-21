@@ -179,7 +179,7 @@ async function askPartner() {
       box.classList.toggle('hidden', !r.hook);
     } else {
       ASKED++;
-      box.innerHTML = `${PIM('idle')}<div><p class="q">${esc(r.question)}</p><p class="hint">Tap Pim and tell me. Or simply press ${esc($('#mkGo').textContent)}.</p></div><button type="button" class="x" aria-label="Close">×</button>`;
+      box.innerHTML = `${PIM('idle')}<div><p class="q">${esc(r.question)}</p><p class="hint">Tap Cue and tell me. Or simply press ${esc($('#mkGo').textContent)}.</p></div><button type="button" class="x" aria-label="Close">×</button>`;
       box.querySelector('.x').onclick = () => box.classList.add('hidden');
       haptic('light');
     }
@@ -405,7 +405,7 @@ $('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effec
 function sndActive(session) { return session === SND && !$('#sndSheet').classList.contains('hidden'); }
 function allSounds() { return [...SND.chart, ...(SND.niche || []), ...SND.favorites, ...SND.list]; }
 function sndPick(s) { SND.selected = s; haptic('light'); }
-async function openSounds(body, selectOnly = false, onPick = null, labels = null) {   // labels: {go, none} button texts   // onPick: someone else (Ask Posh) makes the post with the picked sound
+async function openSounds(body, selectOnly = false, onPick = null, labels = null) {   // labels: {go, none} button texts   // onPick: someone else (Ask Cue) makes the post with the picked sound
   sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll);
   SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) ? MK_SOUND || null : null,
     pending:new Set(), tried:0, genres:[], moods:[], genre:'', mood:'', bpm:'', query:'', sort:'rank', includeSeasonal:false,
