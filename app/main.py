@@ -381,7 +381,7 @@ async def textfx(t: str):
     if not lines: raise HTTPException(400)
     import io
     def make():
-        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style')).save(b, 'PNG', compress_level=1); return b.getvalue()
+        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style'), reel_font=o.get('reel_font')).save(b, 'PNG', compress_level=1); return b.getvalue()
     return Response(await asyncio.to_thread(make), media_type='image/png', headers={'Cache-Control': 'private, max-age=600'})
 
 @app.get('/api/library/{lid}/look.jpg')

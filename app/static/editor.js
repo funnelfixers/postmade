@@ -202,8 +202,9 @@ const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map
 const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim()));
 /* the words as HTML; with an effect (fisheye) the server's exact render of them lies on top of the invisible words (render.text_png) */
 function textInner(b, size, sc, w) {
-  if (!b.fx) return rowsHtml(b);
-  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
+  const soft = !$('#editor').classList.contains('hidden') && ED.it?.plan?.reel_style?.font === 'soft-bold' && ED.it?.plan?.caption_style !== 'cinematic-bold';
+  if (!b.fx && !soft) return rowsHtml(b);
+  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), reel_font: soft ? 'soft-bold' : null, caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
   return `<div class="fxw">${rowsHtml(b)}</div><img class="fx" src="/api/textfx.png?t=${q}" style="width:${1080 * sc}px" alt="">`;
 }
 function layerHtml(t, attrs, sc, size, sel) {

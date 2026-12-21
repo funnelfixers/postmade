@@ -3,7 +3,7 @@
 DEFAULTS = {'size': 'medium', 'position': 'center', 'font': 'brand', 'pace': 'natural',
             'zoom': False, 'highlight': False, 'grade': 'brand'}
 CHOICES = {'size': ('small', 'medium', 'large'), 'position': ('center', 'upper', 'lower', 'auto'),
-           'font': ('brand', 'serif', 'sans'), 'pace': ('natural', 'slow', 'fast'), 'grade': ('brand', 'original')}
+           'font': ('brand', 'serif', 'sans', 'soft-bold'), 'pace': ('natural', 'slow', 'fast'), 'grade': ('brand', 'original')}
 SIZES = {'small': 44, 'medium': 54, 'large': 70}
 POSITIONS = {'center': .5, 'upper': .35, 'lower': .65, 'auto': None}
 

@@ -92,6 +92,7 @@ def custom_font():
     style = getattr(_CAPTION, 'style', None)
     override = getattr(_CAPTION, 'font', None)
     if style != 'cinematic-bold':
+        if override == 'soft-bold': return font_paths().get('inter-tight-bold')
         if override == 'serif': return os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')
         if override == 'sans': return font_paths().get('inter-tight-medium')
     return preset_font(style) if style in CAPTION_STYLES else font_paths().get(selected_font_id())
@@ -250,14 +251,22 @@ def draw_text(a, items, anchor, fx=None):
             d = ImageDraw.Draw(m)
             for ch, fc, ad in zip(txt, fs, adv): d.text((x, y + asc), ch, font=fc, fill=255, anchor='ls'); x += ad   # shared baseline
         if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
+        soft = getattr(_CAPTION, 'font', None) == 'soft-bold' and getattr(_CAPTION, 'style', None) != 'cinematic-bold'
+        # Scale the optical softness with the actual type size, including small previews.
+        radius = max((it['size'] for it in items), default=54) / 54
+        if soft: m = m.filter(ImageFilter.GaussianBlur(0.35 * radius))
         M = np.asarray(m, np.float32)[..., None] / 255
         # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)
         Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
                      + np.asarray(m.filter(ImageFilter.GaussianBlur(3)), np.float32)[..., None] / 255 * 0.35, 0, 0.75)
-        C = np.array([int(col[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
+        ink = '#FFF0B3' if soft else col
+        C = np.array([int(ink[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
         # glow in the accent's own colour, like the LED digits of a date stamp
         # (accent only: a glow on white words washed them out on a light background)
         a = a * (1 - Sh)
+        if soft:
+            G = np.asarray(m.filter(ImageFilter.GaussianBlur(1.6 * radius)), np.float32)[..., None] / 255 * 0.22
+            a = a * (1 - G) + C * G
         if col == ACCENT and ACCENT_GLOW:
             G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)
             a = a * (1 - G) + C * G
@@ -283,13 +292,15 @@ def layers(a, ls, size, W, H):
         a = draw_text(a, items, anchor)
     return a
 
-def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None):
-    prev = getattr(_CAPTION, 'style', None)
+def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None, reel_font=None):
+    prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None)
     try:
         _CAPTION.style = caption_style
+        _CAPTION.font = reel_font if reel_font in ('brand', 'serif', 'sans', 'soft-bold') else None
         return _text_png(lines, size, w, fx, ls, W)
     finally:
         _CAPTION.style = prev
+        _CAPTION.font = previous_font
 
 def _text_png(lines, size, w=None, fx=None, ls=None, W=1080):
     """Editor preview of a text with an effect: transparent PNG, W wide, the text's anchor in the middle.

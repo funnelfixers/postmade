@@ -257,3 +257,8 @@ body.pc .ed-blk:not(.tp),body.pc .ed-texted textarea{letter-spacing:0}
 .ed-music svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .ed-music span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.editing #sndSheet{z-index:12!important}
+
+/* Soft Bold uses the export renderer's PNG for the same optical softness. */
+@font-face{font-family:PMSoftBold;src:url('/static/fonts/InterTight-Bold.woff2');font-weight:700;font-display:swap}
+#edFrame[data-reel-font="soft-bold"]:not(.cinematic-bold) .ed-blk{font-family:PMSoftBold,Arial,sans-serif;font-weight:700;letter-spacing:0;line-height:1.28}
+#edFrame[data-reel-font="soft-bold"]:not(.cinematic-bold) .ed-blk .fxw,#edFrame[data-reel-font="soft-bold"]:not(.cinematic-bold) .ed-blk .fxw .lime{color:transparent;text-shadow:none}
