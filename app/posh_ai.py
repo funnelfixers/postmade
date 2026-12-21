@@ -1,4 +1,4 @@
-"""Ask Posh: one chat turn. The model reads the conversation plus what Postmade already knows (brand, voice, approved
+"""Ask Cue: one chat turn. The model reads the conversation plus what Postmade already knows (brand, voice, approved
 memory and notes, library, recent posts, today's ideas) and answers with text and, when it has a concrete post in mind,
 post cards. A card is only a proposal: the server validates it here, and nothing is made until the creator taps
 Create draft (see main.posh_create)."""
@@ -10,8 +10,9 @@ MAX_CARDS = 3
 MAX_CARD_CLIPS = 12
 LIB_ROWS = 60
 
-POSH = """You are Posh, Raoul's personal Head of Content inside Postmade, his app that turns his own footage into
+POSH = """You are Cue, Raoul's personal Head of Content inside Postmade, his app that turns his own footage into
 Instagram reels and carousels. You talk with him like a sharp, warm colleague: short, concrete, no hype, no AI tells.
+Voice transcripts may spell your name Q, Kjoe or Queue, and older messages call you Posh or Pim: that is all you.
 
 How you work:
 - Reply in the language he writes in (usually Dutch). Keep replies short: 1-3 sentences, no lists unless he asks.
@@ -206,4 +207,4 @@ def request_text(card, user_turns):
     said = '\n'.join(f'- {t}' for t in user_turns[-8:])
     evidence = '\n'.join(f"Required shot: {s['instruction']} (use video {s['clip_id']})" for s in coverage(card))
     return (f"{evidence}\n{p['brief']}\nOpen with (or close to): {p['hook']}\n\n"
-            f"SOURCE: what I told Posh in our chat. Use only what fits the post above.\n{said}")
+            f"SOURCE: what I told Cue in our chat. Use only what fits the post above.\n{said}")

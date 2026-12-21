@@ -49,6 +49,8 @@ Read this before changing any screen. The values live in `app/static/look.css` (
 ## Overview
 Calm and light, like cards laid on a desk. The person's own footage is the only strong colour. Phone first: every screen is designed at 390 px, then gets a floating sidebar from 900 px.
 
+The assistant is called **Cue**, everywhere in the app. Code still uses the old names `posh` and `pim`.
+
 ## Colors
 - White cards on the grey dotted canvas. Grey (`surface-soft`) is for things on a white card: inputs, chips, secondary buttons.
 - Near-black is the only action colour. One black primary button per view.
@@ -59,7 +61,7 @@ Calm and light, like cards laid on a desk. The person's own footage is the only 
 One family, Inter Tight. Hierarchy comes from size and from ink against muted ink, as in the greeting: first line black, second line grey. Sentence case.
 
 ## Layout
-- Home, top to bottom: what Posh knows, greeting, a fan of up to four cards, the composer, quick starts, the six steps, Daily Reel.
+- Home, top to bottom: what Cue knows, greeting, a fan of up to four cards, the composer, quick starts, the six steps, Daily Reel.
 - Phone: a floating white bar with five tabs. From 900 px: a floating white sidebar with New chat, groups and Brand & settings at the bottom.
 - 18 px side margins on the phone. Rows that scroll sideways run to the screen edge.
 

@@ -40,7 +40,7 @@ function dailyCard(r,old=false){
     ${r.reason?`<p class="pc-why">${esc(r.reason)}</p>`:''}
     ${r.question?`<p class="pc-why">${esc(r.question)}</p>`:''}
     ${it?.error?`<p class="hint">${esc(it.error)}</p>`:''}
-    ${s==='needs_shots'?`<b>Shotlist · ${shots.filter(x=>x.ready).length}/${shots.length} ready</b>${shots.map(x=>`<div style="margin:10px 0"><p class="pc-why">${x.ready?'✓ ':''}${esc(x.instruction)}</p><button class="btn small ghost" type="button" data-daily-shot="${x.index}" data-run="${esc(r.id)}">${x.clip_id?'Replace clip':'Choose or upload clip'}</button>${x.clip_id&&!x.ready?' <span class="hint">Processing or unavailable</span>':''}</div>`).join('')}<p class="pc-auto">Posh will edit the Reel when all shots are ready.</p>`:''}
+    ${s==='needs_shots'?`<b>Shotlist · ${shots.filter(x=>x.ready).length}/${shots.length} ready</b>${shots.map(x=>`<div style="margin:10px 0"><p class="pc-why">${x.ready?'✓ ':''}${esc(x.instruction)}</p><button class="btn small ghost" type="button" data-daily-shot="${x.index}" data-run="${esc(r.id)}">${x.clip_id?'Replace clip':'Choose or upload clip'}</button>${x.clip_id&&!x.ready?' <span class="hint">Processing or unavailable</span>':''}</div>`).join('')}<p class="pc-auto">Cue will edit the Reel when all shots are ready.</p>`:''}
     ${s==='approved'?'<p class="pc-auto">Approved for planning. Nothing has been posted.</p>':''}
     <div class="row" style="flex-wrap:wrap">${actions}</div>
   </article>`;
@@ -49,7 +49,7 @@ function dailyRender(){
   const root=$('#dailyToday'),d=DAILY.data;if(!root||!d)return;
   const wasOpen=root.querySelector('details')?.open;
   root.innerHTML=`<div class="dl"><div class="dl-top"><b>Daily Reel</b><span>${d.settings.enabled?'Every day at '+esc(d.settings.time):'Off'}</span><button type="button" data-daily-action="settings">Settings</button></div>
-    ${d.today?dailyCard(d.today):`<p>${d.full?'Review an earlier draft to free up space.':d.settings.enabled?'Posh prepares one Reel each day if an approved update is available.':'Prepare a Reel now or enable the morning routine.'}</p><div class="row">${!d.full?dailyButton('Prepare today’s Reel','run',null,true):''}${dailyButton('Use my own Reel','use',null)}</div>`}
+    ${d.today?dailyCard(d.today):`<p>${d.full?'Review an earlier draft to free up space.':d.settings.enabled?'Cue prepares one Reel each day if an approved update is available.':'Prepare a Reel now or enable the morning routine.'}</p><div class="row">${!d.full?dailyButton('Prepare today’s Reel','run',null,true):''}${dailyButton('Use my own Reel','use',null)}</div>`}
     ${d.today&&!['pending','planning','rendering'].includes(d.today.state)?`<div style="margin-bottom:8px">${dailyButton('Use my own Reel','use',null)}</div>`:''}
     ${d.backlog.length?`<details ${wasOpen||d.full?'open':''}><summary>Earlier drafts · ${d.backlog.length}</summary>${d.backlog.map(x=>dailyCard(x,true)).join('')}</details>`:''}</div>`;
   root.querySelectorAll('[data-daily-action]').forEach(b=>b.onclick=()=>dailyAction(b));
@@ -78,7 +78,7 @@ function dailySettings(){
   const s=DAILY.data.settings,sh=dailySheet('Daily Reel',`<form data-daily-form>
     <label class="kb-consent"><input type="checkbox" name="enabled" ${s.enabled?'checked':''}><span><b>Generate one Reel per day</b><small>Only approved recent project updates and your library. Uses AI credits. Nothing publishes automatically.</small></span></label>
     <label class="field"><span>Time (${esc(s.timezone)})</span><input type="time" name="time" required value="${esc(s.time)}"></label>
-    <p class="hint">Maximum 3 unreviewed rendered drafts. If footage is missing, Posh asks for the specific shots first.</p><button type="submit" class="btn primary">Save</button></form>`);
+    <p class="hint">Maximum 3 unreviewed rendered drafts. If footage is missing, Cue asks for the specific shots first.</p><button type="submit" class="btn primary">Save</button></form>`);
   const f=sh.querySelector('form');f.onsubmit=async e=>{e.preventDefault();const button=f.querySelector('button');button.disabled=true;
     if(await dailyCall('/api/daily/settings',{enabled:f.elements.enabled.checked,time:f.elements.time.value},'PUT'))sh.classList.add('hidden');else button.disabled=false};
 }

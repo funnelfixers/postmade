@@ -1244,12 +1244,12 @@ def mark_posted(iid: str):
     it = db.get('items', iid); pub = it.get('publish') or {}; pub.update(status='posted', at_done=time.time())
     db.update('items', iid, publish=pub); return {'ok': True}
 
-# ---------- Ask Posh: proposals and explicit Instagram remake commands ----------
+# ---------- Ask Cue: proposals and explicit Instagram remake commands ----------
 NO_STORE = {'Cache-Control': 'no-store'}
 _posh_locks = {}
 
 def _posh_on():
-    if not config.POSH: raise HTTPException(404, 'Ask Posh is not switched on')
+    if not config.POSH: raise HTTPException(404, 'Ask Cue is not switched on')
 
 def _posh_thread(tid):
     try: return posh.get_thread(tid)
@@ -1307,7 +1307,7 @@ async def posh_turn(tid: str, req: Request):
     """{turn_id, text, selection?}: store his message, answer it. A retry with the same turn_id never answers twice."""
     _posh_on(); _posh_thread(tid); b = await req.json()
     lock = _posh_locks.setdefault(tid, asyncio.Lock())
-    if lock.locked(): raise HTTPException(409, 'Posh is still answering')
+    if lock.locked(): raise HTTPException(409, 'Cue is still answering')
     async with lock:
         try:
             user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'))
@@ -1333,7 +1333,7 @@ async def posh_turn(tid: str, req: Request):
 def posh_cancel(tid: str, turn_id: str):
     """Give up on a turn that failed: recorded as cancelled, never as an invented answer."""
     _posh_on(); _posh_thread(tid)
-    if (_posh_locks.get(tid) and _posh_locks[tid].locked()): raise HTTPException(409, 'Posh is still answering')
+    if (_posh_locks.get(tid) and _posh_locks[tid].locked()): raise HTTPException(409, 'Cue is still answering')
     pend = posh.pending_turn(tid)
     if not pend or pend['turn_id'] != turn_id: raise HTTPException(409, 'Nothing to cancel')
     posh.append_message(tid, turn_id, 'assistant', 'Cancelled.', cancelled=True)
@@ -1419,13 +1419,13 @@ async def posh_create(tid: str, cid: str, req: Request):
         if card.get('item_id'): return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
         p = card['payload']; fmt = p['format']
         if card.get('knowledge_token') is not None and card['knowledge_token'] != knowledge.fingerprint():
-            raise HTTPException(409, 'Your content notes changed. Ask Posh for a fresh proposal.')
+            raise HTTPException(409, 'Your content notes changed. Ask Cue for a fresh proposal.')
         coverage = posh_ai.coverage(card)
         if any(not s['ready'] for s in coverage):
             raise HTTPException(409, 'Attach a ready video for each required shot first.')
         clip_ids = list(dict.fromkeys([s['clip_id'] for s in coverage] + (p.get('footage_ids') or [])))
         try: selected = footage.validate(clip_ids or None, lambda c: db.get('library', c)) if fmt == 'reel' else []
-        except ValueError: raise HTTPException(409, 'One of the proposed clips is no longer available. Ask Posh for other clips.')
+        except ValueError: raise HTTPException(409, 'One of the proposed clips is no longer available. Ask Cue for other clips.')
         source_turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
         said = []
         for m in posh.content_messages(tid):

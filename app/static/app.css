@@ -557,7 +557,7 @@ a.scell.mem{text-decoration:none}
 @keyframes frameSignal{from{opacity:.55}to{opacity:1}}
 @media(min-width:900px){#app>.brand #pimTop{left:18px;top:24px}#app>.brand>b{left:60px;top:31px}}
 
-/* Pim — a fluid, brand-coloured voice orb. The recorder supplies --lvl, .on and .busy. */
+/* Cue — a fluid, brand-coloured voice orb. The recorder supplies --lvl, .on and .busy. */
 #recBtn.hero.voice-orb{
   --lvl:0;--orb-speed:14s;--orb-inner-speed:11s;
   position:relative;isolation:isolate;width:148px;height:136px;flex:none;
