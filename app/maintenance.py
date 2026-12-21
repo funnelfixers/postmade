@@ -62,7 +62,7 @@ def export_candidates(item):
                     continue
                 if name.startswith('thumb-') or '.part.' in name or '.tmp.' in name:
                     continue
-                if file.suffix.lower() not in ('.mp4', '.zip', '.jpg', '.jpeg', '.png'):
+                if file.suffix.lower() not in ('.mp4', '.zip', '.jpg', '.jpeg', '.png', '.m4a'):
                     continue
                 yield file
 

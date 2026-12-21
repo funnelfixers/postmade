@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag
+from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports
 from .engine import render
 
 Q = queue.Queue()
@@ -865,17 +865,9 @@ def _beat_backfill(item_id, it):
     return db.update('items', item_id, plan=p)
 
 def mux_music_preview(video, audio, dst):
-    """Preview only: keep the complete visual cut even if the sound is shorter."""
-    try:
-        result = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', video, '-i', audio,
-                                 '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy',
-                                 '-c:a', 'aac', '-b:a', '192k', '-af', 'apad', '-shortest', dst],
-                                capture_output=True, timeout=120)
-        if result.returncode == 0 and os.path.isfile(dst) and media.has_audio(dst): return True
-    except Exception: traceback.print_exc()
-    try: os.unlink(dst)
-    except OSError: pass
-    return False
+    """Keep every visual frame when preparing the full music version."""
+    try: return reel_exports.mux(video, audio, dst)
+    except Exception: traceback.print_exc(); return False
 
 
 def _replace_repeat(it, ep, shot, count):
@@ -1036,27 +1028,38 @@ def do_render(item_id, relook=False, beat_prefix=None, **_):
             out = {'video': silent}
             ref = _ensure_ref_audio(item_id, it) if not th else {}
             mus = None if th else music_of(it if not ref.get('audio') else dict(it, ref=ref))
+            used_music = None
             if voice_snd:
-                out['preview'] = silent; out['voice'] = True; out['ai_voice'] = bool(it['plan'].get('narration'))   # download always contains the original voice, never the Instagram music
+                out['preview'] = silent; out['voice'] = True; out['ai_voice'] = bool(it['plan'].get('narration'))
                 if it.get('sound'):
                     try:
                         chosen = sounds.audio_for(it['sound'], log=lambda m: L(str(m)[:160]))
                         if chosen:
                             prev = os.path.join(folder, 'reel-preview.mp4')
-                            result = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', silent, '-i', chosen,
-                                '-filter_complex', '[1:a]volume=0.15[m];[0:a][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]',
-                                '-map','0:v','-map','[a]','-c:v','copy','-c:a','aac','-b:a','192k','-shortest',prev],
-                                capture_output=True, timeout=120)
-                            if result.returncode == 0 and os.path.exists(prev): out['preview'] = prev
+                            if reel_exports.mux(silent, chosen, prev, voice=True):
+                                out['preview'] = prev; used_music = chosen
                             else: L('Music preview failed; your voice remains available')
                         else: L('Sound not found: add it in Instagram')
                     except Exception: traceback.print_exc(); L('Music preview unavailable; your voice remains available')
             elif mus:
                 prev = os.path.join(folder, 'reel-preview.mp4')
-                if mux_music_preview(silent, mus, prev): out['preview'] = prev
+                if mux_music_preview(silent, mus, prev): out['preview'] = prev; used_music = mus
                 else: L('Music preview unavailable; add the original sound in Instagram')
             elif (it.get('request') or {}).get('posh') and (it.get('request') or {}).get('mode') == 'remake' and 'sound' not in (it.get('request') or {}):
                 L('Original audio unavailable; use the reference sound in Instagram')
+            if used_music:
+                # Record provenance at render time; the cached sound may change later.
+                selected = it.get('sound')
+                from_selected = bool(selected and used_music == sounds.ready(selected.get('id')))
+                actual_ref = ref or it.get('ref') or {}
+                cache = (db.get('sounds', sounds.key(selected['id'])) or {}) if from_selected else {}
+                out['music'] = reel_exports.music_details(selected if from_selected else None,
+                    None if from_selected else actual_ref, cache.get('code'), rendered=True)
+                try:
+                    audio_path = os.path.join(folder, 'music.m4a')
+                    if reel_exports.music_only(used_music, silent, audio_path): out['music_file'] = audio_path
+                    else: L('Standalone sound export unavailable')
+                except Exception: traceback.print_exc(); L('Standalone sound export unavailable')
         else:
             L(f'Rendering carousel (v{v})')
             cdir = os.path.join(folder, 'zonder-tekst')
@@ -1091,7 +1094,7 @@ def do_render(item_id, relook=False, beat_prefix=None, **_):
             # Only completed export artifacts, not the cached base or local thumbnails.
             for root, _, files in os.walk(folder):
                 for name in files:
-                    if name.lower().endswith(('.mp4', '.zip', '.jpg', '.jpeg', '.png')) and not name.startswith('thumb-'):
+                    if name.lower().endswith(('.mp4', '.zip', '.jpg', '.jpeg', '.png', '.m4a')) and not name.startswith('thumb-'):
                         try: storage.archive_output(os.path.join(root, name))
                         except Exception:
                             traceback.print_exc(); L('Media archive incomplete; local export retained')

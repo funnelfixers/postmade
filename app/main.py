@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing, reel_exports
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -581,10 +581,39 @@ def _clean_slides(o):
     names = {f.removesuffix('.bucket.json') for f in os.listdir(d)}
     return [media_url(os.path.join(d, f)) for f in sorted(names) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
 
+@app.get('/api/items/{iid}/music.m4a')
+def legacy_music_export(iid: str, version: int):
+    """Existing reels can export their exact old preview audio without re-rendering.
+    Never offer a mixed voice/music preview as an isolated music track."""
+    import tempfile
+    with storage.item_lock(iid):
+        it = db.get('items', iid) or {}
+        o = it.get('outputs') or {}
+        if it.get('kind') != 'reel' or it.get('version') != version or o.get('voice') or not o.get('preview') or o['preview'] == o.get('video'):
+            raise HTTPException(404, 'Music export unavailable')
+        try:
+            with storage.output_local(o['preview']) as source, tempfile.TemporaryDirectory(prefix='postmade-music-') as td:
+                dst = os.path.join(td, 'music.m4a')
+                if not reel_exports.extract_rendered_audio(source, dst):
+                    raise HTTPException(503, 'Music export unavailable')
+                return storage.pinned_file(dst, media_type='audio/mp4', filename='music.m4a', headers={'Cache-Control': 'private, no-store'})
+        except FileNotFoundError:
+            raise HTTPException(404, 'Music export unavailable')
+
+
 def _item_view(it):
     it = dict(it); it.pop('pending', None); o = it.get('outputs') or {}
     it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'ai_voice': bool(o.get('ai_voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
+    if it.get('kind') == 'reel' and o.get('video'):
+        full = o.get('preview') or o['video']
+        has_music = full != o['video']
+        it['media'].update(full=media_url(full), music_free=media_url(o['video']), has_music=has_music,
+                           music_file=media_url(o.get('music_file')) or (f"/api/items/{it['id']}/music.m4a?version={it.get('version', 0)}" if has_music and not o.get('voice') else None))
+        if has_music or it.get('sound') or (it.get('ref') or {}).get('music'):
+            r = it.get('ref') or {}
+            selected = it.get('sound')
+            it['media']['music_details'] = o.get('music') or reel_exports.music_details(selected, None if selected else r)
     ra = jobs.music_of(it)
     it['media']['audio'] = media_url(o.get('preview') or o.get('video')) if o.get('voice') else (media_url(ra) if ra else None)
     if it.get('ref'):

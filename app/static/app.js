@@ -535,13 +535,28 @@ function itemSound(it) {
     <div class="row"><button class="btn small" id="itCopySnd">Copy name</button>${s.link ? `<a class="btn small ghost" href="${esc(s.link)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}</div>
     <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' ? 'Your voice stays in the download. Add this sound in Instagram at low volume.' : 'Your reel is cut to this sound. Choose it in Instagram; the popular section is usually ready to use.') : 'Add this sound to your carousel in Instagram.'}</p></div></div>`;
 }
-function refSound(it) {   // a reel on the example's own sound: which song it is, and where to pick it in Instagram
-  const m = it.ref.music, name = m ? (m.original ? `Original audio · ${m.artist || '@' + (it.ref.owner || '')}` : soundName(m)) : `Sound of @${it.ref.owner || 'the example'}`;
-  return `<div class="sec"><h3>Sound</h3><div class="box sndbox"><p><b>${esc(name)}</b><br><span class="kv">from the example by @${esc(it.ref.owner || '')}</span></p>
-    <div class="row">${m ? '<button class="btn small" id="itCopySnd">Copy name</button>' : ''}${it.ref.url ? `<a class="btn small ghost" href="${esc(it.ref.url)}" target="_blank" rel="noopener">Open example in Instagram</a>` : ''}</div>
-    <p class="hint" style="margin-bottom:0">Your reel is cut to this sound. In Instagram, tap the sound name under the example and choose Use audio.</p></div></div>`;
+function reelPublishSound(it) {
+  const m = it.media.music_details, hasMusic = it.media.has_music;
+  if (!m && !hasMusic) return '';
+  const name = m ? [m.song || (m.original ? 'Original audio' : 'Unknown track'), m.artist].filter(Boolean).join(' · ') : 'Reference sound';
+  const instagramLink = u => { try { const x = new URL(u); return x.protocol === 'https:' && ['www.instagram.com','instagram.com'].includes(x.hostname) ? x.href : ''; } catch { return ''; } };
+  const ig = instagramLink(m?.instagram_url), example = instagramLink(m?.source_url);
+  return `<div class="sec"><h3>Instagram sound</h3><div class="box sndbox"><p><b>${esc(name)}</b></p>
+    <div class="row">${m?.song || m?.artist ? '<button class="btn small" id="itCopySnd">Copy name</button>' : ''}${ig ? `<a class="btn small ghost" href="${esc(ig)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}${example ? `<a class="btn small ghost" href="${esc(example)}" target="_blank" rel="noopener">Open source reel</a>` : ''}</div>
+    <p class="hint">${hasMusic ? 'Add this sound in Instagram and match its starting beat to the preview. ' : 'Music was not available in the render. Add it in Instagram. '}${m?.excerpt_start_seconds === 0 ? 'Postmade uses the excerpt from 0:00. ' : ''}The offset in the full Instagram track is not known; listen to the preview to align it.${it.media.voice ? ' Keep your original voice and add music at low volume.' : ''}</p>
+    </div></div>`;
 }
-async function copySound(m) { const t = m.original ? `${m.artist} original audio` : `${m.song} ${m.artist}`; try { await navigator.clipboard.writeText(t.trim()); toast('Sound copied'); } catch (e) { toast(t); } }
+function reelExportsView(it) {
+  const m=it.media, music=m.has_music;
+  return `<div class="sec"><h3>Export</h3><div class="box sndbox">
+    <div class="row"><a class="btn small" id="save" href="${esc(m.music_free || m.video)}" download="reel.mp4">${music ? 'Without music' : 'Download reel'}</a>${music ? `<a class="btn small ghost" id="saveFull" href="${esc(m.full)}" download="reel-with-music.mp4">With music</a>` : ''}${m.music_file ? `<a class="btn small ghost" href="${esc(m.music_file)}" download="music.m4a">Audio only</a>` : ''}</div>
+    ${music ? '<p class="hint">Use the music-free version with the official Instagram sound. Download with music or audio only if you have the appropriate rights.</p>' : ''}
+    ${m.voice ? `<p class="hint">${m.ai_voice ? 'Your AI voice-over stays in both video exports.' : 'Your own voice stays in both video exports.'}</p>` : ''}
+  </div></div>`;
+}
+const shareLabel = it => it.kind === 'reel' && (it.media?.has_music || it.media?.music_details) ? 'Share without music' : 'Share to Instagram';
+
+async function copySound(m) { const t = [m.song || (m.original ? 'Original audio' : ''), m.artist].filter(Boolean).join(' '); try { await navigator.clipboard.writeText(t.trim()); toast('Sound copied'); } catch (e) { toast(t); } }
 
 
 /* ---------- content ---------- */
@@ -754,13 +769,13 @@ function renderItem(it) {
   }
   if (it.kind === 'concept' && it.concept) h += conceptView(it);
   const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
-  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>${it.media.voice ? `<p class="subtle">${it.media.ai_voice ? 'The download includes the AI voice-over. Disclose that the voice is AI-generated when posting.' : 'Your own voice is included in the download.'}${it.sound ? ' Add the chosen music in Instagram.' : ''}</p>` : it.sound && it.media.preview ? `<p class="subtle">Preview with ${esc(soundName(it.sound))}. Your download is silent: choose this sound in Instagram.</p>` : it.media.preview ? '<p class="subtle">Preview with the original sound. Your upload is silent.</p>' : it.ref ? `<p class="subtle">The reference${it.ref.kind === 'carousel' ? ' (a carousel)' : ''} has no audio we can include. Add music in Instagram.</p>` : ''}`;
-  if (has && it.sound) h += itemSound(it);
-  else if (has && reel && !it.media.voice && it.ref?.kind === 'reel' && it.media.audio) h += refSound(it);
+  if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>`;
+  if (has && reel) h += reelPublishSound(it) + reelExportsView(it);
+  if (has && !reel && it.sound) h += itemSound(it);
   if (has && reel) h += checkView(it);
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
-  if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}Share to Instagram</button></div>
-    <p class="subtle">Choose Instagram from the share menu, then ${reel ? 'Reel' : 'Post'}. The caption is already on your clipboard: paste it, ${it.sound ? 'choose the sound above, ' : reel ? 'add sound, ' : ''}publish or schedule.</p>
+  if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button></div>
+    <p class="subtle">Choose Instagram from the share menu, then ${reel ? 'Reel' : 'Post'}. The caption is already on your clipboard: paste it, ${it.media?.music_details || it.sound ? 'add the official sound above, ' : ''}publish or schedule.</p>
     <div class="actions">${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}${it.publish?.status !== 'posted' ? `<button class="btn" id="posted">${CHECK_IC}Mark as posted</button>` : ''}</div>`;
   if (has && it.old_look) h += `<div class="state"><p>Created using an older brand look.</p><button class="btn small" id="relook">Apply brand look</button></div>`;
   const src = it.ref?.url || it.request?.urls?.[0];
@@ -769,7 +784,7 @@ function renderItem(it) {
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
   if (has) h += publishView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
-  h += `<div class="linkrow">${has ? `<a id="save" href="${reel ? it.media.video : it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
+  h += `<div class="linkrow">${has && !reel ? `<a id="save" href="${it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Create reel</button><button class="btn" data-make="carousel">Create carousel</button></div>`;
   b.innerHTML = h; bindItem(it); growAll(b);
 }
@@ -826,8 +841,8 @@ function reveal(it) {
     <div class="rv-top"><button class="rv-ic" id="rvX" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       <span class="rv-badge" id="rvBadge">Ready${len}</span>${reel && it.media.preview ? `<button class="rv-ic" id="rvSnd" aria-label="Turn sound on"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button>` : '<span class="rv-ic ghost"></span>'}</div>
     ${!reel && n > 1 ? `<div class="rv-dots">${it.media.slides.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
-    <div class="rv-bot"><div class="rv-pim">${PIM('done')}</div><h2>${esc(it.title || 'Ready')}</h2><p>${reel ? 'Reel' : it.post ? 'Post' : 'Carousel'} · caption ready</p>
-      <button class="btn primary wide" id="rvShare">${SHARE_IC}<span>Share to Instagram</span></button>
+    <div class="rv-bot"><div class="rv-pim">${PIM('done')}</div><h2>${esc(it.title || 'Ready')}</h2><p>${reel ? 'Reel' : it.post ? 'Post' : 'Carousel'} · caption ready${reel && (it.media.has_music || it.media.music_details) ? ' · add sound in Instagram (see Details)' : ''}</p>
+      <button class="btn primary wide" id="rvShare">${SHARE_IC}<span>${shareLabel(it)}</span></button>
       <div class="rv-row">${it.plan ? `<button class="btn" id="rvEdit">${EDIT_IC}Edit</button>` : ''}<button class="btn" id="rvPlan">Schedule</button><button class="btn" id="rvMore">Details</button></div></div>`;
   el.classList.remove('hidden'); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
   const close = () => { $('#rvV')?.pause(); el.classList.remove('on'); OPEN_RV = null; setTimeout(() => { if (!OPEN_RV) { el.classList.add('hidden'); el.innerHTML = ''; } }, 280); };
@@ -945,7 +960,7 @@ function bindItem(it) {
   on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); loadItems(); loadStrategy(); });
   on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Marked as posted'); refreshOpen(true); loadItems(); loadStrategy(); });
   on('#share', () => shareNow(it, capText()));
-  on('#itCopySnd', () => copySound(it.sound || it.ref?.music));
+  on('#itCopySnd', () => copySound(it.media?.music_details || it.sound || it.ref?.music));
   // Download: on a phone the share sheet with the real photo/video files offers "Save N afbeeldingen" / "Save video",
   // so it lands in the camera roll in full quality. Where files can't be shared (desktop) the link downloads the file/zip as before.
   const saveTap = (sel, clean) => on(sel, e => {
@@ -955,7 +970,7 @@ function bindItem(it) {
     if (!c?.files) { prepFiles(it, clean); return toast(c ? 'Still loading, tap again in a moment' : 'Preparing, tap again in a moment'); }
     navigator.share({files: c.files}).catch(err => { if (err.name !== 'AbortError') toast(err.message); });
   });
-  saveTap('#save', false); saveTap('#saveClean', true);
+  saveTap('#save', false); saveTap('#saveClean', true); saveTap('#saveFull', 'full');
   if ($('#share')) prepShare(it);
 }
 /* iOS only opens the share sheet straight from the tap. So no awaits before share():
@@ -970,17 +985,17 @@ function shareNow(it, cap) {
 const canShareFiles = () => { try { return !!(navigator.canShare && navigator.canShare({files: [new File([''], 'x.jpg', {type: 'image/jpeg'})]})); } catch (e) { return false; } };
 let SHARE = {key: null, files: null};
 const SAVE = {};   // shareKey -> {files}: fetched once per item version, shared by "Share to Instagram" and "Save to Photos"
-const shareKey = (it, clean) => it.id + ':' + it.version + (clean ? ':clean' : '');
+const shareKey = (it, clean) => it.id + ':' + it.version + (clean === 'full' ? ':full' : clean ? ':clean' : '');
 async function prepFiles(it, clean) {
   const key = shareKey(it, clean); if (SAVE[key]) return SAVE[key].p;
-  const reel = it.kind === 'reel', urls = reel ? [it.media.video] : clean ? it.media.clean_slides || [] : it.media.slides;
+  const reel = it.kind === 'reel', urls = reel ? [clean === 'full' ? it.media.full : clean ? it.media.clean : it.media.music_free || it.media.video].filter(Boolean) : clean ? it.media.clean_slides || [] : it.media.slides;
   const c = SAVE[key] = {files: null};
   c.p = (async () => {
     if (!urls.length) throw new Error('No individual files');
     const files = await Promise.all(urls.map(async (u, i) => {
       const r = await fetch(u); if (!r.ok) throw new Error('File not found');
       const bl = await r.blob(), ext = (u.split('?')[0].match(/\.(\w+)$/) || [, reel ? 'mp4' : 'jpg'])[1].toLowerCase();
-      return new File([bl], reel ? 'reel.mp4' : `slide-${String(i + 1).padStart(2, '0')}${clean ? '-without-text' : ''}.${ext}`,
+      return new File([bl], reel ? (clean === 'full' ? 'reel-with-music.mp4' : clean ? 'reel-without-text.mp4' : 'reel.mp4') : `slide-${String(i + 1).padStart(2, '0')}${clean ? '-without-text' : ''}.${ext}`,
                       {type: reel ? 'video/mp4' : ext === 'png' ? 'image/png' : 'image/jpeg'});
     }));
     c.files = files; return files;
@@ -994,8 +1009,8 @@ async function prepShare(it) {
   const rb = $('#rvShare'); if (rb) { rb.disabled = true; rb.lastChild.textContent = 'Preparing…'; }
   try { const files = await prepFiles(it, false); if (SHARE.key === key) SHARE.files = files; }
   catch (e) { if (SHARE.key === key) SHARE.key = null; }
-  const b = $('#share'); if (b && OPEN === it.id) { b.disabled = false; b.lastChild.textContent = 'Share to Instagram'; }
-  const r = $('#rvShare'); if (r) { r.disabled = false; r.lastChild.textContent = 'Share to Instagram'; }
+  const b = $('#share'); if (b && OPEN === it.id) { b.disabled = false; b.lastChild.textContent = shareLabel(it); }
+  const r = $('#rvShare'); if (r) { r.disabled = false; r.lastChild.textContent = shareLabel(it); }
 }
 
 /* ---------- library ---------- */
