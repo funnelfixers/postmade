@@ -571,7 +571,7 @@ def _keep(clip, start, need):
     dup = _dups(d); new = [i for i in range(len(d)) if not dup[i]]
     at = next((k for k, i in enumerate(new) if i >= s0), len(new))
     if len(new) - at < need: at = max(0, len(new) - need)
-    idx = new[at:at + need]
+    idx = new[at:at + need] if len(new) >= need else _fill(d, new, need)
     if not idx: return list(range(need)), 0.0, start
     s1 = idx[0]; keep = [i - s1 for i in idx]
     seg = d[s1 + 1:s1 + 1 + max(2, keep[-1])]
@@ -602,15 +602,24 @@ def _keep_master(src, start, need, length):
         if same.mean() < 0.7: dup = dup | same
         new = [i for i, x in enumerate(dup) if not x]
         if len(new) >= need: return new[:need], length
-        if len(a) < int(length * SRC_FPS) - 2: return (new or [0]), length   # the clip ends here: the last picture is held
+        if len(a) < int(length * SRC_FPS) - 2: break   # the clip ends here
         length *= 1.6
-    return (new or [0]), length
+    return _fill(d, new, need), length
 
-def moving_start(shot, count, last, avoid=()):
+def _fill(d, new, need):
+    """Too few new pictures for the shot (a calm or low-light clip): put the repeats that changed most back in between, so it
+    plays on at about the speed it was filmed. Without them the pictures ran out and the shot stood still on its last one."""
+    if len(new) < need:
+        rest = np.setdiff1d(np.arange(len(d)), new)
+        new = sorted([*new, *rest[np.argsort(-d[rest], kind='stable')[:need - len(new)]].tolist()])
+    return new or [0]
+
+def moving_start(shot, count, last, avoid=(), full=False):
     """Rank real moving stretches of the proxy for a failed shot.
 
     Ignore phone frame repeats, prefer consistent activity over isolated
     jumps, and reserve enough footage for the requested speed.
+    full: only a stretch with a new picture for every frame of the shot.
     """
     d = motion(shot['clip'])
     need = max(3, _src_need(shot, count))
@@ -623,7 +632,7 @@ def moving_start(shot, count, last, avoid=()):
         if any(abs(t - a) < .15 for a in avoid): continue
         w = d[start+1:start+1+int(need*1.35)]
         moving = w[w > .25][:need]
-        if len(moving) < need*.7: continue
+        if len(moving) < (need if full else need*.7): continue
         low, med, high = np.percentile(moving, [20,50,80])
         score = (len(moving) >= need-1, min(1.,low/max(.3,high)*2),
                  min(7.,med), -abs(t-shot['start']))
@@ -1182,7 +1191,9 @@ def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True, keep=None):
         nf = native_fps(s['clip'])
         f = ([f'decimate=cycle={5 if nf == 24 else 6}'] if dec and nf == fps and nf in (24, 25) else []) + [f'fps={fps}', frame_vf(s, W, H, tag), 'setpts=PTS-STARTPTS']
     if s.get('speed') and n > 1: f += _speed_filters(s, n, fps)
-    f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', 'setpts=PTS-STARTPTS']
+    # Numbered again after the padding: from ffmpeg 7 on (the server) setpts drops the frame rate, tpad then gives all its copies
+    # one timestamp and the encoder threw them away. A shot of 230 frames came out as 97 and the whole reel failed (2026-12-21).
+    f += [f'tpad=stop_mode=clone:stop={n}', f'trim=end_frame={n}', f'settb=1/{fps}', 'setpts=N']
     if lut and not s.get('original_color'): f.append(thlook.vf(s['clip']) if s.get('th') else look.vf(s['clip'], LUT_VIDEO))
     f += [adjust_vf(s)]
     if s.get('th'): f.append(th_vf(s['th'], W, H))
