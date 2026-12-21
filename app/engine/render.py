@@ -245,6 +245,31 @@ def fish_map(items, anchor, W, H, k=FISH):
     f = np.where(r < R, (1 - k) + k * q, 1.0)   # source radius = r * ((1-k) + k*q): slower in the middle (magnified), 1 at the rim
     return (cx + dx * f).astype(np.float32), (cy + dy * f).astype(np.float32)
 
+def printed_ink(mask, size):
+    """Fixed ink grain and irregular edges, cropped to the glyphs; never animated noise."""
+    box = mask.getbbox()
+    if not box: return mask
+    unit = max(0.5, size / 54)
+    pad = max(3, int(unit * 3))
+    x0, y0, x1, y1 = box
+    box = (max(0, x0-pad), max(0, y0-pad), min(mask.width, x1+pad), min(mask.height, y1+pad))
+    ink = np.asarray(mask.crop(box), np.float32)
+    h, w = ink.shape
+    rng = np.random.default_rng(21607)
+    yy, xx = np.mgrid[:h, :w].astype(np.float32)
+    def field(step):
+        small = rng.uniform(-1, 1, (max(2, int(h/step)+1), max(2, int(w/step)+1))).astype(np.float32)
+        return cv2.resize(small, (w, h), interpolation=cv2.INTER_CUBIC)
+    ink = cv2.remap(ink, xx + field(2.4*unit)*0.55*unit,
+                    yy + field(2.4*unit)*0.55*unit, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    grain = np.clip(field(0.9*unit), -1, 1)
+    # Uneven pigment and sparse worn spots stay inside the letter silhouette.
+    pigment = np.clip(0.98 + grain*0.07, 0.85, 1)
+    pigment *= np.where(field(1.3*unit) > 0.82, 0.86, 1)
+    result = Image.new('L', mask.size)
+    result.paste(Image.fromarray(np.clip(ink*pigment, 0, 255).astype(np.uint8)), box[:2])
+    return result
+
 def draw_text(a, items, anchor, fx=None):
     """a: float32 HxWx3 (0-255). Draws items (white/lime) with a soft shadow. fx='fish': the words through a fisheye lens."""
     H, W = a.shape[:2]; cx, cy = anchor
@@ -259,9 +284,7 @@ def draw_text(a, items, anchor, fx=None):
             for ch, fc, ad in zip(txt, fs, adv): d.text((x, y + asc), ch, font=fc, fill=255, anchor='ls'); x += ad   # shared baseline
         if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
         soft = soft_bold_active()
-        # Scale the optical softness with the actual type size, including small previews.
-        radius = max((it['size'] for it in items), default=54) / 54
-        if soft: m = m.filter(ImageFilter.GaussianBlur(0.85 * radius))
+        if soft: m = printed_ink(m, max((it['size'] for it in items), default=54))
         M = np.asarray(m, np.float32)[..., None] / 255
         # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)
         Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
@@ -271,10 +294,6 @@ def draw_text(a, items, anchor, fx=None):
         # glow in the accent's own colour, like the LED digits of a date stamp
         # (accent only: a glow on white words washed them out on a light background)
         a = a * (1 - Sh)
-        if soft:
-            G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(2.4 * radius)), np.float32)[..., None] / 255 * 0.48
-                        + np.asarray(m.filter(ImageFilter.GaussianBlur(5 * radius)), np.float32)[..., None] / 255 * 0.18, 0, 0.62)
-            a = a * (1 - G) + C * G
         if col == ACCENT and ACCENT_GLOW:
             G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)
             a = a * (1 - G) + C * G

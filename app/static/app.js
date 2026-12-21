@@ -128,7 +128,7 @@ function updateCreative() {
   const soft = !bold && (style.font==='soft-bold' || (style.font==='brand' && window.SOFT_BOLD_BRAND && !isCinematic(segVal('mkFx'))));
   caption.dataset.font=bold?'sans':(soft?'soft-bold':style.font); caption.style.top=({center:50,upper:35,lower:65,auto:50}[style.position])+'%';
   caption.style.fontSize=(({small:44,medium:54,large:70}[style.size])*(bold?96/54:1)/10.8)+'cqw';
-  if(soft){ const q=encodeURIComponent(JSON.stringify({lines:[sample],size:({small:44,medium:54,large:70}[style.size]),w:.82,reel_font:'soft-bold'})); caption.innerHTML=`<img src="/api/textfx.png?v=soft-bold-2&t=${q}" alt="${esc(sample)}" style="width:121.951%;max-width:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">`; } else if(style.highlight&&!bold){const words=sample.split(' ');const last=words.pop();caption.innerHTML=esc(words.join(' '))+' <em>'+esc(last)+'</em>';} else caption.textContent=sample;
+  if(soft){ const q=encodeURIComponent(JSON.stringify({lines:[sample],size:({small:44,medium:54,large:70}[style.size]),w:.82,reel_font:'soft-bold'})); caption.innerHTML=`<img src="/api/textfx.png?v=printed-bold-3&t=${q}" alt="${esc(sample)}" style="width:121.951%;max-width:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">`; } else if(style.highlight&&!bold){const words=sample.split(' ');const last=words.pop();caption.innerHTML=esc(words.join(' '))+' <em>'+esc(last)+'</em>';} else caption.textContent=sample;
 }
 for(const id of Object.values(CREATIVE_FIELDS)) $('#'+id).addEventListener('change',()=>{updateCreative();saveDraft();});
 function footageState() {
