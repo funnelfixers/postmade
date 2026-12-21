@@ -125,10 +125,12 @@ function updateCreative() {
   const c=LIB.find(x=>x.id===MK_FOOTAGE[0]);
   still.style.backgroundImage=c?.thumb ? `url('${esc(c.thumb)}')` : '';
   still.classList.toggle('push',style.zoom);
-  const soft = !bold && (style.font==='soft-bold' || (style.font==='brand' && window.SOFT_BOLD_BRAND && !isCinematic(segVal('mkFx'))));
-  caption.dataset.font=bold?'sans':(soft?'soft-bold':style.font); caption.style.top=({center:50,upper:35,lower:65,auto:50}[style.position])+'%';
+  caption.dataset.font=bold?'sans':style.font; caption.style.top=({center:50,upper:35,lower:65,auto:50}[style.position])+'%';
   caption.style.fontSize=(({small:44,medium:54,large:70}[style.size])*(bold?96/54:1)/10.8)+'cqw';
-  if(soft){ const q=encodeURIComponent(JSON.stringify({lines:[sample],size:({small:44,medium:54,large:70}[style.size]),w:.82,reel_font:'soft-bold'})); caption.innerHTML=`<img src="/api/textfx.png?v=printed-bold-3&t=${q}" alt="${esc(sample)}" style="width:121.951%;max-width:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">`; } else if(style.highlight&&!bold){const words=sample.split(' ');const last=words.pop();caption.innerHTML=esc(words.join(' '))+' <em>'+esc(last)+'</em>';} else caption.textContent=sample;
+  const words=sample.split(' '); const last=words.pop();
+  const preview=style.highlight&&!bold ? words.join(' ')+' *'+last+'*' : sample;
+  const q=encodeURIComponent(JSON.stringify({lines:[preview],size:({small:44,medium:54,large:70}[style.size]),w:.82,reel_font:style.font,caption_style:bold?'cinematic-bold':null}));
+  caption.innerHTML=`<img src="/api/textfx.png?v=${window.TYPOGRAPHY_VERSION||'roles-1'}&t=${q}" alt="${esc(sample)}" style="width:121.951%;max-width:none;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)">`;
 }
 for(const id of Object.values(CREATIVE_FIELDS)) $('#'+id).addEventListener('change',()=>{updateCreative();saveDraft();});
 function footageState() {
@@ -1888,11 +1890,31 @@ async function loadFont() {
   });
   let st = $('#pcFace'); if (!st) { st = document.createElement('style'); st.id = 'pcFace'; document.head.appendChild(st); }
   window.FONT_SUBST = r.subst || null;
-  window.SOFT_BOLD_BRAND = r.active === 'soft-bold';
+  window.TYPOGRAPHY = r.typography || null;
+  window.TYPOGRAPHY_VERSION = r.typography_v || '';
+  document.body.classList.toggle('brand-typography', !!window.TYPOGRAPHY);
+  if(window.TYPOGRAPHY) document.documentElement.style.setProperty('--brand-line-height',window.TYPOGRAPHY.line_height);
   updateCreative();
   st.textContent = r.font ? `@font-face{font-family:PC;src:url(/api/brand/font/file?v=${r.v});font-display:swap}` : '';
   document.body.classList.toggle('pc', !!r.font);
+  if(r.typography){
+    const options=fonts.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
+    $('#tyNormalFont').innerHTML=options; $('#tyHighlightFont').innerHTML='<option value="inherit">Same as standard text</option>'+options;
+    $('#tyNormalFont').value=r.typography.normal_font; $('#tyHighlightFont').value=r.typography.highlight_font;
+    $('#tyNormalColor').value=r.typography.normal_color; $('#tyHighlightColor').value=r.typography.highlight_color; $('#tyLineHeight').value=r.typography.line_height;
+    $('#tyStatus').textContent=''; typographyPreview();
+  }
+
 }
+function typographyDraft(){return {normal_font:$('#tyNormalFont').value,highlight_font:$('#tyHighlightFont').value,normal_color:$('#tyNormalColor').value,highlight_color:$('#tyHighlightColor').value,line_height:+$('#tyLineHeight').value};}
+let tyTimer;
+function typographyPreview(){
+  const cfg=typographyDraft(); if(cfg.line_height<.9||cfg.line_height>1.5)return;
+  const q=encodeURIComponent(JSON.stringify({lines:['Building my','*own way.*'],size:72,w:.85,typography:cfg}));
+  $('#tyPreview').src='/api/textfx.png?v=roles-1&t='+q;
+}
+for(const id of ['tyNormalFont','tyHighlightFont','tyNormalColor','tyHighlightColor','tyLineHeight']) $('#'+id).addEventListener('input',()=>{clearTimeout(tyTimer);tyTimer=setTimeout(typographyPreview,120);$('#tyStatus').textContent='Unsaved changes';});
+$('#tySave').onclick=async()=>{const btn=$('#tySave');btn.disabled=true;try{await api('/api/brand/typography',{method:'PUT',body:JSON.stringify(typographyDraft())});await loadFont();$('#tyStatus').textContent='Saved';toast('Text style saved. Render existing reels again to apply it.');}catch(e){$('#tyStatus').textContent=e.message;}finally{btn.disabled=false;}};
 $('#fontFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const fd = new FormData(); fd.append('file', f);

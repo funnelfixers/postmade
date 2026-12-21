@@ -75,7 +75,7 @@
       <div class="mk-style-grid">
         <label class="field"><span>Text size</span><select id="mkStyleSize"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
         <label class="field"><span>Text position</span><select id="mkStylePosition"><option value="center">Center</option><option value="upper">Upper</option><option value="lower">Lower</option><option value="auto">Avoid faces</option></select></label>
-        <label class="field"><span>Font</span><select id="mkStyleFont"><option value="brand">Brand / template</option><option value="serif">Editorial serif</option><option value="sans">Inter Tight</option><option value="soft-bold">Soft Bold · Inter Tight Bold</option></select></label>
+        <label class="field"><span>Font</span><select id="mkStyleFont"><option value="brand">Brand / template</option><option value="serif">Editorial serif</option><option value="sans">Inter Tight</option><option value="blur-medium">Blur Medium</option></select></label>
         <label class="field"><span>Editing pace</span><select id="mkStylePace"><option value="natural">Natural</option><option value="slow">Slow</option><option value="fast">Fast</option></select></label>
         <label class="field"><span>Color</span><select id="mkStyleGrade"><option value="brand">Brand look</option><option value="original">Original footage</option></select></label>
       </div>
@@ -275,7 +275,13 @@
     <div class="spage hidden" data-page="font">
       <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Font</h2></div>
       <div class="sgroup"><div class="scell"><span class="sl"><b id="fontName">Noto Serif Condensed</b><small id="fontNote">default</small></span><span class="sbtns"><label class="btn small" style="cursor:pointer;white-space:nowrap">Add<input id="fontFile" type="file" accept=".otf,.ttf,font/otf,font/ttf" hidden></label></span></div></div>
-      <div class="sgroup" id="fontChoices"></div><p class="sfoot">Choose a font for new renders. Custom .otf and .ttf files stay on your own server.</p>
+      <div class="sgroup" id="typographyControls">
+        <div class="scell"><label class="field" style="width:100%"><span>Standard text</span><select id="tyNormalFont"></select></label><input id="tyNormalColor" type="color" aria-label="Standard text color" value="#ffffff"></div>
+        <div class="scell"><label class="field" style="width:100%"><span>Highlighted text · *words*</span><select id="tyHighlightFont"></select></label><input id="tyHighlightColor" type="color" aria-label="Highlighted text color" value="#fff0b3"></div>
+        <div class="scell"><label class="field" style="width:100%"><span>Line spacing</span><input id="tyLineHeight" type="number" min="0.9" max="1.5" step="0.05" value="1.0"></label></div>
+        <div style="padding:16px;background:#282c2c"><img id="tyPreview" alt="Preview of standard and highlighted text" style="width:100%;display:block"></div>
+        <div class="scell"><button class="btn primary" id="tySave" type="button">Save text style</button><span id="tyStatus" role="status" aria-live="polite"></span></div>
+      </div><div class="sgroup" id="fontChoices" hidden></div><p class="sfoot">Text between *asterisks* uses the highlight font and color. New renders use these settings. Uploaded fonts stay private on your server.</p>
     </div>
     <div class="spage hidden" data-page="share">
       <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Upload via Share</h2></div>

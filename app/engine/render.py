@@ -42,7 +42,6 @@ def font_paths():
     for weight in ('Regular', 'Medium', 'SemiBold', 'Bold'):
         path = os.path.join(E, 'fonts', f'InterTight-{weight}.ttf')
         if os.path.isfile(path): out[f'inter-tight-{weight.lower()}'] = path
-    if 'inter-tight-bold' in out: out['soft-bold'] = out['inter-tight-bold']
     for ext in ('otf', 'ttf'):
         p = os.path.join(CUSTOM, f'content.{ext}')
         if os.path.isfile(p):
@@ -62,6 +61,7 @@ def selected_font_id():
     try:
         with open(os.path.join(CUSTOM, 'active.json')) as fh:
             key = json.load(fh)
+        if key == 'soft-bold': return BLUR_FONT_ID if BLUR_FONT_ID in paths else 'default'
         return key if isinstance(key, str) and key in paths else 'default'
     except (OSError, ValueError):
         return 'legacy' if 'legacy' in paths else 'default'
@@ -88,31 +88,71 @@ def preset_font(style):
         return os.path.join(E, 'fonts', 'NotoSerifCondensed-Regular.ttf')
     return None
 
-def custom_font():
-    """Path of the selected content font, or None for Noto."""
+BLUR_FONT_ID = 'd845f81a66b3c2f6d1322c00c1326690856c583296b95e2d5447bc540cc6c692'
+
+def typography_settings():
+    cached = getattr(_CAPTION, 'typography', None)
+    if cached is not None: return cached
+    out = {'normal_font': selected_font_id(), 'highlight_font': 'inherit',
+           'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'line_height': 1.0}
+    try:
+        with open(os.path.join(CUSTOM, 'typography.json')) as fh: out.update(json.load(fh))
+    except (OSError, ValueError): pass
+    return out
+
+def validate_typography(value):
+    if not isinstance(value, dict): raise ValueError('Invalid typography settings')
+    out = dict(typography_settings()); paths = font_paths()
+    for key in ('normal_font', 'highlight_font'):
+        if key not in value: continue
+        v = value[key]
+        if not isinstance(v, str) or (v != 'default' and v not in paths and not (key == 'highlight_font' and v == 'inherit')):
+            raise ValueError('Choose an available font')
+        out[key] = v
+    for key in ('normal_color', 'highlight_color'):
+        if key in value:
+            if not isinstance(value[key], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value[key]):
+                raise ValueError('Use a six-digit hex color, such as #FFF0B3')
+            out[key] = value[key].upper()
+    if 'line_height' in value:
+        v = value['line_height']
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.9 <= v <= 1.5:
+            raise ValueError('Line spacing must be between 0.9 and 1.5')
+        out['line_height'] = round(float(v), 2)
+    return out
+
+def save_typography(value):
+    out = validate_typography(value)
+    os.makedirs(CUSTOM, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=CUSTOM, prefix='typography-', delete=False) as fh:
+        tmp = fh.name; json.dump(out, fh)
+    try: os.replace(tmp, os.path.join(CUSTOM, 'typography.json'))
+    finally:
+        if os.path.exists(tmp): os.remove(tmp)
+    select_font(out['normal_font'])
+    return out
+
+def custom_font(highlight=False):
+    """Role-specific private font; per-reel font overrides only the normal role."""
+    settings = typography_settings(); paths = font_paths()
+    if highlight and settings['highlight_font'] != 'inherit':
+        return paths.get(settings['highlight_font'])
     style = getattr(_CAPTION, 'style', None)
     override = getattr(_CAPTION, 'font', None)
     if style != 'cinematic-bold':
-        if override == 'soft-bold': return font_paths().get('inter-tight-bold')
+        if override in ('soft-bold', 'blur-medium'): return paths.get(BLUR_FONT_ID)
         if override == 'serif': return os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')
-        if override == 'sans': return font_paths().get('inter-tight-medium')
-    return preset_font(style) if style in CAPTION_STYLES else font_paths().get(selected_font_id())
+        if override == 'sans': return paths.get('inter-tight-medium')
+    return preset_font(style) if style in CAPTION_STYLES else paths.get(settings['normal_font'])
 
-def soft_bold_active():
-    style = getattr(_CAPTION, 'style', None)
-    override = getattr(_CAPTION, 'font', None)
-    return style != 'cinematic-bold' and (override == 'soft-bold' or
-        (override in (None, 'brand') and style not in CAPTION_STYLES and selected_font_id() == 'soft-bold'))
-
-def track():
-    """Letter spacing of content text: the uploaded font as designed, the Noto fallback a bit tighter."""
-    return 0.0 if custom_font() else TRACK
+def track(highlight=False):
+    return 0.0 if custom_font(highlight) else TRACK
 
 _fonts = {}
-def font(size, name=None):
+def font(size, name=None, highlight=False):
     name = name or FONT
     if name in ('Serif', 'SerifMedium'):
-        cp = custom_font()
+        cp = custom_font(highlight)
         if cp:
             k = (cp, os.path.getmtime(cp), size)
             if k not in _fonts: _fonts[k] = ImageFont.truetype(cp, size)
@@ -141,9 +181,9 @@ def coverage(path):
             print('font coverage unknown:', e); _cover[k] = None
     return _cover[k]
 
-def fit_chars(t):
+def fit_chars(t, highlight=False):
     """Swap characters the uploaded font lacks for a plain one it has (’ -> ') before layout."""
-    cp = custom_font(); cov = coverage(cp) if cp else None
+    cp = custom_font(highlight); cov = coverage(cp) if cp else None
     if not cov: return t
     out = []
     for ch in t:
@@ -152,9 +192,9 @@ def fit_chars(t):
         out.append(r if r and all(ord(c) in cov for c in r) else ch)
     return ''.join(out)
 
-def _fonts_for(txt, size):
+def _fonts_for(txt, size, highlight=False):
     """(main font, font per character): the fallback serif for characters the main font has no glyph for."""
-    f = font(size); cp = custom_font(); cov = coverage(cp) if cp else None
+    f = font(size, highlight=highlight); cp = custom_font(highlight); cov = coverage(cp) if cp else None
     if not cov: return f, [f] * len(txt)
     fb = font(size, 'Fallback')
     return f, [f if ch == ' ' or ord(ch) in cov else fb for ch in txt]
@@ -165,12 +205,19 @@ def _adv(fs, txt, tr):
     return [fs[i].getlength(txt[i:i + 2]) - fs[i].getlength(txt[i + 1]) + tr if i + 1 < len(txt) and fs[i] is fs[i + 1]
             else fs[i].getlength(ch) + (tr if i + 1 < len(txt) else 0) for i, ch in enumerate(txt)]
 
-def text_width(t, size):
-    _, fs = _fonts_for(t, size); return sum(_adv(fs, t, track() * size))
+def text_width(t, size, highlight=False):
+    _, fs = _fonts_for(t, size, highlight); return sum(_adv(fs, t, track(highlight) * size))
+
+def role_segments(line):
+    cfg = typography_settings()
+    return [(fit_chars(t, bool(i % 2)), cfg['highlight_color' if i % 2 else 'normal_color'], bool(i % 2))
+            for i, t in enumerate(line.split('*')) if t]
 
 def segments(line):
-    """'Walking *without my phone*.' -> [('Walking ', white), ('without my phone', lime), ('.', white)]"""
-    return [(p, LIME if i % 2 else WHITE) for i, p in enumerate(line.split('*')) if p]
+    return [(t, col) for t, col, _ in role_segments(line)]
+
+def rich_width(line, size):
+    return sum(text_width(t, size, role) for t, _, role in role_segments(line))
 
 def wrap(line, size, maxw):
     """Wrap one line to maxw px, balanced: as narrow as possible without adding a line, so no lonely last word.
@@ -190,7 +237,7 @@ def _wrap(line, size, maxw):
     for w in words:
         if not w: continue
         trial = cur + [w]
-        if cur and text_width(' '.join(trial).replace('*', ''), size) > maxw: out.append(cur); cur = [w]
+        if cur and rich_width(('*' if sum(x.count('*') for row in out for x in row) % 2 else '') + ' '.join(trial), size) > maxw: out.append(cur); cur = [w]
         else: cur = trial
     if cur: out.append(cur)
     res, open_ = [], False
@@ -210,16 +257,17 @@ def layout(lines, size, maxw, lh=1.28, ls=None):
     """Text items (dx, dy relative to the block anchor) for a block of lines.
     ls: optional scale per line (a remake whose rows have different sizes, e.g. a small 'he is' above a big 'DISCIPLINED.')."""
     rows = []
-    lines = [fit_chars(curly(ln)) for ln in lines]
+    if lh == 1.28: lh = typography_settings()['line_height']
+    lines = [curly(ln) for ln in lines]
     for i, ln in enumerate(lines):
         sz = int(round(size * (ls[i] if ls and i < len(ls) else 1)))
         rows += [(w, sz) for w in wrap(ln, sz, maxw)]
     tot = sum(sz * lh for _, sz in rows); items = []; cy = -tot / 2
     for ln, sz in rows:
-        LH = sz * lh; sg = segments(ln); ws = [text_width(t, sz) for t, _ in sg]; x = -sum(ws) / 2; dy = cy + LH / 2; cy += LH
-        for (t, col), w in zip(sg, ws):
-            items.append({'text': t, 'size': sz, 'color': col, 'dx': x + w / 2, 'dy': dy}); x += w
-    width = max([sum(text_width(t, sz) for t, _ in segments(l)) for l, sz in rows] + [0])
+        LH = sz * lh; sg = role_segments(ln); ws = [text_width(t, sz, role) for t, _, role in sg]; x = -sum(ws) / 2; dy = cy + LH / 2; cy += LH
+        for (t, col, role), w in zip(sg, ws):
+            items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'dx': x + w / 2, 'dy': dy}); x += w
+    width = max([rich_width(l, sz) for l, sz in rows] + [0])
     return items, width, tot
 
 FISH = 0.5   # fisheye strength: the middle of the text comes out 1/(1-FISH) = 2x bigger, the edges stay put (editor preview uses the same code)
@@ -230,7 +278,7 @@ def lh_of(fx): return LH_FISH if fx == 'fish' else 1.28
 def text_box(items):
     """(x0, y0, x1, y1) of laid-out items relative to their anchor."""
     if not items: return (0, 0, 0, 0)
-    xs = [(it['dx'] - text_width(it['text'], it['size']) / 2, it['dx'] + text_width(it['text'], it['size']) / 2) for it in items]
+    xs = [(it['dx'] - text_width(it['text'], it['size'], it.get('highlight', False)) / 2, it['dx'] + text_width(it['text'], it['size'], it.get('highlight', False)) / 2) for it in items]
     return (min(a for a, _ in xs), min(it['dy'] - it['size'] * 0.64 for it in items), max(b for _, b in xs), max(it['dy'] + it['size'] * 0.64 for it in items))
 
 def fish_map(items, anchor, W, H, k=FISH):
@@ -245,31 +293,6 @@ def fish_map(items, anchor, W, H, k=FISH):
     f = np.where(r < R, (1 - k) + k * q, 1.0)   # source radius = r * ((1-k) + k*q): slower in the middle (magnified), 1 at the rim
     return (cx + dx * f).astype(np.float32), (cy + dy * f).astype(np.float32)
 
-def printed_ink(mask, size):
-    """Fixed ink grain and irregular edges, cropped to the glyphs; never animated noise."""
-    box = mask.getbbox()
-    if not box: return mask
-    unit = max(0.5, size / 54)
-    pad = max(3, int(unit * 3))
-    x0, y0, x1, y1 = box
-    box = (max(0, x0-pad), max(0, y0-pad), min(mask.width, x1+pad), min(mask.height, y1+pad))
-    ink = np.asarray(mask.crop(box), np.float32)
-    h, w = ink.shape
-    rng = np.random.default_rng(21607)
-    yy, xx = np.mgrid[:h, :w].astype(np.float32)
-    def field(step):
-        small = rng.uniform(-1, 1, (max(2, int(h/step)+1), max(2, int(w/step)+1))).astype(np.float32)
-        return cv2.resize(small, (w, h), interpolation=cv2.INTER_CUBIC)
-    ink = cv2.remap(ink, xx + field(2.4*unit)*0.55*unit,
-                    yy + field(2.4*unit)*0.55*unit, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-    grain = np.clip(field(0.9*unit), -1, 1)
-    # Uneven pigment and sparse worn spots stay inside the letter silhouette.
-    pigment = np.clip(0.98 + grain*0.07, 0.85, 1)
-    pigment *= np.where(field(1.3*unit) > 0.82, 0.86, 1)
-    result = Image.new('L', mask.size)
-    result.paste(Image.fromarray(np.clip(ink*pigment, 0, 255).astype(np.uint8)), box[:2])
-    return result
-
 def draw_text(a, items, anchor, fx=None):
     """a: float32 HxWx3 (0-255). Draws items (white/lime) with a soft shadow. fx='fish': the words through a fisheye lens."""
     H, W = a.shape[:2]; cx, cy = anchor
@@ -278,18 +301,16 @@ def draw_text(a, items, anchor, fx=None):
         m = Image.new('L', (W, H), 0)
         for it in items:
             if it['color'] != col: continue
-            txt = it['text']; f, fs = _fonts_for(txt, it['size']); adv = _adv(fs, txt, track() * it['size'])
+            txt = it['text']; role = it.get('highlight', False); f, fs = _fonts_for(txt, it['size'], role); adv = _adv(fs, txt, track(role) * it['size'])
             asc, desc = f.getmetrics(); x = cx + it['dx'] - sum(adv) / 2; y = cy + it['dy'] - (asc + desc) / 2
             d = ImageDraw.Draw(m)
             for ch, fc, ad in zip(txt, fs, adv): d.text((x, y + asc), ch, font=fc, fill=255, anchor='ls'); x += ad   # shared baseline
         if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
-        soft = soft_bold_active()
-        if soft: m = printed_ink(m, max((it['size'] for it in items), default=54))
         M = np.asarray(m, np.float32)[..., None] / 255
         # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)
         Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
                      + np.asarray(m.filter(ImageFilter.GaussianBlur(3)), np.float32)[..., None] / 255 * 0.35, 0, 0.75)
-        ink = '#FFF0B3' if soft else col
+        ink = col
         C = np.array([int(ink[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
         # glow in the accent's own colour, like the LED digits of a date stamp
         # (accent only: a glow on white words washed them out on a light background)
@@ -319,15 +340,18 @@ def layers(a, ls, size, W, H):
         a = draw_text(a, items, anchor)
     return a
 
-def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None, reel_font=None):
-    prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None)
+def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None, reel_font=None, typography=None):
+    prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None); previous_type = getattr(_CAPTION, 'typography', None)
     try:
+        settings = validate_typography(typography) if typography is not None else typography_settings()
+        _CAPTION.typography = settings
         _CAPTION.style = caption_style
-        _CAPTION.font = reel_font if reel_font in ('brand', 'serif', 'sans', 'soft-bold') else None
+        _CAPTION.font = reel_font if reel_font in ('brand', 'serif', 'sans', 'soft-bold', 'blur-medium') else None
         return _text_png(lines, size, w, fx, ls, W)
     finally:
         _CAPTION.style = prev
         _CAPTION.font = previous_font
+        _CAPTION.typography = previous_type
 
 def _text_png(lines, size, w=None, fx=None, ls=None, W=1080):
     """Editor preview of a text with an effect: transparent PNG, W wide, the text's anchor in the middle.
@@ -954,14 +978,16 @@ def warm_faces(plan, W=1080, H=1920):
     with ThreadPoolExecutor(4) as ex: list(ex.map(lambda s: _shot_faces(s, W, H), plan['shots']))
 
 def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
-    prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None)
+    prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None); previous_type = getattr(_CAPTION, 'typography', None)
     try:
+        _CAPTION.typography = typography_settings()
         _CAPTION.style = plan.get('caption_style')
         _CAPTION.font = (plan.get('reel_style') or {}).get('font')
         return _render_reel(plan, out, audio, W, H, log, base)
     finally:
         _CAPTION.style = prev
         _CAPTION.font = previous_font
+        _CAPTION.typography = previous_type
 
 def bold_rows(lines):
     raw = ' '.join(lines).strip()

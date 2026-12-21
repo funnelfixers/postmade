@@ -159,21 +159,34 @@ def _font_info():
     for key, path in paths.items():
         try:
             fam, sty = ImageFont.truetype(path, 20).getname()
-            choices.append({'id': key, 'name': 'Soft Bold · Inter Tight Bold' if key == 'soft-bold' else f'{fam} {sty}'.replace(' Regular', '').strip()})
+            choices.append({'id': key, 'name': f'{fam} {sty}'.replace(' Regular', '').strip()})
         except (OSError, ValueError):
             continue
+    cfg = render.typography_settings()
+    signature = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:16]
+    extra = {'typography': cfg, 'typography_v': signature}
     p = paths.get(active)
-    if not p: return {'font': None, 'active': 'default', 'fonts': choices}
+    if not p: return {'font': None, 'active': 'default', 'fonts': choices, **extra}
     fam, sty = ImageFont.truetype(p, 20).getname()
     cov = render.coverage(p) or set()
     missing = sorted({c for c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?\'"’‘“”–—…éëèêáàäóöüïçÉËÈ' if cov and ord(c) not in cov})
-    return {'font': 'Soft Bold · Inter Tight Bold' if active == 'soft-bold' else f'{fam} {sty}'.replace(' Regular', '').strip(), 'v': f'{active}-{os.stat(p).st_mtime_ns}',
+    return {'font': f'{fam} {sty}'.replace(' Regular', '').strip(), **extra, 'v': f'{active}-{os.stat(p).st_mtime_ns}',
             'active': active, 'fonts': choices,
             'subst': {c: r for c in missing if (r := render.SUBST.get(c)) and all(ord(x) in cov for x in r)},
             'missing': ''.join(c for c in missing if c not in render.SUBST)}
 
 @app.get('/api/brand/font')
 def font_info():
+    return _font_info()
+
+@app.get('/api/brand/typography')
+def typography_info():
+    return _font_info()
+
+@app.put('/api/brand/typography')
+async def typography_save(req: Request):
+    try: render.save_typography(await req.json())
+    except (ValueError, TypeError) as exc: raise HTTPException(400, str(exc))
     return _font_info()
 
 @app.post('/api/brand/font')
@@ -207,14 +220,14 @@ async def font_select(req: Request):
     b = await req.json()
     key = b.get('id') if isinstance(b, dict) else None
     if not isinstance(key, str): raise HTTPException(400, 'Choose a font')
-    try: render.select_font(key)
+    try: render.save_typography({'normal_font': key})
     except ValueError: raise HTTPException(400, 'Unknown font')
     return _font_info()
 
 @app.delete('/api/brand/font')
 def font_delete():
     # Keep uploaded fonts; revert only the active selection.
-    render.select_font('default')
+    render.save_typography({'normal_font': 'default'})
     return _font_info()
 
 @app.get('/api/brand/font/file')
@@ -375,13 +388,14 @@ async def textfx(t: str):
     try:
         o = json.loads(t); lines = [l for l in (o.get('lines') or []) if isinstance(l, str) and l.strip()][:12]
         size = int(max(12, min(240, float(o.get('size') or 42)))); w = max(0.15, min(0.94, float(o.get('w') or 0.8)))
+        if 'typography' in o: o['typography'] = render.validate_typography(o['typography'])
         fx = o.get('fx') if o.get('fx') in render.FX else None
         ls = o.get('ls') if isinstance(o.get('ls'), list) and len(o['ls']) == len(lines) else None
     except (ValueError, TypeError, AttributeError): raise HTTPException(400)
     if not lines: raise HTTPException(400)
     import io
     def make():
-        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style'), reel_font=o.get('reel_font')).save(b, 'PNG', compress_level=1); return b.getvalue()
+        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style'), reel_font=o.get('reel_font'), typography=o.get('typography')).save(b, 'PNG', compress_level=1); return b.getvalue()
     return Response(await asyncio.to_thread(make), media_type='image/png', headers={'Cache-Control': 'private, max-age=600'})
 
 @app.get('/api/library/{lid}/look.jpg')
