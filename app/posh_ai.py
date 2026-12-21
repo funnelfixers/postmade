@@ -176,7 +176,7 @@ def reply(brand, thread_id):
     sel = selection_text(ctx['selection'])
     if sel:
         parts.append(sel)
-    convo = '\n\n'.join(f"{'RAOUL' if m['role'] == 'user' else 'POSH'}: {m['text']}" for m in ctx['messages'])
+    convo = '\n\n'.join(f"{'RAOUL' if m['role'] == 'user' else 'CUE'}: {m['text']}" for m in ctx['messages'])
     parts.append('CONVERSATION (the last RAOUL message is the one to answer):\n' + convo)
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", '
                  '"footage_ids": [], "why", "pillar", "project", "shotlist": []} or {"type": "story", "story", "offer"} '

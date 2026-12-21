@@ -1,6 +1,21 @@
 /* Ask Cue: a chat Home that proposes posts. Explicit Instagram remake commands start a draft directly.
    Shown only when the server says Cue is switched on (POSH=1); otherwise the classic Home stays. */
 const POSH = {id: localStorage.poshThread || null, t: null, busy: false, err: null, poll: null, rec: null, lastTurn: null};
+// User-facing Cue mascot. Keep legacy posh IDs, endpoints and persisted thread keys intact.
+const CUE_STATES = Object.freeze({idle:'friendly', calm:'default', listen:'default', scan:'thinking', edit:'excited', done:'confident', error:'concerned', surprise:'surprised'});
+function cueAvatar(state = 'idle') {
+  const expression = CUE_STATES[state] || CUE_STATES.idle;
+  return `<img class="cue-avatar cue-${expression}" src="/static/cue-${expression}.webp" width="72" height="72" alt="" aria-hidden="true" draggable="false">`;
+}
+function cueMessageState(message) {
+  const items = (message.cards || []).map(c => c.item).filter(Boolean);
+  if (message.cancelled || items.some(it => it.status === 'error')) return 'error';
+  if (items.some(it => it.status === 'rendering')) return 'edit';
+  if (items.some(it => BUSY.includes(it.status))) return 'scan';
+  if (items.some(it => it.status === 'ready')) return 'done';
+  if ((message.cards || []).some(c => c.status === 'proposed')) return 'edit';
+  return 'idle';
+}
 const POSH_START = [
   {t: 'What should I post today?', d: 'Ideas from your week, pillars and what works'},
   {t: 'I want to make a reel about…', d: 'Tell the moment, Cue picks the clips', fill: true},
@@ -108,9 +123,9 @@ function poshHome() {
   const cards = poshFan(), steps = poshSteps();
   const facts = [POSH.read ? `${POSH.read} posts read` : '', POSH.clips ? `${POSH.clips} clips` : ''].filter(Boolean)[0];
   const html = `<div class="posh-hello">
-      <button class="posh-knows" type="button" data-knows>${PIM('idle')}<span>${POSH.pct == null ? 'Cue is ready' : `Cue knows <b>${POSH.pct}%</b> of you`}${facts ? ' · ' + facts : ''}</span></button>
+      <button class="posh-knows" type="button" data-knows>${cueAvatar('calm')}<span>${POSH.pct == null ? 'Cue is ready' : `Cue knows <b>${POSH.pct}%</b> of you`}${facts ? ' · ' + facts : ''}</span></button>
       <h1>${poshGreeting()}${POSH.name ? ', ' + esc(POSH.name) : ''}.<span>What’s your idea today?</span></h1></div>
-    <div class="posh-fan">${cards.map((c, i) => `<button class="pf-card" type="button" data-c="${i}"><span class="pic"${c.p ? ` style="background-image:url('${esc(c.p)}')"` : ''}>${c.p ? '' : PIM(c.st || 'idle')}</span><em>${esc(c.l)}</em><b>${esc(c.t.replace(/\*/g, ''))}</b><small>${esc(c.s)}</small></button>`).join('')}</div>`;
+    <div class="posh-fan">${cards.map((c, i) => `<button class="pf-card" type="button" data-c="${i}"><span class="pic"${c.p ? ` style="background-image:url('${esc(c.p)}')"` : ''}>${c.p ? '' : cueAvatar(c.st || 'idle')}</span><em>${esc(c.l)}</em><b>${esc(c.t.replace(/\*/g, ''))}</b><small>${esc(c.s)}</small></button>`).join('')}</div>`;
   const log = $('#poshLog');
   if (POSH.html !== html || !log.querySelector('.posh-fan')) {
     const x = log.querySelector('.posh-fan')?.scrollLeft || 0;
@@ -300,7 +315,7 @@ function poshCard(c, old) {
       sa.state === 'available' ? '♪ ' + (sa.music?.song || 'Original audio') + (sa.music?.artist ? ' · ' + sa.music.artist : '') :
       sa.state === 'off' ? 'No music' : 'Original audio unavailable · add in Instagram') :
       (c.sound ? '♪ ' + (c.sound.song || 'Original audio') + (c.sound.artist ? ' · ' + c.sound.artist : '') : p.format === 'reel' ? 'No music' : '');
-    foot = (label ? `<p class="pc-auto">${esc(label)}</p>` : '') + `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : PIM(BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
+    foot = (label ? `<p class="pc-auto">${esc(label)}</p>` : '') + `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : cueAvatar(it.status === 'error' ? 'error' : it.status === 'ready' ? 'done' : BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
     if (sa?.retry) foot += `<button class="btn small ghost" type="button" data-remake-sound="${esc(it.id)}">Retry original sound</button>`;
   } else if (c.status === 'created') foot = '<p class="hint">This post was deleted.</p>';
   else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button" ${(c.coverage || []).some(s => !s.ready) ? 'disabled' : ''}>${p.format === 'carousel' ? 'Create draft' : 'Choose sound & create'}</button>`;
@@ -330,9 +345,9 @@ function poshRender(scroll) {
   } else {
     log.innerHTML = msgs.map(m => m.role === 'user'
       ? `<div class="pm-me">${esc(m.text).replace(/\n/g, '<br>')}</div>`
-      : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${PIM('idle')}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}</div></div>`).join('')
-      + (POSH.busy ? `<div class="pm-posh"><span class="pm-av">${PIM('scan')}</span><div><p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
-      + (!POSH.busy && POSH.t?.pending ? `<div class="pm-err"><p>${esc(POSH.err || 'Cue did not answer this one.')}</p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
+      : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${cueAvatar(cueMessageState(m))}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}</div></div>`).join('')
+      + (POSH.busy ? `<div class="pm-posh"><span class="pm-av">${cueAvatar('scan')}</span><div><p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
+      + (!POSH.busy && POSH.t?.pending ? `<div class="pm-err"><p class="cue-error-line">${cueAvatar('error')}<span>${esc(POSH.err || 'Cue did not answer this one.')}</span></p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
       + (POSH.t?.usage?.estimated_model_usd ? `<p class="pm-cost">This conversation ≈ $${POSH.t.usage.estimated_model_usd.toFixed(2)} in AI</p>` : '');
   }
   log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshPickSound(b.dataset.create, b));

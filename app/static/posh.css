@@ -172,3 +172,14 @@
   .posh-steps{margin:0;padding:2px 2px 16px}.posh-steps button{min-width:0;flex:1}
 }
 @media(prefers-reduced-motion:reduce){.pf-card{transition:none}}
+
+/* Cue: original hand-drawn creative director. Keep the Postmade logo separate. */
+.cue-avatar{display:block;flex:none;width:40px;height:40px;object-fit:contain;object-position:center;background:#faf7ee;border-radius:50%;padding:2px;box-sizing:border-box}
+.posh-hello .posh-knows .cue-avatar{width:36px;height:36px;margin:0;padding:2px}
+.posh-knows{padding:4px 14px 4px 5px}
+.pm-av{width:38px;height:38px;background:#faf7ee;overflow:hidden}
+.pm-av .cue-avatar{width:38px;height:38px;padding:1px}
+.pf-card .pic .cue-avatar{width:56px;height:56px}
+.posh-made>.cue-avatar{width:40px;height:40px}
+.cue-error-line{display:flex;align-items:center;gap:8px}
+.cue-error-line .cue-avatar{width:30px;height:30px}
