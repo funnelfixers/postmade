@@ -572,7 +572,7 @@ async function loadItems() {
       if (it && it.status === 'ready' && OPEN !== id && it.kind !== 'concept') { pim('done'); haptic('success'); toast(`${it.title || 'Your post'} is ready`, () => reveal(it), 'View'); }
     }
     SEEN_BUSY = now;
-    renderList(); renderPlan(); tplThumbs(); schedulePoll();
+    renderList(); renderPlan(); tplThumbs(); schedulePoll(); window.poshHome?.();
   } catch (e) {}
 }
 function schedulePoll() {
@@ -1774,7 +1774,7 @@ async function loadToday(fresh) {
   try {
     const r = await api('/api/partner/today' + (fresh ? '?new=1' : ''));
     if (request !== TODAY_REQUEST) return;
-    const xs = r.ideas || [];
+    const xs = r.ideas || []; window.TODAY_IDEAS = xs; window.poshHome?.();
     box.classList.toggle('hidden', !xs.length);
     list.innerHTML = xs.map((x, i) => `<button class="idea tdy" type="button" data-i="${i}"><div>${x.pillar ? `<p class="pillar-name">${esc(x.pillar)}</p>` : ''}<p class="t"><span class="fmt">${x.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${esc(x.title)}</p>${x.hook ? `<p class="hk">${lime(x.hook)}</p>` : ''}<p class="hint">${esc(x.ask || x.start)}</p></div></button>`).join('');
     $$('#todayList [data-i]').forEach(b => b.onclick = () => {
@@ -2040,4 +2040,14 @@ async function boot() {
   }
   loadItems(); loadFont(); loadStrategy(); loadToday();
 }
+/* Brand & settings > Appearance: light (default) or dark, kept on this device */
+function setTheme(t) {
+  localStorage.pmTheme = t; document.documentElement.dataset.theme = t;
+  $('meta[name=theme-color]').content = t === 'dark' ? '#141415' : '#ECECEE';
+  $$('#themeSeg button').forEach(b => { const on = b.dataset.v === t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+}
+$$('#themeSeg button').forEach(b => b.onclick = () => setTheme(b.dataset.v));
+setTheme(document.documentElement.dataset.theme);
+$('#datePill').textContent = new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'});
+$('#navNew').onclick = () => { if (STATUS.posh) { tab('posh'); poshReset(true); } else tab('make'); };
 boot();

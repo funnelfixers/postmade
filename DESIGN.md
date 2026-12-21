@@ -1,0 +1,84 @@
+---
+version: alpha
+name: Postmade
+description: "App interface of Postmade: a light grey dotted canvas, floating white cards, near-black primary actions, one tight grotesque. Light by default, dark as an option. Covers the app chrome only, never the reels and carousels it makes."
+colors:
+  canvas: "#ECECEE"
+  canvas-dot: "#DADADE"
+  surface: "#FFFFFF"
+  surface-soft: "#F1F1F3"
+  hairline: "#E3E3E7"
+  ink: "#0D0D0F"
+  ink-body: "#1C1C1F"
+  ink-soft: "#46464D"
+  ink-muted: "#6C6C74"
+  primary: "#0D0D0F"
+  on-primary: "#FFFFFF"
+  highlight: "#D9F98A"
+  activity: "#8B7CF6"
+  success: "#2FA36B"
+  danger: "#D9342B"
+  recording: "#FF453A"
+colors-dark:
+  canvas: "#141415"
+  canvas-dot: "#262628"
+  surface: "#1F1F21"
+  surface-soft: "#2A2A2D"
+  hairline: "#323236"
+  ink: "#F5F5F6"
+  ink-muted: "#A0A0A8"
+  primary: "#F5F5F6"
+  on-primary: "#141415"
+typography:
+  family: "Inter Tight (self-hosted)"
+  greeting: { fontSize: "clamp(28px, 8.7vw, 42px)", fontWeight: 600, lineHeight: 1.06, letterSpacing: "-0.05em" }
+  title: { fontSize: 32px, fontWeight: 600, letterSpacing: "-0.045em" }
+  card-title: { fontSize: 14.5px, fontWeight: 600, letterSpacing: "-0.02em" }
+  body: { fontSize: 16px, fontWeight: 400, lineHeight: 1.45 }
+  caption: { fontSize: 13px, fontWeight: 400 }
+rounded: { picture: 12px, card: 18px, composer: 22px, nav: 26px, pill: 999px }
+elevation:
+  lift: "0 1px 2px rgba(15,15,20,.05), 0 6px 20px rgba(15,15,20,.06)"
+  float: "0 2px 4px rgba(15,15,20,.05), 0 14px 40px rgba(15,15,20,.12)"
+---
+
+# Postmade design
+
+Read this before changing any screen. The values live in `app/static/look.css` (tokens and shared shapes) and `app/static/posh.css` (Home). Change a token there and here together.
+
+## Overview
+Calm and light, like cards laid on a desk. The person's own footage is the only strong colour. Phone first: every screen is designed at 390 px, then gets a floating sidebar from 900 px.
+
+## Colors
+- White cards on the grey dotted canvas. Grey (`surface-soft`) is for things on a white card: inputs, chips, secondary buttons.
+- Near-black is the only action colour. One black primary button per view.
+- Lime is a marker behind a highlighted word in light mode, and lime text in dark mode. Never a button or an icon.
+- Violet is a small "something is happening" dot. Red is for recording, errors and deleting.
+
+## Typography
+One family, Inter Tight. Hierarchy comes from size and from ink against muted ink, as in the greeting: first line black, second line grey. Sentence case.
+
+## Layout
+- Home, top to bottom: what Posh knows, greeting, a fan of up to four cards, the composer, quick starts, the six steps, Daily Reel.
+- Phone: a floating white bar with five tabs. From 900 px: a floating white sidebar with New chat, groups and Brand & settings at the bottom.
+- 18 px side margins on the phone. Rows that scroll sideways run to the screen edge.
+
+## Elevation
+No outlines. `lift` for cards and chips, `float` for the composer, the fan and the navigation. Dark mode swaps shadows for a 1 px ring.
+
+## Components
+- **Fan card**: white, 7 px inner margin, picture on top, white label pill on the picture, two-line title, one grey line. Turned between -4 and 5 degrees, straight on hover or press.
+- **Composer**: text on top, format chips bottom left, microphone and round black send button bottom right.
+- **Step card**: small numbered circle, title, one live count. Counts are always real data.
+- **Selected chip**: black fill. **Segmented control**: grey track, white thumb.
+- **Settings**: short grouped rows that open their own screen.
+
+## Do
+- Reuse the tokens, and check every change in light and dark.
+- Show real thumbnails and real numbers; use the Postmade mark when there is no picture.
+- Keep tap targets at 40 px or more and respect reduced motion.
+
+## Don't
+- No borders around cards, no gradients, no second accent colour, no confetti.
+- No light editor: the reel and carousel editors, the reveal and the viewer stay dark so footage reads correctly.
+- Never apply these rules to exported posts. Those follow the brand look and font in Brand & settings.

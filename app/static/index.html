@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#141414">
+<meta name="theme-color" content="#ECECEE">
+<script>(t=>{document.documentElement.dataset.theme=t;document.querySelector('meta[name=theme-color]').content=t==='dark'?'#141415':'#ECECEE'})(localStorage.pmTheme==='dark'?'dark':'light')</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Postmade</title>
 <link rel="icon" href="/static/favicon-frame.png">
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
-<link rel="manifest" href="/static/manifest.json?v=3">
+<link rel="manifest" href="/static/manifest.json?v=4">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=41">
+<link rel="stylesheet" href="/static/app.css?v=42">
 <style>
 @font-face{font-family:PMReelSerif;src:url('/static/fonts/NotoSerifCondensed-Medium.woff2');font-display:swap}
 @font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
@@ -19,7 +20,8 @@
 </style>
 <link rel="stylesheet" href="/static/editor.css?v=21">
 <link rel="stylesheet" href="/static/feel.css?v=2">
-<link rel="stylesheet" href="/static/posh.css?v=2">
+<link rel="stylesheet" href="/static/posh.css?v=3">
+<link rel="stylesheet" href="/static/look.css?v=1">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -32,7 +34,7 @@
 </div>
 
 <main id="app" class="hidden">
-  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="-4 -15 243 239" aria-hidden="true"><g class="pb" fill="currentColor"><path d="M163.5 1.1 Q180 -4 180 13.5 V52 L68 90.5 Q56 94.5 56 106 V145 L16 158 Q0 163.5 0 146 V74 Q0 57 16 51 Z"/><path class="pf" d="M71.5 207.9 Q55 213 55 195.5 V157 L167 118.5 Q179 114.5 179 103 V64 L219 51 Q235 45.5 235 63 V135 Q235 152 219 158 Z"/></g></svg></span><b><img class="brand-wordmark" src="/static/wordmark-frame-light.svg" alt="Postmade"></b><button class="keywarn hidden" id="keyWarn" type="button">Missing API keys</button><button class="profile-btn" data-tab="brand" type="button" aria-label="Brand and settings" title="Brand and settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></button></div>
+  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="-4 -15 243 239" aria-hidden="true"><g class="pb" fill="currentColor"><path d="M163.5 1.1 Q180 -4 180 13.5 V52 L68 90.5 Q56 94.5 56 106 V145 L16 158 Q0 163.5 0 146 V74 Q0 57 16 51 Z"/><path class="pf" d="M71.5 207.9 Q55 213 55 195.5 V157 L167 118.5 Q179 114.5 179 103 V64 L219 51 Q235 45.5 235 63 V135 Q235 152 219 158 Z"/></g></svg></span><b><img class="brand-wordmark" src="/static/wordmark-frame-light.svg" alt="Postmade"></b><button class="keywarn hidden" id="keyWarn" type="button">Missing API keys</button><span class="date-pill" id="datePill"></span><button class="profile-btn" data-tab="brand" type="button" aria-label="Brand and settings" title="Brand and settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></button></div>
 
   <!-- MAAK -->
   <section id="tab-make" class="tab">
@@ -225,6 +227,7 @@
     <p class="sfoot" style="margin:-6px 4px 18px">Pim uses this for everything you create.</p>
     <div class="sgroup"><button class="srow" data-go="voice" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2"/></svg></i><span class="sl">Your voice</span><span class="sv" id="svVoice"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="about" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></i><span class="sl">Brand DNA</span><span class="sv" id="svAbout"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="memory" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 4a6 6 0 00-6 6c0 2.5 1.5 3.8 2.5 5v3h7v-3c1-1.2 2.5-2.5 2.5-5a6 6 0 00-6-6zM9.5 21h5"/></svg></i><span class="sl">Memory</span><span class="sv" id="svMemory"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="results" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M4 19h16M7 16v-4M12 16V8M17 16v-7"/></svg></i><span class="sl">What works</span><span class="sv" id="svResults"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
     <div class="sgroup"><button class="srow" data-go="look" type="button"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 000 16z" fill="currentColor"/></svg></i><span class="sl">Brand look</span><span class="sv" id="svLook"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="font" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M5 19L11 5h2l6 14M8 14h8"/></svg></i><span class="sl">Font</span><span class="sv" id="svFont"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <div class="sgroup"><div class="appear"><i class="sic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg></i><span class="sl">Appearance</span><div class="seg" id="themeSeg"><button type="button" data-v="light">Light</button><button type="button" data-v="dark">Dark</button></div></div></div>
     <div class="sgroup"><button class="srow" data-go="share" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg></i><span class="sl">Upload via Share</span><span class="sv" id="svShare"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="srow" data-go="keys" type="button"><i class="sic"><svg viewBox="0 0 24 24"><path d="M9 15l6-6M10 6l1-1a4 4 0 016 6l-1 1M14 18l-1 1a4 4 0 01-6-6l1-1"/></svg></i><span class="sl">Connections</span><span class="sv" id="svKeys"></span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button></div>
     </div>
     <div class="spage hidden" data-page="voice">
@@ -299,29 +302,41 @@
   <!-- ASK POSH (only when switched on) -->
   <section id="tab-posh" class="tab hidden" aria-label="Ask Posh">
     <header class="posh-top">
+      <button id="poshBack" type="button">‹ Home</button>
       <h1>Ask Posh</h1>
       <button id="poshManual" class="posh-ic" type="button" aria-label="Create manually" title="Create manually"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>
       <button id="poshHist" class="posh-ic" type="button" aria-label="Conversations" title="Conversations"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
       <button id="poshNew" class="posh-ic" type="button" aria-label="New conversation" title="New conversation"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     </header>
-    <div id="dailyToday" style="padding:0 12px" aria-live="polite"></div>
     <div id="poshLog" class="posh-log" aria-live="polite"></div>
     <div class="posh-dock">
       <p id="recHintPosh" class="hint posh-rechint hidden"></p>
       <div class="posh-composer">
         <textarea id="poshText" class="auto" rows="1" aria-label="Message Posh" placeholder="Ask Posh anything…"></textarea>
+        <div class="pc-fmt" id="poshFmt" role="group" aria-label="Format"><button type="button" data-v="reel" aria-pressed="false">Reel</button><button type="button" data-v="carousel" aria-pressed="false">Slides</button><button type="button" data-v="" class="on" aria-pressed="true">Not sure</button></div>
         <button id="poshMic" class="posh-mic" type="button" aria-label="Speak to Posh"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
         <button id="poshSend" class="posh-send" type="button" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
       </div>
     </div>
+    <div id="poshAfter">
+      <div id="poshQuick" class="posh-quick"></div>
+      <p class="posh-cap">Every post takes the same six steps.</p>
+      <div id="poshSteps" class="posh-steps"></div>
+      <div id="dailyToday" aria-live="polite"></div>
+      <button class="posh-manual" id="poshManual2" type="button">Or create it yourself, with all options ›</button>
+    </div>
   </section>
 
   <nav class="nav">
+    <button class="dk newchat" id="navNew" type="button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+    <p class="dk g1">Create</p><p class="dk g2">Your stuff</p>
     <button data-tab="make" class="on" aria-current="page"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/></svg>Home</button>
     <button data-tab="discover"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>Discover</button>
     <button data-tab="content"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Studio<i class="badge hidden" id="busyBadge"></i></button>
     <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Planning</button>
     <button data-tab="lib"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 012 2v12"/><path d="M3 16l4-4 4 4 2-2 4 4"/></svg>Media</button>
+    <button class="dk" data-tab="knowledge"><svg viewBox="0 0 24 24"><path d="M4 5h10a3 3 0 0 1 3 3v12H7a3 3 0 0 1-3-3zM7 16h10M20 5v15"/></svg>Knowledge</button>
+    <button class="dk know" data-tab="brand"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg>Brand &amp; settings<em id="navKnows"></em></button>
   </nav>
 </main>
 
@@ -398,10 +413,10 @@
 <script src="/static/feel.js?v=1"></script>
 <script src="/static/swipeback.js?v=2"></script>
 <script src="/static/capture.js?v=6"></script>
-<script src="/static/app.js?v=75"></script>
+<script src="/static/app.js?v=76"></script>
 <script src="/static/editor.js?v=33"></script>
-<script src="/static/posh.js?v=7"></script>
-<script src="/static/daily.js?v=1"></script>
+<script src="/static/posh.js?v=8"></script>
+<script src="/static/daily.js?v=2"></script>
 </body>
 </html>
 

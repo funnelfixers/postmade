@@ -1,0 +1,156 @@
+/* App look (2026-12-21): light grey dotted canvas, floating white cards, black primary actions, one tight grotesque.
+   Loaded last: tokens per theme first, then the shared shapes. App chrome only; exported posts keep their own type and colour.
+   Theme is set on <html data-theme> by the small script in index.html (localStorage pmTheme, default light). */
+:root{
+  --hf:IT,system-ui,sans-serif;--violet:#8B7CF6;--good:#2FA36B;
+  --bg:#ECECEE;--dots:#DADADE;--card:#FFFFFF;--card2:#F1F1F3;--line:#E3E3E7;--text:#0D0D0F;--ink:#1C1C1F;--mute:#6C6C74;--soft:#46464D;
+  --acc:#0D0D0F;--on:#FFFFFF;--rec:#0D0D0F;--red:#D9342B;--warm:#A86200;--lime:#3E7A12;--hl:#D9F98A;
+  --glass:rgba(236,236,238,.86);--status:#0D0D0F;
+  --lift:0 1px 2px rgba(15,15,20,.05),0 6px 20px rgba(15,15,20,.06);--float:0 2px 4px rgba(15,15,20,.05),0 14px 40px rgba(15,15,20,.12);
+  color-scheme:light}
+:root[data-theme=dark]{
+  --bg:#141415;--dots:#262628;--card:#1F1F21;--card2:#2A2A2D;--line:#323236;--text:#F5F5F6;--ink:#E6E6E8;--mute:#A0A0A8;--soft:#CBCBD0;
+  --acc:#F5F5F6;--on:#141415;--rec:#F5F5F6;--red:#FF6A5F;--warm:#F5A524;--lime:#D9F98A;--hl:transparent;
+  --glass:rgba(20,20,21,.86);--status:#141415;
+  --lift:0 0 0 1px #2b2b2f;--float:0 0 0 1px #313136,0 14px 40px rgba(0,0,0,.4);
+  color-scheme:dark}
+/* always-dark media surfaces: editors, reveal, viewer, making-of */
+.ed,.ed-texted,.ed-ai-overlay{--acc:#F6F5F1;--on:#141414;--lime:#E8FE84}
+.rv{--text:#F6F5F1;--ink:#F6F5F1;--soft:#CECDC8;--acc:#FFFFFF;--on:#141414;--line:transparent;--lime:#E8FE84}
+.rv,.mo-stage,.pv{color-scheme:dark}
+
+html{background:var(--bg)}
+body{background:radial-gradient(circle,var(--dots) 1px,transparent 1.3px) 0 0/20px 20px var(--bg)}
+/* installed before this look, iOS keeps white status text over the page: give it a dark strip. New installs have no inset here. */
+body::before{background:var(--status);z-index:13}
+body.editing::before{display:none}
+
+/* type */
+h1{font-weight:600;font-size:32px;letter-spacing:-.045em}
+h2{font-weight:600;letter-spacing:-.03em}
+h3{letter-spacing:-.005em}
+.brand b,.mo-t,.rv-bot h2,.posh-card h3{font-weight:600}
+.lime{color:inherit;background:var(--hl);border-radius:.25em;padding:0 .16em;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+[data-theme=dark] .lime,.mo-hook .lime,.ed .lime,.rv .lime{color:#E8FE84;background:none;padding:0}
+.pc-hook .lime{color:inherit}[data-theme=dark] .pc-hook .lime{color:#E8FE84}
+
+/* brand */
+.brand .mark,.brand .mark .pim{color:var(--text)}
+.brand.big .mark{background:var(--text);border:0}.brand.big .mark .pim{color:var(--on)}
+:root:not([data-theme=dark]) .brand-wordmark{content:url(/static/wordmark-frame-dark.svg)}
+.profile-btn,.posh-ic,.addbtn,.top .vtog,#tab-discover .refresh{border:0;background:var(--card);box-shadow:var(--lift)}
+.profile-btn.on{background:var(--acc);color:var(--on)}
+.date-pill,.nav .dk{display:none}
+
+/* surfaces: no outlines, a soft lift */
+.card,.home-create,.home-discover,.idea,.partner,.sgroup,.kb-form,.kb-note,.vr-form,.vr-block,.vr-card,.vr-source,.box,.block,.state,.capbox,.fb,.stats div,.sndc,.snd,.strategy-panel,.posh-card,.posh-threads,.keys,.discover-prefs,.pm-err{border-color:transparent;box-shadow:var(--lift)}
+.swipe{overflow:visible}.swipe.sw,.swipe.open{overflow:hidden}.swipe .card{box-shadow:var(--lift)}
+.card{border-radius:18px}.card .t{font-weight:600;letter-spacing:-.015em}
+.snd.on,.sndc.on{border-color:var(--text)}
+.posh-card .posh-card,.posh-old .posh-card,.posh-old{box-shadow:none}
+.sheet-top,.snav{background:var(--glass);border-bottom-color:transparent;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+.back{border:0;background:var(--card);box-shadow:var(--lift)}
+
+/* a button on a white card is grey, so it stays visible */
+.discover-prefs{background:var(--card)}
+.pillar-field>select{background:var(--card)}
+.actions+.state{margin-top:10px}
+
+/* controls */
+.btn{background:var(--card);border-color:transparent;box-shadow:var(--lift);letter-spacing:-.01em}
+.btn.primary{background:var(--acc);color:var(--on);border-color:var(--acc);box-shadow:none}
+.btn.ghost,:is(.box,.state,.sgroup,.kb-note,.vr-block,.vr-source,.partner,.posh-card,.dl,.discover-prefs,.pm-err) .btn:not(.primary){background:var(--card2);box-shadow:none}
+.btn.danger{color:var(--red)}
+.home-create .btn.primary{border-radius:999px}
+.chips{padding:2px 2px 6px;margin-left:-2px;margin-right:-2px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chips button,.lkst button{border-color:transparent;background:var(--card);color:var(--soft);box-shadow:var(--lift);font-weight:500}
+.home-create .chips button,.vr-form .chips button{background:var(--card2);box-shadow:none}
+.chips button.on,.chips.small button.on,.home-create .chips button.on,.lkst button.on{background:var(--acc);color:var(--on);border-color:var(--acc);box-shadow:none}
+.insp .chips button.add{border-color:var(--mute);background:none;box-shadow:none}
+.seg,.home-create #mkMode{background:var(--card2);border-color:transparent}
+.insrc.seg{background:var(--card);box-shadow:var(--lift)}
+.seg button.on,.home-create #mkMode button.on{background:var(--card);color:var(--text);box-shadow:0 1px 4px rgba(15,15,20,.14)}
+.insrc.seg button.on{background:var(--card2);box-shadow:none}
+[data-theme=dark] .seg button.on,[data-theme=dark] .home-create #mkMode button.on{background:#3A3A3E}
+textarea,input,select{border-color:var(--line)}
+.home-create .composer,#tab-make .composer,.kb-form :is(textarea,input:not([type=checkbox]),select),.vr-form :is(input,select),.vr-block textarea,.home-create .pillar-field>select,.block textarea,.block select{background:var(--card2);border-color:transparent}
+#tab-make .composer textarea{background:none}
+#tab-make .composer:focus-within{border-color:var(--text)}
+.lseg{background:var(--glass);border-color:transparent;box-shadow:var(--float)}
+.pill{border-color:transparent;background:var(--card2);color:var(--soft)}
+.pill.ready{background:var(--card2);color:var(--good);border-color:transparent}
+.pill.busy{background:var(--card2);color:var(--violet);border-color:transparent}.pill.error{background:var(--card2);border-color:transparent}
+.home-discover-icon{background:var(--card2);color:var(--text)}
+.sic{color:var(--text)}.sback,.sact{color:var(--text)}
+.sv.up,.kb-status.active,.vr-metric,.vr-card-info>.vr-metric{color:var(--good)}
+.keywarn{background:var(--card);border-color:transparent;box-shadow:var(--lift)}
+.strategy-actual{background:var(--acc)}
+.insp{border-top-color:var(--line)}
+#options{border-bottom-color:var(--line)}
+.addlink span{color:var(--text)}
+.lk-sl b{color:var(--text)}.lk-sl{color:var(--mute)}.lk-sl input{accent-color:var(--acc)}
+.toast{box-shadow:var(--float)}
+.mo-steps .d i::after{border-color:var(--on)}
+.mo-bar b{background:var(--acc)}
+.pgrid button.scan::before{background:linear-gradient(180deg,transparent,rgba(139,124,246,.45),transparent)}
+.vr-play{color:#fff}.sndp{color:#fff}.mo-hook{color:#fff}.mo-pim .pim{color:#F6F5F1}
+#tab-discover .ith .xb,.ith .xb{background:#fff;color:#0D0D0F}
+.swipe-acts{border-radius:18px;overflow:hidden}
+#pkFootageActions{background:var(--card);border-top-color:transparent;box-shadow:var(--float)}
+.appear{display:flex;align-items:center;gap:12px;padding:10px 14px}
+.appear .seg{flex:0 0 150px;margin-left:auto}.appear .seg button{padding:7px 4px}
+
+/* Studio grid: cards on the canvas with the white label from the fan */
+.fgrid{gap:8px;margin:0}
+.ft{border-radius:14px;box-shadow:var(--lift)}
+.ft .fb,.ft .fb.plan{background:rgba(255,255,255,.94);color:#0D0D0F;left:7px;bottom:7px;backdrop-filter:none;-webkit-backdrop-filter:none}
+.ft .fb.bad{color:#D9342B;background:rgba(255,255,255,.94)}
+.ft.txt .fb,.ft.busy .fb,.ft.err .fb{background:var(--card2);color:var(--soft)}
+.pgrid{gap:4px;margin:0 -10px}.pgrid button{border-radius:8px}.pgrid .pempty{padding:0}
+
+/* voice orb in graphite and silver */
+#recBtn.hero.voice-orb{color:var(--text)}
+#recBtn.hero.voice-orb .orb-sphere{filter:grayscale(1) contrast(1.15);box-shadow:0 12px 30px rgba(15,15,20,.22)}
+#recBtn.hero.voice-orb .lvl{background:radial-gradient(circle,rgba(20,20,25,.12) 36%,transparent 72%);border-color:transparent}
+#recBtn.hero.voice-orb.on .lvl{border-color:transparent}
+#recBtn.hero.voice-orb:focus-visible{outline-color:var(--text)}
+#recBtn.hero.voice-orb .orb-stop{background:var(--live);border-color:var(--card)}
+
+/* navigation: one floating bar on the phone */
+.nav{left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom)*.6 + 10px);border:0;border-radius:26px;padding:6px;background:var(--card);box-shadow:var(--float);backdrop-filter:none;-webkit-backdrop-filter:none}
+.nav button{border-radius:20px;letter-spacing:-.01em}
+.nav button.on{color:var(--text);background:var(--card2)}
+.nav button.on::before{display:none}
+.nav .badge{background:var(--violet)}
+main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
+.dock{bottom:calc(env(safe-area-inset-bottom)*.6 + 82px)}
+#tab-lib .lseg{bottom:calc(env(safe-area-inset-bottom)*.6 + 86px)}
+
+/* editors: same neutral accent, lime stays for the text highlight only */
+.ed-ai{border-color:var(--line)}
+.ed-bar{background:rgba(255,255,255,.1);color:#F6F5F1;border-color:rgba(255,255,255,.35)}
+.ed-tools button.on{background:rgba(255,255,255,.1)}
+#edTools button.on,#cTools button.on{color:#fff!important}
+.ed-ai-voice .mic.hero{box-shadow:0 0 0 8px rgba(255,255,255,.08)}
+.ed .btn:not(.primary),.ed-texted .btn:not(.primary),.ed-ai-overlay .btn:not(.primary){box-shadow:none;background:var(--card2)}
+.ed .chips button{background:var(--card2);box-shadow:none}.ed .chips button.on{background:var(--acc)}
+
+@media(min-width:900px){
+  main{max-width:1180px;margin-left:calc(240px + max(0px,(100vw - 240px - 1180px)/2));margin-right:auto;padding:20px 36px 64px}
+  .nav{left:12px;top:12px;bottom:12px;right:auto;width:216px;border-radius:22px;padding:70px 12px 14px;gap:3px;justify-content:flex-start}
+  .nav button{min-height:40px;padding:9px 12px;border-radius:12px;font-size:14.5px;color:var(--soft);gap:11px}
+  .nav button.on{background:var(--card2);color:var(--text)}
+  .nav svg{width:19px;height:19px}
+  .nav button.newchat{background:var(--acc);color:var(--on);margin-bottom:8px}
+  .nav button.dk{display:flex}.nav p.dk{display:block;margin:16px 12px 4px;font-size:11px;font-weight:500;letter-spacing:.05em;text-transform:uppercase;color:var(--mute)}
+  .nav [data-tab=discover],.nav [data-tab=content]{order:2}.nav .g1{order:1}.nav .g2{order:3}
+  .nav [data-tab=plan],.nav [data-tab=lib],.nav [data-tab=knowledge]{order:4}
+  .nav button.know{order:5;margin-top:auto}.know em{margin-left:auto;font-style:normal;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+  #app>.brand #pimTop{left:26px;top:28px}#app>.brand>b{left:64px;top:36px}
+  #app>.brand .profile-btn{display:none}
+  .date-pill{display:block;background:var(--card);box-shadow:var(--lift);border-radius:999px;padding:8px 14px;font-size:13px;font-weight:500;color:var(--text)}
+  .fgrid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+  .pgrid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));margin:0}
+  #tab-lib .lseg{box-shadow:var(--lift);background:var(--card)}
+  .dock{bottom:12px}
+}
