@@ -218,6 +218,66 @@ class Cuts(unittest.TestCase):
         self.assertEqual(ep['shots'][0]['clip'],'new.mp4')
         self.assertEqual(ep['shots'][0]['t1'],.5)
 
+    def test_calm_clip_under_a_long_shot_renders_every_frame(self):
+        """2026-12-21: 97 new pictures for a 230-frame shot. ffmpeg 7 returned a 97-frame shot and the whole reel failed."""
+        with tempfile.TemporaryDirectory() as td:
+            master, proxy, out = (os.path.join(td,x+'.mp4') for x in ('master','proxy','out'))
+            # 12 new pictures a second in a 30 fps file
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=108x192:r=12:d=8.1','-vf','fps=30','-pix_fmt','yuv420p',master],check=True)
+            subprocess.run(['ffmpeg','-v','error','-i',master,'-c','copy',proxy],check=True)
+            shot = dict(t0=0,t1=230/30,clip=proxy,start=0.,original_color=True)
+            for m in (None,(master,{})):
+                render._render_shot(shot,230,108,192,30,out,m)
+                d,_,code = diag.frame_scores(out)
+                self.assertEqual((len(d),code),(230,0))
+                self.assertGreater(max(d[-20:]),.12)   # still moving at the end, no frozen tail
+
+    def test_padded_shot_keeps_its_length(self):
+        with tempfile.TemporaryDirectory() as td:
+            clip, out = os.path.join(td,'clip.mp4'), os.path.join(td,'out.mp4')
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=s=108x192:r=30:d=1','-pix_fmt','yuv420p',clip],check=True)
+            render._render_shot(dict(t0=0,t1=2,clip=clip,start=0.,original_color=True),60,108,192,30,out)
+            self.assertEqual(len(diag.frame_scores(out)[0]),60)
+
+    def test_frozen_unique_shot_takes_another_library_video(self):
+        it = fixture([.5],1)
+        it['edited'] = False
+        ep = dict(shots=[dict(s,clip=s['clip_id']+'.mp4') for s in it['plan']['shots']])
+        clip = lambda cid: dict(id=cid,kind='video',file=cid+'.mp4',dur=8.,desc='desk')
+        lib = [dict(id=x,type='video',desc='desk') for x in ('0','1','calm','moving')]
+        def start(s,*a,**k): return 1.5 if s['clip'] == 'moving.mp4' else None
+        with patch.object(jobs,'_clip',side_effect=clip),patch.object(jobs.planner,'catalog',return_value=lib),patch.object(render,'moving_start',side_effect=start):
+            shot = it['plan']['shots'][0]
+            it['request']['footage_ids'] = ['0','1']
+            self.assertFalse(jobs._replace_frozen(it,ep,shot,15,set()))
+            it['request'].pop('footage_ids')
+            it['edited'] = True
+            self.assertFalse(jobs._replace_frozen(it,ep,shot,15,set()))
+            it['edited'] = False
+            used = set()
+            self.assertTrue(jobs._replace_frozen(it,ep,shot,15,used))
+            self.assertEqual((shot['clip_id'],shot['start'],shot['t0'],shot['t1']),('moving',1.5,0.,.2))
+            self.assertFalse(jobs._replace_frozen(it,ep,shot,15,used))   # nothing left to try
+
+    def test_calm_clip_is_replaced_and_the_reel_passes(self):
+        """The whole path of the failed reel: base, check, repair, check again."""
+        with tempfile.TemporaryDirectory() as td:
+            for name,src in (('calm','color=gray:s=108x192:r=30:d=6'),('second','testsrc2=s=108x192:r=30:d=6,negate'),('fresh','testsrc2=s=108x192:r=30:d=6')):
+                subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i',src,'-pix_fmt','yuv420p',os.path.join(td,name+'.mp4')],check=True)
+            it = fixture([2.],3)
+            it.update(edited=False,id='calm-test')
+            it['plan'].update(dur=3.,shots=[dict(t0=0.,t1=2.,clip_id='calm',start=0.),dict(t0=2.,t1=3.,clip_id='second',start=0.)])
+            clip = lambda cid: dict(id=cid,kind='video',file=os.path.join(td,cid+'.mp4'),dur=6.,w=108,h=192)
+            def engine(item):
+                return dict(dur=3.,fps=30,blocks=[],shots=[dict(s,clip=clip(s['clip_id'])['file'],gamma=1,original_color=True) for s in item['plan']['shots']])
+            lib = [dict(id=x,type='video') for x in ('calm','second','fresh')]
+            real = render.render_base
+            with patch.object(config,'OUT',td),patch.object(jobs,'log'),patch.object(jobs,'_clip',side_effect=clip),patch.object(jobs,'engine_plan',side_effect=engine), \
+                 patch.object(jobs.planner,'catalog',return_value=lib),patch.object(render,'render_base',side_effect=lambda ep,path: real(ep,path,108,192)):
+                ep,_,check = jobs.checked_base(it,engine(it),1,False)
+            self.assertTrue(check['ok'],check)
+            self.assertEqual([s['clip_id'] for s in it['plan']['shots']],['fresh','second'])
+
     def test_static_repeat_fallback_preserves_selection(self):
         it = fixture([.2,.4,.6,.8],1)
         shots = it['plan']['shots']

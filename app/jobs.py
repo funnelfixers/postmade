@@ -897,7 +897,36 @@ def _replace_repeat(it, ep, shot, count):
     return False
 
 
-def _repair_moments(it, ep, check, attempt, tried):
+def _replace_frozen(it, ep, shot, count, used):
+    """A clip without enough movement for its shot (a calm or low-light video under a long shot) in an automatic reel: take the
+    best matching library video that is not in the reel yet and has a new picture for every frame. Footage he chose stays."""
+    if it.get('edited') or (it.get('request') or {}).get('footage_ids') or shot.get('sync'): return False
+    was = _clip(shot['clip_id']) or {}
+    want = _words(was.get('desc'), was.get('tags'), shot.get('what'))
+    used |= {s['clip_id'] for s in it['plan']['shots']}
+    eng = ep['shots'][it['plan']['shots'].index(shot)]
+    def fit(c):
+        return (len(want & _words(c.get('desc'), c.get('tags'), c.get('note')))
+                + 2 * bool(was.get('people') and c.get('people') == was.get('people'))
+                + (c.get('light') == was.get('light')) - 0.5 * min(4, c.get('used') or 0))
+    for item in sorted((c for c in planner.catalog() if c.get('type') != 'photo' and c['id'] not in used), key=fit, reverse=True):
+        c = _clip(item['id'])
+        if not c or c.get('kind') == 'photo': continue
+        other = dict(eng, clip=c['file'])
+        last = float(c.get('dur') or 0) - render._src_need(other, count)/24 - .3
+        if last < 0: continue
+        try: st = render.moving_start(other, count, last, full=True)
+        except Exception: traceback.print_exc(); continue
+        if st is None: continue
+        print(f"Shot at {shot['t0']}s: {shot['clip_id']} has too little movement, replaced with {c['id']}", flush=True)
+        for key in FRAMING: shot.pop(key, None)
+        shot.update(clip_id=c['id'], start=round(st, 3))
+        used.add(c['id'])
+        return True
+    return False
+
+
+def _repair_moments(it, ep, check, attempt, tried, used):
     """Repair failed shots without importing footage or moving cut points."""
     fps = ep['fps']
     faults = {round(t*fps) for t in check['unseen'] + check['hitch_at']}
@@ -915,7 +944,7 @@ def _repair_moments(it, ep, check, attempt, tried):
         target = None
         if any(a < f < b for f in faults):
             target = render.moving_start(e, b-a, last, tried[a])
-            if (target is None or attempt == 2) and _replace_repeat(it, ep, s, b-a):
+            if (target is None or attempt >= 2) and (_replace_repeat(it, ep, s, b-a) or _replace_frozen(it, ep, s, b-a, used)):
                 changed = True
                 continue
         if target is None:
@@ -947,8 +976,8 @@ def checked_base(it, ep, version, relook):
         not it.get('custom_timing') and not plan.get('narration')
         and plan.get('template') != 'talkinghead' and not any(s.get('sync') for s in ep['shots'])
         and (not it.get('edited') or plan.get('beat_v')))
-    tried = {}
-    for attempt in range(3):
+    tried, used = {}, set()
+    for attempt in range(4):
         base = ensure_base(it['id'], ep)
         path = base
         if (ep.get('effect') or {}).get('kind') == 'silhouette':
@@ -960,7 +989,7 @@ def checked_base(it, ep, version, relook):
         # Custom timelines can deliberately split a continuous clip. Report
         # their measurements without moving the editor's chosen in-points.
         if not locked: break
-        if relook or attempt == 2 or not _repair_moments(it, ep, check, attempt+1, tried):
+        if relook or attempt == 3 or not _repair_moments(it, ep, check, attempt+1, tried, used):
             where = sorted(check['unseen'] + check['hitch_at'])[0]
             raise RuntimeError(f'Could not verify the cut or movement at {where:.2f}s. Choose another clip or moment there.')
         log(it['id'], 'Repairing a cut or repeated frames and checking again')
