@@ -138,7 +138,7 @@ class Cuts(unittest.TestCase):
             self.assertEqual(c['unseen'],[.5])
             self.assertGreater(c['hitches'],0)
             with patch.object(jobs,'ensure_base',return_value=path):
-                self.assertRaises(RuntimeError,jobs.checked_base,it,ep,1,True)
+                self.assertFalse(jobs.checked_base(it,ep,1,True)[2]['ok'])   # delivered, with the check saying so
 
     def test_beat_prefix_repair_keeps_other_edits(self):
         it = fixture([.067,.133,.2,.267,.367,.533,.6,.8,2.233],3)
@@ -277,6 +277,47 @@ class Cuts(unittest.TestCase):
                 ep,_,check = jobs.checked_base(it,engine(it),1,False)
             self.assertTrue(check['ok'],check)
             self.assertEqual([s['clip_id'] for s in it['plan']['shots']],['fresh','second'])
+
+    def test_clips_cue_picked_may_be_replaced_his_own_not(self):
+        his = dict(footage_ids=['a','b'])
+        self.assertEqual(jobs._his_clips(dict(request=his)),{'a','b'})
+        self.assertEqual(jobs._his_clips(dict(request=dict(his,posh=dict(thread='t'),footage_fixed=['b']))),{'b'})
+        card = dict(payload=dict(shotlist=[]))
+        old = dict(request=dict(his,posh=dict(thread='t',card='c')))
+        from app import posh
+        with patch.object(posh,'find_card',return_value=card):
+            self.assertEqual(jobs._his_clips(old),set())
+        with patch.object(posh,'find_card',side_effect=KeyError):
+            self.assertEqual(jobs._his_clips(old),{'a','b'})
+        it = fixture([.5],1)
+        it.update(edited=False,request=dict(mode='make',footage_ids=['0','1'],footage_fixed=['1'],posh=dict(thread='t')))
+        ep = dict(shots=[dict(s,clip=s['clip_id']+'.mp4') for s in it['plan']['shots']])
+        lib = [dict(id='fresh',type='video')]
+        with patch.object(jobs,'_clip',side_effect=lambda c: dict(id=c,kind='video',file=c+'.mp4',dur=8.)),patch.object(jobs.planner,'catalog',return_value=lib),patch.object(render,'moving_start',return_value=1.):
+            self.assertFalse(jobs._replace_frozen(it,ep,it['plan']['shots'][1],15,set()))
+            self.assertTrue(jobs._replace_frozen(it,ep,it['plan']['shots'][0],15,set()))
+        self.assertEqual(it['request']['footage_ids'],['fresh','1'])
+
+    def test_best_attempt_is_delivered_when_nothing_moves(self):
+        """2026-12-22: 20, 14 and 11 still frames in his clips failed the whole reel."""
+        def run(counts, bad='frozen frames'):
+            it = fixture([.5],1); it['edited'] = False
+            seen = []
+            def measure(path,item,ep,v):
+                start = item['plan']['shots'][0]['start']; seen.append(start)
+                n = counts[int(start)]
+                return dict(ok=not n,bad=[bad] if n else [],hitches=n,hitch_at=[.1],unseen=[])
+            def repair(item,ep,check,attempt,*a):
+                if attempt >= len(counts): return False
+                item['plan']['shots'][0]['start'] = float(attempt); return True
+            with patch.object(jobs,'log'),patch.object(jobs,'ensure_base',return_value='base-x.mp4'),patch.object(jobs.diag,'measure',side_effect=measure), \
+                 patch.object(jobs,'_repair_moments',side_effect=repair),patch.object(jobs,'engine_plan',side_effect=lambda i: dict(shots=i['plan']['shots'])):
+                _,_,check = jobs.checked_base(it,dict(shots=it['plan']['shots']),1,False)
+            return it['plan']['shots'][0]['start'], check['hitches']
+        self.assertEqual(run([20,14,11]),(2.,11))
+        self.assertEqual(run([20,5,11]),(1.,5))    # back to the best one
+        self.assertEqual(run([20,0]),(1.,0))
+        self.assertRaises(RuntimeError,run,[20,14],'frame count')   # a broken timeline still fails
 
     def test_static_repeat_fallback_preserves_selection(self):
         it = fixture([.2,.4,.6,.8],1)

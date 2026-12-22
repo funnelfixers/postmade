@@ -765,7 +765,7 @@ function renderItem(it) {
     h += `<div class="pimbox">${PIM('error')}<p>Something went wrong.</p><p class="err">${msg}</p><button class="btn small" id="retry" style="margin-top:12px">Try again</button>${libraryRetry ? '<button class="btn small" id="retryLibrary" style="margin-top:8px">Create with library visuals</button>' : ''}${err ? '<details class="render-details"><summary>Technical details</summary><p class="err">' + esc(err) + '</p></details>' : ''}</div>`;
   }
   if (it.status === 'error' && it.kind === 'reel' && it.plan?.shots?.length) {
-    h += `<button class="btn" id="openEd">${EDIT_IC}Edit timeline</button>`;
+    h += `<div class="actions"><button class="btn" id="openEd">${EDIT_IC}Edit timeline</button></div>`;
   }
   if (it.kind === 'concept' && it.concept) h += conceptView(it) + (busy ? '' : hooksView(it));
   const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
@@ -863,7 +863,7 @@ function checkView(it) {
   const what = c.remake ? 'cuts from the original' : 'planned cuts';
   if (c.ok) return `<p class="subtle">Verified: ${c.seen_cuts} of ${c.want_cuts} ${what} included, no stutters.</p>`;
   const why = {'shots dropped': 'shots were dropped', 'frame count': 'duration is incorrect', 'example cuts missing': `${(c.missing_cuts || []).length} original cuts are missing`, 'cuts not visible': `${(c.unseen || []).length} cuts are not visible`, 'frozen frames': `the video freezes ${c.hitches} times (around ${(c.hitch_at || []).slice(0, 3).map(t => t + 's').join(', ')})`};
-  return `<p class="err">Check: ${(c.bad || []).map(b => why[b] || b).join(', ')} (${c.seen_cuts ?? '?'} of ${c.want_cuts ?? '?'} ${what}). Retry the render or report it.</p>`;
+  return `<p class="err">Check: ${(c.bad || []).map(b => why[b] || b).join(', ')} (${c.seen_cuts ?? '?'} of ${c.want_cuts ?? '?'} ${what}). ${(c.bad || []).every(b => b === 'frozen frames' || b === 'cuts not visible') ? 'Pick another clip there with Edit.' : 'Retry the render or report it.'}</p>`;
 }
 function conceptView(it) {
   const c = it.concept;
