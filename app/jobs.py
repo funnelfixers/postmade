@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, config, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports
+from . import studio, ai, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports
 from .engine import render
 
 Q = queue.Queue()
@@ -531,9 +531,11 @@ def create(item_id, **_):
                 except Exception as e: log(item_id, f'Reference not analyzed: {str(e)[:200]}'); ex = '\nExample links: ' + ' '.join(req['urls'])
             c = planner.concept(b, req.get('text', '') + ex)
             if voice.has_voice(b): log(item_id, 'Matching your voice')
-            c = voice.polish(b, 'concept', c, req.get('text', ''))
+            c = voice.polish(b, 'concept', c, req.get('text', ''), hooks=None if c.get('format') == 'carousel' else 'pick')
+            hooks = c.pop('hooks', None)
+            c = voice.tidy(b, 'concept', c, req.get('text', ''))
             c['caption'], c['hashtags'] = split_tags(c.get('caption'), c.get('hashtags'))
-            db.update('items', item_id, status='ready', pending=None, kind='concept', concept=c, ref=ref, title=c.get('title', 'Concept'), pillar=_post_pillar(item_id, b, c.get('pillar')),
+            db.update('items', item_id, status='ready', pending=None, kind='concept', concept=c, ref=ref, hooks=hooks, title=c.get('title', 'Concept'), pillar=_post_pillar(item_id, b, c.get('pillar')),
                       caption=c.get('caption', ''), hashtags=c.get('hashtags', []))
             log(item_id, 'Concept ready'); return
         if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
@@ -620,13 +622,17 @@ def create(item_id, **_):
             except Exception: traceback.print_exc()
         if not exact and not narr:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
             if voice.has_voice(b): log(item_id, 'Matching your voice' + (' (rendering visuals in parallel)' if pre else ''))
-            p = voice.polish(b, kind, p, req.get('text', ''))
+            # three opening lines for a reel. The opening he approved in chat or in a concept stays; cinematic phrases run on, so no separate hook there
+            approved = (req.get('session') or {}).get('hook') or it.get('from_concept')
+            p = voice.polish(b, kind, p, req.get('text', ''), hooks=None if kind != 'reel' or cinematic else 'offer' if approved else 'pick')
+        hooks = p.pop('hooks', None)
+        p = voice.tidy(b, kind, p, req.get('text', ''), words=not exact and not narr)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if kind == 'reel' and not exact: reel_style.apply(p, req.get('reel_style'))
         if pre: pre.join()
         p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
         voice.remember_draft(item_id, kind, p)
-        db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p.get('title') or it.get('title'), caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
+        db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p.get('title') or it.get('title'), hooks=hooks, caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
         do_render(item_id)
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Error: ' + str(e)[:300]); traceback.print_exc()
@@ -660,6 +666,7 @@ def _create_btb(item_id, b, req):
     _prog(item_id, p)
     if voice.has_voice(b): log(item_id, 'Matching your voice')
     p = voice.polish(b, 'carousel', p, req.get('text', ''))
+    p = voice.tidy(b, 'carousel', p, req.get('text', ''))
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     voice.remember_draft(item_id, 'carousel', p)
     db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p.get('title') or f'Behind the build: week {w}', caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
@@ -684,6 +691,7 @@ def _create_textpost(item_id, b, req):
          'name': prof.get('name') or (b.get('name') or '').strip() or prof.get('handle', ''), 'handle': '@' + prof['handle'] if prof.get('handle') else '',
          'avatar': prof.get('avatar'), 'pillar': cap.get('pillar'), 'slides': [{'clip_id': c['id'], 't': t, 'lines': paras}]}
     p['caption'], p['hashtags'] = split_tags(cap.get('caption'), cap.get('hashtags'))
+    voice.tidy(b, 'carousel', p, '\n'.join(paras), words=False)
     db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
     do_render(item_id)
 
@@ -703,6 +711,7 @@ def _create_talkinghead(item_id, b, req):
     log(item_id, f'Editing: removing silence and duplicate takes, adding captions and zooms ({len(tr["words"])} words)')
     note = (req.get('text') or '').strip(); note = '' if note == 'Talking head' else note
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'))
+    voice.tidy(b, 'reel', p, ' '.join(w['w'] for w in tr['words']) + '\n' + note, words=False)   # the captions are what he said
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
     db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p['title'], caption=p['caption'], hashtags=p['hashtags'])
@@ -1162,6 +1171,11 @@ def do_revise(item_id, feedback='', **_):
             timing.conform(p, it['ref'], _split_shots, preserve=bool(it.get('edited') or (it.get('request') or {}).get('footage_ids')))
         if old.get('reel_style'): p['reel_style'] = old['reel_style']
         if old.get('reel_style') and not it.get('edited'): reel_style.apply(p, old['reel_style'])
+        p.pop('hooks', None)
+        fixed = (it.get('request') or {}).get('mode') == 'remake' or old.get('narration') or old.get('template') in ('textpost', 'talkinghead')
+        # what was already there stays unless the feedback asks: only new wording is checked
+        before = '\n'.join([' '.join(t) for t in voice.texts_of(it['kind'], old)] + [it.get('caption') or '', (it.get('request') or {}).get('text') or '', feedback])
+        voice.tidy(brand(), it['kind'], p, before, words=not fixed)
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))
         voice.remember_draft(item_id, it['kind'], p)   # his feedback shaped this version; only his own typing after it counts as a correction
         db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
@@ -1171,7 +1185,7 @@ def do_revise(item_id, feedback='', **_):
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Error: ' + str(e)[:300]); traceback.print_exc()
 
 # ---------- publishing ----------
-def split_tags(caption, hashtags=None):
+def split_tags(caption, hashtags=None, limit=3):
     """(caption without trailing hashtag lines, hashtags). The model sometimes ends the caption with the hashtags too:
     without this they were posted twice."""
     lines = (caption or '').rstrip().split('\n'); found = []
@@ -1179,11 +1193,11 @@ def split_tags(caption, hashtags=None):
         found = lines.pop().split() + found
     while lines and not lines[-1].strip(): lines.pop()
     tags = [t if t.startswith('#') else '#' + t for t in (hashtags or []) if t.strip()] or found
-    seen = set(); tags = [t for t in tags if not (t.lower() in seen or seen.add(t.lower()))][:3]
+    seen = set(); tags = [t for t in tags if not (t.lower() in seen or seen.add(t.lower()))][:limit]
     return '\n'.join(lines).strip(), tags
 
 def caption_of(it):
-    cap, tags = split_tags(it.get('caption'), it.get('hashtags'))
+    cap, tags = split_tags(it.get('caption'), it.get('hashtags'), copycheck.MAX_TAGS)   # he may add tags by hand, up to Instagram's cap
     return cap + ('\n\n' + ' '.join(tags) if tags else '')
 
 def resound(item_id, **_):

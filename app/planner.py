@@ -1,11 +1,11 @@
 """All the thinking: clip analysis, reference analysis, concepts, plans, revisions."""
 import json, os
-from . import ai, config, db, knowledge, media, memory, results, voice
+from . import ai, config, copycheck, db, knowledge, media, memory, results, voice
 from .engine import look
 from . import brand_dna, strategy, footage, reel_style
 
 RULES = """WRITING RULES (strict):
-- Write in the language of his real posts (see BRAND LANGUAGE), unless the request says otherwise.
+- Write every word of the post (on-screen text, caption, hashtags) in the BRAND LANGUAGE, also when the request, his notes or his example posts are in Dutch. Only another language if the request asks for it. Text that must stay word for word keeps its own language.
 - Only use facts from FACTS, approved dated PERSONAL KNOWLEDGE BANK notes when relevant, and from the request. Never invent habits, numbers, results, places or events.
 - Where he is in life comes from MY STORY (and FACTS). Never overstate it, never write as if he already has it all, and never reuse a stock framing (e.g. 'halfway there') in every post.
 - No hustle or guru tone. Light, honest, a bit self-mocking. Plain words.
@@ -14,8 +14,11 @@ RULES = """WRITING RULES (strict):
 - Lime is his accent colour: every block or slide gets exactly one short span in lime, marked with *asterisks*, on the word (or two) that carries the point (e.g. 'Walking *without my phone*.'). Never more than one span.
 - Never copy another creator's wording, except when the request explicitly says to keep the original text.
 - Open on the most specific true moment, quote or surprising detail in the request. Preserve numbers and negations. Never invent dialogue.
-- Use the caption to add a detail or reflection beyond the on-screen text. Skip generic summaries and empty calls to action.
-- Caption: line 1 is its own hook, then 2-5 short lines in his voice. Max 3 hashtags (prefer the brand's own)."""
+- Use the caption to add a detail or reflection beyond the on-screen text. Skip generic summaries.
+- Caption: line 1 is its own hook, then 2-5 short lines in his voice. Instagram hides everything after about 125 characters behind "... more", so the point has to land before that.
+- End the caption on exactly one ask that only fits this post: a specific question or one action (save, send, DM). Never two, never a generic one ('thoughts?', 'follow for more').
+- Max 3 hashtags (prefer the brand's own), never in the first line.
+""" + copycheck.avoid_text()
 
 HOUSE = """HOUSE STYLE (one look for the whole feed, so every post looks like the same person made it):
 - Footage: prefer wide, static shots where he is small in the room or landscape (framing "wide"/"medium", camera "static"), quiet moody light.
@@ -370,4 +373,4 @@ def caption_textpost(brand, text):
     sysp = 'You write the Instagram caption for a text post by Raoul (his own words on one of his photos).\n\n' + writer(brand, text)
     return ai.claude_json(sysp, [f'TEXT ON THE IMAGE (his, do not change it):\n{text}',
                                  'Write a short caption that adds to the text (context, a story line or a question), not a repeat of it, in the '
-                                 'language of the text. Return {"caption": "...", "hashtags": ["#..", max 3]}', strategy.label_instruction(brand)], max_tokens=1500)
+                                 'BRAND LANGUAGE. Return {"caption": "...", "hashtags": ["#..", max 3]}', strategy.label_instruction(brand)], max_tokens=1500)

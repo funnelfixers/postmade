@@ -4,7 +4,7 @@ post cards. A card is only a proposal: the server validates it here, and nothing
 Create draft (see main.posh_create)."""
 import json
 import time
-from . import ai, config, db, planner, posh, strategy, knowledge
+from . import ai, config, copycheck, db, planner, posh, strategy, knowledge
 
 MAX_CARDS = 3
 MAX_CARD_CLIPS = 12
@@ -56,6 +56,7 @@ Post cards (type "post"):
   Reels only ever use videos, never photos.
 - title: 2-5 words in his language, for him to recognise the post.
 - hook: the opening on-screen line in the brand language, max ~8 words, with exactly one *lime* span.
+  Draft three from different HOOK FORMULAS in your head and give only the strongest: specific, true, in his voice.
 - brief: 1-3 sentences in the brand language for the post writer: which moment, the angle, and the true details to use
   (quotes, numbers, places) exactly as he said them.
 - footage_ids: for a reel, 0-8 ids from LIBRARY (videos only) that fit the moment, or [] to let the editor choose.
@@ -180,7 +181,7 @@ def reply(brand, thread_id):
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", '
                  '"footage_ids": [], "why", "pillar", "project", "shotlist": []} or {"type": "story", "story", "offer"} '
                  'or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
-    r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'], parts, max_tokens=2500, model=config.CLAUDE_MODEL)
+    r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'] + '\n\n' + copycheck.hooks_text(), parts, max_tokens=2500, model=config.CLAUDE_MODEL)
     text = str(r.get('reply') or '').strip()
     cards = clean_cards(r.get('cards'), brand, _valid_clip)
     for c in cards:
