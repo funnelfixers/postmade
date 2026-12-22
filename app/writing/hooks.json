@@ -1,0 +1,31 @@
+{
+  "source": "https://github.com/Jakeschincariol/instagram-agent-skill (MIT, see LICENSE), trimmed to the fields Postmade uses",
+  "hooks": [
+    {"id": 1, "name": "Cost Confession", "template": "{Specific amount} is what {one mistake} cost me.", "trap": "A fake cost. 'It cost me my peace of mind' is not a number and everybody can hear that."},
+    {"id": 2, "name": "Negative Command", "template": "Stop {common action}. Do {alternative} instead.", "trap": "Telling people to stop doing something nobody does. The habit has to be one the viewer recognises in themselves."},
+    {"id": 3, "name": "Nobody Tells You", "template": "Nobody tells you that {uncomfortable truth about the thing they want}.", "trap": "Picking a truth everybody already says. If the comments are agreeing before you finish, it was not a secret."},
+    {"id": 4, "name": "The Replacement", "template": "{This thing} replaced {expensive thing} for {price}.", "trap": "Overstating the replacement. If it replaced 60% of the job, say 60%, or the comments will say it for you."},
+    {"id": 5, "name": "Time Collapse", "template": "This used to take me {long time}. It now takes {short time}.", "trap": "A ratio nobody believes. 40 hours to 4 seconds gets treated as a lie even when it is true."},
+    {"id": 6, "name": "The Receipt", "template": "I {did thing} for {N days}. Here are the actual numbers.", "trap": "Not showing the screen. A numbers video with no screen recording is a numbers claim."},
+    {"id": 7, "name": "Wrong Way, Right Way", "template": "You are doing {thing} wrong, and it is not your fault. {The fix}.", "trap": "Skipping the absolution. 'You are doing it wrong' on its own makes people leave rather than learn."},
+    {"id": 8, "name": "Insider Leak", "template": "I spent {N years} {inside the thing}. Here is what we never said out loud.", "trap": "Promising a secret and delivering the brochure. The comments are merciless about this one."},
+    {"id": 9, "name": "The Steal", "template": "Steal this {artifact}. It took me {time} to get right.", "trap": "The artifact not being on screen. If they cannot screenshot it, there is nothing to steal."},
+    {"id": 10, "name": "If This, Then Watch", "template": "If you {specific situation}, this {short time} fixes it.", "trap": "A situation so broad it qualifies nobody. 'If you want to grow' is not a situation."},
+    {"id": 11, "name": "Numbered With A Favourite", "template": "{N} {things} that {outcome}. Number {k} is the one nobody uses.", "trap": "N above seven. Nobody believes you have nine good ones, and you do not."},
+    {"id": 12, "name": "The Objection", "template": "\"{Objection they actually say}.\" Fine. Here is the version that works anyway.", "trap": "Inventing the objection. Pull it verbatim from a DM or a comment, including the bad grammar."},
+    {"id": 13, "name": "Before And After, On Screen", "template": "{Show the old thing}. {Show the new thing}. {One sentence on the lever}.", "trap": "Three levers. Name one thing that changed or the transformation stops being believable."},
+    {"id": 14, "name": "The Callout", "template": "{Specific group}, this is the one you have been ignoring.", "trap": "A group so large it is not a callout. 'Entrepreneurs' is not a group."},
+    {"id": 15, "name": "The Flop Record", "template": "My first {N} {attempts} did nothing. Here is what changed on {N+1}.", "trap": "Making the change sound like luck. If the answer is 'I got lucky', there is no video."},
+    {"id": 16, "name": "The Verbatim Question", "template": "\"{Question exactly as it was asked}\" - I get this every week.", "trap": "Tidying the question up. The value is that it is in their words, typos and all."},
+    {"id": 17, "name": "Head To Head", "template": "{A} versus {B}. I ran both for {time} and one of them was not close.", "trap": "Refusing to pick. A comparison with a diplomatic ending is a video with no ending."},
+    {"id": 18, "name": "Cold Open Demo", "template": "{Start mid-action, already doing the thing.} Watch what this does.", "trap": "A result that takes twelve seconds to arrive. If the payoff is slow, cut to it and show the wait afterwards."},
+    {"id": 19, "name": "The Deadline", "template": "{Thing} changes on {date}. Do {action} before then.", "trap": "Manufactured urgency. One fake deadline and every future one is discounted."},
+    {"id": 20, "name": "Permission", "template": "You do not need {the thing everyone says you need}.", "trap": "Removing the blocker and putting nothing in its place. The second half is the whole video."},
+    {"id": 21, "name": "Mid-Sentence Start", "template": "{...and that is when {the turn}.}", "trap": "Never going back to fill in the gap. Deliver the setup by second eight or it reads as a mistake."},
+    {"id": 22, "name": "Contrarian Flip", "template": "{Well-known saying, inverted.}", "trap": "Flipping a saying nobody says. The original has to be a reflex, or the inversion is just a sentence."},
+    {"id": 23, "name": "The Statistic", "template": "{N}% of {group} {surprising fact}.", "trap": "A statistic you cannot source. Say where it came from in the video or do not use it."},
+    {"id": 24, "name": "The Reveal", "template": "This is the new {thing}.", "trap": "Holding the thing up without saying what it changes. A reveal with no stake is an advert."},
+    {"id": 25, "name": "Someone Else's Result", "template": "There was one {person} who {outcome} in {time}.", "trap": "No name and no link. An anonymous miracle is a rumour."},
+    {"id": 26, "name": "The Superlative", "template": "The {fastest / biggest / only} {thing} is {the answer}.", "trap": "A superlative with a soft answer. If the second half is 'consistency', you have said nothing and the comments will tell you."}
+  ]
+}
