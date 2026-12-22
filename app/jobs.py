@@ -1,5 +1,5 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
-import os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
+import copy, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
 from . import studio, ai, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports
 from .engine import render
 
@@ -906,10 +906,23 @@ def _replace_repeat(it, ep, shot, count):
     return False
 
 
+def _his_clips(it):
+    """The clips he picked himself. The clips on a proposal from Cue (chat or daily reel) are Cue's own choice, except the ones
+    he attached to a required shot."""
+    req = it.get('request') or {}; ids = set(req.get('footage_ids') or [])
+    if not ids or not (req.get('posh') or req.get('daily_run')): return ids
+    if 'footage_fixed' in req: return set(req['footage_fixed'])
+    try:   # made before footage_fixed was stored
+        from . import posh, posh_ai
+        card = posh.find_card(req['posh']['thread'], req['posh']['card'])
+        return {s['clip_id'] for s in posh_ai.coverage(card) if s.get('clip_id')}
+    except Exception: return ids   # cannot tell: leave his reel's clips alone
+
+
 def _replace_frozen(it, ep, shot, count, used):
     """A clip without enough movement for its shot (a calm or low-light video under a long shot) in an automatic reel: take the
     best matching library video that is not in the reel yet and has a new picture for every frame. Footage he chose stays."""
-    if it.get('edited') or (it.get('request') or {}).get('footage_ids') or shot.get('sync'): return False
+    if it.get('edited') or shot.get('sync') or shot['clip_id'] in _his_clips(it): return False
     was = _clip(shot['clip_id']) or {}
     want = _words(was.get('desc'), was.get('tags'), shot.get('what'))
     used |= {s['clip_id'] for s in it['plan']['shots']}
@@ -930,6 +943,9 @@ def _replace_frozen(it, ep, shot, count, used):
         print(f"Shot at {shot['t0']}s: {shot['clip_id']} has too little movement, replaced with {c['id']}", flush=True)
         for key in FRAMING: shot.pop(key, None)
         shot.update(clip_id=c['id'], start=round(st, 3))
+        if (it.get('request') or {}).get('footage_ids'):   # engine_plan wants the plan and this list to name the same clips
+            it['request'] = {**it['request'], 'footage_fixed': sorted(_his_clips(it)),
+                             'footage_ids': list(dict.fromkeys(s['clip_id'] for s in it['plan']['shots']))}
         used.add(c['id'])
         return True
     return False
@@ -979,28 +995,39 @@ def _repair_moments(it, ep, check, attempt, tried, used):
 
 
 def checked_base(it, ep, version, relook):
-    """Bound retries. Only the matching base and its current version can pass."""
+    """Bound retries. A broken timeline (lost shots, cuts or frames) never passes. A shot that still stands still, or a cut
+    between two look-alike shots, does after every repair: the attempt with the fewest of them is delivered with its check, and
+    the app says where to pick another clip. Failing the whole reel over it left him with nothing (2026-12-22)."""
     plan = it['plan']
     locked = timing.reference_locked(it) or (
         not it.get('custom_timing') and not plan.get('narration')
         and plan.get('template') != 'talkinghead' and not any(s.get('sync') for s in ep['shots'])
         and (not it.get('edited') or plan.get('beat_v')))
-    tried, used = {}, set()
-    for attempt in range(4):
-        base = ensure_base(it['id'], ep)
-        path = base
+    tried, used, best = {}, set(), None
+    faults = lambda c: c['hitches'] + 3 * len(c['unseen'])
+    def measured(ep):
+        base = path = ensure_base(it['id'], ep)
         if (ep.get('effect') or {}).get('kind') == 'silhouette':
             path = os.path.join(os.path.dirname(base), 'cut-' + os.path.basename(base)[5:])
-        check = diag.measure(path, it, ep, version)
+        return base, diag.measure(path, it, ep, version)
+    for attempt in range(4):
+        base, check = measured(ep)
         if check['ok']: break
         if any(reason in check['bad'] for reason in ('shots dropped', 'example cuts missing', 'frame count')):
             raise RuntimeError('The render did not preserve the timeline. Check shot lengths and retry.')
         # Custom timelines can deliberately split a continuous clip. Report
         # their measurements without moving the editor's chosen in-points.
         if not locked: break
-        if relook or attempt == 3 or not _repair_moments(it, ep, check, attempt+1, tried, used):
-            where = sorted(check['unseen'] + check['hitch_at'])[0]
-            raise RuntimeError(f'Could not verify the cut or movement at {where:.2f}s. Choose another clip or moment there.')
+        if relook: break
+        if best is None or faults(check) < best[0]:
+            best = (faults(check), copy.deepcopy(plan['shots']), it.get('request'))
+        if attempt == 3 or not _repair_moments(it, ep, check, attempt+1, tried, used):
+            if faults(check) > best[0]:   # an earlier attempt was better
+                plan['shots'], it['request'] = best[1], best[2]
+                ep = engine_plan(it); base, check = measured(ep)
+            print(f"Delivered with {check['hitches']} still frames, {len(check['unseen'])} unseen cuts: no better clip or moment", flush=True)
+            log(it['id'], 'One shot may stand still: pick another clip there in the editor')
+            break
         log(it['id'], 'Repairing a cut or repeated frames and checking again')
         ep = engine_plan(it)
     return ep, base, check
@@ -1138,6 +1165,9 @@ def do_render(item_id, relook=False, beat_prefix=None, **_):
                             traceback.print_exc(); L('Media archive incomplete; local export retained')
         # Publish only after archiving to avoid racing downloads or user deletion.
         verified = dict(plan=it['plan'], check=check, timing_v=2) if it['kind'] == 'reel' else {}
+        clips = (it.get('request') or {}).get('footage_ids')
+        if verified and clips:   # a repair may have swapped one of Cue's clips
+            verified['request'] = {**(db.get('items', item_id).get('request') or {}), 'footage_ids': clips, **({'footage_fixed': it['request']['footage_fixed']} if 'footage_fixed' in it['request'] else {})}
         db.update('items', item_id, status='ready', pending=None, version=v, outputs=out, engine=ep, error=None, look=lk, **verified)
         L('Ready')
         if it['kind'] == 'reel':

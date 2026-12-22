@@ -156,7 +156,7 @@ def _queue(run):
     request_text = posh_ai.request_text(card,[str(note['text'])[:4000]])
     item = {'title':p['title'],'kind':'reel','status':'queued','pillar':p.get('pillar'),
             'request':{'text':request_text,'urls':[],'mode':'make','format':'reel','effect':None,
-                       'footage_ids':[c['id'] for c in selected],'session':{'title':p['title'],'hook':p['hook']},
+                       'footage_ids':[c['id'] for c in selected],'footage_fixed':[s['clip_id'] for s in cover],'session':{'title':p['title'],'hook':p['hook']},
                        'knowledge_token':run['knowledge_token'],'daily_run':run['id']},
             'log':[],'pending':{'kind':'create','args':{}},'daily_run':run['id']}
     db.put_many([('items',iid,item),(COLL,run['id'],{**run,'item_id':iid,'state':'queued'})])
