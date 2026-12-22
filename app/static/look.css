@@ -154,3 +154,13 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
   #tab-lib .lseg{box-shadow:var(--lift);background:var(--card)}
   .dock{bottom:12px}
 }
+
+/* item sheet: opening lines to choose from, and what Instagram shows of the caption */
+.hooks{display:grid;gap:8px}
+.hook{display:block;width:100%;text-align:left;border:0;border-radius:14px;padding:12px 14px;background:var(--card);color:var(--text);box-shadow:var(--lift);font:inherit}
+.hook b{display:block;font-weight:600;letter-spacing:-.01em}.hook small{display:block;margin-top:3px;font-size:13px;color:var(--mute)}
+.hook.on{background:var(--acc);color:var(--on)}.hook.on small{color:inherit;opacity:.7}.hook:disabled{opacity:.6}
+.capcheck{padding:12px 4px 0}.capcheck:empty{display:none}
+.cc-feed{margin:0;white-space:pre-line;overflow-wrap:anywhere;font-size:14px;color:var(--ink)}.cc-feed span{color:var(--mute)}
+.capcheck ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.capcheck li::before{content:'✓';display:inline-block;width:18px;color:var(--good)}.capcheck li.no{color:var(--ink)}.capcheck li.no::before{content:'!';font-weight:700;color:var(--warm)}

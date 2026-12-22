@@ -767,7 +767,7 @@ function renderItem(it) {
   if (it.status === 'error' && it.kind === 'reel' && it.plan?.shots?.length) {
     h += `<button class="btn" id="openEd">${EDIT_IC}Edit timeline</button>`;
   }
-  if (it.kind === 'concept' && it.concept) h += conceptView(it);
+  if (it.kind === 'concept' && it.concept) h += conceptView(it) + (busy ? '' : hooksView(it));
   const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>`;
   if (has && reel) h += reelPublishSound(it) + reelExportsView(it);
@@ -781,7 +781,7 @@ function renderItem(it) {
   const src = it.ref?.url || it.request?.urls?.[0];
   if (src) h += `<div class="sec"><h3>Original</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Copy</button></div></div>`;
   if (!busy && it.pillar_options?.length) h += `<label class="pillar-field"><span>Content pillar</span><select id="itemPillar" aria-label="Content pillar for this post">${pillarOptions(it.pillar_options, it.pillar, 'Unclassified')}</select></label>`;
-  if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
+  if (!busy && it.kind !== 'concept' && (has || it.caption)) h += (has && reel ? hooksView(it) : '') + captionView(it);
   if (has) h += publishView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
   h += `<div class="linkrow">${has && !reel ? `<a id="save" href="${it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
@@ -888,9 +888,25 @@ function editorView(it) {
   <div class="seg" id="tsize">${['small', 'medium', 'large'].map(s => `<button data-v="${s}" class="${(p.text_size || 'medium') === s ? 'on' : ''}">${{small: 'Small', medium: 'Medium', large: 'Larger'}[s]}</button>`).join('')}</div>
   <button class="btn primary wide" id="saveRender" style="margin-top:12px">Save and render again</button></details>`;
 }
+/* the opening lines Cue wrote for this reel: the one in use is marked, a tap swaps it */
+function hooksView(it) {
+  const hs = it.hooks || []; if (hs.length < 2) return '';
+  const flat = l => (l || []).join(' ').replace(/\*/g, '').trim();
+  const now = it.kind === 'concept' ? flat([it.concept?.hook]) : flat(it.plan?.blocks?.[0]?.lines);
+  return `<div class="sec"><h3>Opening line</h3><div class="hooks">${hs.map((h, i) => {
+    const on = flat(h.lines) === now;
+    return `<button type="button" class="hook${on ? ' on' : ''}" data-hook="${i}" aria-pressed="${on}"><b>${esc(flat(h.lines))}</b><small>${esc(h.name)}${on ? ' · in use' : ''}</small></button>`; }).join('')}</div>
+    ${it.kind === 'concept' ? '' : '<p class="subtle">Tap another line to use it. The reel renders again.</p>'}</div>`;
+}
+function capCheckView(cap, tags) {
+  const c = captionCheck(cap, tags); if (!c.text) return '';
+  return `<p class="cc-feed">${esc(c.visible)}${c.cut ? '<span>… more</span>' : ''}</p>
+  <ul>${c.checks.map(x => `<li class="${x.ok ? 'ok' : 'no'}">${esc(x.text)}</li>`).join('')}</ul>`;
+}
 function captionView(it) {
   return `<div class="sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
-  <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (max 3)"></div>
+  <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (up to 5)"></div>
+  <div class="capcheck" id="capCheck" aria-live="polite">${capCheckView(it.caption, it.hashtags)}</div>
   <div class="actions copyrow"><button class="btn primary" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
 }
 function publishView(it) {
@@ -939,6 +955,13 @@ function bindItem(it) {
   }
   $('#fb')?.addEventListener('input', () => $('#sendFb').disabled = !$('#fb').value.trim());
   on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); try {localStorage.removeItem('feedback:'+it.id);}catch{} toast('Processing feedback…'); refreshOpen(true); } catch (e) { toast(e.message); } });
+  ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('input', () => { $('#capCheck').innerHTML = capCheckView($('#cap').value, tags()); }));
+  $$('[data-hook]').forEach(b => b.onclick = async () => {
+    if (b.classList.contains('on')) return;
+    $$('[data-hook]').forEach(x => x.disabled = true);
+    try { await saveCap(true); await post(`/api/items/${it.id}/hook`, {index: +b.dataset.hook}); toast(it.kind === 'concept' ? 'Opening line changed' : 'Rendering with the new opening…'); refreshOpen(true); }
+    catch (e) { toast(e.message); $$('[data-hook]').forEach(x => x.disabled = false); }
+  });
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('change', () => saveCap().catch(e => toast(e.message))));
   const capText = () => ($('#cap')?.value || '').trim() + (($('#tags')?.value || '').trim() ? '\n\n' + $('#tags').value.trim() : '');
   on('#copySrc', async () => { const u = it.ref?.url || it.request?.urls?.[0]; try { await navigator.clipboard.writeText(u); toast('Link copied'); } catch (e) { toast(u); } });

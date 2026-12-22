@@ -901,6 +901,22 @@ async def make_from_concept(iid: str, req: Request):
                           'request': {'text': text, 'urls': c['request'].get('urls', [])[:1], 'mode': 'make', 'format': fmt}, 'log': [], 'from_concept': iid, 'pillar': strategy.normalize(jobs.brand(), c.get('pillar'))})
     jobs.enqueue('create', nid); return {'id': nid}
 
+@app.post('/api/items/{iid}/hook')
+async def pick_hook(iid: str, req: Request):
+    """{index}: open the reel (or concept) with another of the lines Cue wrote. A reel is rendered again."""
+    it = db.get('items', iid)
+    if not it: raise HTTPException(404)
+    if it.get('status') in ('queued', 'working', 'rendering'): raise HTTPException(409, 'Wait until the post is ready.')
+    b = await req.json(); i = b.get('index') if isinstance(b, dict) else None; opts = it.get('hooks') or []
+    if type(i) is not int or not 0 <= i < len(opts): raise HTTPException(422, 'Choose one of the opening lines.')
+    if it.get('kind') == 'concept' and it.get('concept'):
+        con = it['concept']; voice.set_hook('concept', con, opts[i]['lines']); db.update('items', iid, concept=con)
+    elif it.get('kind') == 'reel' and (it.get('plan') or {}).get('blocks'):
+        p = it['plan']; voice.set_hook('reel', p, opts[i]['lines'])
+        voice.learn(db.update('items', iid, plan=p)); jobs.enqueue('render', iid)
+    else: raise HTTPException(409, 'This post has no opening line to change.')
+    return _item_view(db.get('items', iid))
+
 @app.put('/api/items/{iid}/pillar')
 async def set_item_pillar(iid: str, req: Request):
     it = db.get('items', iid)

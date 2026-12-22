@@ -1,7 +1,7 @@
 """Sounding like Raoul: his real posts as examples, a voice card distilled from them,
 what he changed in drafts, and a separate writing pass that only touches the words."""
 import json, os, time, httpx
-from . import ai, config, db
+from . import ai, config, copycheck, db
 
 MAX_EXAMPLES = 9000   # characters of real posts sent along with every prompt
 MAX_PAIRS = 25
@@ -49,16 +49,51 @@ def _set_texts(kind, plan, texts):
     for x, lines in zip(plan.get('blocks' if kind == 'reel' else 'slides') or [], texts):
         if lines: x['lines'] = lines
 
-def polish(brand, kind, plan, request=''):
+HOOKS = ('OPENING LINE: also write three different opening lines for the {first}, best first, each from a DIFFERENT formula below that truly fits this story. '
+         'They replace the first entry, so each must flow into the second entry, sound like him, be at most {n} words and carry one *lime* span. '
+         'Use a formula for its shape only. Every fact, number and quote must be in the request or FACTS: if a formula needs a number he did not give, pick another formula. '
+         'The best one is the most specific true line that makes a stranger want the next one, not the loudest. '
+         'If the request dictates the exact on-screen text or asks to keep it, return "hooks": [].\n')
+
+def _hook_words(kind, plan):
+    """How many words fit the opening: the first block's screen time decides, about 3 words a second."""
+    if kind == 'concept': return 8
+    try: b = plan['blocks'][0]; return max(4, min(8, round((float(b['t1']) - float(b['t0'])) * 3)))
+    except (KeyError, IndexError, TypeError, ValueError): return 7
+
+def _hooks(raw, source, own, max_words):
+    """The usable opening lines from the answer, one per formula: [{'name', 'lines'}]. The writer's order is kept."""
+    names = {h['id']: h['name'] for h in copycheck.HOOKS}; out = []; seen = set()
+    for h in raw if isinstance(raw, list) else []:
+        if not isinstance(h, dict) or not isinstance(h.get('lines'), list): continue
+        try: fid = int(h.get('formula'))
+        except (TypeError, ValueError): continue
+        lines = [copycheck.clean(str(l)).strip() for l in h['lines'] if str(l).strip()]
+        why = 'unknown or repeated formula' if fid not in names or fid in seen else copycheck.hook_problem(' '.join(lines), source, own, max_words + 1)
+        if why: print(f'hook skipped ({why}): {" ".join(lines)[:120]}', flush=True); continue
+        seen.add(fid); out.append({'name': names[fid], 'lines': lines})
+    return out[:3]
+
+def own_words(brand, request=''):
+    """Everything he said or wrote himself: a stock word in here is his, so the filter leaves it alone. Not the tone, voice card or
+    do-nots, because those name words he never uses."""
+    return '\n'.join([str(brand.get(k) or '') for k in ('examples', 'story', 'offer', 'positioning', 'concept', 'facts', 'pillars')]
+                     + [b for p in _pairs() for _, b in p.get('changes', [])] + [request or ''])
+
+def polish(brand, kind, plan, request='', hooks=None):
     """Rewrite only the words (on-screen text, caption, hashtags) so they sound like him. Structure stays as planned.
-    Returns the plan unchanged if there is nothing to go on or the answer does not fit."""
-    if not has_voice(brand): return plan
+    Returns the plan unchanged if there is nothing to go on or the answer does not fit.
+    hooks: 'pick' = also write three opening lines and open with the best; 'offer' = keep the opening he already approved and
+    only offer the others. The options end up in plan['hooks']."""
+    if not has_voice(brand) and not hooks: return plan
     texts = texts_of(kind, plan)
     if not any(any(l.strip() for l in t) for t in texts) and not plan.get('caption'): return plan
     from .planner import RULES, brand_text
     sysp = ('You are Raoul\'s ghostwriter. A planner drafted the words for one Instagram post. Your only job: make every word sound like '
             'Raoul wrote it himself on a normal day. Read his real posts first, then read the draft out loud in his voice.\n\n'
-            + voice_text(brand) + '\n\n' + brand_text(brand) + '\n\n' + RULES)
+            + voice_text(brand) + '\n\n' + brand_text(brand) + '\n\n' + RULES + ('\n\n' + copycheck.hooks_text() if hooks else ''))
+    n = _hook_words(kind, plan)
+    ask = HOOKS.format(first='concept' if kind == 'concept' else 'reel', n=n) if hooks else ''
     try:
         r = ai.claude_json(sysp, [
             f'REQUEST (what this post is about, may be Dutch):\n{request or "-"}',
@@ -69,7 +104,8 @@ def polish(brand, kind, plan, request=''):
             '(the timing is fixed). Keep the meaning and only facts from FACTS or the request. Keep exactly one *lime* span per entry. '
             'Keep a line that already sounds like him. If the request asks to keep the original text, return the draft unchanged. '
             'Then check every line against his real posts: would he have written it like this? If not, fix it. '
-            'Return {"texts": [[lines], ...], "caption": "...", "hashtags": ["#.."], "why": one short sentence on what you changed}'],
+            + ask + 'Return {"texts": [[lines], ...], "caption": "...", "hashtags": ["#.."], ' + ('"hooks": [{"formula": id, "lines": [lines]}], ' if hooks else '')
+            + '"why": one short sentence on what you changed}'],
             max_tokens=3000, model=config.WRITER_MODEL)
     except Exception as e:
         print('voice polish failed:', e); return plan
@@ -79,6 +115,57 @@ def polish(brand, kind, plan, request=''):
     if (r.get('caption') or '').strip(): plan['caption'] = r['caption'].strip()
     if isinstance(r.get('hashtags'), list) and r['hashtags']: plan['hashtags'] = r['hashtags'][:3]
     if r.get('why'): plan['voice_note'] = r['why']
+    if hooks: _apply_hooks(kind, plan, _hooks(r.get('hooks'), (request or '') + '\n' + brand_text(brand), own_words(brand, request), n), hooks)
+    return plan
+
+def _apply_hooks(kind, plan, options, mode):
+    if not options: return
+    texts = texts_of(kind, plan)
+    if not texts: return
+    if mode == 'offer':
+        now = ' '.join(texts[0]).replace('*', '').strip().lower()
+        options = [{'name': 'Approved', 'lines': texts[0]}] + [o for o in options if ' '.join(o['lines']).replace('*', '').strip().lower() != now][:2]
+    else: set_hook(kind, plan, options[0]['lines'])
+    if len(options) > 1: plan['hooks'] = options
+
+def set_hook(kind, plan, lines):
+    """Put an opening line on the first block (or in the concept). Row sizes only fit the rows they were measured on."""
+    if kind == 'concept': plan['hook'] = ' '.join(lines); return
+    first = plan['blocks'][0]
+    if (plan.get('reel_style') or {}).get('highlight') is False: lines = [l.replace('*', '') for l in lines]
+    if len(first.get('ls') or []) != len(lines): first.pop('ls', None)
+    first['lines'] = list(lines)
+
+# ---------- the AI-language filter ----------
+def tidy(brand, kind, plan, request='', words=True):
+    """Last check before a draft is shown: stock AI phrases left in the text get one targeted rewrite. words=False: only the caption,
+    for posts whose on-screen text is fixed (an exact remake, his own typed or spoken words). Never raises."""
+    try: return _tidy(brand, kind, plan, request, words)
+    except Exception as e: print('tidy failed:', e, flush=True); return plan
+
+def _tidy(brand, kind, plan, request, words):
+    own = own_words(brand, request)
+    texts = [[copycheck.clean(str(l)) for l in t] for t in texts_of(kind, plan)] if words else []
+    if words: _set_texts(kind, plan, texts)
+    if plan.get('caption'): plan['caption'] = copycheck.clean(plan['caption'])
+    look = lambda ts, cap: [h for t in ts for h in copycheck.found(' '.join(t), own)] + copycheck.found(cap or '', own)
+    hits = look(texts, plan.get('caption'))
+    if not hits: return plan
+    from .planner import RULES, brand_text
+    r = ai.claude_json('You are Raoul\'s copy editor. Replace stock AI phrases with plain words he would use. Touch nothing else.\n\n'
+                       + voice_text(brand) + '\n\n' + brand_text(brand) + '\n\n' + RULES, [
+        'STOCK PHRASES FOUND:\n' + '\n'.join(f'- "{a}": {fix}' for a, fix in hits),
+        'ON-SCREEN TEXT:\n' + json.dumps(texts, ensure_ascii=False), f'CAPTION:\n{plan.get("caption", "")}',
+        'Rewrite only the lines that contain one of these phrases, keeping meaning, length, line breaks and *lime* spans. Copy every other line exactly. '
+        'Add no new facts. Return {"texts": [[lines], ...], "caption": "..."}'], max_tokens=3000, model=config.WRITER_MODEL)
+    new = r.get('texts')
+    if words and isinstance(new, list) and len(new) == len(texts) and all(isinstance(t, list) and len(t) == len(o) for t, o in zip(new, texts)):
+        texts = [[copycheck.clean(str(l)) for l in t] if copycheck.found(' '.join(o), own) else o for t, o in zip(new, texts)]
+        _set_texts(kind, plan, texts)
+    if isinstance(r.get('caption'), str) and r['caption'].strip() and copycheck.found(plan.get('caption') or '', own):
+        plan['caption'] = copycheck.clean(r['caption'].strip())
+    left = look(texts, plan.get('caption'))
+    print(f'tidy: {len(hits)} stock phrases, {len(left)} left' + (': ' + ', '.join(a for a, _ in left) if left else ''), flush=True)
     return plan
 
 # ---------- learning from his edits ----------
