@@ -167,3 +167,7 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
 
 /* Home: editing style of a talking video */
 .mk-talk{margin:14px 0 4px}.mk-talk .hint{margin:8px 2px 4px}.talk-x .mk-style-check{margin:0;padding:8px 0}
+
+/* the moment behind a caption */
+.cap-story{margin-top:12px}.cap-story p{margin:0}.cap-story .q{font-size:16px;font-weight:600;line-height:1.35}.cap-story .hint{margin-top:4px}
+.cap-story .fb{margin:12px 0 8px}.cap-story .err:empty{display:none}.cap-story .err{color:var(--red)}

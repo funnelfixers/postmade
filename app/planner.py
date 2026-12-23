@@ -14,9 +14,8 @@ RULES = """WRITING RULES (strict):
 - Lime is his accent colour: every block or slide gets exactly one short span in lime, marked with *asterisks*, on the word (or two) that carries the point (e.g. 'Walking *without my phone*.'). Never more than one span.
 - Never copy another creator's wording, except when the request explicitly says to keep the original text.
 - Open on the most specific true moment, quote or surprising detail in the request. Preserve numbers and negations. Never invent dialogue.
-- Use the caption to add a detail or reflection beyond the on-screen text. Skip generic summaries.
-- Caption: line 1 is its own hook, then 2-5 short lines in his voice. Instagram hides everything after about 125 characters behind "... more", so the point has to land before that.
-- End the caption on exactly one ask that only fits this post: a specific question or one action (save, send, DM). Never two, never a generic one ('thoughts?', 'follow for more').
+- Caption: what this post means to him, told as a small story: the choice he made and why, or a true moment that shows it. Not a summary of the on-screen text and not a stack of loose statements. No why in his words? Then one or two plain sentences, never an invented one.
+- Instagram hides everything after about 125 characters behind "... more", so line 1 is the boldest true line. End where the story ends; a question only if it grows out of this exact story.
 - Max 3 hashtags (prefer the brand's own), never in the first line.
 """ + copycheck.avoid_text()
 
