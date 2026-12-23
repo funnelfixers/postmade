@@ -924,10 +924,18 @@ function capCheckView(cap, tags) {
   return `<p class="cc-feed">${esc(c.visible)}${c.cut ? '<span>… more</span>' : ''}</p>
   <ul>${c.checks.map(x => `<li class="${x.ok ? 'ok' : 'no'}">${esc(x.text)}</li>`).join('')}</ul>`;
 }
+/* the caption needs his why. Without it Postmade asks here; with it the page shows what the caption was built on, so a wrong reading stands out */
+function storyView(it) {
+  const s = it.cap_story || {}, form = `<div class="fb"><textarea id="story" class="auto" rows="2" placeholder="Tell it like you would tell a friend. Dutch is fine." aria-label="What this post is about"></textarea><button class="mic sm" id="storyRec" type="button" aria-label="Record your story">${MIC}</button></div>
+    <button class="btn small" id="storyGo" type="button" disabled>Write my caption</button><p class="hint err" id="storyErr" role="alert"></p>`;
+  if (s.core) return `<div class="cap-story"><p class="hint">Built on: ${esc(s.core)}</p><details class="more"><summary>Not what it is about? Tell me</summary>${form}</details></div>`;
+  return `<div class="box cap-story"><p class="q">${esc(s.question || 'What is this post really about for you? The choice, and why.')}</p><p class="hint">${s.question ? 'I don’t know your why behind this one yet, so I kept the caption short. ' : ''}Tell me and I will write the caption around it.</p>${form}</div>`;
+}
 function captionView(it) {
   return `<div class="sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
   <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (up to 5)"></div>
   <div class="capcheck" id="capCheck" aria-live="polite">${capCheckView(it.caption, it.hashtags)}</div>
+  ${it.plan ? storyView(it) : ''}
   <div class="actions copyrow"><button class="btn primary" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
 }
 function publishView(it) {
@@ -977,6 +985,18 @@ function bindItem(it) {
   $('#fb')?.addEventListener('input', () => $('#sendFb').disabled = !$('#fb').value.trim());
   on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); try {localStorage.removeItem('feedback:'+it.id);}catch{} toast('Processing feedback…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('input', () => { $('#capCheck').innerHTML = capCheckView($('#cap').value, tags()); }));
+  if ($('#storyRec')) {
+    const box = $('#story'), go = $('#storyGo'), key = 'story:' + it.id;
+    recorder($('#storyRec'), box);
+    try { box.value = localStorage.getItem(key) || ''; } catch {}
+    const state = () => { go.disabled = !box.value.trim(); }; state();
+    box.addEventListener('input', () => { state(); try { localStorage.setItem(key, box.value); } catch {} });
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = 'Writing…'; $('#storyErr').textContent = '';
+      try { await post(`/api/items/${it.id}/story`, {text: box.value}); try { localStorage.removeItem(key); } catch {} toast('Caption written'); if (go.isConnected) refreshOpen(true); }
+      catch (e) { $('#storyErr').textContent = e.message; go.textContent = 'Write my caption'; state(); }
+    };
+  }
   $$('[data-talk]').forEach(b => b.onchange = async () => {
     $$('[data-talk]').forEach(x => x.disabled = true);
     try { await saveCap(true); await put(`/api/items/${it.id}/talk`, {[b.dataset.talk]: b.checked}); toast('Rendering again…'); refreshOpen(true); }

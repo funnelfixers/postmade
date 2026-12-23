@@ -56,13 +56,13 @@ def delete(id):
     db.delete(COLL, id)
 
 
-def _shared():
+def shared():
     return [x for x in entries() if x.get('use_for_content') is True]
 
 
 def fingerprint():
     """Private notes do not influence content or invalidate its cache."""
-    records = [(x['id'], x['updated']) for x in _shared()]
+    records = [(x['id'], x['updated']) for x in shared()]
     return hashlib.sha256(json.dumps(records).encode()).hexdigest()
 
 
@@ -74,7 +74,7 @@ def text_for_writer(query=''):
     """Bound prompt cost, prioritize overlapping terms, then recency.
     Older dated notes are history, not verified present-day facts.
     """
-    notes = _shared()
+    notes = shared()
     if not notes:
         return ''
     terms = _words(query or '')
