@@ -10,7 +10,7 @@ Pop-ups are stored by the moment in his SPEECH they belong to, not by the reel's
 editor, and disappear with words he cuts out. The sound effects are derived from the shots at render time for the same reason."""
 import os, subprocess, wave
 import numpy as np
-from . import ai, db, media
+from . import ai, db, logos, media
 from .engine import render
 
 W, H = 1080, 1920
@@ -24,16 +24,18 @@ SMALL = 54         # caption size of the words around the big ones, at 1080 wide
 
 TOP = 150          # px kept free at the top: Instagram's own buttons sit there
 CARD_MAX, CARD_MIN = 340, 140   # height of a pop-up picture
+LOGO_MOMENTS, LOGO_MAX, LOGO_TOTAL = 4, 14, 30   # moments per reel, logos per moment, logos per reel
+LOGO_SIZES = (210, 180, 156, 134, 114)
 
 def options(value):
-    """What he chose on Home, checked: {'style', 'images', 'sounds'}."""
+    """What he chose on Home, checked: {'style', 'images', 'logos', 'sounds'}."""
     v = value if isinstance(value, dict) else {}
     style = v.get('style', 'clean')
     if style not in STYLES: raise ValueError('Unknown editing style')
-    for k in ('images', 'sounds'):
+    for k in ('images', 'logos', 'sounds'):
         if k in v and not isinstance(v[k], bool): raise ValueError('Invalid editing option')
     extras = style != 'clean'
-    return {'style': style, 'images': extras and v.get('images', True), 'sounds': extras and v.get('sounds', True)}
+    return {'style': style, 'images': extras and v.get('images', True), 'logos': extras and v.get('logos', True), 'sounds': extras and v.get('sounds', True)}
 
 # ---------- the example ----------
 def clamp(raw):
@@ -91,7 +93,7 @@ def from_ref(ref, code):
                                'summary': str(raw.get('summary') or '')[:240]})
 
 # ---------- instructions for the edit ----------
-def prompt(style, images):
+def prompt(style, images, logos=False):
     """What the edit prompt gets on top for this style."""
     n = style['words']; out = ['EDITING STYLE (goes over the chunk rules above):',
         f'- chunks: 1-{n} kept words each, up to {max(14, n * 8)} characters, broken where he would breathe.']
@@ -104,6 +106,18 @@ def prompt(style, images):
                    f'Return "images": [{{"a": i, "b": j, "clip_ids": [1 to {style["cards"]} ids]}}], where a..b are the words they belong to. '
                    'Choose only from PICTURES below and only when a picture really shows what he says at that moment (the thing, place, screen or '
                    'result he names). A picture that has nothing to do with the words is worse than none: leave the list empty then.')
+    if logos:
+        out.append(f'''- logos: logos of apps, tools, websites and companies that pop up around him while he talks about them, at most {LOGO_MOMENTS} moments.
+  Return "logos": [{{"a": i, "b": j, "brands": [{{"name": "Notion", "domain": "notion.so", "w": k}}]}}], where a..b are the words they belong to.
+  Two kinds of moments:
+  * He names them ("I use Notion and Figma"): exactly the ones he names, "w" = the number of the word where he says that name. Whisper
+    often mishears brand names: use the real brand when the context makes it clear.
+  * He talks about a group without naming them ("I tried 1001 productivity tools", "all those AI apps", "every social media platform"):
+    8 to {LOGO_MAX} of the best known, most recognisable ones that truly belong to that group, "w": null. A big number means many logos.
+    Take a group only when he means real products or companies; words like "tools" for a hammer or "my platform" are not one.
+  "name" = the name as the App Store shows it, "domain" = its official website. Leave out any brand whose website you are not sure of.
+  When he says something negative about a group ("they are all scams"), leave that moment out unless he names the brands himself.
+  Leave the list empty when he does not talk about products or companies. A logo moment and a broll moment never overlap.''')
     out.append(f'- broll: at most {max(0, round(style["broll"]))} per minute.')
     return '\n'.join(out)
 
@@ -152,9 +166,12 @@ def reel_time(shots, src):
     return None
 
 def pops(plan):
-    """The pop-up pictures on the reel's own timeline: only while he is in view, never two at once."""
+    """The pop-up pictures and logos that are on, on the reel's own timeline: only while he is in view, never two at once.
+    A logo has its own moment ('t'): the word that names it, or a step after the one before."""
+    th = plan.get('th') or {}
     out = []; shots = sorted(plan.get('shots') or [], key=lambda s: float(s['t0'])); dur = float(plan['dur'])
-    for x in (plan.get('th') or {}).get('pops') or []:
+    for x in th.get('pops') or []:
+        if not th.get('logos' if 'logos' in x else 'images'): continue
         t0 = reel_time(shots, float(x['at']))
         if t0 is None: continue
         t1 = min(dur, t0 + float(x['d']))
@@ -163,7 +180,15 @@ def pops(plan):
             if s['t0'] <= t0 < s['t1']: t1 = t0; break
             if t0 < s['t0'] < t1: t1 = float(s['t0'])
         if out and t0 < out[-1]['t1'] + 0.2: continue
-        if t1 - t0 >= 0.6: out.append({'t0': round(t0, 3), 't1': round(t1, 3), 'items': x['items']})
+        if t1 - t0 < 0.6: continue
+        p = {'t0': round(t0, 3), 't1': round(t1, 3)}
+        if 'logos' in x:
+            seen = []
+            for g in x['logos']:
+                t = reel_time(shots, float(g['at'])) if g.get('at') is not None else t0 + float(g.get('off') or 0)
+                if t is not None and t0 - 0.01 <= t <= t1 - 0.45: seen.append({'name': g['name'], 'domain': g['domain'], 't': round(max(t, t0), 3)})
+            if seen: out.append({**p, 'logos': sorted(seen, key=lambda g: g['t'])})
+        else: out.append({**p, 'items': x['items']})
     return out
 
 def head_top(shot, face, size):
@@ -178,12 +203,71 @@ def place(plan, clip_file):
     """Pop-ups with a place above his head: [{t0, t1, items, y (centre), h}]. A pop-up without enough room is left out."""
     th = plan.get('th') or {}; size = render.dims(clip_file); out = []
     for p in pops(plan):
+        if 'logos' in p:
+            q = place_logos(plan, p, size)
+            if q: out.append(q)
+            continue
         tops = [head_top(s, th.get('face'), size) for s in plan['shots'] if s.get('sync') and s['t0'] < p['t1'] and s['t1'] > p['t0']]
         bottom = (min(tops) if tops else H * 0.30) - 24
         h = min(CARD_MAX, bottom - TOP)
         if h < CARD_MIN: continue
         out.append({**p, 'h': int(h), 'y': round(bottom - h / 2, 1)})
     return out
+
+def head_box(shot, face, size):
+    """His head in the frame for this shot, hair and some air included: (x0, y0, x1, y1) in px."""
+    if not face or not size[0] or not size[1]: return W * 0.24, H * 0.28, W * 0.76, H * 0.62
+    k = max(W / size[0], H / size[1]) * float(shot.get('sc') or 1); sw = size[0] * k
+    px = shot.get('px'); px = 0.5 if px is None else float(px)
+    x = face['x'] * sw - (sw - W) * px; fw = face['w'] * sw; top = head_top(shot, face, size)
+    return x - fw * 0.68, top - 20, x + fw * 0.68, top + fw * 1.35 * 1.32
+
+def spots(n, head, words=None):
+    """Places for n logos around his head: [(x, y)], size. As large as fits; never over his head, the captions (words: y0, y1),
+    or Instagram's own buttons. Fewer than n when there is no room for all of them."""
+    low = min(head[3], H * 0.58); best = ([], 0)
+    if n <= 3:   # a few: next to each other, right above his head
+        for s in LOGO_SIZES[:3]:
+            y = head[1] - s / 2 - 12; wide = (n - 1) * s * 1.2
+            if y - s / 2 < TOP or (words and y + s / 2 + 8 > words[0] and y - s / 2 - 8 < words[1]): continue
+            y = max(y - s * 0.3, TOP + s / 2); x = min(max((head[0] + head[2]) / 2, 40 + s / 2 + wide / 2), W - 40 - s / 2 - wide / 2)
+            if words and y - s / 2 - 8 < words[1] < head[1]: y = head[1] - s / 2 - 12
+            return [(round(x - wide / 2 + i * s * 1.2, 1), round(y, 1)) for i in range(n)], s
+    for s in LOGO_SIZES[0 if n <= 4 else 1:]:
+        step = s * 1.2; cols = int((W - 80 - s) // step) + 1; rows = int((low - TOP - s) // step) + 1; out = []
+        for r in range(max(0, rows)):
+            odd = r % 2 and cols > 1; c = cols - 1 if odd else cols
+            for i in range(c):   # bricks, not a grid: every other row sits half a step further
+                x = W / 2 + (i - (c - 1) / 2) * step; y = TOP + s / 2 + r * step; h = s / 2 + 8
+                if x + h > head[0] and x - h < head[2] and y + h > head[1] and y - h < head[3]: continue
+                if words and y + h > words[0] and y - h < words[1]: continue
+                out.append((round(x, 1), round(y, 1)))
+        if len(out) > len(best[0]): best = (out, s)
+        if len(out) >= n: break
+    cx, cy = (head[0] + head[2]) / 2, head[1]
+    near = sorted(best[0], key=lambda p: ((p[0] - cx) ** 2 + (p[1] - cy) ** 2, p))[:n]   # a cloud around his head, not a wall
+    return near, best[1]
+
+def _caption_band(plan, t0, t1):
+    ys = []
+    for b in plan.get('blocks') or []:
+        if not b.get('lines') or b['t1'] <= t0 or b['t0'] >= t1: continue
+        tall = render.layout(b['lines'], b.get('size') or 64, W * 0.82, ls=b.get('ls'))[2]; y = b.get('y')
+        y = (0.62 if y is None else float(y)) * H; ys += [y - tall / 2 - 20, y + tall / 2 + 20]
+    return (min(ys), max(ys)) if ys else None
+
+def place_logos(plan, p, size):
+    """The logos of one moment with their place and size, or None when nothing fits."""
+    boxes = [head_box(s, plan['th'].get('face'), size) for s in plan['shots'] if s.get('sync') and s['t0'] < p['t1'] and s['t1'] > p['t0']]
+    if not boxes: return None
+    head = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+    todo = p['logos']; where, s = spots(len(todo), head, _caption_band(plan, p['t0'], p['t1']))
+    if not where: return None
+    if len(where) <= 4: where = sorted(where)   # a few named ones: in the order he says them, left to right
+    else:   # many: they pop up all over the place, the same way at every render
+        order = np.random.default_rng(len(where)).permutation(len(where)); where = [where[i] for i in order]
+    out = [{**g, 'x': x, 'y': y, 's': s, 'tilt': (-5, 4, -2, 6, -4, 3)[i % 6]} for i, (g, (x, y)) in enumerate(zip(todo, where))]
+    return {**p, 'logos': out}
 
 # ---------- sound effects ----------
 RATE = 48000
@@ -204,23 +288,27 @@ def _whoosh(gain=0.16, dur=0.38):
     y *= np.sin(np.pi * t) ** 2
     return y / max(1e-6, np.abs(y).max()) * gain
 
-def events(plan):
-    """[(second, kind)] of the sound effects: a pop per pop-up, a whoosh into b-roll, a softer one on a zoom. Never crowded."""
+def events(plan, clip=None):
+    """[(second, kind)] of the sound effects: a pop per pop-up, a whoosh into b-roll, a softer one on a zoom. Never crowded; only logos
+    patter, a light tick each. clip: his video, so a pop-up without room in the frame makes no sound either."""
     if not (plan.get('th') or {}).get('sounds'): return []
-    images = plan['th'].get('images')
-    todo = [(p['t0'], 'pop', 0) for p in (pops(plan) if images else [])]
+    shown = place(plan, clip) if clip else pops(plan)
+    todo = [(p['t0'], 'pop', 0) for p in shown if 'logos' not in p]
+    ticks = []
+    for t in sorted(g['t'] for p in shown for g in p.get('logos') or []):
+        if not ticks or t - ticks[-1][0] >= 0.09: ticks.append((round(t, 3), 'tick'))
     todo += [(float(s['t0']), 'whoosh', 1) for s in plan['shots'] if s.get('broll')]
     todo += [(float(s['t0']), 'soft', 2) for s in plan['shots'] if s.get('emph')]
     out = []
     for t, kind, _ in sorted(todo, key=lambda x: (x[2], x[0])):
-        if all(abs(t - u) >= 1.2 for u, _ in out): out.append((round(t, 3), kind))
-    return sorted(out)
+        if all(abs(t - u) >= 1.2 for u, _ in out) and all(abs(t - u) >= 0.4 for u, _ in ticks): out.append((round(t, 3), kind))
+    return sorted(out + ticks)
 
 def mix(voice, evs, out):
     """His voice with the effects under it. The voice itself is not touched; a limiter only catches the peaks."""
     r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', voice], capture_output=True, text=True, check=True)
     n = int(float(r.stdout.strip()) * RATE) + 1; track = np.zeros(n)
-    made = {'pop': (_pop(), 0.0), 'whoosh': (_whoosh(), 0.19), 'soft': (_whoosh(0.08, 0.26), 0.13)}   # a whoosh peaks ON the cut
+    made = {'pop': (_pop(), 0.0), 'tick': (_pop() * 0.55, 0.0), 'whoosh': (_whoosh(), 0.19), 'soft': (_whoosh(0.08, 0.26), 0.13)}   # a whoosh peaks ON the cut
     for t, kind in evs:
         s, lead = made[kind]; a = int(round((t - lead) * RATE)); s = s[max(0, -a):]; a = max(0, a); s = s[:max(0, n - a)]
         track[a:a + len(s)] += s
