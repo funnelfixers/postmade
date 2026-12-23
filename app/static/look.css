@@ -164,3 +164,6 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
 .cc-feed{margin:0;white-space:pre-line;overflow-wrap:anywhere;font-size:14px;color:var(--ink)}.cc-feed span{color:var(--mute)}
 .capcheck ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px;font-size:13px;color:var(--mute)}
 .capcheck li::before{content:'✓';display:inline-block;width:18px;color:var(--good)}.capcheck li.no{color:var(--ink)}.capcheck li.no::before{content:'!';font-weight:700;color:var(--warm)}
+
+/* Home: editing style of a talking video */
+.mk-talk{margin:14px 0 4px}.mk-talk .hint{margin:8px 2px 4px}.talk-x .mk-style-check{margin:0;padding:8px 0}

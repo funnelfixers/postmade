@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing, reel_exports
+from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing, reel_exports, talkstyle
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -650,7 +650,13 @@ async def new_items(req: Request):
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
     fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
-    if fx in ('textpost','talkinghead','btb','cinematic-bold','cinematic-film') and urls:
+    talk = None
+    if fx == 'talkinghead':   # a link is the example of the editing style, never of the content
+        try: talk = talkstyle.options(b.get('talk'))
+        except ValueError as e: raise HTTPException(400, str(e))
+        if talk['style'] == 'reel' and len(urls) != 1: raise HTTPException(400, 'Paste one reel link to use its editing style')
+        if talk['style'] != 'reel' and urls: raise HTTPException(400, 'Choose "Like a reel" to use a reference link')
+    if fx in ('textpost','btb','cinematic-bold','cinematic-film') and urls:
         raise HTTPException(400, 'This template does not support reference links.')
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
@@ -667,7 +673,7 @@ async def new_items(req: Request):
         try: narration.validate(text, b.get('narration_voice','cedar'))
         except ai.AIError as e: raise HTTPException(400,str(e))
     if speech or cinematic:
-        fmt, mode, urls = 'reel', 'make', []
+        fmt, mode, urls = 'reel', 'make', urls if talk else []
         if speech:
             if not isinstance(b.get('clip'), dict) or not b['clip'].get('clip_id'): raise HTTPException(400, 'Choose your talking video')
             if not text.strip(): text = 'Talking head'
@@ -696,6 +702,7 @@ async def new_items(req: Request):
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
                                           **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if speech else {}),
+                                          **({'talk': talk} if talk else {}),
                                           **({'source': 'speech' if speech else 'voiceover' if vo else 'library'} if cinematic else {}),
                                           **({'narration_voice': b.get('narration_voice','cedar')} if vo else {}),
                                           **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
@@ -915,6 +922,19 @@ async def pick_hook(iid: str, req: Request):
         p = it['plan']; voice.set_hook('reel', p, opts[i]['lines'])
         voice.learn(db.update('items', iid, plan=p)); jobs.enqueue('render', iid)
     else: raise HTTPException(409, 'This post has no opening line to change.')
+    return _item_view(db.get('items', iid))
+
+@app.put('/api/items/{iid}/talk')
+async def talk_extras(iid: str, req: Request):
+    """{images?, sounds?}: pop-up pictures or sound effects of a talking head on or off. The reel is rendered again."""
+    b = await req.json(); it = db.get('items', iid)
+    p = (it or {}).get('plan') or {}; th = p.get('th') or {}
+    if p.get('template') != 'talkinghead' or not th.get('style'): raise HTTPException(404)
+    if it.get('status') in ('queued', 'working', 'rendering'): raise HTTPException(409, 'Wait until the post is ready.')
+    new = {k: b[k] for k in ('images', 'sounds') if isinstance(b, dict) and k in b}
+    if not new or not all(isinstance(v, bool) for v in new.values()): raise HTTPException(422, 'Choose what to turn on or off.')
+    if new.get('images') and not th.get('pops'): raise HTTPException(409, 'No picture in your library fits what you say in this video.')
+    p['th'] = {**th, **new}; db.update('items', iid, plan=p); jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
 
 @app.put('/api/items/{iid}/pillar')

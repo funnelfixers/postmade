@@ -697,7 +697,7 @@ def _create_textpost(item_id, b, req):
 
 def _create_talkinghead(item_id, b, req):
     """Talking head: his own video where he talks, with his voice, cut tight, captions word for word, punch-ins and b-roll from his library."""
-    from . import talkinghead
+    from . import talkinghead, talkstyle
     db.update('items', item_id, kind='reel')
     c = _clip((req.get('clip') or {}).get('clip_id'))
     if not c: raise ai.AIError('The selected video is no longer in your library')
@@ -710,7 +710,15 @@ def _create_talkinghead(item_id, b, req):
     if not tr or not tr.get('words'): raise ai.AIError('No speech detected in this video')
     log(item_id, f'Editing: removing silence and duplicate takes, adding captions and zooms ({len(tr["words"])} words)')
     note = (req.get('text') or '').strip(); note = '' if note == 'Talking head' else note
-    p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'))
+    talk = req.get('talk') or {}; style = None
+    if req.get('effect') == 'talkinghead' and talk.get('style') == 'big': style = dict(talkstyle.BIG)
+    elif req.get('effect') == 'talkinghead' and talk.get('style') == 'reel':
+        ref = _fetch_ref(item_id, req['urls'][0])
+        style = talkstyle.from_ref(ref, instagram.clean_url(ref.get('url') or req['urls'][0])[1])
+        log(item_id, f'Style of @{style["owner"]}: {style["summary"]}')
+        # not stored as item['ref']: that would time the reel on the example's cuts and music, and his voice leads here
+    p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'), style=style,
+                              images=bool(talk.get('images')), sounds=bool(talk.get('sounds')))
     voice.tidy(b, 'reel', p, ' '.join(w['w'] for w in tr['words']) + '\n' + note, words=False)   # the captions are what he said
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
@@ -804,6 +812,12 @@ def engine_plan(it):
             out['reel_style'] = p['reel_style']
             if p['reel_style'].get('grade') == 'original': out['vig'] = 0
         if p.get('template') == 'talkinghead': out['vig'] = 0.5   # a close-up face: half the house vignette (dark corners looked heavy)
+        if p.get('template') == 'talkinghead' and (p.get('th') or {}).get('images') and p['th'].get('pops'):
+            from . import talkstyle
+            c = _clip(p['th'].get('clip_id'))
+            for x in talkstyle.place(p, c['file']) if c else []:
+                items = [{'clip': k['file'], 't': float(i.get('t') or 0)} for i in x['items'] for k in [_clip(i.get('clip_id'))] if k]   # a deleted picture just stays away
+                if items: out.setdefault('pops', []).append({**x, 'items': items})
         fx = p.get('effect') or {}
         if fx.get('kind') == 'silhouette':
             ms = [{'clip': c['file'], 'start': float(m.get('start') or 0)} for m in (fx.get('mattes') or [fx]) for c in [_clip(m.get('clip_id'))] if c and (not manual or c['id'] in manual)]
@@ -1186,6 +1200,11 @@ def do_revise(item_id, feedback='', **_):
         if old.get('template') == 'talkinghead':   # the cuts follow his voice: only caption words and the caption may change
             nb = p.get('blocks') or []; ob = old.get('blocks') or []
             blocks = [dict(o, lines=n.get('lines') or o.get('lines')) for o, n in zip(ob, nb)] if len(nb) == len(ob) else ob
+            st = (old.get('th') or {}).get('style')
+            for o, n in zip(ob, blocks):   # rows of different size: new words are laid out again, large and small
+                if st and n['lines'] != o.get('lines'):
+                    from . import talkstyle
+                    n.pop('ls', None); n.pop('size', None); talkstyle.style_blocks([n], st)
             p = {**old, 'blocks': blocks, **{k: p[k] for k in ('caption', 'hashtags', 'title') if p.get(k)}}
         if old.get('narration'):
             # Keep the existing spoken script and its timings; only replace visual choices with the same shot count.

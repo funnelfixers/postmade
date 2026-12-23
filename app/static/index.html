@@ -21,7 +21,7 @@
 <link rel="stylesheet" href="/static/editor.css?v=21">
 <link rel="stylesheet" href="/static/feel.css?v=2">
 <link rel="stylesheet" href="/static/posh.css?v=4">
-<link rel="stylesheet" href="/static/look.css?v=2">
+<link rel="stylesheet" href="/static/look.css?v=3">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -87,6 +87,13 @@
       <p class="hint" style="text-align:center">Layout preview · exact cuts and color are applied at render.</p>
     </details>
     <button id="mkVid" class="bgpick hidden" type="button"><i id="mkVidTh"></i><span id="mkVidLbl">Choose your talking video</span></button>
+    <div id="mkTalkWrap" class="mk-talk hidden"><p class="lbl2">Editing style</p>
+      <div class="seg" id="mkTalk"><button data-v="clean" class="on" type="button">Clean</button><button data-v="big" type="button">Big words</button><button data-v="reel" type="button">Like a reel</button></div>
+      <p class="hint" id="mkTalkHint"></p>
+      <div id="mkTalkExtras" class="hidden">
+        <label class="mk-style-check"><input type="checkbox" id="mkTalkImages" checked> Pictures from your library above your head</label>
+        <label class="mk-style-check"><input type="checkbox" id="mkTalkSounds" checked> Sound effects</label>
+      </div></div>
     <button id="mkSound" class="bgpick hidden" type="button"><i aria-hidden="true" style="height:44px;display:grid;place-items:center;font-size:23px;font-style:normal">♫</i><span id="mkSoundLbl">Choose a viral Instagram sound</span><span style="margin-left:auto" aria-hidden="true">›</span></button>
     <button id="mkAddUrl" class="addlink" type="button"><span>+</span> Add an Instagram reference</button>
     <label class="field hidden" id="urlWrap"><span id="urlLbl">Instagram links, one per line</span>
@@ -414,7 +421,7 @@
 <script src="/static/swipeback.js?v=2"></script>
 <script src="/static/capture.js?v=6"></script>
 <script src="/static/caption.js?v=1"></script>
-<script src="/static/app.js?v=79"></script>
+<script src="/static/app.js?v=80"></script>
 <script src="/static/editor.js?v=33"></script>
 <script src="/static/posh.js?v=9"></script>
 <script src="/static/daily.js?v=3"></script>
