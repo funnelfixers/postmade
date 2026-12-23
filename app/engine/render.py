@@ -94,7 +94,7 @@ def typography_settings():
     cached = getattr(_CAPTION, 'typography', None)
     if cached is not None: return cached
     out = {'normal_font': selected_font_id(), 'highlight_font': 'inherit',
-           'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'line_height': 1.0}
+           'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'line_height': 1.0, 'letter_spacing': None}   # None: the font's own default (see track)
     try:
         with open(os.path.join(CUSTOM, 'typography.json')) as fh: out.update(json.load(fh))
     except (OSError, ValueError): pass
@@ -116,9 +116,14 @@ def validate_typography(value):
             out[key] = value[key].upper()
     if 'line_height' in value:
         v = value['line_height']
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.9 <= v <= 1.5:
-            raise ValueError('Line spacing must be between 0.9 and 1.5')
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.8 <= v <= 1.5:
+            raise ValueError('Line spacing must be between 0.8 and 1.5')
         out['line_height'] = round(float(v), 2)
+    if 'letter_spacing' in value:
+        v = value['letter_spacing']
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not -0.12 <= v <= 0.12):
+            raise ValueError('Letter spacing must be between -12% and 12%')
+        out['letter_spacing'] = None if v is None else round(float(v), 4)
     return out
 
 def save_typography(value):
@@ -146,7 +151,17 @@ def custom_font(highlight=False):
     return preset_font(style) if style in CAPTION_STYLES else paths.get(settings['normal_font'])
 
 def track(highlight=False):
+    """Extra space between letters, as a share of the font size. The Brand setting belongs to the brand fonts:
+    caption presets and a font picked for one reel keep their own spacing."""
+    settings = typography_settings(); v = settings.get('letter_spacing')
+    own_role = highlight and settings['highlight_font'] != 'inherit'
+    picked = getattr(_CAPTION, 'font', None) not in (None, 'brand') and not own_role
+    if v is not None and not picked and getattr(_CAPTION, 'style', None) not in CAPTION_STYLES: return v
     return 0.0 if custom_font(highlight) else TRACK
+
+def _join(segs, size):
+    """Letter spacing after each segment of a row except the last, so a *highlight* sits as tight as the rest."""
+    return [track(role) * size if i + 1 < len(segs) else 0 for i, (_, _, role) in enumerate(segs)]
 
 _fonts = {}
 def font(size, name=None, highlight=False):
@@ -217,7 +232,7 @@ def segments(line):
     return [(t, col) for t, col, _ in role_segments(line)]
 
 def rich_width(line, size):
-    return sum(text_width(t, size, role) for t, _, role in role_segments(line))
+    sg = role_segments(line); return sum(text_width(t, size, role) for t, _, role in sg) + sum(_join(sg, size))
 
 def wrap(line, size, maxw):
     """Wrap one line to maxw px, balanced: as narrow as possible without adding a line, so no lonely last word.
@@ -264,9 +279,9 @@ def layout(lines, size, maxw, lh=1.28, ls=None):
         rows += [(w, sz) for w in wrap(ln, sz, maxw)]
     tot = sum(sz * lh for _, sz in rows); items = []; cy = -tot / 2
     for ln, sz in rows:
-        LH = sz * lh; sg = role_segments(ln); ws = [text_width(t, sz, role) for t, _, role in sg]; x = -sum(ws) / 2; dy = cy + LH / 2; cy += LH
-        for (t, col, role), w in zip(sg, ws):
-            items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'dx': x + w / 2, 'dy': dy}); x += w
+        LH = sz * lh; sg = role_segments(ln); ws = [text_width(t, sz, role) for t, _, role in sg]; gaps = _join(sg, sz); x = -(sum(ws) + sum(gaps)) / 2; dy = cy + LH / 2; cy += LH
+        for (t, col, role), w, gap in zip(sg, ws, gaps):
+            items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'dx': x + w / 2, 'dy': dy}); x += w + gap
     width = max([rich_width(l, sz) for l, sz in rows] + [0])
     return items, width, tot
 

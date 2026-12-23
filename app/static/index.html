@@ -18,7 +18,7 @@
 @font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
 #mkCreative{margin:12px 0} #mkCreative summary{cursor:pointer} .mk-style-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px} .mk-style-grid .field{margin:0;min-width:0} .mk-style-grid select{width:100%} .mk-style-check{display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0} .mk-style-check input{width:auto} .mk-style-preview{width:min(190px,100%);aspect-ratio:9/16;position:relative;overflow:hidden;border-radius:12px;background:#282c2c;margin:12px auto 4px;container-type:inline-size} #mkStyleStill{position:absolute;inset:0;background-size:cover;background-position:center;background-color:#292b2e} #mkStyleStill.push{transform:scale(1.06);transition:transform 2s ease-out} #mkStyleCaption{position:absolute;left:50%;top:50%;width:82%;transform:translate(-50%,-50%);text-align:center;color:#fff;text-shadow:0 1px 5px #000;line-height:1.28;font-family:PC,PMReelSerif,Georgia,serif;overflow-wrap:anywhere} #mkStyleCaption em{font-style:normal;color:#e8fe84} #mkStyleCaption[data-font=serif],#edFrame[data-reel-font=serif] .ed-blk,#edFrame[data-reel-font=serif] .ed-layer{font-family:PMReelSerif,Georgia,serif!important} #mkStyleCaption[data-font=sans],#edFrame[data-reel-font=sans] .ed-blk,#edFrame[data-reel-font=sans] .ed-layer{font-family:PMReelSans,Arial,sans-serif!important}
 </style>
-<link rel="stylesheet" href="/static/editor.css?v=21">
+<link rel="stylesheet" href="/static/editor.css?v=22">
 <link rel="stylesheet" href="/static/feel.css?v=2">
 <link rel="stylesheet" href="/static/posh.css?v=4">
 <link rel="stylesheet" href="/static/look.css?v=3">
@@ -289,7 +289,8 @@
       <div class="sgroup" id="typographyControls">
         <div class="scell"><label class="field" style="width:100%"><span>Standard text</span><select id="tyNormalFont"></select></label><input id="tyNormalColor" type="color" aria-label="Standard text color" value="#ffffff"></div>
         <div class="scell"><label class="field" style="width:100%"><span>Highlighted text · *words*</span><select id="tyHighlightFont"></select></label><input id="tyHighlightColor" type="color" aria-label="Highlighted text color" value="#fff0b3"></div>
-        <div class="scell"><label class="field" style="width:100%"><span>Line spacing</span><input id="tyLineHeight" type="number" min="0.9" max="1.5" step="0.05" value="1.0"></label></div>
+        <div class="scell"><label class="field" style="width:100%"><span class="tyrow">Letter spacing<output id="tyLetterOut" for="tyLetterSpacing"></output></span><input id="tyLetterSpacing" type="range" min="-12" max="12" step="0.5" value="0"></label></div>
+        <div class="scell"><label class="field" style="width:100%"><span class="tyrow">Line spacing<output id="tyLineOut" for="tyLineHeight"></output></span><input id="tyLineHeight" type="range" min="0.8" max="1.5" step="0.01" value="1"></label></div>
         <div style="padding:16px;background:#282c2c"><img id="tyPreview" alt="Preview of standard and highlighted text" style="width:100%;display:block"></div>
         <div class="scell"><button class="btn primary" id="tySave" type="button">Save text style</button><span id="tyStatus" role="status" aria-live="polite"></span></div>
       </div><div class="sgroup" id="fontChoices" hidden></div><p class="sfoot">Text between *asterisks* uses the highlight font and color. New renders use these settings. Uploaded fonts stay private on your server.</p>
@@ -422,7 +423,7 @@
 <script src="/static/swipeback.js?v=2"></script>
 <script src="/static/capture.js?v=6"></script>
 <script src="/static/caption.js?v=1"></script>
-<script src="/static/app.js?v=81"></script>
+<script src="/static/app.js?v=82"></script>
 <script src="/static/editor.js?v=33"></script>
 <script src="/static/posh.js?v=9"></script>
 <script src="/static/daily.js?v=3"></script>

@@ -1958,6 +1958,8 @@ async function loadFont() {
   window.TYPOGRAPHY_VERSION = r.typography_v || '';
   document.body.classList.toggle('brand-typography', !!window.TYPOGRAPHY);
   if(window.TYPOGRAPHY) document.documentElement.style.setProperty('--brand-line-height',window.TYPOGRAPHY.line_height);
+  const ls=window.TYPOGRAPHY?.letter_spacing; document.body.classList.toggle('brand-tracking',ls!=null);
+  if(ls!=null) document.documentElement.style.setProperty('--brand-letter-spacing',ls+'em');
   updateCreative();
   st.textContent = r.font ? `@font-face{font-family:PC;src:url(/api/brand/font/file?v=${r.v});font-display:swap}` : '';
   document.body.classList.toggle('pc', !!r.font);
@@ -1966,18 +1968,24 @@ async function loadFont() {
     $('#tyNormalFont').innerHTML=options; $('#tyHighlightFont').innerHTML='<option value="inherit">Same as standard text</option>'+options;
     $('#tyNormalFont').value=r.typography.normal_font; $('#tyHighlightFont').value=r.typography.highlight_font;
     $('#tyNormalColor').value=r.typography.normal_color; $('#tyHighlightColor').value=r.typography.highlight_color; $('#tyLineHeight').value=r.typography.line_height;
+    tyLetterAuto=r.typography.letter_spacing==null; $('#tyLetterSpacing').value=tyLetterAuto?(r.font?0:-2):r.typography.letter_spacing*100;
     $('#tyStatus').textContent=''; typographyPreview();
   }
 
 }
-function typographyDraft(){return {normal_font:$('#tyNormalFont').value,highlight_font:$('#tyHighlightFont').value,normal_color:$('#tyNormalColor').value,highlight_color:$('#tyHighlightColor').value,line_height:+$('#tyLineHeight').value};}
+let tyLetterAuto=true;   // no own letter spacing yet: every font keeps its default
+function typographyDraft(){return {normal_font:$('#tyNormalFont').value,highlight_font:$('#tyHighlightFont').value,normal_color:$('#tyNormalColor').value,highlight_color:$('#tyHighlightColor').value,line_height:+$('#tyLineHeight').value,letter_spacing:tyLetterAuto?null:+$('#tyLetterSpacing').value/100};}
+function typographyLabels(){
+  const v=+$('#tyLetterSpacing').value; $('#tyLetterOut').textContent=tyLetterAuto?'Default':(v>0?'+':'')+v+'%';
+  $('#tyLineOut').textContent=(+$('#tyLineHeight').value).toFixed(2);
+}
 let tyTimer;
 function typographyPreview(){
-  const cfg=typographyDraft(); if(cfg.line_height<.9||cfg.line_height>1.5)return;
+  const cfg=typographyDraft(); typographyLabels();
   const q=encodeURIComponent(JSON.stringify({lines:['Building my','*own way.*'],size:72,w:.85,typography:cfg}));
   $('#tyPreview').src='/api/textfx.png?v=roles-1&t='+q;
 }
-for(const id of ['tyNormalFont','tyHighlightFont','tyNormalColor','tyHighlightColor','tyLineHeight']) $('#'+id).addEventListener('input',()=>{clearTimeout(tyTimer);tyTimer=setTimeout(typographyPreview,120);$('#tyStatus').textContent='Unsaved changes';});
+for(const id of ['tyNormalFont','tyHighlightFont','tyNormalColor','tyHighlightColor','tyLineHeight','tyLetterSpacing']) $('#'+id).addEventListener('input',()=>{if(id==='tyLetterSpacing')tyLetterAuto=false;typographyLabels();clearTimeout(tyTimer);tyTimer=setTimeout(typographyPreview,120);$('#tyStatus').textContent='Unsaved changes';});
 $('#tySave').onclick=async()=>{const btn=$('#tySave');btn.disabled=true;try{await api('/api/brand/typography',{method:'PUT',body:JSON.stringify(typographyDraft())});await loadFont();$('#tyStatus').textContent='Saved';toast('Text style saved. Render existing reels again to apply it.');}catch(e){$('#tyStatus').textContent=e.message;}finally{btn.disabled=false;}};
 $('#fontFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
