@@ -379,7 +379,7 @@ $('#mkGo').onclick = async () => {
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx'), pillar: MK_PILLAR};
   if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
     if (!talkReel()) body.urls = [];
-    if (body.effect === 'talkinghead') body.talk = {style: segVal('mkTalk'), images: $('#mkTalkImages').checked, sounds: $('#mkTalkSounds').checked};
+    if (body.effect === 'talkinghead') body.talk = {style: segVal('mkTalk'), images: $('#mkTalkImages').checked, logos: $('#mkTalkLogos').checked, sounds: $('#mkTalkSounds').checked};
     body.format = 'reel'; body.source = makeSource(body.effect);
     if (body.source === 'voiceover') {
       if (!body.text.trim() || body.text.trim().length > 1000) return $('#mkErr').textContent='Enter a voice-over script of up to 1,000 characters.';
@@ -915,7 +915,7 @@ function hooksView(it) {
 /* a talking head with an editing style: its extras can go off (or back on) without making the reel again */
 function talkView(it) {
   const th = it.plan.th;
-  return `<div class="sec"><h3>Extras</h3><div class="box talk-x">${(th.pops || []).length ? `<label class="mk-style-check"><input type="checkbox" data-talk="images" ${th.images ? 'checked' : ''}> Pictures above your head</label>` : ''}
+  return `<div class="sec"><h3>Extras</h3><div class="box talk-x">${(th.pops || []).some(p => p.logos) ? `<label class="mk-style-check"><input type="checkbox" data-talk="logos" ${th.logos ? 'checked' : ''}> Logos of what you mention</label>` : ''}${(th.pops || []).some(p => p.items) ? `<label class="mk-style-check"><input type="checkbox" data-talk="images" ${th.images ? 'checked' : ''}> Pictures above your head</label>` : ''}
     <label class="mk-style-check"><input type="checkbox" data-talk="sounds" ${th.sounds ? 'checked' : ''}> Sound effects</label></div>
     <p class="subtle">The reel renders again when you change this.</p></div>`;
 }

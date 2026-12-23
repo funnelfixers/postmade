@@ -2,7 +2,8 @@ import os, tempfile, unittest
 from unittest import mock
 
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp())
-from app import ai, jobs, talkinghead, talkstyle
+from PIL import Image
+from app import ai, jobs, logos, talkinghead, talkstyle
 from app.engine import render
 
 BIG = talkstyle.BIG
@@ -14,16 +15,16 @@ def plan(**th):
         {'clip_id': 'me', 'start': 0.0, 't0': 0.0, 't1': 3.0, 'sync': True, 'vo': [[0.0, 3.0]]},
         {'clip_id': 'b', 'start': 0.0, 't0': 3.0, 't1': 4.0, 'broll': True, 'vo': [[3.0, 1.0]]},
         {'clip_id': 'me', 'start': 6.0, 't0': 4.0, 't1': 8.0, 'sync': True, 'emph': True, 'vo': [[6.0, 4.0]]}],
-        'th': {'clip_id': 'me', 'images': True, 'sounds': True, 'face': {'x': .5, 'y': .45, 'w': .25}, **th}}
+        'th': {'clip_id': 'me', 'images': True, 'logos': True, 'sounds': True, 'face': {'x': .5, 'y': .45, 'w': .25}, **th}}
 
 
 class OptionsTest(unittest.TestCase):
     def test_old_requests_stay_clean(self):
-        self.assertEqual(talkstyle.options(None), {'style': 'clean', 'images': False, 'sounds': False})
+        self.assertEqual(talkstyle.options(None), {'style': 'clean', 'images': False, 'logos': False, 'sounds': False})
         self.assertEqual(talkstyle.options({'style': 'clean', 'images': True})['images'], False)
 
     def test_extras_can_be_switched_off(self):
-        self.assertEqual(talkstyle.options({'style': 'big', 'sounds': False}), {'style': 'big', 'images': True, 'sounds': False})
+        self.assertEqual(talkstyle.options({'style': 'big', 'sounds': False}), {'style': 'big', 'images': True, 'logos': True, 'sounds': False})
 
     def test_bad_values(self):
         for bad in ({'style': '../x'}, {'style': 'big', 'images': 'yes'}):
@@ -107,6 +108,60 @@ class ReviseTest(unittest.TestCase):
     def test_older_talking_heads_have_no_extras(self):
         p = plan(); p['th'] = {'clip_id': 'me', 'runs': [[0, 4]]}
         self.assertEqual((talkstyle.pops(p), talkstyle.events(p)), ([], []))
+
+
+class LogoTest(unittest.TestCase):
+    def test_only_the_real_app(self):
+        def app(name, url=None): return {'trackName': name, 'sellerUrl': url, 'artworkUrl512': 'https://is1-ssl.mzstatic.com/x.jpg'}
+        real = app('Notion: Notes, Tasks, AI', 'https://www.notion.so')
+        self.assertIs(logos.pick([app('Notion Widgets'), app('Notion', 'https://copycat.com'), real], 'Notion', 'notion.so'), real)
+        self.assertIsNone(logos.pick([app('Zapia: Personal AI'), app('Zapier Helper')], 'Zapier', 'zapier.com'))
+        self.assertIsNotNone(logos.pick([app('Claude by Anthropic')], 'claude', 'claude.ai'))
+
+    def test_website_names(self):
+        self.assertEqual(logos.domain('https://www.Notion.so/product'), 'notion.so')
+        for bad in ('localhost', '10.0.0.1:80', 'a b.com', 'x.com?y=1', None, '-a.com'): self.assertEqual(logos.domain(bad), '', bad)
+
+    def test_lookup_is_kept_and_refusal_is_not_a_miss(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(logos, 'DIR', d), mock.patch.object(logos.time, 'sleep'), \
+                mock.patch.object(logos, '_store', side_effect=[RuntimeError('slow down'), Image.new('RGBA', (512, 512), 'red')]) as store, \
+                mock.patch.object(logos, '_site', return_value=None) as site:
+            self.assertEqual(len(logos.find_all([('Slack', 'slack.com')])), 1)
+            self.assertEqual(len(logos.find_all([('Slack', 'slack.com')])), 1)
+            self.assertEqual((store.call_count, site.call_count), (2, 2))
+
+    def test_moments(self):
+        words = [{'w': w, 's': i * .5, 'e': i * .5 + .4} for i, w in enumerate('I tried 1001 productivity tools like Notion and Figma'.split())]
+        run_of = {i: 0 for i in range(len(words))}
+        def at(i, key='s'): return words[i][key]
+        def find(xs): return {x: '/x.png' for x in xs if x[0] != 'Gone'}
+        raw = [{'a': 0, 'b': 4, 'brands': [{'name': n, 'domain': n.lower() + '.com', 'w': None} for n in ('Slack', 'Gone', 'Asana', 'slack')]},
+               {'a': 5, 'b': 8, 'brands': [{'name': 'Notion', 'domain': 'notion.so', 'w': 6}, {'name': 'Figma', 'domain': 'figma.com', 'w': 8}]}, {'a': 'x'}, 7]
+        with mock.patch.object(logos, 'find_all', side_effect=find):
+            out = talkinghead.logo_moments(raw[1:], words, run_of, at, 9.0)
+            self.assertEqual([(g['name'], g['t']) for g in out[0][2]], [('Notion', 3.0), ('Figma', 4.0)])
+            out = talkinghead.logo_moments(raw[:1], words, run_of, at, 9.0)
+            self.assertEqual([(g['name'], round(g['t'], 2)) for g in out[0][2]], [('Slack', 0), ('Asana', .1)])
+            self.assertEqual(talkinghead.logo_moments('nonsense', words, run_of, at, 9.0), [])
+
+    def test_places_keep_head_and_words_free(self):
+        for n in (1, 3, 8, 14):
+            for head, words in (((300, 500, 780, 1000), None), ((200, 330, 880, 1100), (1150, 1400)), ((300, 700, 780, 1150), (200, 420))):
+                where, s = talkstyle.spots(n, head, words)
+                self.assertTrue(where); self.assertLessEqual(len(where), n)
+                for i, (x, y) in enumerate(where):
+                    self.assertTrue(x - s / 2 >= 30 and x + s / 2 <= 1050 and y - s / 2 >= talkstyle.TOP)
+                    self.assertFalse(x + s / 2 > head[0] and x - s / 2 < head[2] and y + s / 2 > head[1] and y - s / 2 < head[3])
+                    if words: self.assertFalse(y + s / 2 > words[0] and y - s / 2 < words[1])
+                    for u, v in where[i + 1:]: self.assertTrue(abs(x - u) >= s or abs(y - v) >= s)
+
+    def test_switch_and_sound(self):
+        x = {'at': 0.5, 'd': 2.0, 'logos': [{'name': 'A', 'domain': 'a.com', 'off': 0}, {'name': 'B', 'domain': 'b.com', 'off': .1}, {'name': 'C', 'domain': 'c.com', 'at': 1.5}]}
+        p = plan(pops=[x])
+        self.assertEqual([g['t'] for g in talkstyle.pops(p)[0]['logos']], [.5, .6, 1.5])
+        self.assertEqual([e for e in talkstyle.events(p) if e[1] == 'tick'], [(.5, 'tick'), (.6, 'tick'), (1.5, 'tick')])
+        p['th']['logos'] = False
+        self.assertEqual(talkstyle.pops(p), [])
 
 
 if __name__ == '__main__': unittest.main()

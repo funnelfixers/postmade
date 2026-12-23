@@ -10,10 +10,10 @@ What it does, all on his own footage (nothing is generated):
 
 The plan is an ordinary reel plan (shots + blocks), so the editor, the look and the finish pass work as for every reel.
 plan['th'] keeps what the sound needs: the clip and the source runs in order. An editing style (talkstyle.py) can make the words
-that matter large, add pictures above his head and put sound effects under his voice."""
+that matter large, add pictures above his head, the logos of what he talks about around him, and put sound effects under his voice."""
 import json, os, subprocess, traceback
 import numpy as np, cv2
-from . import ai, config, db, planner, talkstyle
+from . import ai, config, db, logos as logo_files, planner, talkstyle
 from .engine import render, safezone
 
 TH_V = 2   # v2: captions low on a close-up (were over his mouth), skin-first grade
@@ -50,7 +50,7 @@ def audio_for(item_id, p):
     snd = c.get('audio')
     if not snd or not os.path.exists(snd) or not th.get('runs'): return None
     import hashlib
-    evs = talkstyle.events(p)
+    evs = talkstyle.events(p, c.get('file'))
     key = hashlib.sha1(json.dumps([th['runs'], TH_V] + ([evs, talkstyle.STYLE_V] if evs else [])).encode()).hexdigest()[:10]
     folder = os.path.join(config.OUT, item_id); os.makedirs(folder, exist_ok=True)
     out = os.path.join(folder, f'voice-{key}.m4a')
@@ -116,7 +116,7 @@ Return ONE JSON object:
 - title: 2-5 words. caption + max 3 hashtags in his voice (rules below), about what he says, not a transcript.
 """
 
-def _ask(b, words, lib, note, style=None, images=False, pics=()):
+def _ask(b, words, lib, note, style=None, images=False, pics=(), logos=False):
     who = ' '.join(x for x in ((b.get('name') or '').strip(), (b.get('ig_handle') or '').strip()) if x)
     lines = []
     for i, w in enumerate(words):
@@ -131,7 +131,7 @@ def _ask(b, words, lib, note, style=None, images=False, pics=()):
     if note: parts.append(f'NOTE FROM RAOUL: {note}')
     from . import strategy
     parts.append(strategy.label_instruction(b))
-    edit = EDIT + ('\n' + talkstyle.prompt(style, images) + '\n' if style else '')
+    edit = EDIT + ('\n' + talkstyle.prompt(style, images, logos) + '\n' if style else '')
     return ai.claude_json(edit + '\n' + planner.writer(b), parts, max_tokens=8000)
 
 def _ranges(xs, n):
@@ -143,16 +143,16 @@ def _ranges(xs, n):
         except (TypeError, ValueError, IndexError): pass
     return out
 
-def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None, images=False, sounds=False):
+def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None, images=False, sounds=False, logos=False):
     """Reel plan from the clip (library record) and Whisper's words. style: a talkstyle dict, or None for the calm captions."""
     f = clip['file']; dur = float(clip.get('dur') or media_dur(f)); n = len(words)
     fps = render.native_fps(f) or 30
     everything = planner.catalog()
     lib = [c for c in everything if c.get('type') != 'photo' and c['id'] != clip['id'] and c.get('dur', 0) >= 1.5]
     images = bool(style and images and style['images'] > 0); pics = talkstyle.pictures(everything, clip['id']) if images else []
-    gap = style['gap'] if style else GAP
+    logos = bool(style and logos); gap = style['gap'] if style else GAP
     punch, emph_z = talkstyle.PUNCH[style['punch']] if style else (PUNCH, EMPH)
-    try: e = _ask(b, words, lib, note, style, images, pics)
+    try: e = _ask(b, words, lib, note, style, images, pics, logos)
     except Exception as ex: traceback.print_exc(); log(f'Montage-advies mislukt, ik knip alleen de stiltes: {str(ex)[:120]}'); e = {}
     cinema = caption_style in render.CAPTION_STYLES
     drop = _ranges(e.get('drop'), n)
@@ -213,23 +213,37 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None
         st = max(0.0, min(st, float(c.get('dur') or 0) - (t1 - t0) - 0.2))
         broll.append((t0, t1, cid, st)); used.add(cid)
 
+    logo_pops = logo_moments(e.get('logos'), words, run_of, at, total, log) if logos else []
+    broll = [m for m in broll if not any(m[0] < u1 and m[1] > u0 for u0, u1, _ in logo_pops)]   # the logos stand around him: he stays in view
+
     pop, calm = [], set()   # pop-up pictures, kept by the moment in his speech; the stretch they are in stays wide, so there is room above his head
+    def stay_wide(t0, t1):
+        nonlocal emph
+        calm.update(ri for ri, t in enumerate(T) if t < t1 and t + src[ri][1] - src[ri][0] > t0)
+        emph = [m for m in emph if m[1] <= t0 or m[0] >= t1]
+    def spoken(t, ri): return round(src[ri][0] + t - T[ri], 3)   # reel time -> second of his video
+    for t0, t1, gs in logo_pops:
+        ri = max(i for i, x in enumerate(T) if x <= t0 + 1e-6)
+        pop.append({'at': spoken(t0, ri), 'd': round(t1 - t0, 3), 'logos': [
+            {'name': g['name'], 'domain': g['domain'], **({'at': spoken(g['t'], run_of[g['w']])} if g['w'] is not None else {'off': round(g['t'] - t0, 3)})} for g in gs]})
+        stay_wide(t0, t1)
     if images:
+        pictures = 0
         room = max(1, round(style['images'] * total / 60)); ok = {c['id']: c for c in pics}; end = -9.0
         for x in sorted((x for x in e.get('images') or [] if isinstance(x, dict)), key=lambda x: str(x.get('a')).zfill(6)):
             try: a, b2 = int(x['a']), int(x['b'])
             except (KeyError, TypeError, ValueError): continue
             ids = [i for i in dict.fromkeys(str(i) for i in (x.get('clip_ids') if isinstance(x.get('clip_ids'), list) else [])) if i in ok and i not in used][:style['cards']]
-            if not ids or a not in run_of or b2 not in run_of or b2 < a or len(pop) >= room: continue
+            if not ids or a not in run_of or b2 not in run_of or b2 < a or pictures >= room: continue
             t0 = at(a); t1 = min(total, max(at(b2, 'e') + 0.3, t0 + 1.3), t0 + 3.2)
-            if t0 < end + 0.8 or t1 - t0 < 0.6 or any(t0 < u1 and t1 > u0 for u0, u1, _, _ in broll): continue
+            if t0 < end + 0.8 or t1 - t0 < 0.6 or any(t0 < m[1] + 0.2 and t1 + 0.2 > m[0] for m in logo_pops) or any(t0 < u1 and t1 > u0 for u0, u1, _, _ in broll): continue
             items = []
             for i in ids:
                 c = ok[i]; best = next((s for s in c.get('good') or []), None)
                 items.append({'clip_id': i, 't': 0.0 if c.get('type') == 'photo' or not best else round((float(best[0]) + float(best[1])) / 2, 2)})
-            pop.append({'at': round(src[run_of[a]][0] + t0 - T[run_of[a]], 3), 'd': round(t1 - t0, 3), 'items': items}); used.update(ids); end = t1
-            calm |= {ri for ri, t in enumerate(T) if t < t1 and t + src[ri][1] - src[ri][0] > t0}
-            emph = [m for m in emph if m[1] <= t0 or m[0] >= t1]
+            pop.append({'at': spoken(t0, run_of[a]), 'd': round(t1 - t0, 3), 'items': items}); used.update(ids); end = t1; pictures += 1
+            stay_wide(t0, t1)
+    pop.sort(key=lambda x: x['at'])
 
     # shots: cut the timeline at every run edge, punch-in and b-roll edge
     edges = sorted({0.0, total} | set(T) | {x for e2 in emph for x in e2} | {x for b3 in broll for x in b3[:2]})
@@ -298,12 +312,46 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None
          'th': {'v': TH_V, 'clip_id': clip['id'], 'runs': runs_of(shots), 'face': face, 'dropped': sorted(drop)}}
     if cinema: p['caption_style'] = caption_style
     if style:
-        p['th'].update(style=style, images=images, sounds=bool(sounds), pops=pop)
+        p['th'].update(style=style, images=images, logos=logos, sounds=bool(sounds), pops=pop)
+        shown = talkstyle.place(p, f)
+        if logos:
+            names = [g['name'] for x in shown for g in x.get('logos') or []]
+            log(f'{len(names)} logos: {", ".join(names)}' if names else 'No logos: you do not mention apps, tools or brands' if not e.get('logos') else 'No logos in the reel: none found, or too little room around your head')
         if images:
-            seen = len(talkstyle.place(p, f))
+            pop = [x for x in pop if 'logos' not in x]; seen = len([x for x in shown if 'logos' not in x])
             log(f'{seen} pop-up pictures' + (f', {len(pop) - seen} left out: too little room above your head' if seen < len(pop) else '') if pop else 'No picture in your library fits what you say')
     log(f'Talking head: {len(words)} woorden, {len(drop)} eruit, {len(runs)} stukken, {len(emph)} punch-ins, {len(broll)} b-roll, {total:.1f}s van {dur:.1f}s')
     return p
+
+def logo_moments(raw, words, run_of, at, total, log=print):
+    """The logo moments of the edit in reel time, with only the logos that were found: [(t0, t1, [{name, domain, t, w}])]."""
+    todo = []; left = talkstyle.LOGO_TOTAL
+    for x in raw if isinstance(raw, list) else []:
+        try: a, b2 = int(x['a']), int(x['b'])
+        except (KeyError, TypeError, ValueError): continue
+        if a not in run_of or b2 not in run_of or b2 < a: continue
+        brands = []
+        for g in x.get('brands') if isinstance(x.get('brands'), list) else []:
+            if not isinstance(g, dict): continue
+            name, site = str(g.get('name') or '').strip()[:40], logo_files.domain(g.get('domain')); w = g.get('w')
+            w = w if isinstance(w, int) and not isinstance(w, bool) and w in run_of and a <= w <= b2 else None
+            if name and site and all(logo_files.norm(name) != logo_files.norm(u['name']) for u in brands): brands.append({'name': name, 'domain': site, 'w': w})
+        brands = brands[:min(talkstyle.LOGO_MAX, left)]; left -= len(brands)
+        if brands: todo.append((at(a), at(b2, 'e'), brands))
+    if not todo: return []
+    log(f'Looking up {sum(len(x[2]) for x in todo)} logos')
+    files = logo_files.find_all([(g['name'], g['domain']) for x in todo for g in x[2]])
+    out = []
+    for t0, end, brands in sorted(todo, key=lambda x: x[0]):
+        gs = [g for g in brands if (g['name'], g['domain']) in files]
+        if not gs or len(out) >= talkstyle.LOGO_MOMENTS or (out and t0 < out[-1][1] + 0.3): continue
+        k = 0
+        for g in gs:   # named: on its own word; a group: one after the other, quickly
+            if g['w'] is not None: g['t'] = at(g['w'])
+            else: g['t'] = t0 + k * 0.1; k += 1
+        gs.sort(key=lambda g: g['t']); t1 = min(total, max(end + 0.5, gs[-1]['t'] + 1.2), t0 + 7.0)
+        if t1 - t0 >= 0.8: out.append((t0, t1, gs))
+    return out
 
 def cinematic_blocks(old, keep, words, at, run_of, total, style):
     """Short phrase captions, revealed in steps from actual word timestamps.
