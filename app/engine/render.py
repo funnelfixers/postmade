@@ -94,7 +94,7 @@ def typography_settings():
     cached = getattr(_CAPTION, 'typography', None)
     if cached is not None: return cached
     out = {'normal_font': selected_font_id(), 'highlight_font': 'inherit',
-           'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'line_height': 1.0}
+           'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'line_height': 1.0, 'letter_spacing': None}   # None: the font's own default (see track)
     try:
         with open(os.path.join(CUSTOM, 'typography.json')) as fh: out.update(json.load(fh))
     except (OSError, ValueError): pass
@@ -116,9 +116,14 @@ def validate_typography(value):
             out[key] = value[key].upper()
     if 'line_height' in value:
         v = value['line_height']
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.9 <= v <= 1.5:
-            raise ValueError('Line spacing must be between 0.9 and 1.5')
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.8 <= v <= 1.5:
+            raise ValueError('Line spacing must be between 0.8 and 1.5')
         out['line_height'] = round(float(v), 2)
+    if 'letter_spacing' in value:
+        v = value['letter_spacing']
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not -0.12 <= v <= 0.12):
+            raise ValueError('Letter spacing must be between -12% and 12%')
+        out['letter_spacing'] = None if v is None else round(float(v), 4)
     return out
 
 def save_typography(value):
@@ -146,7 +151,17 @@ def custom_font(highlight=False):
     return preset_font(style) if style in CAPTION_STYLES else paths.get(settings['normal_font'])
 
 def track(highlight=False):
+    """Extra space between letters, as a share of the font size. The Brand setting belongs to the brand fonts:
+    caption presets and a font picked for one reel keep their own spacing."""
+    settings = typography_settings(); v = settings.get('letter_spacing')
+    own_role = highlight and settings['highlight_font'] != 'inherit'
+    picked = getattr(_CAPTION, 'font', None) not in (None, 'brand') and not own_role
+    if v is not None and not picked and getattr(_CAPTION, 'style', None) not in CAPTION_STYLES: return v
     return 0.0 if custom_font(highlight) else TRACK
+
+def _join(segs, size):
+    """Letter spacing after each segment of a row except the last, so a *highlight* sits as tight as the rest."""
+    return [track(role) * size if i + 1 < len(segs) else 0 for i, (_, _, role) in enumerate(segs)]
 
 _fonts = {}
 def font(size, name=None, highlight=False):
@@ -217,7 +232,7 @@ def segments(line):
     return [(t, col) for t, col, _ in role_segments(line)]
 
 def rich_width(line, size):
-    return sum(text_width(t, size, role) for t, _, role in role_segments(line))
+    sg = role_segments(line); return sum(text_width(t, size, role) for t, _, role in sg) + sum(_join(sg, size))
 
 def wrap(line, size, maxw):
     """Wrap one line to maxw px, balanced: as narrow as possible without adding a line, so no lonely last word.
@@ -264,9 +279,9 @@ def layout(lines, size, maxw, lh=1.28, ls=None):
         rows += [(w, sz) for w in wrap(ln, sz, maxw)]
     tot = sum(sz * lh for _, sz in rows); items = []; cy = -tot / 2
     for ln, sz in rows:
-        LH = sz * lh; sg = role_segments(ln); ws = [text_width(t, sz, role) for t, _, role in sg]; x = -sum(ws) / 2; dy = cy + LH / 2; cy += LH
-        for (t, col, role), w in zip(sg, ws):
-            items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'dx': x + w / 2, 'dy': dy}); x += w
+        LH = sz * lh; sg = role_segments(ln); ws = [text_width(t, sz, role) for t, _, role in sg]; gaps = _join(sg, sz); x = -(sum(ws) + sum(gaps)) / 2; dy = cy + LH / 2; cy += LH
+        for (t, col, role), w, gap in zip(sg, ws, gaps):
+            items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'dx': x + w / 2, 'dy': dy}); x += w + gap
     width = max([rich_width(l, sz) for l, sz in rows] + [0])
     return items, width, tot
 
@@ -1016,38 +1031,67 @@ def pop_card(im, h):
 POP_IN = ((.55, .45), (.88, 1), (1.05, 1), (1.05, 1), (1.02, 1))   # (size, opacity) per 1/30 s: it jumps in a little too big and settles
 POP_OUT = ((.94, .7), (.82, .3))
 
+def picture_cards(p, W):
+    """Pictures side by side above his head, each three frames after the one before."""
+    n = len(p['items']); out = []
+    w = int(min(p['h'] * 0.8, (W * 0.86 - (n - 1) * 24) / n)) // 2 * 2; h = int(w / 0.8) // 2 * 2
+    for k, it in enumerate(p['items']):
+        try: a = photo(it['clip'], it['t'], w, h, {'cover': True}, fin=False)
+        except Exception as e: print('pop-up picture left out:', it['clip'], e, flush=True); continue
+        card = pop_card(Image.fromarray((np.clip(a, 0, 1) * 255).round().astype(np.uint8)), h)
+        tilt = (k - (n - 1) / 2) * -4 if n > 1 else -2.5
+        out.append((card.rotate(tilt, Image.BICUBIC, expand=True), W / 2 + (k - (n - 1) / 2) * (w + 24), p['y'], 3 * k))
+    return out
+
+def logo_cards(p, f0, fps, step):
+    """Logos as app icons, each on its own place and moment."""
+    out = []
+    for g in p['logos']:
+        s = int(g['s']); S = 3; pad = int(s * 0.14)
+        try:
+            with Image.open(g['file']) as im: icon = im.convert('RGB').resize((s, s), Image.LANCZOS)
+        except Exception as e: print('logo left out:', g['file'], e, flush=True); continue
+        m = Image.new('L', (s * S, s * S), 0); ImageDraw.Draw(m).rounded_rectangle([0, 0, s * S - 1, s * S - 1], s * S * 0.225, fill=255)
+        m = m.resize((s, s), Image.LANCZOS); big = Image.new('L', (s + 2 * pad, s + 2 * pad), 0); big.paste(m, (pad, pad + int(s * 0.03)))
+        card = Image.new('RGBA', big.size, (0, 0, 0, 0)); card.putalpha(big.filter(ImageFilter.GaussianBlur(pad * 0.4)).point(lambda v: int(v * 0.45)))
+        top = Image.new('RGBA', big.size, (0, 0, 0, 0)); top.paste(icon, (pad, pad)); alpha = Image.new('L', big.size, 0); alpha.paste(m, (pad, pad)); top.putalpha(alpha)
+        ring = Image.new('L', (s * S, s * S), 0); ImageDraw.Draw(ring).rounded_rectangle([0, 0, s * S - 1, s * S - 1], s * S * 0.225, outline=80, width=2 * S)
+        light = Image.new('RGBA', big.size, (255, 255, 255, 0)); edge = Image.new('L', big.size, 0); edge.paste(ring.resize((s, s), Image.LANCZOS), (pad, pad)); light.putalpha(edge)
+        top = Image.alpha_composite(top, light)   # a hair of light on the edge: a black icon still stands out in a dark room
+        out.append((Image.alpha_composite(card, top).rotate(g.get('tilt') or 0, Image.BICUBIC, expand=True), g['x'], g['y'], max(0, round((g['t'] * fps - f0) / step))))
+    return sorted(out, key=lambda c: c[3])
+
 def pop_overlay(pops, N, W, H, tmp, fps):
-    """Pop-up pictures as one transparent overlay stream: (sequence for overlay_concat, its height). Only the band they use is drawn."""
-    band = min(H, int(max(p['y'] + p['h'] for p in pops)) // 2 * 2 + 2)
+    """Pop-up pictures and logos as one transparent overlay stream: (sequence for overlay_concat, its height). Only the band they use is drawn."""
+    band = min(H, int(max(max(g['y'] + g['s'] for g in p['logos']) if 'logos' in p else p['y'] + p['h'] for p in pops)) // 2 * 2 + 2)
     def save(im):
         path = os.path.join(tmp, f'pop{len(seq)}-{len(os.listdir(tmp))}.png'); im.save(path, compress_level=1); return path
     seq = []; at = 0; blank = save(Image.new('RGBA', (W, band), (0, 0, 0, 0)))
-    step = max(1, round(fps / 30)); every = 3 * step   # the next card follows three frames later
+    step = max(1, round(fps / 30))
     for p in sorted(pops, key=lambda p: p['t0']):
-        f0, f1 = max(at, int(round(p['t0'] * fps))), min(N, int(round(p['t1'] * fps))); n = len(p['items'])
-        w = int(min(p['h'] * 0.8, (W * 0.86 - (n - 1) * 24) / n)) // 2 * 2; h = int(w / 0.8) // 2 * 2
-        cards = []
-        for k, it in enumerate(p['items']):
-            try: a = photo(it['clip'], it['t'], w, h, {'cover': True}, fin=False)
-            except Exception as e: print('pop-up picture left out:', it['clip'], e, flush=True); continue
-            card = pop_card(Image.fromarray((np.clip(a, 0, 1) * 255).round().astype(np.uint8)), h)
-            tilt = (k - (n - 1) / 2) * -4 if n > 1 else -2.5
-            cards.append((card.rotate(tilt, Image.BICUBIC, expand=True), W / 2 + (k - (n - 1) / 2) * (w + 24)))
-        if not cards or f1 - f0 < every * len(cards) + 6 * step: continue
+        f0, f1 = max(at, int(round(p['t0'] * fps))), min(N, int(round(p['t1'] * fps)))
+        cards = logo_cards(p, f0, fps, step) if 'logos' in p else picture_cards(p, W)   # (tile, x, y, the step it appears on)
+        steps = max((c[3] for c in cards), default=0) + len(POP_IN)
+        while cards and f0 + (steps + len(POP_OUT)) * step > f1:   # too short for all of them: the last ones stay away
+            cards = cards[:-1]; steps = max((c[3] for c in cards), default=0) + len(POP_IN)
+        if not cards: continue
         if f0 > at: seq.append((at, f0, blank))
         def frame(state):
             im = Image.new('RGBA', (W, band), (0, 0, 0, 0))
-            for (card, cx), s in zip(cards, state):
+            for (card, cx, cy, _), s in zip(cards, state):
                 if not s: continue
                 c = card.resize((max(1, round(card.width * s[0])), max(1, round(card.height * s[0]))), Image.LANCZOS) if s[0] != 1 else card
                 if s[1] < 1: c.putalpha(c.getchannel('A').point(lambda v: int(v * s[1])))
-                im.alpha_composite(c, (max(0, round(cx - c.width / 2)), max(0, round(p['y'] - c.height / 2))))
+                im.alpha_composite(c, (max(0, round(cx - c.width / 2)), max(0, round(cy - c.height / 2))))
             return save(im)
         f = f0; last = f1 - len(POP_OUT) * step
-        for i in range(every // step * (len(cards) - 1) + len(POP_IN)):
-            state = [None if i < 3 * k else POP_IN[i - 3 * k] if i - 3 * k < len(POP_IN) else (1, 1) for k in range(len(cards))]
-            seq.append((f, f + step, frame(state))); f += step
-        seq.append((f, last, frame([(1, 1)] * len(cards)))); f = last
+        now = None
+        for i in range(steps):   # a frame is only drawn when something moves: named logos can be seconds apart
+            state = [None if i < c[3] else POP_IN[i - c[3]] if i - c[3] < len(POP_IN) else (1, 1) for c in cards]
+            if state == now: seq[-1] = (seq[-1][0], f + step, seq[-1][2])
+            else: seq.append((f, f + step, frame(state)))
+            now = state; f += step
+        if last > f: seq.append((f, last, frame([(1, 1)] * len(cards)))); f = last
         for s in POP_OUT: seq.append((f, f + step, frame([s] * len(cards)))); f += step
         at = f
     if not seq: return None, 0

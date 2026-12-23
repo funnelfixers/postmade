@@ -926,14 +926,16 @@ async def pick_hook(iid: str, req: Request):
 
 @app.put('/api/items/{iid}/talk')
 async def talk_extras(iid: str, req: Request):
-    """{images?, sounds?}: pop-up pictures or sound effects of a talking head on or off. The reel is rendered again."""
+    """{images?, logos?, sounds?}: pop-up pictures, logos or sound effects of a talking head on or off. The reel is rendered again."""
     b = await req.json(); it = db.get('items', iid)
     p = (it or {}).get('plan') or {}; th = p.get('th') or {}
     if p.get('template') != 'talkinghead' or not th.get('style'): raise HTTPException(404)
     if it.get('status') in ('queued', 'working', 'rendering'): raise HTTPException(409, 'Wait until the post is ready.')
-    new = {k: b[k] for k in ('images', 'sounds') if isinstance(b, dict) and k in b}
+    new = {k: b[k] for k in ('images', 'logos', 'sounds') if isinstance(b, dict) and k in b}
     if not new or not all(isinstance(v, bool) for v in new.values()): raise HTTPException(422, 'Choose what to turn on or off.')
-    if new.get('images') and not th.get('pops'): raise HTTPException(409, 'No picture in your library fits what you say in this video.')
+    has = {'logos' if 'logos' in x else 'images' for x in th.get('pops') or []}
+    if new.get('logos') and 'logos' not in has: raise HTTPException(409, 'There are no logos for what you say in this video.')
+    if new.get('images') and 'images' not in has: raise HTTPException(409, 'No picture in your library fits what you say in this video.')
     p['th'] = {**th, **new}; db.update('items', iid, plan=p); jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
 
