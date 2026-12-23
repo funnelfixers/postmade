@@ -928,7 +928,7 @@ function capCheckView(cap, tags) {
 function storyView(it) {
   const s = it.cap_story || {}, form = `<div class="fb"><textarea id="story" class="auto" rows="2" placeholder="Tell it like you would tell a friend. Dutch is fine." aria-label="What this post is about"></textarea><button class="mic sm" id="storyRec" type="button" aria-label="Record your story">${MIC}</button></div>
     <button class="btn small" id="storyGo" type="button" disabled>Write my caption</button><p class="hint err" id="storyErr" role="alert"></p>`;
-  if (s.core) return `<div class="cap-story"><p class="hint">Built on: ${esc(s.core)}</p><details class="more"><summary>Not what it is about? Tell me</summary>${form}</details></div>`;
+  if (s.core) return `<div class="cap-story"><p class="hint">Built on: ${esc(s.core)}</p><details class="more"><summary>Make it stronger</summary>${s.question ? `<p class="q">${esc(s.question)}</p>` : ''}${form}</details></div>`;
   return `<div class="box cap-story"><p class="q">${esc(s.question || 'What is this post really about for you? The choice, and why.')}</p><p class="hint">${s.question ? 'I don’t know your why behind this one yet, so I kept the caption short. ' : ''}Tell me and I will write the caption around it.</p>${form}</div>`;
 }
 function captionView(it) {

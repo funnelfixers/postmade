@@ -728,6 +728,7 @@ def _create_talkinghead(item_id, b, req):
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'), style=style,
                               images=bool(talk.get('images')), logos=bool(talk.get('logos')), sounds=bool(talk.get('sounds')))
     said = ' '.join(w['w'] for w in tr['words']) + '\n' + note
+    db.update('items', item_id, said=said[:4000])   # how he talks: caption.spoken learns from it
     cap_story = _caption(item_id, b, 'reel', p, said, note='he tells this in the video. The caption adds to it, it is not a transcript.')
     voice.tidy(b, 'reel', p, said, words=False)   # the captions are what he said
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))

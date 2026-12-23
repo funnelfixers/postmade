@@ -50,6 +50,18 @@ class Write(unittest.TestCase):
         with patch.object(ai, 'claude_json', return_value={'script': 'Hi.'}) as m: viral.generate_script({}, {}, 'x')
         self.assertIn('out loud to one friend', m.call_args[0][0])
 
+    def test_original_skills_in_both_rounds(self):
+        _, _, m = self.go(ans(), ans()); first, second = m.call_args_list
+        self.assertIn('last dab', first[0][0]); self.assertIn('HOW TO USE THE WRITING SKILLS', first[0][0])
+        self.assertNotIn('byline', '\n'.join(first[0][1])); self.assertIn('Cover the byline', second[0][1][-2])
+        self.assertNotIn('description:', story.skill('anti-ai-writing'))
+
+    def test_voice_card_from_how_he_talks(self):
+        with patch.object(caption, 'spoken', return_value=''), self.assertRaises(ai.AIError): voice.analyze({})
+        with patch.object(caption, 'spoken', return_value='zo praat ik'), patch.object(ai, 'claude_json', return_value={'voice': '- card'}) as m:
+            self.assertEqual(voice.analyze({}), '- card')
+        self.assertIn('zo praat ik', '\n'.join(m.call_args[0][1]))
+
     def test_voice_is_how_he_talks(self):
         for extra, text in (({}, 'eigen woorden ' * 10), ({'session': {'hook': 'x'}}, 'geschreven door Postmade ' * 10)):
             i = db.new_id(); db.put('items', i, {'request': {'text': text, **extra}}); self.addCleanup(db.delete, 'items', i)
