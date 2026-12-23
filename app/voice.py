@@ -89,9 +89,10 @@ def polish(brand, kind, plan, request='', hooks=None):
     texts = texts_of(kind, plan)
     if not any(any(l.strip() for l in t) for t in texts) and not plan.get('caption'): return plan
     from .planner import RULES, brand_text
+    from . import story
     sysp = ('You are Raoul\'s ghostwriter. A planner drafted the words for one Instagram post. Your only job: make every word sound like '
             'Raoul wrote it himself on a normal day. Read his real posts first, then read the draft out loud in his voice.\n\n'
-            + voice_text(brand) + '\n\n' + brand_text(brand) + '\n\n' + RULES + ('\n\n' + copycheck.hooks_text() if hooks else ''))
+            + voice_text(brand) + '\n\n' + brand_text(brand) + '\n\n' + RULES + '\n\n' + story.SCREEN + ('\n\n' + copycheck.hooks_text() if hooks else ''))
     n = _hook_words(kind, plan)
     ask = HOOKS.format(first='concept' if kind == 'concept' else 'reel', n=n) if hooks else ''
     try:
@@ -102,7 +103,7 @@ def polish(brand, kind, plan, request='', hooks=None):
             f'DRAFT CAPTION:\n{plan.get("caption", "")}\nDRAFT HASHTAGS: {plan.get("hashtags", [])}',
             'Rewrite so it is unmistakably him. Rules: keep the same number of entries and roughly the same number of lines and length per entry '
             '(the timing is fixed). Keep the meaning and only facts from FACTS or the request. Keep exactly one *lime* span per entry. '
-            'Keep a line that already sounds like him. If the request asks to keep the original text, return the draft unchanged. '
+            'Keep a line that already sounds like him. If two lines only follow each other with "and then", rewrite one so the story moves (same entries, same facts). If the request asks to keep the original text, return the draft unchanged. '
             'Then check every line against his real posts: would he have written it like this? If not, fix it. '
             + ask + 'Return {"texts": [[lines], ...], "caption": "...", "hashtags": ["#.."], ' + ('"hooks": [{"formula": id, "lines": [lines]}], ' if hooks else '')
             + '"why": one short sentence on what you changed}'],

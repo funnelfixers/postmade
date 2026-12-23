@@ -926,10 +926,18 @@ function capCheckView(cap, tags) {
   return `<p class="cc-feed">${esc(c.visible)}${c.cut ? '<span>… more</span>' : ''}</p>
   <ul>${c.checks.map(x => `<li class="${x.ok ? 'ok' : 'no'}">${esc(x.text)}</li>`).join('')}</ul>`;
 }
+/* the caption needs his why. Without it Postmade asks here; with it the page shows what the caption was built on, so a wrong reading stands out */
+function storyView(it) {
+  const s = it.cap_story || {}, form = `<div class="fb"><textarea id="story" class="auto" rows="2" placeholder="Tell it like you would tell a friend. Dutch is fine." aria-label="What this post is about"></textarea><button class="mic sm" id="storyRec" type="button" aria-label="Record your story">${MIC}</button></div>
+    <button class="btn small" id="storyGo" type="button" disabled>Write my caption</button><p class="hint err" id="storyErr" role="alert"></p>`;
+  if (s.core) return `<div class="cap-story"><p class="hint">Built on: ${esc(s.core)}</p><details class="more"><summary>Not what it is about? Tell me</summary>${form}</details></div>`;
+  return `<div class="box cap-story"><p class="q">${esc(s.question || 'What is this post really about for you? The choice, and why.')}</p><p class="hint">${s.question ? 'I don’t know your why behind this one yet, so I kept the caption short. ' : ''}Tell me and I will write the caption around it.</p>${form}</div>`;
+}
 function captionView(it) {
   return `<div class="sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
   <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (up to 5)"></div>
   <div class="capcheck" id="capCheck" aria-live="polite">${capCheckView(it.caption, it.hashtags)}</div>
+  ${it.plan ? storyView(it) : ''}
   <div class="actions copyrow"><button class="btn primary" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
 }
 function publishView(it) {
@@ -979,6 +987,18 @@ function bindItem(it) {
   $('#fb')?.addEventListener('input', () => $('#sendFb').disabled = !$('#fb').value.trim());
   on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); try {localStorage.removeItem('feedback:'+it.id);}catch{} toast('Processing feedback…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('input', () => { $('#capCheck').innerHTML = capCheckView($('#cap').value, tags()); }));
+  if ($('#storyRec')) {
+    const box = $('#story'), go = $('#storyGo'), key = 'story:' + it.id;
+    recorder($('#storyRec'), box);
+    try { box.value = localStorage.getItem(key) || ''; } catch {}
+    const state = () => { go.disabled = !box.value.trim(); }; state();
+    box.addEventListener('input', () => { state(); try { localStorage.setItem(key, box.value); } catch {} });
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = 'Writing…'; $('#storyErr').textContent = '';
+      try { await post(`/api/items/${it.id}/story`, {text: box.value}); try { localStorage.removeItem(key); } catch {} toast('Caption written'); if (go.isConnected) refreshOpen(true); }
+      catch (e) { $('#storyErr').textContent = e.message; go.textContent = 'Write my caption'; state(); }
+    };
+  }
   $$('[data-talk]').forEach(b => b.onchange = async () => {
     $$('[data-talk]').forEach(x => x.disabled = true);
     try { await saveCap(true); await put(`/api/items/${it.id}/talk`, {[b.dataset.talk]: b.checked}); toast('Rendering again…'); refreshOpen(true); }
@@ -1960,6 +1980,8 @@ async function loadFont() {
   window.TYPOGRAPHY_VERSION = r.typography_v || '';
   document.body.classList.toggle('brand-typography', !!window.TYPOGRAPHY);
   if(window.TYPOGRAPHY) document.documentElement.style.setProperty('--brand-line-height',window.TYPOGRAPHY.line_height);
+  const ls=window.TYPOGRAPHY?.letter_spacing; document.body.classList.toggle('brand-tracking',ls!=null);
+  if(ls!=null) document.documentElement.style.setProperty('--brand-letter-spacing',ls+'em');
   updateCreative();
   st.textContent = r.font ? `@font-face{font-family:PC;src:url(/api/brand/font/file?v=${r.v});font-display:swap}` : '';
   document.body.classList.toggle('pc', !!r.font);
@@ -1968,18 +1990,24 @@ async function loadFont() {
     $('#tyNormalFont').innerHTML=options; $('#tyHighlightFont').innerHTML='<option value="inherit">Same as standard text</option>'+options;
     $('#tyNormalFont').value=r.typography.normal_font; $('#tyHighlightFont').value=r.typography.highlight_font;
     $('#tyNormalColor').value=r.typography.normal_color; $('#tyHighlightColor').value=r.typography.highlight_color; $('#tyLineHeight').value=r.typography.line_height;
+    tyLetterAuto=r.typography.letter_spacing==null; $('#tyLetterSpacing').value=tyLetterAuto?(r.font?0:-2):r.typography.letter_spacing*100;
     $('#tyStatus').textContent=''; typographyPreview();
   }
 
 }
-function typographyDraft(){return {normal_font:$('#tyNormalFont').value,highlight_font:$('#tyHighlightFont').value,normal_color:$('#tyNormalColor').value,highlight_color:$('#tyHighlightColor').value,line_height:+$('#tyLineHeight').value};}
+let tyLetterAuto=true;   // no own letter spacing yet: every font keeps its default
+function typographyDraft(){return {normal_font:$('#tyNormalFont').value,highlight_font:$('#tyHighlightFont').value,normal_color:$('#tyNormalColor').value,highlight_color:$('#tyHighlightColor').value,line_height:+$('#tyLineHeight').value,letter_spacing:tyLetterAuto?null:+$('#tyLetterSpacing').value/100};}
+function typographyLabels(){
+  const v=+$('#tyLetterSpacing').value; $('#tyLetterOut').textContent=tyLetterAuto?'Default':(v>0?'+':'')+v+'%';
+  $('#tyLineOut').textContent=(+$('#tyLineHeight').value).toFixed(2);
+}
 let tyTimer;
 function typographyPreview(){
-  const cfg=typographyDraft(); if(cfg.line_height<.9||cfg.line_height>1.5)return;
+  const cfg=typographyDraft(); typographyLabels();
   const q=encodeURIComponent(JSON.stringify({lines:['Building my','*own way.*'],size:72,w:.85,typography:cfg}));
   $('#tyPreview').src='/api/textfx.png?v=roles-1&t='+q;
 }
-for(const id of ['tyNormalFont','tyHighlightFont','tyNormalColor','tyHighlightColor','tyLineHeight']) $('#'+id).addEventListener('input',()=>{clearTimeout(tyTimer);tyTimer=setTimeout(typographyPreview,120);$('#tyStatus').textContent='Unsaved changes';});
+for(const id of ['tyNormalFont','tyHighlightFont','tyNormalColor','tyHighlightColor','tyLineHeight','tyLetterSpacing']) $('#'+id).addEventListener('input',()=>{if(id==='tyLetterSpacing')tyLetterAuto=false;typographyLabels();clearTimeout(tyTimer);tyTimer=setTimeout(typographyPreview,120);$('#tyStatus').textContent='Unsaved changes';});
 $('#tySave').onclick=async()=>{const btn=$('#tySave');btn.disabled=true;try{await api('/api/brand/typography',{method:'PUT',body:JSON.stringify(typographyDraft())});await loadFont();$('#tyStatus').textContent='Saved';toast('Text style saved. Render existing reels again to apply it.');}catch(e){$('#tyStatus').textContent=e.message;}finally{btn.disabled=false;}};
 $('#fontFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;

@@ -15,7 +15,7 @@ function captionCheck(caption, tags) {
   if (/^[#@]/.test(text)) checks.push({ok: false, text: 'Starts with a hashtag or mention. Open with a sentence.'});
   else checks.push(first <= CAP_CUT ? {ok: true, text: 'First line is fully visible'} : {ok: false, text: `First line is cut off after about ${CAP_CUT} characters`});
   checks.push(all.size <= CAP_TAGS ? {ok: true, text: `${all.size} of ${CAP_TAGS} hashtags`} : {ok: false, text: `${all.size} hashtags. Instagram allows ${CAP_TAGS}`});
-  checks.push(asks === 1 ? {ok: true, text: 'One clear ask'} : {ok: false, text: asks ? `${asks} asks. Keep one` : 'No question or call to action yet'});
+  if (asks) checks.push(asks === 1 ? {ok: true, text: 'One clear ask'} : {ok: false, text: `${asks} asks. Keep one`});   // none is fine: a story may just end
   return {text, visible, cut, tags: all.size, asks, checks};
 }
 if (typeof module !== 'undefined') module.exports = {captionCheck};

@@ -55,7 +55,29 @@ class TypographyTests(unittest.TestCase):
         self.assertEqual(render.typography_settings()['normal_color'],'#FFFFFF')
         self.assertIsNone(getattr(render._CAPTION,'typography',None))
 
+    def test_letter_spacing(self):
+        line = 'normal *highlight* end'
+        before = render.rich_width(line, 100)
+        render.save_typography({'letter_spacing': -0.07})
+        self.assertEqual(render.typography_settings()['letter_spacing'], -0.07)
+        n = len(line.replace('*', ''))
+        self.assertAlmostEqual(before - render.rich_width(line, 100), 7 * (n - 1), places=3)
+        items, width, _ = render.layout([line], 100, 2000)
+        left = items[0]['dx'] - render.text_width(items[0]['text'], 100) / 2
+        right = items[-1]['dx'] + render.text_width(items[-1]['text'], 100) / 2
+        self.assertAlmostEqual(right - left, width, places=3); self.assertAlmostEqual(left, -right, places=3)
+        render.save_typography({'letter_spacing': None})
+        self.assertAlmostEqual(render.rich_width(line, 100), before, places=3)
+
+    def test_letter_spacing_leaves_presets_and_reel_fonts_alone(self):
+        render.save_typography({'letter_spacing': -0.07, 'highlight_font': 'inherit'})
+        self.assertEqual(render.track(), -0.07)
+        for attr, value in (('style', 'cinematic-bold'), ('font', 'sans')):
+            setattr(render._CAPTION, attr, value)
+            try: self.assertEqual((render.track(), render.track(True)), (0.0, 0.0))
+            finally: setattr(render._CAPTION, attr, None)
+
     def test_invalid_settings_do_not_change_saved_values(self):
-        for bad in ({'normal_color':'red'}, {'highlight_font':'/etc/passwd'}, {'line_height':float('nan')}, {'line_height':True}, {'line_height':.5}):
+        for bad in ({'normal_color':'red'}, {'highlight_font':'/etc/passwd'}, {'line_height':float('nan')}, {'line_height':True}, {'line_height':.5}, {'letter_spacing':-.5}, {'letter_spacing':'tight'}, {'letter_spacing':float('nan')}):
             with self.assertRaises(ValueError): render.save_typography(bad)
         self.assertEqual(render.typography_settings(),self.cfg)

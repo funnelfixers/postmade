@@ -1,0 +1,169 @@
+"""The caption: what this post means to him, told as a small story, for every kind of post (a remake too). Usually that is a choice
+and the reason behind it; sometimes one moment that happened. It is written last and on its own, once the on-screen words are final.
+The writer has to quote the words of his that the story rests on, and the quote is looked up here. When his why is nowhere to be found it
+writes one or two plain lines, never a made-up story, and asks him (answered under the caption, see main.caption_story)."""
+import json, re
+from . import ai, config, copycheck, db, knowledge, memory, story, voice
+
+GUIDE = """You write the caption under one Instagram post by Raoul. The on-screen text is finished; you only write the caption.
+
+1. FIND WHAT THIS POST IS ABOUT FOR HIM. Start from the on-screen text: what does it claim, and what is his own version of that? Then search his
+words (WHAT HE TOLD ABOUT THIS POST, REQUEST, MY STORY, WHAT HE ULTIMATELY WANTS TO OFFER, VALUES, FACTS, MEMORY, PERSONAL KNOWLEDGE BANK) for the core:
+- the choice he made (or keeps making), and what he chose it over;
+- why: what it has to give him and the people around him;
+- what is at stake, what it costs, or who or what stood in the way;
+- a moment that happened, if he gave one and it carries the point. It is welcome, not required, and it does not have to be from today.
+WHAT HE TOLD ABOUT THIS POST always wins. A core needs at least a choice or an event AND something of the why or the stakes. A bare status
+("building a business", "training after the school run") is not a core, and an unrelated anecdote is not either.
+
+2. TELL IT THE WAY HE TALKS. You are his translator and editor, not a copywriter. Start from his own sentences in his own order, put them in
+natural spoken English and take out the stumbling. HOW HE TALKS shows his voice: how direct he is, how he strings a thought together, which
+words he picks. If he said it in one plain running sentence, write one plain running sentence.
+- It should read as if he typed it to a friend in one go: he wants something, says why, and one thought leads to the next (because, so, but, and
+  then). Paragraphs of 1-4 sentences.
+- Line 1 is plain and specific: what he is doing or what happened. It does not repeat the on-screen text or announce a theme. About 125
+  characters show before "... more", so it has to make sense and raise a question by itself.
+- Keep the small words that carry the story ("again", "nobody") and keep his conviction. Never soften it with "still figuring it out" or a joke he
+  did not make. This outranks a light tone.
+- Big words he uses (freedom, peace of mind, ideal life): say in everyday words what he told they are for. Never swap in a picture he did not give.
+- 40 to 120 words. Stop when he has said it. A question only if it grows out of this exact story; no ask is fine.
+
+3. NO CORE? Then do not fake one, and do not dress up a habit as a story. Write one or two plain sentences that add something true to
+the on-screen text and stop: no question, no lesson. Leave "evidence" empty.
+
+TRUTH: every event, person, place, time, number, quote, reason and feeling comes from his words. Do not fill gaps: no invented past failures,
+weather, coffee, dialogue, clock times or picture of what his ideal life looks like. Less material gives a shorter caption. FOOTAGE only tells you
+what the viewer sees, it is not proof that something happened. Old notes happened then, not today.
+
+Compare (somebody else's life; learn the difference, use none of the content):
+FLAT: "I'm not waiting for the perfect time. / I run a bakery now. / Some days are hard. / I'm still learning. / What dream are you putting off?"
+Anyone could post this. There is no choice in it and no reason.
+SLICK: "I'm opening a second bakery. By choice. / I want mornings that belong to me. I want dinners at home. I want my kids to know my face. /
+That's the life I'm baking for."
+Worse, because it performs: fragments for effect, three wants in a row, details nobody told, a closing line made to be quoted.
+GOOD: "I'm opening a second bakery in March, and this one closes at two. The first one did fine, but I was there every hour of the day and I
+missed two years of dinners because of it. I'll lose the afternoon trade this way. I've done the numbers and it still works, so I'd rather have the dinners."
+Somebody explaining a decision. Nothing in it is trying to sound good."""
+
+# What readers recognise as AI, from two open skills (both MIT, reworded and cut to what matters in a caption):
+# github.com/blader/humanizer and github.com/hardikpandya/stop-slop. Both work with a second look at the finished text, and so does write().
+TELLS = """- Fragments and one-line paragraphs for drama ("By choice.", "Every single day.").
+- Several sentences or clauses that open the same way ("I want... I want... I want...").
+- Groups of three for rhythm. Two is fine, one is often better.
+- Contrasts nobody asked for: "not X but Y", "less X, more Y", "nobody will do it for me, nobody will stop me either".
+- A closing line that sums up, lifts or could be printed on a mug ("That's the life I'm building this for.").
+- A run-up before the point ("Here's the thing", "The truth is", "Let me be honest"), or a colon that reveals.
+- Poetic everyday props that he never mentioned ("on a normal Tuesday", "the math in my head").
+- Every sentence short, or every sentence the same length.
+- A dream, lesson or invitation for the reader that he did not give.
+- A question at the end that would fit under any post."""
+
+RETURN = ('Return {"angle": the angle you chose in a few words, "beats": [{"link": "start|but|so|because|then", "beat": what is told, in a few words}] (the build-up, decided '
+          'before the caption; [] without a core), "core": what the post is about for him in one plain English sentence (the choice and the why, or the moment), or "", "evidence": the words '
+          'of his it rests on, copied exactly in the original language (one unbroken piece of 4-25 words), or "", "caption": "...", '
+          '"hashtags": ["#..", max 3, never inside the caption], "question": one short English question, always filled in, for the part of the core he '
+          'has not told yet, the why behind the choice in THIS post, or what stood against it (name the subject of the on-screen text; do not ask what happened today)}')
+
+MAX_TOLD = 6000
+
+def sources(brand, request='', told=''):
+    """Everything in his own words that may carry the story: the only places a quote may come from."""
+    return '\n'.join([told or '', request or '', *[brand.get(k) or '' for k in ('story', 'offer', 'values', 'facts', 'concept', 'positioning')]]
+                     + [m.get('text') or '' for m in memory.saved()] + [n.get('text') or '' for n in knowledge.shared()])
+
+def _flat(t): return ' '.join(re.findall(r'\w+', (t or '').lower().replace('’', "'")))
+
+def proven(evidence, source):
+    e = _flat(evidence)
+    return len(e.split()) >= 3 and f' {e} ' in f' {_flat(source)} '
+
+def sentences(text): return [s for s in re.split(r'(?<=[.!?])\s+|\n+', (text or '').strip()) if re.search(r'\w', s)]
+
+def problems(caption, evidence, screen, source, own=''):
+    """What is wrong with a caption that a check can see. Taste is the writer's; this catches the flat template and made-up facts."""
+    out = []; s = sentences(caption); n = len(caption.split())
+    if not caption.strip(): return ['the caption is empty']
+    if evidence and not proven(evidence, source): out.append('"evidence" is not literally in his words. Copy it exactly, or leave it empty and follow step 3')
+    new = copycheck._numbers(caption) - copycheck._numbers(source + '\n' + screen)
+    if new: out.append('numbers he never gave: ' + ', '.join(sorted(new)))
+    if s and _flat(s[0]) and _flat(s[0]) in _flat(screen): out.append('line 1 repeats the on-screen text')
+    if evidence:
+        if len(s) >= 5 and sum(bool(re.match(r"I\b", x)) for x in s) > len(s) * .6: out.append('most sentences start with "I": let sentences follow from each other')
+        if len(s) >= 5 and n / len(s) < 7: out.append('a stack of short loose statements: connect them into a story')
+        starts = [_flat(' '.join(x.split()[:2])) for x in s]
+        if any(starts.count(x) >= 3 for x in starts): out.append('three or more sentences open the same way')
+    elif n > 50: out.append('no core, so at most two plain sentences')
+    elif '?' in caption: out.append('no core, so no question')
+    out += [f'stock phrase "{a}": {fix}' for a, fix in copycheck.found(caption, own)]
+    return out
+
+def spoken(skip=None, n=8, size=3500):
+    """How he talks: what he spoke or typed himself for his latest posts. He has few posts of his own to learn from, and this is his real voice.
+    Requests that Postmade wrote along on (chosen ideas, concepts) stay out."""
+    from . import posh
+    out = []   # (when, text)
+    for i in db.all('items'):
+        if i['id'] == skip: continue
+        r = i.get('request') or {}
+        ours = r.get('session') or r.get('posh') or r.get('source') == 'voiceover' or i.get('from_concept')
+        out += [(i.get('created') or 0, t) for t in [i.get('told') or '', '' if ours else r.get('text') or '']]
+    for t in db.all(posh.COLLECTION):   # what he says to Cue
+        out += [(t.get('created') or 0, m.get('text') or '') for m in t.get('messages') or [] if m.get('role') == 'user']
+    texts = [t.strip()[:900] for _, t in sorted(out, key=lambda x: x[0], reverse=True) if len(t.split()) >= 15]
+    return '\n---\n'.join(texts[:n])[:size]
+
+def _recent(skip=None, n=8):
+    rows = [i for i in db.all('items') if i['id'] != skip and (i.get('caption') or '').strip()]
+    rows.sort(key=lambda i: i.get('created') or 0, reverse=True)
+    return [i['caption'].strip()[:400] for i in rows[:n]]
+
+def _footage(plan):
+    ids = []
+    for x in (plan.get('shots') or []) + (plan.get('slides') or []):
+        for c in [x.get('clip_id')] + [g.get('clip_id') for g in (x.get('grid') or []) if isinstance(g, dict)]:
+            if c and c not in ids: ids.append(c)
+    return [d for d in ((db.get('library', c) or {}).get('desc') for c in ids[:10]) if d]
+
+def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=False):
+    """Puts caption and hashtags in plan and returns {'core', 'question'} for the item. When the answer cannot be used the draft
+    caption stays and None comes back; strict raises instead (he is waiting for exactly this)."""
+    from .planner import brand_text
+    screen = '\n'.join(' '.join(t).replace('*', '') for t in voice.texts_of(kind, plan))
+    told = (told or '').strip()[:MAX_TOLD]
+    source = sources(brand, request, told) + '\n' + note; own = voice.own_words(brand, request + '\n' + told)
+    sysp = '\n\n'.join(x for x in [GUIDE, story.ARC, voice.voice_text(brand), brand_text(brand, knowledge_query=f'{told} {request} {screen}'),
+        'LANGUAGE: write the caption in the BRAND LANGUAGE, also when his words are Dutch: translate what people said naturally. '
+        'Max 3 hashtags, prefer his own. No em dashes, no hype, no guru tone, no lists of three for rhythm.\n' + copycheck.avoid_text()] if x)
+    parts = [f'ON-SCREEN TEXT (final):\n{screen or "-"}', f'REQUEST (his words, may be Dutch):\n{request or "-"}',
+             f'WHAT HE TOLD ABOUT THIS POST:\n{told or "-"}', 'FOOTAGE (what the viewer sees):\n' + ('\n'.join('- ' + d for d in _footage(plan)) or '-'),
+             'HOW HE TALKS (his own words about other posts, transcribed, mostly Dutch: learn the voice, use none of the facts):\n' + (spoken(item_id) or '-'),
+             'HIS LAST CAPTIONS (do not reuse their opening, details, phrasing or ending):\n' + ('\n---\n'.join(_recent(item_id)) or '-')]
+    if note: parts.append('FOR THIS FORMAT: ' + note)
+    try:
+        r = ai.claude_json(sysp, parts + [RETURN], max_tokens=2500, model=config.WRITER_MODEL)
+        bad = _check(r, screen, source, own)
+        try:   # always a second look at the finished text: what still sounds written by a machine is easier to hear than to avoid
+            r2 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'Now be his strictest reader. Put the draft next to what he said himself and read it out loud. '
+                'Where would a friend say "you did not write this"? Look for:\n' + TELLS + ('\nAlso wrong, fix these for sure:\n' + '\n'.join('- ' + b for b in bad) if bad else '')
+                + '\nRewrite those places in the plain words he would use, closer to what he said. Do not replace a slick line with another slick line: usually it can just go. '
+                'Add no facts. Leave what already sounds like him.', RETURN], max_tokens=2500, model=config.WRITER_MODEL)
+            bad2 = _check(r2, screen, source, own)
+            if not _made_up(bad2): r, bad = r2, bad2
+        except Exception as e: print('caption: no second look,', str(e)[:200], flush=True)
+        if bad: print('caption: left, ' + '; '.join(bad)[:300], flush=True)
+        if _made_up(bad): raise ai.AIError('I could not write this without making things up. Tell me a bit more about the why.')
+    except Exception as e:
+        print('caption not written:', str(e)[:300], flush=True)
+        if strict: raise e if isinstance(e, ai.AIError) else ai.AIError('The caption could not be written. Try again.')
+        return None
+    plan['caption'] = r['caption']
+    if isinstance(r.get('hashtags'), list) and r['hashtags']: plan['hashtags'] = [str(h) for h in r['hashtags']][:3]
+    return {'core': str(r.get('core') or '').strip()[:240] if r['evidence'] else '', 'question': str(r.get('question') or '').strip()[:240]}
+
+def _made_up(bad): return any(b.startswith(('"evidence"', 'numbers', 'the caption is empty')) for b in bad)   # never shown
+
+def _check(r, screen, source, own):
+    """Normalises the answer in place and lists what is wrong with it."""
+    r['caption'] = copycheck.clean(str(r.get('caption') or '')).strip(); r['evidence'] = str(r.get('evidence') or '').strip()
+    return problems(r['caption'], r['evidence'], screen, source, own) + (
+        ['the beats only follow each other with "then": find what is against it or what leads to what, or cut beats'] if r['evidence'] and story.loose(r.get('beats')) else [])

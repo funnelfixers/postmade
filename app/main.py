@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing, reel_exports, talkstyle
+from . import studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing, reel_exports, talkstyle
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -820,6 +820,29 @@ async def partner_make(req: Request):
         jobs.enqueue('create', iid); ids.append(iid)
     memory.suggest_later(dump)
     return {'ids': ids}
+
+@app.post('/api/items/{iid}/story')
+async def caption_story(iid: str, req: Request):
+    """{text}: what this post is about for him (the choice, the why, a moment), spoken or typed. Only the caption is written again; the reel stays as it is."""
+    t = _partner_text(await req.json()); it = db.get('items', iid)
+    if not it: raise HTTPException(404)
+    if not it.get('plan') or it.get('status') in ('queued', 'working'): raise HTTPException(409, 'Wait until the post is ready.')
+    r = it.get('request') or {}; b = jobs.brand(); p = {**it['plan'], 'caption': it.get('caption') or '', 'hashtags': it.get('hashtags') or []}
+    told = '\n'.join(x for x in [it.get('told'), t] if x)[-caption.MAX_TOLD:]
+    def work():
+        s = caption.write(b, it['kind'], p, r.get('text') or '', told=told, item_id=iid, strict=True)
+        voice.tidy(b, it['kind'], p, (r.get('text') or '') + '\n' + told, words=False)
+        return s
+    try: s = await asyncio.to_thread(work)
+    except ai.AIError as e: raise HTTPException(502, str(e))
+    cap, tags = jobs.split_tags(p['caption'], p['hashtags'])
+    now = db.get('items', iid)
+    if not now: raise HTTPException(404)
+    if now.get('status') in ('queued', 'working'): raise HTTPException(409, 'Wait until the post is ready.')
+    upd = {'caption': cap, 'hashtags': tags, 'cap_story': s, 'told': told}
+    if now.get('ai_draft'): upd['ai_draft'] = {**now['ai_draft'], 'caption': cap}   # only his own typing after this counts as a correction
+    db.update('items', iid, **upd); memory.suggest_later(t, iid)
+    return _item_view(db.get('items', iid))
 
 # ---------- what works for him: his own Instagram results (Merk > Wat werkt) ----------
 @app.get('/api/results')
