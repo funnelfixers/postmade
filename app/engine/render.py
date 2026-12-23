@@ -998,6 +998,62 @@ def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         _CAPTION.font = previous_font
         _CAPTION.typography = previous_type
 
+def pop_card(im, h):
+    """One pop-up picture: rounded corners, a thin white edge and a soft shadow, on its own transparent tile."""
+    w = im.width; pad = int(h * 0.12); r = int(h * 0.075); S = 3
+    def mask(x0, y0, x1, y1, rad):
+        m = Image.new('L', ((w + 2 * pad) * S, (h + 2 * pad) * S), 0)
+        ImageDraw.Draw(m).rounded_rectangle([x0 * S, y0 * S, x1 * S - 1, y1 * S - 1], rad * S, fill=255)
+        return m.resize((w + 2 * pad, h + 2 * pad), Image.LANCZOS)
+    edge = max(2, int(h * 0.012))
+    outer = mask(pad - edge, pad - edge, pad + w + edge, pad + h + edge, r + edge); inner = mask(pad, pad, pad + w, pad + h, r)
+    out = Image.new('RGBA', outer.size, (0, 0, 0, 0))
+    out.putalpha(outer.filter(ImageFilter.GaussianBlur(pad * 0.4)).point(lambda v: int(v * 0.5)))
+    white = Image.new('RGBA', outer.size, (255, 255, 255, 255)); white.putalpha(outer); out = Image.alpha_composite(out, white)
+    pic = Image.new('RGBA', outer.size, (0, 0, 0, 0)); pic.paste(im, (pad, pad)); pic.putalpha(inner)
+    return Image.alpha_composite(out, pic)
+
+POP_IN = ((.55, .45), (.88, 1), (1.05, 1), (1.05, 1), (1.02, 1))   # (size, opacity) per 1/30 s: it jumps in a little too big and settles
+POP_OUT = ((.94, .7), (.82, .3))
+
+def pop_overlay(pops, N, W, H, tmp, fps):
+    """Pop-up pictures as one transparent overlay stream: (sequence for overlay_concat, its height). Only the band they use is drawn."""
+    band = min(H, int(max(p['y'] + p['h'] for p in pops)) // 2 * 2 + 2)
+    def save(im):
+        path = os.path.join(tmp, f'pop{len(seq)}-{len(os.listdir(tmp))}.png'); im.save(path, compress_level=1); return path
+    seq = []; at = 0; blank = save(Image.new('RGBA', (W, band), (0, 0, 0, 0)))
+    step = max(1, round(fps / 30)); every = 3 * step   # the next card follows three frames later
+    for p in sorted(pops, key=lambda p: p['t0']):
+        f0, f1 = max(at, int(round(p['t0'] * fps))), min(N, int(round(p['t1'] * fps))); n = len(p['items'])
+        w = int(min(p['h'] * 0.8, (W * 0.86 - (n - 1) * 24) / n)) // 2 * 2; h = int(w / 0.8) // 2 * 2
+        cards = []
+        for k, it in enumerate(p['items']):
+            try: a = photo(it['clip'], it['t'], w, h, {'cover': True}, fin=False)
+            except Exception as e: print('pop-up picture left out:', it['clip'], e, flush=True); continue
+            card = pop_card(Image.fromarray((np.clip(a, 0, 1) * 255).round().astype(np.uint8)), h)
+            tilt = (k - (n - 1) / 2) * -4 if n > 1 else -2.5
+            cards.append((card.rotate(tilt, Image.BICUBIC, expand=True), W / 2 + (k - (n - 1) / 2) * (w + 24)))
+        if not cards or f1 - f0 < every * len(cards) + 6 * step: continue
+        if f0 > at: seq.append((at, f0, blank))
+        def frame(state):
+            im = Image.new('RGBA', (W, band), (0, 0, 0, 0))
+            for (card, cx), s in zip(cards, state):
+                if not s: continue
+                c = card.resize((max(1, round(card.width * s[0])), max(1, round(card.height * s[0]))), Image.LANCZOS) if s[0] != 1 else card
+                if s[1] < 1: c.putalpha(c.getchannel('A').point(lambda v: int(v * s[1])))
+                im.alpha_composite(c, (max(0, round(cx - c.width / 2)), max(0, round(p['y'] - c.height / 2))))
+            return save(im)
+        f = f0; last = f1 - len(POP_OUT) * step
+        for i in range(every // step * (len(cards) - 1) + len(POP_IN)):
+            state = [None if i < 3 * k else POP_IN[i - 3 * k] if i - 3 * k < len(POP_IN) else (1, 1) for k in range(len(cards))]
+            seq.append((f, f + step, frame(state))); f += step
+        seq.append((f, last, frame([(1, 1)] * len(cards)))); f = last
+        for s in POP_OUT: seq.append((f, f + step, frame([s] * len(cards)))); f += step
+        at = f
+    if not seq: return None, 0
+    if at < N: seq.append((at, N, blank))
+    return seq, band
+
 def bold_rows(lines):
     raw = ' '.join(lines).strip()
     m = re.search(r'\*([^*]+)\*\s*[.,;:!?]*$', raw)
@@ -1108,7 +1164,13 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         if plan.get('caption_style') == 'cinematic-film':
             h = min(H, (W * 3 // 4) // 2 * 2)
             matte = f',crop={W}:{h}:0:(ih-oh)/2,pad={W}:{H}:0:(oh-ih)/2:black'
-        graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS{matte}[v0]')
+        pops, band = pop_overlay(plan['pops'], N, W, H, tmp, fps) if plan.get('pops') else (None, 0)
+        if pops:   # above the picture, under the words
+            cmd += ['-f', 'concat', '-safe', '0', '-i', overlay_concat(pops, fps, tmp, 'pop')]
+            graph.append(f'[{k}:v]fps={fps},trim=end_frame={N},setpts=N/{fps}/TB,format=yuva420p[pop]'); k += 1
+            graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS{matte}[vb]')
+            graph.append('[vb][pop]overlay=0:0:format=yuv420:eof_action=pass[v0]')
+        else: graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS{matte}[v0]')
         if bold:
             graph.append('[v0][ov]overlay=format=rgb:eof_action=repeat,format=gbrp[normal]')
             graph.append("[normal][mask]blend=all_expr='A*(1-B/255)+(255-A)*B/255',format=yuv420p[w]")
