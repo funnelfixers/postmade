@@ -108,6 +108,8 @@ let MK_FOOTAGE = [];
 const MAX_FOOTAGE = 20;
 let MK_SOUND = undefined; // undefined = not chosen; null = explicitly no music
 const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkSource') === 'speech');
+const TALK_HINT = {clean: 'Calm captions, tight cuts and a few zooms.', big: 'The words that matter large, the rest small.', reel: 'Paste a reel with someone talking. I copy how it is edited, with your words, font and colors.'};
+const talkReel = () => segVal('mkFx') === 'talkinghead' && segVal('mkTalk') === 'reel';   // the link is an example of the editing style
 const usesVoiceover = fx => isCinematic(fx) && segVal('mkSource') === 'voiceover';
 const makeSource = fx => usesSpeech(fx) ? 'speech' : usesVoiceover(fx) ? 'voiceover' : 'library';
 const footageFits = () => segVal('mkMode') === 'make' && segVal('mkFmt') !== 'carousel' && !['btb','textpost'].includes(segVal('mkFx')) && !usesSpeech(segVal('mkFx'));
@@ -238,7 +240,7 @@ seg('mkFmt', () => { formatLabel(); mkState(); partnerState(); }); seg('mkFx', v
     : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? 'Optional: caption or editing instructions, such as what you are discussing or what to cut.'
     : v === 'textpost' ? 'Enter your text. It appears as a Threads-style post on your photo, with your profile photo and @handle. Use *asterisks* for lime text.'
     : segVal('mkMode') === 'remake' ? 'What should your version be about? (optional)' : 'Or write your idea here…';
-  mkState();
+  updateTalk(v); mkState();
 });
 function cinematicHint(fx) {
   return usesVoiceover(fx) ? 'Enter the exact text the AI voice should read (max. 1,000 characters).'
@@ -252,6 +254,14 @@ function updateCinematicSource(fx) {
   if (!usesVoiceover(fx)) $('#mkVoiceAudio').pause();
   if (isCinematic(fx)) $('#mkText').placeholder = cinematicHint(fx);
 }
+function updateTalk(fx = segVal('mkFx')) {
+  const on = fx === 'talkinghead', v = segVal('mkTalk');
+  $('#mkTalkWrap').classList.toggle('hidden', !on); $('#mkTalkHint').textContent = TALK_HINT[v]; $('#mkTalkExtras').classList.toggle('hidden', v === 'clean');
+  if (on) { showUrls(v === 'reel'); $('#mkAddUrl').classList.add('hidden'); }
+  else if (!fx && segVal('mkMode') === 'make' && !$('#mkUrls').value.trim()) showUrls(false);
+  if (segVal('mkMode') !== 'remake') $('#urlLbl').textContent = on ? 'Reel with the editing style you want' : 'One Instagram reference link';
+}
+seg('mkTalk', () => { updateTalk(); mkState(); });
 seg('mkSource', () => { updateCinematicSource(segVal('mkFx')); mkState(); });
 $('#mkNarrationVoice').addEventListener('change', () => { const player=$('#mkVoiceAudio'); player.pause(); player.removeAttribute('src'); player.classList.add('hidden'); $('#mkVoiceErr').textContent=''; });
 $('#mkVoicePreview').onclick = async () => {
@@ -332,7 +342,7 @@ function prefetchRefs(now) {
 }
 $('#mkUrls').addEventListener('input', () => prefetchRefs());
 function saveDraft() {
-  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR,footage_ids:MK_FOOTAGE,reel_style:creativeStyle()})); }
+  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR,footage_ids:MK_FOOTAGE,reel_style:creativeStyle(),talk:segVal('mkTalk')})); }
   catch { toast('Draft could not be saved on this device.'); }
 }
 function restoreDraft(){
@@ -342,19 +352,19 @@ function restoreDraft(){
       restoreCreative(d.reel_style);
       $('#mkText').value=d.text; $('#mkUrls').value=d.urls; MK_PILLAR = typeof d.pillar === 'string' ? d.pillar : '';
       MK_FOOTAGE = Array.isArray(d.footage_ids) ? [...new Set(d.footage_ids.filter(id => typeof id === 'string'))].slice(0, MAX_FOOTAGE) : [];
-      for(const [id,value] of [['mkMode',d.mode],['mkFx',d.fx],['mkFmt',d.fmt],['mkSource',d.source]]) {
+      for(const [id,value] of [['mkMode',d.mode],['mkFx',d.fx],['mkFmt',d.fmt],['mkSource',d.source],['mkTalk',d.talk]]) {
         const choice=$$('#'+id+' button').find(b=>b.dataset.v===value);
         if(choice) choice.click();
       }
       const voiceChoice = [...$('#mkNarrationVoice').options].find(o => o.value === d.narration_voice && !o.disabled);
       if (voiceChoice) $('#mkNarrationVoice').value=voiceChoice.value;
-      if(d.urls)showUrls(true);
+      if(d.urls && segVal('mkFx')!=='talkinghead')showUrls(true);
       grow($('#mkText')); mkState();
       if (MK_FOOTAGE.length) api('/api/library').then(xs => { LIB=xs; footageState(); updateCreative(); }).catch(()=>{});
     }
   } catch {}
   for(const id of ['mkText','mkUrls']) $('#'+id).addEventListener('input',saveDraft);
-  for(const id of ['mkMode','mkFx','mkFmt','mkSource']) $('#'+id).addEventListener('click',saveDraft);
+  for(const id of ['mkMode','mkFx','mkFmt','mkSource','mkTalk']) $('#'+id).addEventListener('click',saveDraft);
   $('#mkNarrationVoice').addEventListener('change',saveDraft);
   recorder($('#recBtn'), $('#mkText'), $('#recHint'));
   mkState();
@@ -364,10 +374,13 @@ $('#mkGo').onclick = async () => {
   const urls = igLinks();
   if($('#mkUrls').value.trim() && urls.length!==$('#mkUrls').value.trim().split(/\s+/).length) return $('#mkErr').textContent='Check your Instagram link.';
   if(urls.length>1 && segVal('mkMode')!=='remake') return $('#mkErr').textContent='Choose one reference, or Recreate for one post per link.';
-  if(urls.length && ['btb','textpost','talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Choose Freeform to use a reference or remove the link.';
+  if(talkReel() && !urls.length) return $('#mkErr').textContent='Paste the link of the reel whose editing style you want.';
+  if(urls.length && ['btb','textpost','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Choose Freeform to use a reference or remove the link.';
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx'), pillar: MK_PILLAR};
   if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
-    body.urls = []; body.format = 'reel'; body.source = makeSource(body.effect);
+    if (!talkReel()) body.urls = [];
+    if (body.effect === 'talkinghead') body.talk = {style: segVal('mkTalk'), images: $('#mkTalkImages').checked, sounds: $('#mkTalkSounds').checked};
+    body.format = 'reel'; body.source = makeSource(body.effect);
     if (body.source === 'voiceover') {
       if (!body.text.trim() || body.text.trim().length > 1000) return $('#mkErr').textContent='Enter a voice-over script of up to 1,000 characters.';
       body.narration_voice = $('#mkNarrationVoice').value;
@@ -765,7 +778,7 @@ function renderItem(it) {
     h += `<div class="pimbox">${PIM('error')}<p>Something went wrong.</p><p class="err">${msg}</p><button class="btn small" id="retry" style="margin-top:12px">Try again</button>${libraryRetry ? '<button class="btn small" id="retryLibrary" style="margin-top:8px">Create with library visuals</button>' : ''}${err ? '<details class="render-details"><summary>Technical details</summary><p class="err">' + esc(err) + '</p></details>' : ''}</div>`;
   }
   if (it.status === 'error' && it.kind === 'reel' && it.plan?.shots?.length) {
-    h += `<button class="btn" id="openEd">${EDIT_IC}Edit timeline</button>`;
+    h += `<div class="actions"><button class="btn" id="openEd">${EDIT_IC}Edit timeline</button></div>`;
   }
   if (it.kind === 'concept' && it.concept) h += conceptView(it) + (busy ? '' : hooksView(it));
   const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
@@ -779,9 +792,10 @@ function renderItem(it) {
     <div class="actions">${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}${it.publish?.status !== 'posted' ? `<button class="btn" id="posted">${CHECK_IC}Mark as posted</button>` : ''}</div>`;
   if (has && it.old_look) h += `<div class="state"><p>Created using an older brand look.</p><button class="btn small" id="relook">Apply brand look</button></div>`;
   const src = it.ref?.url || it.request?.urls?.[0];
-  if (src) h += `<div class="sec"><h3>Original</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Copy</button></div></div>`;
+  if (src) h += `<div class="sec"><h3>${it.request?.talk ? 'Editing style from' : 'Original'}</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Copy</button></div></div>`;
   if (!busy && it.pillar_options?.length) h += `<label class="pillar-field"><span>Content pillar</span><select id="itemPillar" aria-label="Content pillar for this post">${pillarOptions(it.pillar_options, it.pillar, 'Unclassified')}</select></label>`;
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += (has && reel ? hooksView(it) : '') + captionView(it);
+  if (has && it.plan?.th?.style) h += talkView(it);
   if (has) h += publishView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
   h += `<div class="linkrow">${has && !reel ? `<a id="save" href="${it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
@@ -863,7 +877,7 @@ function checkView(it) {
   const what = c.remake ? 'cuts from the original' : 'planned cuts';
   if (c.ok) return `<p class="subtle">Verified: ${c.seen_cuts} of ${c.want_cuts} ${what} included, no stutters.</p>`;
   const why = {'shots dropped': 'shots were dropped', 'frame count': 'duration is incorrect', 'example cuts missing': `${(c.missing_cuts || []).length} original cuts are missing`, 'cuts not visible': `${(c.unseen || []).length} cuts are not visible`, 'frozen frames': `the video freezes ${c.hitches} times (around ${(c.hitch_at || []).slice(0, 3).map(t => t + 's').join(', ')})`};
-  return `<p class="err">Check: ${(c.bad || []).map(b => why[b] || b).join(', ')} (${c.seen_cuts ?? '?'} of ${c.want_cuts ?? '?'} ${what}). Retry the render or report it.</p>`;
+  return `<p class="err">Check: ${(c.bad || []).map(b => why[b] || b).join(', ')} (${c.seen_cuts ?? '?'} of ${c.want_cuts ?? '?'} ${what}). ${(c.bad || []).every(b => b === 'frozen frames' || b === 'cuts not visible') ? 'Pick another clip there with Edit.' : 'Retry the render or report it.'}</p>`;
 }
 function conceptView(it) {
   const c = it.concept;
@@ -897,6 +911,13 @@ function hooksView(it) {
     const on = flat(h.lines) === now;
     return `<button type="button" class="hook${on ? ' on' : ''}" data-hook="${i}" aria-pressed="${on}"><b>${esc(flat(h.lines))}</b><small>${esc(h.name)}${on ? ' · in use' : ''}</small></button>`; }).join('')}</div>
     ${it.kind === 'concept' ? '' : '<p class="subtle">Tap another line to use it. The reel renders again.</p>'}</div>`;
+}
+/* a talking head with an editing style: its extras can go off (or back on) without making the reel again */
+function talkView(it) {
+  const th = it.plan.th;
+  return `<div class="sec"><h3>Extras</h3><div class="box talk-x">${(th.pops || []).length ? `<label class="mk-style-check"><input type="checkbox" data-talk="images" ${th.images ? 'checked' : ''}> Pictures above your head</label>` : ''}
+    <label class="mk-style-check"><input type="checkbox" data-talk="sounds" ${th.sounds ? 'checked' : ''}> Sound effects</label></div>
+    <p class="subtle">The reel renders again when you change this.</p></div>`;
 }
 function capCheckView(cap, tags) {
   const c = captionCheck(cap, tags); if (!c.text) return '';
@@ -956,6 +977,11 @@ function bindItem(it) {
   $('#fb')?.addEventListener('input', () => $('#sendFb').disabled = !$('#fb').value.trim());
   on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); try {localStorage.removeItem('feedback:'+it.id);}catch{} toast('Processing feedback…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('input', () => { $('#capCheck').innerHTML = capCheckView($('#cap').value, tags()); }));
+  $$('[data-talk]').forEach(b => b.onchange = async () => {
+    $$('[data-talk]').forEach(x => x.disabled = true);
+    try { await saveCap(true); await put(`/api/items/${it.id}/talk`, {[b.dataset.talk]: b.checked}); toast('Rendering again…'); refreshOpen(true); }
+    catch (e) { b.checked = !b.checked; toast(e.message); $$('[data-talk]').forEach(x => x.disabled = false); }
+  });
   $$('[data-hook]').forEach(b => b.onclick = async () => {
     if (b.classList.contains('on')) return;
     $$('[data-hook]').forEach(x => x.disabled = true);

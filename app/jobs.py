@@ -1,5 +1,5 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
-import os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
+import copy, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
 from . import studio, ai, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports
 from .engine import render
 
@@ -697,7 +697,7 @@ def _create_textpost(item_id, b, req):
 
 def _create_talkinghead(item_id, b, req):
     """Talking head: his own video where he talks, with his voice, cut tight, captions word for word, punch-ins and b-roll from his library."""
-    from . import talkinghead
+    from . import talkinghead, talkstyle
     db.update('items', item_id, kind='reel')
     c = _clip((req.get('clip') or {}).get('clip_id'))
     if not c: raise ai.AIError('The selected video is no longer in your library')
@@ -710,7 +710,15 @@ def _create_talkinghead(item_id, b, req):
     if not tr or not tr.get('words'): raise ai.AIError('No speech detected in this video')
     log(item_id, f'Editing: removing silence and duplicate takes, adding captions and zooms ({len(tr["words"])} words)')
     note = (req.get('text') or '').strip(); note = '' if note == 'Talking head' else note
-    p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'))
+    talk = req.get('talk') or {}; style = None
+    if req.get('effect') == 'talkinghead' and talk.get('style') == 'big': style = dict(talkstyle.BIG)
+    elif req.get('effect') == 'talkinghead' and talk.get('style') == 'reel':
+        ref = _fetch_ref(item_id, req['urls'][0])
+        style = talkstyle.from_ref(ref, instagram.clean_url(ref.get('url') or req['urls'][0])[1])
+        log(item_id, f'Style of @{style["owner"]}: {style["summary"]}')
+        # not stored as item['ref']: that would time the reel on the example's cuts and music, and his voice leads here
+    p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'), style=style,
+                              images=bool(talk.get('images')), sounds=bool(talk.get('sounds')))
     voice.tidy(b, 'reel', p, ' '.join(w['w'] for w in tr['words']) + '\n' + note, words=False)   # the captions are what he said
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
@@ -804,6 +812,12 @@ def engine_plan(it):
             out['reel_style'] = p['reel_style']
             if p['reel_style'].get('grade') == 'original': out['vig'] = 0
         if p.get('template') == 'talkinghead': out['vig'] = 0.5   # a close-up face: half the house vignette (dark corners looked heavy)
+        if p.get('template') == 'talkinghead' and (p.get('th') or {}).get('images') and p['th'].get('pops'):
+            from . import talkstyle
+            c = _clip(p['th'].get('clip_id'))
+            for x in talkstyle.place(p, c['file']) if c else []:
+                items = [{'clip': k['file'], 't': float(i.get('t') or 0)} for i in x['items'] for k in [_clip(i.get('clip_id'))] if k]   # a deleted picture just stays away
+                if items: out.setdefault('pops', []).append({**x, 'items': items})
         fx = p.get('effect') or {}
         if fx.get('kind') == 'silhouette':
             ms = [{'clip': c['file'], 'start': float(m.get('start') or 0)} for m in (fx.get('mattes') or [fx]) for c in [_clip(m.get('clip_id'))] if c and (not manual or c['id'] in manual)]
@@ -906,10 +920,23 @@ def _replace_repeat(it, ep, shot, count):
     return False
 
 
+def _his_clips(it):
+    """The clips he picked himself. The clips on a proposal from Cue (chat or daily reel) are Cue's own choice, except the ones
+    he attached to a required shot."""
+    req = it.get('request') or {}; ids = set(req.get('footage_ids') or [])
+    if not ids or not (req.get('posh') or req.get('daily_run')): return ids
+    if 'footage_fixed' in req: return set(req['footage_fixed'])
+    try:   # made before footage_fixed was stored
+        from . import posh, posh_ai
+        card = posh.find_card(req['posh']['thread'], req['posh']['card'])
+        return {s['clip_id'] for s in posh_ai.coverage(card) if s.get('clip_id')}
+    except Exception: return ids   # cannot tell: leave his reel's clips alone
+
+
 def _replace_frozen(it, ep, shot, count, used):
     """A clip without enough movement for its shot (a calm or low-light video under a long shot) in an automatic reel: take the
     best matching library video that is not in the reel yet and has a new picture for every frame. Footage he chose stays."""
-    if it.get('edited') or (it.get('request') or {}).get('footage_ids') or shot.get('sync'): return False
+    if it.get('edited') or shot.get('sync') or shot['clip_id'] in _his_clips(it): return False
     was = _clip(shot['clip_id']) or {}
     want = _words(was.get('desc'), was.get('tags'), shot.get('what'))
     used |= {s['clip_id'] for s in it['plan']['shots']}
@@ -930,6 +957,9 @@ def _replace_frozen(it, ep, shot, count, used):
         print(f"Shot at {shot['t0']}s: {shot['clip_id']} has too little movement, replaced with {c['id']}", flush=True)
         for key in FRAMING: shot.pop(key, None)
         shot.update(clip_id=c['id'], start=round(st, 3))
+        if (it.get('request') or {}).get('footage_ids'):   # engine_plan wants the plan and this list to name the same clips
+            it['request'] = {**it['request'], 'footage_fixed': sorted(_his_clips(it)),
+                             'footage_ids': list(dict.fromkeys(s['clip_id'] for s in it['plan']['shots']))}
         used.add(c['id'])
         return True
     return False
@@ -979,28 +1009,39 @@ def _repair_moments(it, ep, check, attempt, tried, used):
 
 
 def checked_base(it, ep, version, relook):
-    """Bound retries. Only the matching base and its current version can pass."""
+    """Bound retries. A broken timeline (lost shots, cuts or frames) never passes. A shot that still stands still, or a cut
+    between two look-alike shots, does after every repair: the attempt with the fewest of them is delivered with its check, and
+    the app says where to pick another clip. Failing the whole reel over it left him with nothing (2026-12-22)."""
     plan = it['plan']
     locked = timing.reference_locked(it) or (
         not it.get('custom_timing') and not plan.get('narration')
         and plan.get('template') != 'talkinghead' and not any(s.get('sync') for s in ep['shots'])
         and (not it.get('edited') or plan.get('beat_v')))
-    tried, used = {}, set()
-    for attempt in range(4):
-        base = ensure_base(it['id'], ep)
-        path = base
+    tried, used, best = {}, set(), None
+    faults = lambda c: c['hitches'] + 3 * len(c['unseen'])
+    def measured(ep):
+        base = path = ensure_base(it['id'], ep)
         if (ep.get('effect') or {}).get('kind') == 'silhouette':
             path = os.path.join(os.path.dirname(base), 'cut-' + os.path.basename(base)[5:])
-        check = diag.measure(path, it, ep, version)
+        return base, diag.measure(path, it, ep, version)
+    for attempt in range(4):
+        base, check = measured(ep)
         if check['ok']: break
         if any(reason in check['bad'] for reason in ('shots dropped', 'example cuts missing', 'frame count')):
             raise RuntimeError('The render did not preserve the timeline. Check shot lengths and retry.')
         # Custom timelines can deliberately split a continuous clip. Report
         # their measurements without moving the editor's chosen in-points.
         if not locked: break
-        if relook or attempt == 3 or not _repair_moments(it, ep, check, attempt+1, tried, used):
-            where = sorted(check['unseen'] + check['hitch_at'])[0]
-            raise RuntimeError(f'Could not verify the cut or movement at {where:.2f}s. Choose another clip or moment there.')
+        if relook: break
+        if best is None or faults(check) < best[0]:
+            best = (faults(check), copy.deepcopy(plan['shots']), it.get('request'))
+        if attempt == 3 or not _repair_moments(it, ep, check, attempt+1, tried, used):
+            if faults(check) > best[0]:   # an earlier attempt was better
+                plan['shots'], it['request'] = best[1], best[2]
+                ep = engine_plan(it); base, check = measured(ep)
+            print(f"Delivered with {check['hitches']} still frames, {len(check['unseen'])} unseen cuts: no better clip or moment", flush=True)
+            log(it['id'], 'One shot may stand still: pick another clip there in the editor')
+            break
         log(it['id'], 'Repairing a cut or repeated frames and checking again')
         ep = engine_plan(it)
     return ep, base, check
@@ -1138,6 +1179,9 @@ def do_render(item_id, relook=False, beat_prefix=None, **_):
                             traceback.print_exc(); L('Media archive incomplete; local export retained')
         # Publish only after archiving to avoid racing downloads or user deletion.
         verified = dict(plan=it['plan'], check=check, timing_v=2) if it['kind'] == 'reel' else {}
+        clips = (it.get('request') or {}).get('footage_ids')
+        if verified and clips:   # a repair may have swapped one of Cue's clips
+            verified['request'] = {**(db.get('items', item_id).get('request') or {}), 'footage_ids': clips, **({'footage_fixed': it['request']['footage_fixed']} if 'footage_fixed' in it['request'] else {})}
         db.update('items', item_id, status='ready', pending=None, version=v, outputs=out, engine=ep, error=None, look=lk, **verified)
         L('Ready')
         if it['kind'] == 'reel':
@@ -1156,6 +1200,11 @@ def do_revise(item_id, feedback='', **_):
         if old.get('template') == 'talkinghead':   # the cuts follow his voice: only caption words and the caption may change
             nb = p.get('blocks') or []; ob = old.get('blocks') or []
             blocks = [dict(o, lines=n.get('lines') or o.get('lines')) for o, n in zip(ob, nb)] if len(nb) == len(ob) else ob
+            st = (old.get('th') or {}).get('style')
+            for o, n in zip(ob, blocks):   # rows of different size: new words are laid out again, large and small
+                if st and n['lines'] != o.get('lines'):
+                    from . import talkstyle
+                    n.pop('ls', None); n.pop('size', None); talkstyle.style_blocks([n], st)
             p = {**old, 'blocks': blocks, **{k: p[k] for k in ('caption', 'hashtags', 'title') if p.get(k)}}
         if old.get('narration'):
             # Keep the existing spoken script and its timings; only replace visual choices with the same shot count.

@@ -9,10 +9,11 @@ What it does, all on his own footage (nothing is generated):
 - The shots of him get a talking-head finish in render (sync shots, face-centred light falloff, light denoise and sharpening).
 
 The plan is an ordinary reel plan (shots + blocks), so the editor, the look and the finish pass work as for every reel.
-plan['th'] keeps what the sound needs: the clip and the source runs in order."""
+plan['th'] keeps what the sound needs: the clip and the source runs in order. An editing style (talkstyle.py) can make the words
+that matter large, add pictures above his head and put sound effects under his voice."""
 import json, os, subprocess, traceback
 import numpy as np, cv2
-from . import ai, config, db, planner
+from . import ai, config, db, planner, talkstyle
 from .engine import render, safezone
 
 TH_V = 2   # v2: captions low on a close-up (were over his mouth), skin-first grade
@@ -49,11 +50,15 @@ def audio_for(item_id, p):
     snd = c.get('audio')
     if not snd or not os.path.exists(snd) or not th.get('runs'): return None
     import hashlib
-    key = hashlib.sha1(json.dumps([th['runs'], TH_V]).encode()).hexdigest()[:10]
+    evs = talkstyle.events(p)
+    key = hashlib.sha1(json.dumps([th['runs'], TH_V] + ([evs, talkstyle.STYLE_V] if evs else [])).encode()).hexdigest()[:10]
     folder = os.path.join(config.OUT, item_id); os.makedirs(folder, exist_ok=True)
     out = os.path.join(folder, f'voice-{key}.m4a')
     if not os.path.exists(out):
         build_audio(snd, th['runs'], out)
+        if evs:
+            try: talkstyle.mix(out, evs, out)
+            except Exception: traceback.print_exc()   # his voice is what counts: the reel goes on without effects
         for f in os.listdir(folder):
             if f.startswith('voice-') and f != os.path.basename(out):
                 try: os.remove(os.path.join(folder, f))
@@ -111,7 +116,7 @@ Return ONE JSON object:
 - title: 2-5 words. caption + max 3 hashtags in his voice (rules below), about what he says, not a transcript.
 """
 
-def _ask(b, words, lib, note):
+def _ask(b, words, lib, note, style=None, images=False, pics=()):
     who = ' '.join(x for x in ((b.get('name') or '').strip(), (b.get('ig_handle') or '').strip()) if x)
     lines = []
     for i, w in enumerate(words):
@@ -120,10 +125,14 @@ def _ask(b, words, lib, note):
     libtxt = '\n'.join(f'- {c["id"]}: {c.get("desc", "")[:160]} (tags: {", ".join(c.get("tags") or [])[:100]}; {c.get("dur")}s)' for c in lib[:60]) or '(none)'
     parts = [f'WORDS:\n' + '\n'.join(lines), f'LIBRARY VIDEOS FOR B-ROLL:\n{libtxt}']
     if who: parts.append(f'HIS NAME / HANDLE (spell it exactly like this when he says it): {who}. The app is called Postmade.')
+    if images:
+        pictxt = '\n'.join(f'- {c["id"]}: {c.get("type")}, {c.get("desc", "")[:140]} (tags: {", ".join(c.get("tags") or [])[:80]})' for c in pics) or '(none)'
+        parts.append(f'PICTURES FOR POP-UPS:\n{pictxt}')
     if note: parts.append(f'NOTE FROM RAOUL: {note}')
     from . import strategy
     parts.append(strategy.label_instruction(b))
-    return ai.claude_json(EDIT + '\n' + planner.writer(b), parts, max_tokens=8000)
+    edit = EDIT + ('\n' + talkstyle.prompt(style, images) + '\n' if style else '')
+    return ai.claude_json(edit + '\n' + planner.writer(b), parts, max_tokens=8000)
 
 def _ranges(xs, n):
     out = set()
@@ -134,12 +143,16 @@ def _ranges(xs, n):
         except (TypeError, ValueError, IndexError): pass
     return out
 
-def make_plan(b, clip, words, note='', log=print, caption_style=None):
-    """Reel plan from the clip (library record) and Whisper's words."""
+def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None, images=False, sounds=False):
+    """Reel plan from the clip (library record) and Whisper's words. style: a talkstyle dict, or None for the calm captions."""
     f = clip['file']; dur = float(clip.get('dur') or media_dur(f)); n = len(words)
     fps = render.native_fps(f) or 30
-    lib = [c for c in planner.catalog() if c.get('type') != 'photo' and c['id'] != clip['id'] and c.get('dur', 0) >= 1.5]
-    try: e = _ask(b, words, lib, note)
+    everything = planner.catalog()
+    lib = [c for c in everything if c.get('type') != 'photo' and c['id'] != clip['id'] and c.get('dur', 0) >= 1.5]
+    images = bool(style and images and style['images'] > 0); pics = talkstyle.pictures(everything, clip['id']) if images else []
+    gap = style['gap'] if style else GAP
+    punch, emph_z = talkstyle.PUNCH[style['punch']] if style else (PUNCH, EMPH)
+    try: e = _ask(b, words, lib, note, style, images, pics)
     except Exception as ex: traceback.print_exc(); log(f'Montage-advies mislukt, ik knip alleen de stiltes: {str(ex)[:120]}'); e = {}
     cinema = caption_style in render.CAPTION_STYLES
     drop = _ranges(e.get('drop'), n)
@@ -150,7 +163,7 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None):
     # runs of kept words without a long pause or a cut-out word in between
     runs = []; cur = [keep[0]]
     for i in keep[1:]:
-        if i == cur[-1] + 1 and words[i]['s'] - words[cur[-1]]['e'] <= GAP: cur.append(i)
+        if i == cur[-1] + 1 and words[i]['s'] - words[cur[-1]]['e'] <= gap: cur.append(i)
         else: runs.append(cur); cur = [i]
     runs.append(cur)
     src = []
@@ -179,9 +192,9 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None):
         c = min(T + [total], key=lambda y: abs(y - x))
         return c if abs(c - x) <= tol else x
     # punch-ins on stressed words, b-roll over the words it covers (reel time)
-    emph = []
+    emph = []; zooms = emph_z > 1.0   # a style without zooms has no punch-ins either
     for i in sorted({int(x) for x in (e.get('emph') or []) if str(x).lstrip('-').isdigit()}):
-        if i in run_of and i > 0:
+        if zooms and i in run_of and i > 0:
             ri = run_of[i]; t0 = at(i); t1 = snap(min(T[ri] + src[ri][1] - src[ri][0], at(i, 'e') + 1.0))
             if t1 - t0 >= 0.4 and (not emph or t0 >= emph[-1][1] + 1.5): emph.append((t0, t1))
     if cinema: emph = []  # calmer, footage-led cuts instead of digital punch-ins
@@ -200,6 +213,24 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None):
         st = max(0.0, min(st, float(c.get('dur') or 0) - (t1 - t0) - 0.2))
         broll.append((t0, t1, cid, st)); used.add(cid)
 
+    pop, calm = [], set()   # pop-up pictures, kept by the moment in his speech; the stretch they are in stays wide, so there is room above his head
+    if images:
+        room = max(1, round(style['images'] * total / 60)); ok = {c['id']: c for c in pics}; end = -9.0
+        for x in sorted((x for x in e.get('images') or [] if isinstance(x, dict)), key=lambda x: str(x.get('a')).zfill(6)):
+            try: a, b2 = int(x['a']), int(x['b'])
+            except (KeyError, TypeError, ValueError): continue
+            ids = [i for i in dict.fromkeys(str(i) for i in (x.get('clip_ids') if isinstance(x.get('clip_ids'), list) else [])) if i in ok and i not in used][:style['cards']]
+            if not ids or a not in run_of or b2 not in run_of or b2 < a or len(pop) >= room: continue
+            t0 = at(a); t1 = min(total, max(at(b2, 'e') + 0.3, t0 + 1.3), t0 + 3.2)
+            if t0 < end + 0.8 or t1 - t0 < 0.6 or any(t0 < u1 and t1 > u0 for u0, u1, _, _ in broll): continue
+            items = []
+            for i in ids:
+                c = ok[i]; best = next((s for s in c.get('good') or []), None)
+                items.append({'clip_id': i, 't': 0.0 if c.get('type') == 'photo' or not best else round((float(best[0]) + float(best[1])) / 2, 2)})
+            pop.append({'at': round(src[run_of[a]][0] + t0 - T[run_of[a]], 3), 'd': round(t1 - t0, 3), 'items': items}); used.update(ids); end = t1
+            calm |= {ri for ri, t in enumerate(T) if t < t1 and t + src[ri][1] - src[ri][0] > t0}
+            emph = [m for m in emph if m[1] <= t0 or m[0] >= t1]
+
     # shots: cut the timeline at every run edge, punch-in and b-roll edge
     edges = sorted({0.0, total} | set(T) | {x for e2 in emph for x in e2} | {x for b3 in broll for x in b3[:2]})
     edges = [round(x, 4) for x in edges if 0 <= x <= total]
@@ -214,9 +245,11 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None):
             sh = {'clip_id': br[2], 'start': round(br[3] + (t0 - br[0]), 3), 't0': t0, 't1': t1, 'broll': True, 'vo': [vo]}
             if shots and shots[-1].get('broll') and shots[-1]['clip_id'] == br[2]: shots[-1]['t1'] = t1; shots[-1]['vo'].append(vo); continue
         else:
-            z = 1.0 if cinema else EMPH if any(a <= m < b2 for a, b2 in emph) else (PUNCH if ri % 2 else 1.0)
+            hit = any(a <= m < b2 for a, b2 in emph)
+            z = 1.0 if cinema else emph_z if hit else (punch if ri % 2 and ri not in calm else 1.0)
             fr, fpos = frame_for(f, face, z0 * z)
             sh = {'clip_id': clip['id'], 'start': vo[0], 't0': t0, 't1': t1, 'sync': True, 'th': list(fpos), **fr}
+            if hit and style: sh['emph'] = True
             prev = shots[-1] if shots else None
             if prev and prev.get('sync') and prev.get('sc') == sh['sc'] and abs(prev['start'] + (prev['t1'] - prev['t0']) - sh['start']) < 0.002:
                 prev['t1'] = t1; prev['vo'] = [[prev['start'], round(t1 - prev['t0'], 4)]]; continue
@@ -252,7 +285,10 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None):
         if caption_style == 'cinematic-film':
             for sh in shots: sh.update(fit='fill', sc=1.0, px=0.5, py=0.5)
     size = 96 if caption_style == 'cinematic-bold' else 48 if caption_style == 'cinematic-film' else 64   # caption pixels at 1080w
-    y = 0.5 if caption_style == 'cinematic-film' else caption_y(f, shots, size)
+    if style and not cinema:
+        tall = talkstyle.style_blocks(blocks, style)
+        y = caption_y(f, shots, size, tall, style['y'])
+    else: y = 0.5 if caption_style == 'cinematic-film' else caption_y(f, shots, size)
     for bl in blocks:
         bl['y'] = y
         if cinema: bl['size'] = size
@@ -261,6 +297,11 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None):
          'pillar': e.get('pillar'), 'title': e.get('title') or 'Talking head', 'caption': e.get('caption', ''), 'hashtags': e.get('hashtags') or [],
          'th': {'v': TH_V, 'clip_id': clip['id'], 'runs': runs_of(shots), 'face': face, 'dropped': sorted(drop)}}
     if cinema: p['caption_style'] = caption_style
+    if style:
+        p['th'].update(style=style, images=images, sounds=bool(sounds), pops=pop)
+        if images:
+            seen = len(talkstyle.place(p, f))
+            log(f'{seen} pop-up pictures' + (f', {len(pop) - seen} left out: too little room above your head' if seen < len(pop) else '') if pop else 'No picture in your library fits what you say')
     log(f'Talking head: {len(words)} woorden, {len(drop)} eruit, {len(runs)} stukken, {len(emph)} punch-ins, {len(broll)} b-roll, {total:.1f}s van {dur:.1f}s')
     return p
 
@@ -326,6 +367,7 @@ def after_edit(old, shots):
         ln = float(s['t1']) - float(s['t0']); o = prev.get(i) or {}
         if s['clip_id'] == th_id:
             s['sync'] = True; s['th'] = o.get('th') or [0.5, FACE_Y]; s['vo'] = [[float(s['start']), round(ln, 4)]]
+            if o.get('emph') and o.get('clip_id') == s['clip_id']: s['emph'] = True
         else:
             vo = [list(x) for x in (o.get('vo') or [])] if o.get('clip_id') == s['clip_id'] else []
             if not vo: vo = [[end if end is not None else 0.0, ln]]
@@ -339,22 +381,23 @@ def after_edit(old, shots):
         end = s['vo'][-1][0] + s['vo'][-1][1]
     return runs_of(shots)
 
-def caption_y(clip, shots, size):
+def caption_y(clip, shots, size, tall=None, want=None):
     """One height for every caption (jumping captions are tiring to read): centred, or the smallest step off his face.
-    A close-up fills the frame with his face: then low, over his chin and chest (never over his mouth, 2026-12-15)."""
+    A close-up fills the frame with his face: then low, over his chin and chest (never over his mouth, 2026-12-15).
+    tall: height of the tallest caption when rows differ in size. want: the height an example uses, taken when his face leaves it free."""
     face = None
     for s in [x for x in shots if x.get('sync')][:6]:
         es = {'clip': clip, 'start': s['start'], 't0': s['t0'], 't1': s['t1'], **{k: s[k] for k in ('fit', 'sc', 'px', 'py') if k in s}}
         try: c = render._shot_faces(es, W, H)
         except Exception: traceback.print_exc(); continue
         face = c if face is None else np.maximum(face, c)
-    if face is None: return 0.62
-    tw, th = W * 0.7, size * 1.3 * 2
+    if face is None: return want or 0.62
+    tw, th = W * 0.7, tall or size * 1.3 * 2
     rows = (face[:, int((W - tw) / 2):int((W + tw) / 2)] >= 10).any(1)
-    for yc in [0.5] + [round(0.5 + d, 2) for d in np.arange(0.01, 0.29, 0.01)] + [round(0.5 - d, 2) for d in np.arange(0.01, 0.26, 0.01)]:
+    for yc in ([want] if want else []) + [0.5] + [round(0.5 + d, 2) for d in np.arange(0.01, 0.29, 0.01)] + [round(0.5 - d, 2) for d in np.arange(0.01, 0.26, 0.01)]:
         a, b2 = int(yc * H - th / 2 - 40), int(yc * H + th / 2 + 40)
         if a >= 0 and b2 <= H and not rows[a:b2].any(): return yc
-    return 0.76
+    return 0.76 if not tall else round(min(0.76, 0.84 - tall / 2 / H), 3)   # a tall caption stays above Instagram's own text
 
 def media_dur(f):
     r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', f], capture_output=True, text=True)
