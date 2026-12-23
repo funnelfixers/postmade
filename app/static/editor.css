@@ -261,5 +261,10 @@ body.editing #sndSheet{z-index:12!important}
 /* Text previews use the same role-aware rasterizer as exported videos. */
 .brand-typography .ed-blk .fxw,.brand-typography .ed-blk .fxw .lime{color:transparent!important;text-shadow:none!important}
 .brand-typography .ed-blk{line-height:var(--brand-line-height,1)}
+.brand-tracking .ed-blk:not(.tp),.brand-tracking .ed-texted textarea{letter-spacing:var(--brand-letter-spacing)!important}
+.brand-tracking .ed-frame.cinematic-bold .ed-blk,.brand-tracking .ed-frame.cinematic-film .ed-blk{letter-spacing:0!important}
+#typographyControls .tyrow{display:flex;justify-content:space-between}
+#typographyControls output{font-variant-numeric:tabular-nums;color:var(--text)}
+#typographyControls input[type=range]{width:100%;min-height:40px}
 #typographyControls select{width:100%;min-width:0}
 #typographyControls input[type=color]{width:48px;height:40px;padding:2px;flex-shrink:0;margin-left:12px;cursor:pointer}
