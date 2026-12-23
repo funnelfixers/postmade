@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
-from app import ai, caption, config, db, jobs, main, memory
+from app import ai, caption, config, db, jobs, main, memory, planner, story, viral, voice
 
 SCREEN = '2027 is the year you go all in.'
 TOLD = 'Gisteren om 4 uur klapte ik mijn laptop dicht omdat mijn dochter vroeg of ik nu eindelijk klaar was.'
@@ -36,6 +36,19 @@ class Write(unittest.TestCase):
         self.assertEqual(p['caption'], GOOD); self.assertIn('open the same way', m.call_args[0][1][-2]); self.assertIn('printed on a mug', m.call_args[0][1][-2])
         for second in (ans(ev='never said by him'), ai.AIError('down')):   # a worse or missing second version: the good draft stays
             p, s, _ = self.go(ans(), second); self.assertEqual((p['caption'], s['core']), (GOOD, 'She asked if he was done.'))
+
+    def test_and_then_chain_goes_back(self):
+        beats = lambda *l: [{'link': x, 'beat': 'b'} for x in l]
+        _, _, m = self.go(ans(beats=beats('start', 'then', 'then')), ans(beats=beats('start', 'but', 'so')))
+        self.assertIn('only follow each other', m.call_args[0][1][-2])
+        self.assertFalse(story.loose(beats('start', 'but', 'then'))); self.assertFalse(story.loose(None)); self.assertFalse(story.loose(['x']))
+
+    def test_story_reaches_screen_text_and_scripts(self):
+        for call in (lambda: planner.concept({}, 'idea'), lambda: voice.polish({'voice': 'plain'}, 'reel', plan(), 'x')):
+            with patch.object(ai, 'claude_json', return_value={}) as m: call()
+            self.assertIn('HOW TO BUILD THE STORY', m.call_args[0][0])
+        with patch.object(ai, 'claude_json', return_value={'script': 'Hi.'}) as m: viral.generate_script({}, {}, 'x')
+        self.assertIn('out loud to one friend', m.call_args[0][0])
 
     def test_voice_is_how_he_talks(self):
         for extra, text in (({}, 'eigen woorden ' * 10), ({'session': {'hook': 'x'}}, 'geschreven door Postmade ' * 10)):

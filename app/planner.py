@@ -2,7 +2,7 @@
 import json, os
 from . import ai, config, copycheck, db, knowledge, media, memory, results, voice
 from .engine import look
-from . import brand_dna, strategy, footage, reel_style
+from . import brand_dna, strategy, footage, reel_style, story
 
 RULES = """WRITING RULES (strict):
 - Write every word of the post (on-screen text, caption, hashtags) in the BRAND LANGUAGE, also when the request, his notes or his example posts are in Dutch. Only another language if the request asks for it. Text that must stay word for word keeps its own language.
@@ -237,7 +237,7 @@ def analyze_reference(ref, folder):
 
 # ---------- concepts & plans ----------
 def concept(brand, text):
-    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + writer(brand, text), [
+    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + writer(brand, text) + '\n\n' + story.SCREEN, [
         f'BRAINDUMP:\n{text}',
         'Return {"title": short working title, "format": "reel|carousel", "role": "SHOW|TEACH|TELL", "hook": on-screen hook, '
         '"idea": 2-3 sentences, "texts": [on-screen lines in order, with one *lime* span each], "shots": [what footage to use or shoot], '
@@ -264,7 +264,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
             'unless the request asks for other text: then write that text in Raoul\'s voice, same length and line breaks. '
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
-           ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + HOUSE + '\n' + cinematic_selection())
+           ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + story.SCREEN + '\n' + HOUSE + '\n' + cinematic_selection())
     sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand, request)
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})

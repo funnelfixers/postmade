@@ -3,7 +3,7 @@ and the reason behind it; sometimes one moment that happened. It is written last
 The writer has to quote the words of his that the story rests on, and the quote is looked up here. When his why is nowhere to be found it
 writes one or two plain lines, never a made-up story, and asks him (answered under the caption, see main.caption_story)."""
 import json, re
-from . import ai, config, copycheck, db, knowledge, memory, voice
+from . import ai, config, copycheck, db, knowledge, memory, story, voice
 
 GUIDE = """You write the caption under one Instagram post by Raoul. The on-screen text is finished; you only write the caption.
 
@@ -58,10 +58,11 @@ TELLS = """- Fragments and one-line paragraphs for drama ("By choice.", "Every s
 - A dream, lesson or invitation for the reader that he did not give.
 - A question at the end that would fit under any post."""
 
-RETURN = ('Return {"core": what the post is about for him in one plain English sentence (the choice and the why, or the moment), or "", "evidence": the words '
+RETURN = ('Return {"angle": the angle you chose in a few words, "beats": [{"link": "start|but|so|because|then", "beat": what is told, in a few words}] (the build-up, decided '
+          'before the caption; [] without a core), "core": what the post is about for him in one plain English sentence (the choice and the why, or the moment), or "", "evidence": the words '
           'of his it rests on, copied exactly in the original language (one unbroken piece of 4-25 words), or "", "caption": "...", '
           '"hashtags": ["#..", max 3, never inside the caption], "question": one short English question, always filled in, for the part of the core he '
-          'has not told yet, mostly the why behind the choice in THIS post (name the subject of the on-screen text; do not ask what happened today)}')
+          'has not told yet, the why behind the choice in THIS post, or what stood against it (name the subject of the on-screen text; do not ask what happened today)}')
 
 MAX_TOLD = 6000
 
@@ -130,7 +131,7 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
     screen = '\n'.join(' '.join(t).replace('*', '') for t in voice.texts_of(kind, plan))
     told = (told or '').strip()[:MAX_TOLD]
     source = sources(brand, request, told) + '\n' + note; own = voice.own_words(brand, request + '\n' + told)
-    sysp = '\n\n'.join(x for x in [GUIDE, voice.voice_text(brand), brand_text(brand, knowledge_query=f'{told} {request} {screen}'),
+    sysp = '\n\n'.join(x for x in [GUIDE, story.ARC, voice.voice_text(brand), brand_text(brand, knowledge_query=f'{told} {request} {screen}'),
         'LANGUAGE: write the caption in the BRAND LANGUAGE, also when his words are Dutch: translate what people said naturally. '
         'Max 3 hashtags, prefer his own. No em dashes, no hype, no guru tone, no lists of three for rhythm.\n' + copycheck.avoid_text()] if x)
     parts = [f'ON-SCREEN TEXT (final):\n{screen or "-"}', f'REQUEST (his words, may be Dutch):\n{request or "-"}',
@@ -164,4 +165,5 @@ def _made_up(bad): return any(b.startswith(('"evidence"', 'numbers', 'the captio
 def _check(r, screen, source, own):
     """Normalises the answer in place and lists what is wrong with it."""
     r['caption'] = copycheck.clean(str(r.get('caption') or '')).strip(); r['evidence'] = str(r.get('evidence') or '').strip()
-    return problems(r['caption'], r['evidence'], screen, source, own)
+    return problems(r['caption'], r['evidence'], screen, source, own) + (
+        ['the beats only follow each other with "then": find what is against it or what leads to what, or cut beats'] if r['evidence'] and story.loose(r.get('beats')) else [])
