@@ -181,7 +181,7 @@ def fit_plan(p, narration, style):
     for i,s in enumerate(shots):
         s['t0']=round(float(s['t0'])*dur/old,3)
         s['t1']=dur if i==len(shots)-1 else round(float(s['t1'])*dur/old,3)
-    p['dur']=dur; p['shots']=shots; p['blocks']=blocks(narration,style)
+    p['dur']=dur; p['shots']=shots; p['blocks']=[dict(b) for b in narration['blocks']] if narration.get('blocks') else blocks(narration,style)
     p['narration']={k:narration[k] for k in ('voice','text','file','dur')}
     return p
 

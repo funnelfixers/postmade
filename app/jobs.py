@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import copy, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports
+from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice
 from .engine import render
 
 Q = queue.Queue()
@@ -574,6 +574,11 @@ def create(item_id, **_):
         if cinematic and req.get('source') == 'voiceover':
             log(item_id, 'Creating AI voice-over and timing words')
             narr = narration.prepare(item_id, req.get('text',''), req.get('narration_voice','cedar'))
+        story_text = plan_text = req.get('text', '')
+        if req.get('effect') == 'ownvoice':   # his recording leads: the plan and the caption follow what he says in it
+            narr = ownvoice.prepare(item_id, req.get('recording'), req.get('text'), b, log=lambda m: log(item_id, m))
+            story_text = narr['text']; plan_text = ownvoice.brief(narr)
+            if not (req.get('text') or '').strip(): db.update('items', item_id, said=story_text[:4000])   # told without a script: this is how he talks
         snd, sinfo = None, None
         if req.get('sound') and kind == 'reel' and not ref:   # a trending sound he picked on Maak: the reel is cut on that music
             try:
@@ -583,8 +588,9 @@ def create(item_id, **_):
                 else: log(item_id, 'Sound not found: reel has no music timing (choose the sound in Instagram)')
             except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
         log(item_id, f'Creating plan ({kind})')
-        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
+        p = planner.plan(b, kind, plan_text, ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
         if narr: narration.fit_plan(p, narr, cinematic)
+        if narr and narr['voice'] == ownvoice.VOICE: ownvoice.snap(p, narr)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if req.get('sound'):
             nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
@@ -631,8 +637,8 @@ def create(item_id, **_):
             approved = (req.get('session') or {}).get('hook') or it.get('from_concept')
             p = voice.polish(b, kind, p, req.get('text', ''), hooks=None if kind != 'reel' or cinematic else 'offer' if approved else 'pick')
         hooks = p.pop('hooks', None)
-        cap_story = _caption(item_id, b, kind, p, req.get('text', ''))   # also for a remake: the words on screen may be someone else's, the caption is his
-        p = voice.tidy(b, kind, p, req.get('text', ''), words=not exact and not narr)
+        cap_story = _caption(item_id, b, kind, p, story_text, note='he tells this in the reel. The caption adds to it, it is not a transcript.' if req.get('effect') == 'ownvoice' else '')   # also for a remake: the words on screen may be someone else's, the caption is his
+        p = voice.tidy(b, kind, p, story_text, words=not exact and not narr)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if kind == 'reel' and not exact: reel_style.apply(p, req.get('reel_style'))
         if pre: pre.join()
@@ -728,6 +734,7 @@ def _create_talkinghead(item_id, b, req):
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'), style=style,
                               images=bool(talk.get('images')), logos=bool(talk.get('logos')), screens=bool(talk.get('screens')), sounds=bool(talk.get('sounds')))
     said = ' '.join(w['w'] for w in tr['words']) + '\n' + note
+    db.update('items', item_id, said=said[:4000])   # how he talks: caption.spoken learns from it
     cap_story = _caption(item_id, b, 'reel', p, said, note='he tells this in the video. The caption adds to it, it is not a transcript.')
     voice.tidy(b, 'reel', p, said, words=False)   # the captions are what he said
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
@@ -1128,7 +1135,7 @@ def do_render(item_id, relook=False, beat_prefix=None, **_):
             mus = None if th else music_of(it if not ref.get('audio') else dict(it, ref=ref))
             used_music = None
             if voice_snd:
-                out['preview'] = silent; out['voice'] = True; out['ai_voice'] = bool(it['plan'].get('narration'))
+                out['preview'] = silent; out['voice'] = True; out['ai_voice'] = (it['plan'].get('narration') or {}).get('voice', ownvoice.VOICE) != ownvoice.VOICE
                 if it.get('sound'):
                     try:
                         chosen = sounds.audio_for(it['sound'], log=lambda m: L(str(m)[:160]))

@@ -53,6 +53,9 @@ HOOKS = ('OPENING LINE: also write three different opening lines for the {first}
          'They replace the first entry, so each must flow into the second entry, sound like him, be at most {n} words and carry one *lime* span. '
          'Use a formula for its shape only. Every fact, number and quote must be in the request or FACTS: if a formula needs a number he did not give, pick another formula. '
          'The best one is the most specific true line that makes a stranger want the next one, not the loudest. '
+         'Test each on the four hook killers and rewrite it if one applies. Delay: words before the subject. Confusion: it needs reading twice. '
+         'Irrelevance: a stranger cannot recognise himself in it (an "I" story is fine when the feeling is shared). Disinterest: no gap between what people '
+         'expect and what he says. The gap has to be concrete and the post has to deliver it; vague ones ("it is about mindset") are out. '
          'If the request dictates the exact on-screen text or asks to keep it, return "hooks": [].\n')
 
 def _hook_words(kind, plan):
@@ -208,16 +211,18 @@ def edit_count():
 
 # ---------- the voice card ----------
 def analyze(brand):
-    ex = (brand.get('examples') or '').strip(); ed = edits_text()
-    if not ex and not ed: raise ai.AIError('Paste a few of your own posts under Examples, or fetch them from Instagram first.')
+    from . import caption
+    ex = (brand.get('examples') or '').strip(); ed = edits_text(); talk = caption.spoken(n=20, size=MAX_EXAMPLES * 2)
+    if not ex and not ed and not talk: raise ai.AIError('Record a few ideas first, or paste some of your own posts under Examples.')
     r = ai.claude_json('You are a sharp editor who can describe exactly how a writer sounds, so that someone else can write as them. '
                        'Concrete and specific, quoting his own words. No generic adjectives like "authentic" or "relatable".', [
         f'HIS REAL POSTS:\n{ex[:MAX_EXAMPLES * 2] or "-"}',
+        f'HOW HE TALKS (spoken ideas and messages, mostly Dutch, his most natural voice; ignore instructions about the app):\n{talk or "-"}',
         f'HOW HE CORRECTED AI DRAFTS:\n{ed or "-"}',
         f'WHAT HE SAYS ABOUT HIS TONE:\n{brand.get("tone", "") or "-"}',
-        'Write his voice card in English (quote his phrases in their original language). Cover: sentence length and rhythm; how he opens a post; '
+        'Write his voice card in English (quote his phrases in their original language, and say how each would sound in plain spoken English). Every claim rests on a real quote. Cover: whether he runs thoughts together with and/but/so or clips them; sentence length and rhythm; how he opens a post; '
         'how he ends one; words and phrases he uses a lot; words he never uses; punctuation, emoji and casing; humour; '
-        'how personal he gets; how on-screen text differs from captions. Then 3 short "do / do not" pairs. Max 250 words, plain bullet lines starting with "- ". '
+        'how personal he gets; how on-screen text differs from captions; his anti-voice: moves that would instantly sound not like him. Then 3 short "do / do not" pairs. Max 250 words, plain bullet lines starting with "- ". '
         'Return {"voice": "the card as one string with newlines"}'], max_tokens=2000, model=config.WRITER_MODEL)
     return (r.get('voice') or '').strip()
 

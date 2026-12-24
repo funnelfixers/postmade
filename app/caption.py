@@ -46,7 +46,7 @@ missed two years of dinners because of it. I'll lose the afternoon trade this wa
 Somebody explaining a decision. Nothing in it is trying to sound good."""
 
 # What readers recognise as AI, from two open skills (both MIT, reworded and cut to what matters in a caption):
-# github.com/blader/humanizer and github.com/hardikpandya/stop-slop. Both work with a second look at the finished text, and so does write().
+# github.com/blader/humanizer and github.com/hardikpandya/stop-slop, next to the full anti-ai-writing skill. All work with a second look at the finished text, and so does write().
 TELLS = """- Fragments and one-line paragraphs for drama ("By choice.", "Every single day.").
 - Several sentences or clauses that open the same way ("I want... I want... I want...").
 - Groups of three for rhythm. Two is fine, one is often better.
@@ -62,7 +62,7 @@ RETURN = ('Return {"angle": the angle you chose in a few words, "beats": [{"link
           'before the caption; [] without a core), "core": what the post is about for him in one plain English sentence (the choice and the why, or the moment), or "", "evidence": the words '
           'of his it rests on, copied exactly in the original language (one unbroken piece of 4-25 words), or "", "caption": "...", '
           '"hashtags": ["#..", max 3, never inside the caption], "question": one short English question, always filled in, for the part of the core he '
-          'has not told yet, the why behind the choice in THIS post, or what stood against it (name the subject of the on-screen text; do not ask what happened today)}')
+          'has not told yet, the why behind the choice in THIS post, or what stood against it (on the specificity ladder: the one lived detail that would lift this caption most; name the subject of the on-screen text; do not ask what happened today)}')
 
 MAX_TOLD = 6000
 
@@ -105,8 +105,8 @@ def spoken(skip=None, n=8, size=3500):
     for i in db.all('items'):
         if i['id'] == skip: continue
         r = i.get('request') or {}
-        ours = r.get('session') or r.get('posh') or r.get('source') == 'voiceover' or i.get('from_concept')
-        out += [(i.get('created') or 0, t) for t in [i.get('told') or '', '' if ours else r.get('text') or '']]
+        ours = r.get('session') or r.get('posh') or r.get('source') in ('voiceover', 'recording') or i.get('from_concept')
+        out += [(i.get('created') or 0, t) for t in [i.get('told') or '', i.get('said') or '', '' if ours else r.get('text') or '']]
     for t in db.all(posh.COLLECTION):   # what he says to Cue
         out += [(t.get('created') or 0, m.get('text') or '') for m in t.get('messages') or [] if m.get('role') == 'user']
     texts = [t.strip()[:900] for _, t in sorted(out, key=lambda x: x[0], reverse=True) if len(t.split()) >= 15]
@@ -131,7 +131,7 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
     screen = '\n'.join(' '.join(t).replace('*', '') for t in voice.texts_of(kind, plan))
     told = (told or '').strip()[:MAX_TOLD]
     source = sources(brand, request, told) + '\n' + note; own = voice.own_words(brand, request + '\n' + told)
-    sysp = '\n\n'.join(x for x in [GUIDE, story.ARC, voice.voice_text(brand), brand_text(brand, knowledge_query=f'{told} {request} {screen}'),
+    sysp = '\n\n'.join(x for x in [GUIDE, story.HOUSE, story.skill('storytelling'), voice.voice_text(brand), brand_text(brand, knowledge_query=f'{told} {request} {screen}'),
         'LANGUAGE: write the caption in the BRAND LANGUAGE, also when his words are Dutch: translate what people said naturally. '
         'Max 3 hashtags, prefer his own. No em dashes, no hype, no guru tone, no lists of three for rhythm.\n' + copycheck.avoid_text()] if x)
     parts = [f'ON-SCREEN TEXT (final):\n{screen or "-"}', f'REQUEST (his words, may be Dutch):\n{request or "-"}',
@@ -144,7 +144,8 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
         bad = _check(r, screen, source, own)
         try:   # always a second look at the finished text: what still sounds written by a machine is easier to hear than to avoid
             r2 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'Now be his strictest reader. Put the draft next to what he said himself and read it out loud. '
-                'Where would a friend say "you did not write this"? Look for:\n' + TELLS + ('\nAlso wrong, fix these for sure:\n' + '\n'.join('- ' + b for b in bad) if bad else '')
+                'Where would a friend say "you did not write this"? Could ten other creators have posted it? Then find the line only he would write and lead with it. '
+                'Go through the skill below as the final pass (full pass, this is a caption), and look for:\n' + TELLS + '\n\n' + story.skill('anti-ai-writing') + '\n' + ('\nAlso wrong, fix these for sure:\n' + '\n'.join('- ' + b for b in bad) if bad else '')
                 + '\nRewrite those places in the plain words he would use, closer to what he said. Do not replace a slick line with another slick line: usually it can just go. '
                 'Add no facts. Leave what already sounds like him.', RETURN], max_tokens=2500, model=config.WRITER_MODEL)
             bad2 = _check(r2, screen, source, own)
