@@ -111,7 +111,8 @@ const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkS
 const TALK_HINT = {clean: 'Calm captions, tight cuts and a few zooms.', big: 'The words that matter large, the rest small.', reel: 'Paste a reel with someone talking. I copy how it is edited, with your words, font and colors.'};
 const talkReel = () => segVal('mkFx') === 'talkinghead' && segVal('mkTalk') === 'reel';   // the link is an example of the editing style
 const usesVoiceover = fx => isCinematic(fx) && segVal('mkSource') === 'voiceover';
-const makeSource = fx => usesSpeech(fx) ? 'speech' : usesVoiceover(fx) ? 'voiceover' : 'library';
+const isOwnVoice = fx => fx === 'ownvoice';   // his own recording, only library footage in view
+const makeSource = fx => isOwnVoice(fx) ? 'recording' : usesSpeech(fx) ? 'speech' : usesVoiceover(fx) ? 'voiceover' : 'library';
 const footageFits = () => segVal('mkMode') === 'make' && segVal('mkFmt') !== 'carousel' && !['btb','textpost'].includes(segVal('mkFx')) && !usesSpeech(segVal('mkFx'));
 const CREATIVE_FIELDS = {size:'mkStyleSize', position:'mkStylePosition', font:'mkStyleFont', pace:'mkStylePace', grade:'mkStyleGrade', zoom:'mkStyleZoom', highlight:'mkStyleHighlight'};
 function creativeStyle() { return Object.fromEntries(Object.entries(CREATIVE_FIELDS).map(([k,id])=>[k,$('#'+id).type==='checkbox' ? $('#'+id).checked : $('#'+id).value])); }
@@ -153,9 +154,9 @@ function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
   footageState(); updateCreative();
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
-  $('#mkSound').classList.toggle('hidden', !isCinematic(segVal('mkFx')) || m !== 'make');
+  $('#mkSound').classList.toggle('hidden', !(isCinematic(segVal('mkFx')) || isOwnVoice(segVal('mkFx'))) || m !== 'make');
   $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Original audio', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'No music · change' : 'Choose a viral Instagram sound';
-  $('#mkGo').disabled = usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
+  $('#mkGo').disabled = isOwnVoice(segVal('mkFx')) ? !MK_REC || REC?.state === 'recording' : usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 
 /* ---------- content partner: one sharp question while the idea is vague, several posts from one long story ---------- */
@@ -216,7 +217,7 @@ function renderIdeas() {
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
   $('#options').classList.toggle('hidden',v==='concept');
-  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
+  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
   partnerState();
   $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
   $('#urlLbl').textContent = v === 'remake' ? 'Which posts do you want to recreate? One link per line' : 'One Instagram reference link';
@@ -230,16 +231,19 @@ function formatLabel(){
 }
 seg('mkFmt', () => { formatLabel(); mkState(); partnerState(); }); seg('mkFx', v => {
   formatLabel(); partnerState();
-  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
+  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
   updateCinematicSource(v);
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Text post: one image
-  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
-  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
+  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
+  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'What happened this week? Work, building, family, training… I will use this weekly visuals from your library.'
+    : isOwnVoice(v) ? 'Optional: put your script here and read it from the screen while you record.'
     : isCinematic(v) ? cinematicHint(v)
     : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? 'Optional: caption or editing instructions, such as what you are discussing or what to cut.'
     : v === 'textpost' ? 'Enter your text. It appears as a Threads-style post on your photo, with your profile photo and @handle. Use *asterisks* for lime text.'
     : segVal('mkMode') === 'remake' ? 'What should your version be about? (optional)' : 'Or write your idea here…';
+  if (!isOwnVoice(v)) { stopRec(); $('#mkRecAudio').pause(); }
+  $('#mkRecWrap').classList.toggle('hidden', !isOwnVoice(v));
   updateTalk(v); mkState();
 });
 function cinematicHint(fx) {
@@ -274,6 +278,54 @@ $('#mkVoicePreview').onclick = async () => {
   } catch(e) { $('#mkVoiceErr').textContent=e.message; }
   finally { b.disabled=false; b.textContent='Preview voice'; }
 };
+/* My voice: he records himself here (or picks an audio file); the reel shows only library footage under it */
+let MK_REC = null, REC = null, REC_BLOB = null, REC_URL = null, REC_RUN = 0;
+const REC_HINT = 'Make a mistake? Say the sentence again. I cut out pauses and earlier takes.';
+function stopRec() { if (REC?.state === 'recording') REC.stop(); }
+function recState(state, message = '') {   // idle | recording | sending | failed | ready
+  const b = $('#mkRec'), busy = state === 'sending';
+  b.disabled = busy; b.classList.toggle('on', state === 'recording');
+  b.textContent = state === 'recording' ? 'Stop recording' : busy ? 'Saving your voice…' : MK_REC || REC_BLOB ? 'Record again' : 'Record my voice';
+  $('#mkRecErr').textContent = message;
+  if (state !== 'recording') $('#mkRecHint').textContent = state === 'ready' ? `Your recording is ready (${mmss(Math.round(MK_REC.dur))}).` : REC_HINT;
+  $('#mkRecRetry').classList.toggle('hidden', state !== 'failed');
+  $('#mkRecUp').classList.toggle('hidden', state === 'recording' || busy);
+  $('#mkRecAudio').classList.toggle('hidden', state === 'recording' || !(MK_REC || REC_BLOB));
+  mkState();
+}
+function recPlayer(src) { const p = $('#mkRecAudio'); p.pause(); if (REC_URL) { URL.revokeObjectURL(REC_URL); REC_URL = null; } if (src instanceof Blob) src = REC_URL = URL.createObjectURL(src); if (src) p.src = src; else p.removeAttribute('src'); }
+function clearRec() { REC_RUN++; MK_REC = null; REC_BLOB = null; recPlayer(null); recState('idle'); }
+async function sendRec(blob, name) {
+  const run = ++REC_RUN; MK_REC = null; REC_BLOB = blob; REC_BLOB.recName = name; recPlayer(blob); recState('sending'); saveDraft();
+  const data = new FormData(); data.append('audio', blob, name);
+  try {
+    const r = await api('/api/voice-recording', {method: 'POST', body: data});
+    if (run !== REC_RUN) return;
+    MK_REC = r; REC_BLOB = null; recState('ready'); saveDraft(); haptic('light');
+  } catch (e) { if (run === REC_RUN) recState('failed', e.message); }
+}
+$('#mkRec').onclick = async () => {
+  if (REC?.state === 'recording') return stopRec();
+  const btn = $('#mkRec'); btn.disabled = true; $('#mkRecAudio').pause();
+  let stream;
+  try {
+    // call processing makes a voice sound like a phone call; the reel does its own cleaning
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: true}});
+    if (!isOwnVoice(segVal('mkFx'))) { stream.getTracks().forEach(t => t.stop()); return recState(MK_REC ? 'ready' : 'idle'); }
+    const type = ['audio/mp4', 'audio/webm', 'audio/aac'].find(t => MediaRecorder.isTypeSupported(t));
+    const rec = REC = new MediaRecorder(stream, {...(type ? {mimeType: type} : {}), audioBitsPerSecond: 160000}), chunks = [];
+    let meter = () => {};
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      meter(); stream.getTracks().forEach(t => t.stop());
+      if (!chunks.length) return recState(MK_REC ? 'ready' : 'idle', 'No audio received. Try again.');
+      sendRec(new Blob(chunks, {type: rec.mimeType}), /mp4|aac/.test(rec.mimeType) ? 'voice.m4a' : 'voice.webm');
+    };
+    rec.start(3000); recState('recording'); meter = listenLevel(stream, btn, $('#mkRecHint')); haptic('light');
+  } catch (e) { stream?.getTracks().forEach(t => t.stop()); recState(MK_REC ? 'ready' : 'idle', 'Could not record. Check your microphone.'); }
+};
+$('#mkRecRetry').onclick = () => { if (REC_BLOB) sendRec(REC_BLOB, REC_BLOB.recName); };
+$('#mkRecFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) sendRec(f, f.name); };
 /* the template tiles show your own latest post in that form; until there is one, a drawn preview (CSS) */
 function tplThumbs() {
   const img = it => it.kind === 'reel' ? it.media?.thumb : it.media?.slides?.[0];
@@ -342,7 +394,7 @@ function prefetchRefs(now) {
 }
 $('#mkUrls').addEventListener('input', () => prefetchRefs());
 function saveDraft() {
-  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR,footage_ids:MK_FOOTAGE,reel_style:creativeStyle(),talk:segVal('mkTalk')})); }
+  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR,footage_ids:MK_FOOTAGE,reel_style:creativeStyle(),talk:segVal('mkTalk'),recording:MK_REC})); }
   catch { toast('Draft could not be saved on this device.'); }
 }
 function restoreDraft(){
@@ -356,6 +408,7 @@ function restoreDraft(){
         const choice=$$('#'+id+' button').find(b=>b.dataset.v===value);
         if(choice) choice.click();
       }
+      if (d.recording?.id) { MK_REC = d.recording; recPlayer(MK_REC.audio); recState('ready'); }
       const voiceChoice = [...$('#mkNarrationVoice').options].find(o => o.value === d.narration_voice && !o.disabled);
       if (voiceChoice) $('#mkNarrationVoice').value=voiceChoice.value;
       if(d.urls && segVal('mkFx')!=='talkinghead')showUrls(true);
@@ -387,10 +440,11 @@ $('#mkGo').onclick = async () => {
     }
     if (body.source === 'speech') body.clip = MK_VID;
   }
+  if (isOwnVoice(body.effect)) { body.urls = []; body.format = 'reel'; body.source = 'recording'; body.recording = MK_REC?.id; }
   if (footageFits()) body.reel_style = creativeStyle();
   if (footageFits() && MK_FOOTAGE.length) { body.footage_ids = [...MK_FOOTAGE]; body.format = 'reel'; }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
-  if (isCinematic(body.effect) && MK_SOUND !== undefined) {
+  if ((isCinematic(body.effect) || isOwnVoice(body.effect)) && MK_SOUND !== undefined) {
     if (MK_SOUND) body.sound = MK_SOUND;
   } else if (soundFits(body)) return openSounds(body);
   await startMake(body);
@@ -399,7 +453,7 @@ async function startMake(body) {
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = ''; setDraftPillar(''); MK_BG = null; MK_VID = null; MK_FOOTAGE = []; MK_SOUND = undefined; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Choose your talking video'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Choose background photo'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    $('#mkText').value = ''; $('#mkUrls').value = ''; setDraftPillar(''); MK_BG = null; MK_VID = null; clearRec(); MK_FOOTAGE = []; MK_SOUND = undefined; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Choose your talking video'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Choose background photo'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     try { localStorage.removeItem('pmDraft'); } catch {}
     resetPartner();
     toast(r.ids.length > 1 ? `${r.ids.length} items started` : 'Started');
@@ -420,7 +474,7 @@ function allSounds() { return [...SND.chart, ...(SND.niche || []), ...SND.favori
 function sndPick(s) { SND.selected = s; haptic('light'); }
 async function openSounds(body, selectOnly = false, onPick = null, labels = null) {   // labels: {go, none} button texts   // onPick: someone else (Ask Cue) makes the post with the picked sound
   sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll);
-  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) ? MK_SOUND || null : null,
+  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) || isOwnVoice(body.effect) ? MK_SOUND || null : null,
     pending:new Set(), tried:0, genres:[], moods:[], genre:'', mood:'', bpm:'', query:'', sort:'rank', includeSeasonal:false,
     loading:true, chartLoading:true, chartTries:0};
   const session = SND;
@@ -428,7 +482,7 @@ async function openSounds(body, selectOnly = false, onPick = null, labels = null
   renderSounds();
   loadChart(session);
   try {
-    const r = await post('/api/sounds/suggest', {text: body.text || (['speech','voiceover'].includes(body.source) ? 'Cinematic reel, calm background music under the voice' : 'Cinematic lifestyle reel, suitable trending music')});
+    const r = await post('/api/sounds/suggest', {text: body.text || (['speech','voiceover','recording'].includes(body.source) ? 'Cinematic reel, calm background music under the voice' : 'Cinematic lifestyle reel, suitable trending music')});
     if (!sndActive(session)) return;
     SND.list = r.sounds || []; SND.empty = r.empty; SND.loading = false;
     if (!SND.selected && SND.tab === 'suggest') SND.selected = SND.list[0] || null;
@@ -473,7 +527,7 @@ function renderSounds() {
       '<select id="sndSort" aria-label="Sort by">'+[['rank','Niche ranking'],['rising','Most recent'],['growth','Most creators'],['popular','Most views']].map(([v,t])=>'<option value="'+v+'"'+(SND.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
     if(SND.tab==='chart') h += '<p class="hint">Up to 50 sounds from your niche. Viral = proven viral reel in the last 30 days; other sounds come from high-performing niche reels up to 60 days old.</p>';
     h += '<p class="hint sndmeta">'+(SND.updated?'Updated '+new Date(SND.updated*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · ':'')+L.length+' sounds · '+SND.chart.filter(s=>s.viral_reels>0).length+' viral · estimated genre/mood · BPM after preview</p>';
-  } else h += '<p class="hint">'+(['speech','voiceover'].includes(SND.body.source) ? 'Keep your voice prominent. Add the selected music at low volume in Instagram.' : 'Relevant sounds from your niche for this idea. I will cut your reel to your chosen beat.')+'</p>';
+  } else h += '<p class="hint">'+(['speech','voiceover','recording'].includes(SND.body.source) ? 'Keep your voice prominent. Add the selected music at low volume in Instagram.' : 'Relevant sounds from your niche for this idea. I will cut your reel to your chosen beat.')+'</p>';
   h += L.map((s,i) => {
     const isFav = SND.favorites.some(f=>f.id===s.id), p = SND.pending.has(s.id);
     const title = s.song || (s.original?'Original audio':'Sound');
@@ -546,7 +600,7 @@ function itemSound(it) {
   const s = it.sound;
   return `<div class="sec"><h3>Sound</h3><div class="box sndbox"><p><b>${esc(s.original ? 'Original audio' : s.song)}</b><br><span class="kv">${esc(s.artist || '')}${s.from ? ` · used by @${esc(s.from)}` : ''}</span></p>
     <div class="row"><button class="btn small" id="itCopySnd">Copy name</button>${s.link ? `<a class="btn small ghost" href="${esc(s.link)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}</div>
-    <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' ? 'Your voice stays in the download. Add this sound in Instagram at low volume.' : 'Your reel is cut to this sound. Choose it in Instagram; the popular section is usually ready to use.') : 'Add this sound to your carousel in Instagram.'}</p></div></div>`;
+    <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' || it.plan?.narration ? 'Your voice stays in the download. Add this sound in Instagram at low volume.' : 'Your reel is cut to this sound. Choose it in Instagram; the popular section is usually ready to use.') : 'Add this sound to your carousel in Instagram.'}</p></div></div>`;
 }
 function reelPublishSound(it) {
   const m = it.media.music_details, hasMusic = it.media.has_music;

@@ -105,7 +105,7 @@ def spoken(skip=None, n=8, size=3500):
     for i in db.all('items'):
         if i['id'] == skip: continue
         r = i.get('request') or {}
-        ours = r.get('session') or r.get('posh') or r.get('source') == 'voiceover' or i.get('from_concept')
+        ours = r.get('session') or r.get('posh') or r.get('source') in ('voiceover', 'recording') or i.get('from_concept')
         out += [(i.get('created') or 0, t) for t in [i.get('told') or '', i.get('said') or '', '' if ours else r.get('text') or '']]
     for t in db.all(posh.COLLECTION):   # what he says to Cue
         out += [(t.get('created') or 0, m.get('text') or '') for m in t.get('messages') or [] if m.get('role') == 'user']

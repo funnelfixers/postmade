@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing, reel_exports, talkstyle
+from . import studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing, reel_exports, talkstyle, ownvoice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -649,7 +649,7 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
-    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
+    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'ownvoice', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
     talk = None
     if fx == 'talkinghead':   # a link is the example of the editing style, never of the content
         try: talk = talkstyle.options(b.get('talk'))
@@ -672,6 +672,10 @@ async def new_items(req: Request):
     if vo:
         try: narration.validate(text, b.get('narration_voice','cedar'))
         except ai.AIError as e: raise HTTPException(400,str(e))
+    own = fx == 'ownvoice'   # his own recording over library footage; the text is the script he read, if any
+    if own:
+        if not ownvoice.path_of(b.get('recording')): raise HTTPException(400, 'Record your voice first')
+        fmt, mode, urls = 'reel', 'make', []
     if speech or cinematic:
         fmt, mode, urls = 'reel', 'make', urls if talk else []
         if speech:
@@ -687,10 +691,10 @@ async def new_items(req: Request):
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
     if mode == 'remake' and not urls: raise HTTPException(400, 'Paste at least one Instagram link to recreate')
-    if not text.strip() and not urls: raise HTTPException(400, 'Record an idea or paste a link')
+    if not text.strip() and not urls and not own: raise HTTPException(400, 'Record an idea or paste a link')
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Choose one reference, or Recreate for one post per link.')
-    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or cinematic) and fmt != 'carousel' else None
+    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or cinematic or own) and fmt != 'carousel' else None
     try: creative = reel_style.normalize(b.get('reel_style')) if mode == 'make' and fmt != 'carousel' and not speech else None
     except ValueError as e: raise HTTPException(400, str(e))
     pillar = strategy.normalize(jobs.brand(), b.get('pillar'))
@@ -698,18 +702,33 @@ async def new_items(req: Request):
     ids = []
     for bu in batches:
         iid = db.new_id()
-        db.put('items', iid, {'title': (text[:60] or 'Nieuw'), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
+        db.put('items', iid, {'title': (text[:60] or ('My voice' if own else 'Nieuw')), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
                                           **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if speech else {}),
                                           **({'talk': talk} if talk else {}),
                                           **({'source': 'speech' if speech else 'voiceover' if vo else 'library'} if cinematic else {}),
+                                          **({'source': 'recording', 'recording': b['recording']} if own else {}),
                                           **({'narration_voice': b.get('narration_voice','cedar')} if vo else {}),
                                           **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
                                           **({'reel_style': creative} if creative else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
+
+@app.post('/api/voice-recording')
+def voice_recording(audio: UploadFile = File(...)):
+    """His own voice for a reel: stored as it is, cut and cleaned when the reel is made."""
+    ext = os.path.splitext(audio.filename or '')[1].lower()
+    p = os.path.join(config.UP, f'own-{db.new_id()}{ext if re.fullmatch(r"[.][a-z0-9]{1,5}", ext) else ".webm"}')
+    try:
+        with open(p, 'wb') as f: shutil.copyfileobj(audio.file, f)
+        r = ownvoice.store(p)
+        return {'id': r['id'], 'dur': r['dur'], 'audio': media_url(r['file'])}
+    except ai.AIError as e: raise HTTPException(400, str(e))
+    finally:
+        try: os.remove(p)
+        except OSError: pass
 
 @app.post('/api/narration/preview')
 async def narration_preview(req: Request):
