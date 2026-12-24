@@ -2,7 +2,8 @@ import os, subprocess, tempfile, unittest
 from unittest import mock
 
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp())
-from app import ai, jobs, narration, ownvoice
+import numpy as np
+from app import ai, fillers, jobs, narration, ownvoice
 
 
 def said(text, start=0.0, step=.4):
@@ -25,6 +26,43 @@ class CutTest(unittest.TestCase):
             run = next(k for k, (a, b) in enumerate(runs) if a <= w[x['i']]['s'] < b)
             before = sum(b - a for a, b in runs[:run])
             self.assertAlmostEqual(x['s'], before + w[x['i']]['s'] - runs[run][0], 2)
+
+
+def talk(total, words, uhs=()):
+    """A sound track: every word a voice whose vowel glides, every uh one that stays the same."""
+    sr = fillers.SR; x = np.random.default_rng(1).normal(0, 1e-4, int(total * sr))
+    for (a, b), held in [(w, False) for w in words] + [(u, True) for u in uhs]:
+        n = int((b - a) * sr); t = np.arange(n) / sr; f1 = np.full(n, 600.) if held else 300 + 600 * np.abs(np.sin(9 * t))
+        v = sum(np.sin(2 * np.pi * 120 * k * t) * np.exp(-((120 * k - f1) / 200) ** 2) for k in range(1, 12))
+        i = int(a * sr); x[i:i + n] += .3 * v * np.minimum(1, np.minimum(np.arange(n), n - np.arange(n)) / 160)
+    return x.astype(np.float32)
+
+
+class FillerTest(unittest.TestCase):
+    SAID = [(.3, .7), (.72, 1.2), (2.6, 3.0), (3.02, 3.5)]   # an uh in the pause from 1.2 to 2.6
+
+    def find(self, times, uhs=((1.6, 2.1),)):
+        words = [{'w': 'word', 's': a, 'e': b} for a, b in times]
+        with mock.patch.object(fillers, 'samples', return_value=talk(4, self.SAID, uhs)): return fillers.find('x', words)
+
+    def test_uh_whisper_stretched_a_word_over(self):
+        for times in ([(.3, .7), (.72, 2.6), (2.6, 3.0), (3.02, 3.5)], [(.3, .7), (.72, 1.2), (1.2, 3.0), (3.02, 3.5)]):
+            spans, words = self.find(times)
+            self.assertEqual(len(spans), 1); self.assertAlmostEqual(spans[0][0], 1.6, 1); self.assertAlmostEqual(spans[0][1], 2.1, 1)
+            runs, kept, _ = ownvoice.cut(words, set(), 4.0, spans)
+            self.assertEqual(len(kept), 4)
+            for a, b in runs: self.assertTrue(b <= spans[0][0] or a >= spans[0][1])
+            for a, b in self.SAID: self.assertTrue(any(p <= a + .02 and q >= b - .02 for p, q in runs), (a, b, runs))
+
+    def test_a_word_on_its_own_stays(self):
+        self.assertEqual(self.find([(.3, .7), (.72, 1.2), (1.6, 2.1), (2.6, 3.0), (3.02, 3.5)])[0], [])
+
+    def test_clean_speech(self):
+        self.assertEqual(self.find([(.3, .7), (.72, 1.9), (1.9, 3.0), (3.02, 3.5)], ())[0], [])
+
+    def test_written_fillers(self):
+        for w in ('uh', 'Uhm,', 'ehm', 'hmm', 'mm-hmm'): self.assertTrue(fillers.is_filler(w), w)
+        for w in ('a', 'I', 'er', 'he', 'am', 'umbrella', '8', ''): self.assertFalse(fillers.is_filler(w), w)
 
 
 class CaptionTest(unittest.TestCase):
