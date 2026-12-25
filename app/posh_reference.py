@@ -1,6 +1,6 @@
 """Resolve user-owned chat turns to visual Instagram reference evidence, not a render job."""
 import re
-from . import instagram, posh_remake, refs, visual_posts, reference_copy
+from . import ai, instagram, posh_remake, refs, visual_posts, reference_copy
 
 # A follow-up may refer to a link in the preceding user turns, never an assistant-supplied URL.
 _ACTION = re.compile(r'\b(?:bekijk\w*|kijk\w*|analy[sz]\w*|check\w*|herschrijf\w*|rewrite\w*|watch\w*|review\w*|'
@@ -20,7 +20,7 @@ def target(messages):
     if re.search(r'\b(?:maak .* niet na|(?:don.t|do not) (?:watch|analy[sz]e|review|rewrite)|niet (?:bekijken|analyseren|herschrijven))\b', words, re.I):
         return None
     if not links:
-        if latest.get('selection') or not ((_ACTION.search(words) and _REF.search(words)) or _SIMILAR.search(words) or reference_copy.requested(words)):
+        if latest.get('selection') or not (posh_remake.is_retry(latest['text']) or (_ACTION.search(words) and _REF.search(words)) or _SIMILAR.search(words) or reference_copy.requested(words)):
             return None
         for m in reversed(users[:-1]):
             links, _ = posh_remake._parse(m['text'])
@@ -85,5 +85,7 @@ def failure(error):
             return 'Instagram geeft geen bruikbare openbare media terug voor deze link. Controleer of de post openbaar is en probeer de directe post- of reel-link.'
         if 'apify' in msg and ('token' in msg or 'key' in msg):
             return 'De Instagram-koppeling werkt nu niet: de Apify-sleutel moet worden gecontroleerd.'
+    if isinstance(error, ai.AIError):
+        return 'De AI die de post moet bekijken gaf geen antwoord. De link zelf is in orde. Zeg “opnieuw” en ik probeer het nog een keer.'
     return 'Het ophalen of analyseren van deze Instagram-post is mislukt. Ik heb de inhoud niet kunnen verifiëren. Zeg “bekijk de post opnieuw” om het nog eens te proberen.'
 
