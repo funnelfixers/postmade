@@ -819,7 +819,7 @@ def _reserve(s, n):
     # Only ordinary moving footage can borrow frames beyond the end.
     # Preserve sync, zoom keyframes, speed ramps and intentional slow motion.
     sp = s.get('speed') or 1
-    if n < 4 or s.get('sync') or s.get('zoom') or isinstance(sp, list) or sp < 1:
+    if n < 4 or s.get('sync') or s.get('still') or s.get('zoom') or isinstance(sp, list) or sp < 1:
         return 0
     return min(24, max(3, (n+2)//3))
 
@@ -953,7 +953,7 @@ def _render_shot(s, n, W, H, fps, path, master=None):
         if r.returncode == 0 and video_ok(path): return path
         raise RuntimeError(_ff_error(f'ffmpeg render (talking head op {float(s["t0"]):.2f}s)', r))
     try:
-        keep, still, st = _keep(s['clip'], s.get('start', 0), _src_need(s, n))
+        keep, still, st = (None, 1.0, 0.0) if s.get('still') else _keep(s['clip'], s.get('start', 0), _src_need(s, n))
         if st != s.get('start', 0): s = dict(s, start=st)
     except Exception as e: print(f'motion {os.path.basename(s["clip"])}: {e}', flush=True); keep, still = None, 1.0
     # Never invent a push-in: zoom is only a deliberate plan/editor setting.
@@ -962,7 +962,7 @@ def _render_shot(s, n, W, H, fps, path, master=None):
     # Masters always go through the repeated-frame removal too (to 30 fps like the proxy, then keep). A 24 fps master
     # played 'as is' (the old shortcut) showed every frame the phone dropped in low light as a freeze: ffmpeg fills the
     # gap in the timestamps by repeating the picture before it (2026-12-19: 3 freezes in a 5 s reel, all clips dim, 24 fps).
-    direct = False
+    direct = bool(s.get('still'))
     for source, needs_lut in ([(g, False)] if g else []) + [(original_path, True)]:
         for mode in (('plain',) if direct else ('keep', 'dec', 'plain')):
             if mode == 'keep' and not keep: continue

@@ -41,6 +41,7 @@ function edLayout() { let t = 0; ED.shots.forEach(s => { s.t0 = t; t += s.len; s
 function shotAt(T) { for (let k = 0; k < ED.shots.length; k++) if (T < ED.shots[k].t1) return k; return ED.shots.length - 1; }
 function srcTime(k, T) {   // position inside the source clip, same maths as the render engine (linear speed ramp)
   const s = ED.shots[k], dt = Math.max(0, T - s.t0), sp = spd(s);
+  if (clipOf(s)?.kind === 'photo') return 0;
   if (!Array.isArray(sp)) return s.start + dt * sp;
   return s.start + sp[0] * dt + (sp[1] - sp[0]) * dt * dt / (2 * s.len);
 }
@@ -97,7 +98,7 @@ async function openEditor(it) {
   const token = (ED.openToken || 0) + 1;
   Object.assign(ED, {it, hist: [], fut: [], dirty: false, T: 0, sel: null, PX: 64, loading:true, saving:false, openToken:token});
   $('#editor').classList.remove('hidden'); document.body.classList.add('editing'); undoState(); closePanel();
-  try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
+  try { syncPickerLibrary(await api('/api/library', {cache: 'no-store'})); } catch (e) { toast(e.message); }
   if (ED.openToken !== token || $('#editor').classList.contains('hidden')) return;
   const p = it.plan, raw = [...(p.shots || [])].sort((a, b) => a.t0 - b.t0), dur = +p.dur;
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: ((i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)) || minShot(),
@@ -337,7 +338,7 @@ function edPlay() {
   if (!ED.shots.length) return;
   if (ED.T >= ED.dur - 0.05) edSeek(0);
   ED.playing = true; $('#editor').classList.add('playing');
-  const k = shotAt(ED.T), v = front(k, ED.T); loadInto(v, k, srcTime(k, ED.T)); setRate(v, rateAt(k, ED.T)); v.play().catch(() => {});
+  const k = shotAt(ED.T), v = front(k, ED.T); loadInto(v, k, srcTime(k, ED.T)); playShot(v, k, ED.T);
   ED.playK = k; ED.seekAt = 0; preloadNext(k);
   const au = $('#edAudio'); if (au.getAttribute('src') && !au.muted) { au.currentTime = ED.T; au.play().catch(() => {}); }
   ED.t0 = performance.now() - ED.T * 1000; ED.last = performance.now(); cancelAnimationFrame(ED.raf); ED.raf = requestAnimationFrame(edTick);
@@ -351,6 +352,10 @@ function preloadNext(k) {
   if (k + 1 >= ED.shots.length) return;
   const back = VIDS().find(v => !v.classList.contains('on')); loadInto(back, k + 1, ED.shots[k + 1].start); back.pause();
 }
+function playShot(v, k, T) {
+  if (clipOf(ED.shots[k])?.kind === 'photo') { v.pause(); return; }
+  setRate(v, rateAt(k, T)); v.play().catch(() => {});
+}
 const setRate = (v, r) => { r = clamp(r, 0.25, 4); if (Math.abs(v.playbackRate - r) > 0.001) v.playbackRate = r; };   // setting it, even to the same value, can hiccup in Safari
 /* One clock drives the preview. With sound: the audio element (smooth, and it never has to be seeked back).
    Without: the wall clock, but it waits while the visible video is still loading or seeking, so the
@@ -359,7 +364,8 @@ function edTick(now) {
   if (!ED.playing) return;
   const au = $('#edAudio'), cur = VIDS().find(x => x.classList.contains('on'));
   const auOn = au.getAttribute('src') && !au.muted && !au.paused && !au.seeking && au.readyState > 2 && au.currentTime < ED.dur;
-  let waiting = cur && cur.dataset.url && !cur.ended && (cur.seeking || cur.readyState < 3);
+  const still = clipOf(ED.shots[ED.playK] || {})?.kind === 'photo';
+  let waiting = cur && cur.dataset.url && !cur.ended && (cur.seeking || cur.readyState < (still ? 2 : 3));
   if (waiting) { ED.waitFrom = ED.waitFrom || now; if (now - ED.waitFrom > 1500) waiting = false; } else ED.waitFrom = 0;   // never hang on a clip that won't load
   let T;
   if (auOn) { T = au.currentTime; ED.t0 = now - T * 1000; }
@@ -368,10 +374,10 @@ function edTick(now) {
   if (T >= ED.dur - 0.005) { T = 0; ED.t0 = now; if (au.getAttribute('src')) au.currentTime = 0; }   // loop, like Instagram
   ED.T = T; const k = shotAt(T);
   if (k !== ED.playK) {   // a cut: the next shot is already waiting (preloadNext) in the hidden element, so only seek if it is clearly off
-    const v = front(k, T); loadInto(v, k, srcTime(k, T), 0.2); setRate(v, rateAt(k, T)); v.play().catch(() => {}); ED.playK = k; ED.seekAt = now; preloadNext(k);
+    const v = front(k, T); loadInto(v, k, srcTime(k, T), 0.2); playShot(v, k, T); ED.playK = k; ED.seekAt = now; preloadNext(k);
   }
   const v = VIDS().find(x => x.classList.contains('on'));
-  if (v) {
+  if (v && clipOf(ED.shots[k])?.kind !== 'photo') {
     setRate(v, rateAt(k, T));
     if (v.paused && v.readyState > 1) v.play().catch(() => {});
     // drift: only correct a clear offset, and not again within a second (each seek on a phone is a short freeze)
@@ -402,7 +408,8 @@ function posTimeline() {   // positions only, so elements (and a running drag) s
     const s = ED.shots[+el.dataset.s], c = clipOf(s), a = avgSpeed(s);
     el.style.left = s.t0 * P + 'px'; el.style.width = s.len * P + 'px';
     const fs = el.querySelector('.fs');
-    if (c?.strip) {
+    if (c?.kind === 'photo' && c.thumb) { fs.style.backgroundImage = `url('${c.thumb}')`; fs.style.backgroundSize = 'auto 100%'; }
+    else if (c?.strip) {
       const n = Math.max(1, Math.ceil((c.dur || 1) * STRIP_FPS));
       fs.style.backgroundImage = `url('${c.strip}')`; fs.style.backgroundSize = `${n / STRIP_FPS * P / a}px 100%`; fs.style.backgroundPosition = `${-s.start * P / a}px 0`;
     } else if (c?.thumb) fs.style.backgroundImage = `url('${c.thumb}')`;
@@ -441,13 +448,13 @@ function drag(e, move, end) {
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
 function trimShot(e, i, side) {
-  const s = ED.shots[i], c = clipOf(s), a = avgSpeed(s), cd = c?.dur || 60, st0 = s.start, len0 = s.len, t0 = s.t0, old = ED.dur, el = e.target.closest('.ed-shot');
+  const s = ED.shots[i], c = clipOf(s), still = c?.kind === 'photo', a = avgSpeed(s), cd = still ? 30.04 : (c?.dur || 60), st0 = s.start, len0 = s.len, t0 = s.t0, old = ED.dur, el = e.target.closest('.ed-shot');
   drag(e, d => {
     if (side === 'r') {
       s.len = clamp(len0 + d, minShot(), Math.max(minShot(), (cd - s.start) / a - 0.04));
       fitBlocks(old); posTimeline(); showAt(s.t0 + s.len - 0.03);
     } else {   // the left edge follows the finger; the gap closes when you let go
-      const dd = clamp(d, -st0 / a, len0 - minShot()); s.start = st0 + dd * a; s.len = len0 - dd;
+      const dd = clamp(d, still ? len0 - 30 : -st0 / a, len0 - minShot()); s.start = still ? 0 : st0 + dd * a; s.len = len0 - dd;
       el.style.left = (t0 + dd) * ED.PX + 'px'; el.style.width = s.len * ED.PX + 'px';
       el.querySelector('.fs').style.backgroundPosition = `${-s.start * ED.PX / a}px 0`; showAt(t0 + 0.01);
     }
@@ -551,7 +558,7 @@ function drawTools() {
   $('#edContext').textContent = kind === 'shot' ? `Clip ${ED.sel.i + 1} · ${n1(ED.shots[ED.sel.i]?.len || 0)} s` : kind === 'block' ? `Text ${ED.sel.i + 1}` : kind === 'layer' ? 'Extra text' : 'Tap a clip or text in the timeline to edit';
   const fxOn = (selLayer() || (kind === 'block' && ED.blocks[ED.sel.i]) || {}).fx;
   const blk = kind === 'block' ? ED.blocks[ED.sel.i] : null;
-  const items = TOOLS[kind].filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
+  const items = TOOLS[kind].filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => k !== 'speed' || clipOf(ED.shots[ED.sel.i])?.kind !== 'photo').filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
   $('#edTools').innerHTML = (ED.sel ? `<button class="bk" data-tool="back" aria-label="Back">${svg(IC.back)}</button>` : '') + items;
   $$('#edTools [data-tool]').forEach(b => b.onclick = () => tool(b.dataset.tool));
 }
@@ -587,7 +594,12 @@ function tool(k) {
     if (k === 'speed') return speedPanel(i);
     if (k === 'frame') return framePanel(i);
     if (k === 'adjust') return adjustPanel(i);
-    if (k === 'replace') return pickClip(c => { edPush(); s.clip_id = c.id; s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s))); redraw(); edSeek(s.t0 + 0.01); }, s.clip_id, {multi: false, title: 'Replace with', video: true});
+    if (k === 'replace') return pickClip(c => {
+      edPush(); s.clip_id = c.id;
+      if (c.kind === 'photo') { s.start = 0; s.speed = null; s.ramp = null; s.zoom = null; }
+      else s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s)));
+      redraw(); edSeek(s.t0 + 0.01);
+    }, s.clip_id, {multi: false, title: 'Replace with', video: ED.it?.plan?.template === 'talkinghead'});
     if (k === 'dup') { edPush(); const old = ED.dur; ED.shots.splice(i + 1, 0, {...s}); fitBlocks(old); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(ED.shots[i + 1].t0 + 0.01); }
     if (k === 'del') {
       if (ED.shots.length === 1) return toast('A reel needs at least one clip');
@@ -756,9 +768,9 @@ $('#edFrame').addEventListener('pointerdown', e => {
 function addClip() {
   pickClip(c => {
     edPush(); const i = ED.sel?.type === 'shot' ? ED.sel.i + 1 : ED.shots.length, old = ED.dur;
-    ED.shots.splice(i, 0, {clip_id: c.id, start: c.best?.s || 0, len: Math.min(1.5, c.dur || 1.5), speed: null, zoom: null});
+    ED.shots.splice(i, 0, {clip_id: c.id, start: c.kind === 'photo' ? 0 : (c.best?.s || 0), len: Math.min(1.5, c.dur || 1.5), speed: null, zoom: null});
     fitBlocks(old); ED.sel = {type: 'shot', i}; redraw(); edSeek(ED.shots[i].t0 + 0.01);
-  }, null, {video: true});
+  }, null, {video: ED.it?.plan?.template === 'talkinghead'});
 }
 
 /* ---------- text on the preview: drag up/down, tap to edit ---------- */
@@ -834,18 +846,45 @@ function openTextEd(i) {
 
 /* ---------- clip picker: library, or straight from the phone ---------- */
 const USABLE = ['analysing', 'ready'];   // jobs.USABLE: usable once converted, the AI description may still be coming
-let PICK = null;
-function pickClip(cb, cur, opts = {}) {
-  edPause(); PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Choose a clip', ups: [], token: {}, video: !!opts.video,
-    selectMany: !!opts.selectMany, selected: new Set(opts.selected || []), clips: opts.clips, max: opts.max || 20};
-  $('#edPickTitle').textContent = PICK.title; $('#edPick').classList.remove('hidden'); drawPick(true);
+let PICK = null, PICKF = 'all';
+const pickUsable = c => !!c && USABLE.includes(c.status) && !!c.url;
+function syncPickerLibrary(clips) {
+  LIB = clips; ED.lib = Object.fromEntries(clips.map(c => [c.id, c]));
 }
-let PICKF = 'all';
+async function refreshPicker(P, first = false) {
+  if (P.token.cancel) return;
+  try {
+    const clips = await api('/api/library', {cache: 'no-store'});
+    if (P.token.cancel || PICK !== P) return;
+    const fingerprint = JSON.stringify(clips.map(c => [c.id, c.status, c.kind, c.url, c.thumb, c.dur, c.created]));
+    const changed = fingerprint !== P.fingerprint;
+    P.fingerprint = fingerprint; syncPickerLibrary(clips);
+    if (P.selectMany) {
+      const valid = new Set(clips.filter(c => c.kind === 'video' && pickUsable(c)).map(c => c.id));
+      P.selected = new Set([...P.selected].filter(id => valid.has(id)));
+    }
+    const redraw = first || changed || P.error || P.loading;
+    P.error = false; P.loading = false; if (redraw) drawPick(first);
+  } catch (e) {
+    if (P.token.cancel || PICK !== P) return;
+    P.error = true; P.loading = false; drawPick(false);
+  }
+  // New uploads and clips being converted must appear without reopening the editor.
+  P.timer = setTimeout(() => refreshPicker(P), 4000);
+}
+function pickClip(cb, cur, opts = {}) {
+  edPause(); if (PICK) closePick(); PICKF = 'all';
+  PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Choose a clip', ups: [], token: {}, video: !!opts.video,
+    selectMany: !!opts.selectMany, selected: new Set(opts.selected || []), max: opts.max || 20, loading: true};
+  $('#edPickTitle').textContent = PICK.title; $('#edPick').classList.remove('hidden'); drawPick(false); refreshPicker(PICK, true);
+}
 function drawPick(toEnd) {
   const P = PICK, body = $('#edPickBody');
-  const all = (P.clips || Object.values(ED.lib)).filter(c => USABLE.includes(c.status) && c.url && !(P.video && c.kind === 'photo')), xs = P.video ? all : libFilter(all, PICKF);   // reels: video only, never a photo
+  const all = Object.values(ED.lib).filter(c => !P.video || c.kind !== 'photo');
+  const xs = libFilter(all, P.video ? 'all' : PICKF);
   const ups = P.ups.map(upTile).join('');
   $('#pkFiles').multiple = P.multi;
+  $('#pkFiles').accept = P.video ? 'video/*' : 'image/*,video/*';
   $('#pkFiles').closest('label').classList.toggle('hidden', P.selectMany);
   $('#edPick').classList.toggle('multi-footage', P.selectMany);
   $('#pkFootageActions').classList.toggle('hidden', !P.selectMany);
@@ -853,18 +892,23 @@ function drawPick(toEnd) {
     const n = P.selected.size;
     $('#pkFootageCount').textContent = `${n} selected / ${P.max} max`;
     $('#pkFootageClear').disabled = !n;
+    $('#pkFootageDone').disabled = P.loading;
     $('#pkFootageDone').textContent = n ? `Use ${n} ${n === 1 ? 'video' : 'videos'}` : 'Use automatic';
   }
   const busy = P.ups.filter(u => !u.err && !u.done), pct = busy.length ? Math.round(busy.reduce((a, u) => a + u.pct, 0) / busy.length) : 0;
   $('#pkBtn').textContent = busy.length ? (busy.some(u => u.pct < 100) ? pct + '%' : 'Processing') : '';
   $('#pkSeg').innerHTML = libSeg(PICKF); $('#pkSeg').classList.toggle('hidden', !all.length || P.video);
   body.innerHTML = (xs.length || ups ? `<div class="pgrid">${xs.map(c => libTile(c, P.selectMany ? P.selected.has(c.id) : c.id === P.cur)).join('')}${ups}</div>`
-    : `<div class="pempty">${pimEmpty(all.length ? (PICKF === 'photo' ? "No photos yet." : "No videos yet.") : P.selectMany ? 'No videos ready yet. Upload videos in Library first.' : 'No visuals yet. Tap + to choose something from your phone.')}</div>`) +
-    `<p class="pcount">${busy.some(u => u.pct >= 100) ? 'Converting to the right format. If another render is running, this may take a moment.' : ''}</p>`;
+    : `<div class="pempty">${pimEmpty(P.loading ? 'Loading your library…' : all.length ? (PICKF === 'photo' ? "No photos yet." : "No videos yet.") : P.selectMany ? 'No videos ready yet. Upload videos in Library first.' : 'No visuals yet. Tap + to choose something from your phone.')}</div>`) +
+    `<p class="pcount">${P.loading ? 'Loading your library…' : P.error ? 'Could not refresh the library. Retrying…' : `${xs.length} ${xs.length === 1 ? 'visual' : 'visuals'}`}${busy.some(u => u.pct >= 100) ? ' · Converting to the right format…' : ''}</p>`;
   $$('#edPickBody [data-id]').forEach(b => {
     if (P.selectMany) b.setAttribute('aria-pressed', String(P.selected.has(b.dataset.id)));
+    const c = ED.lib[b.dataset.id];
+    if (P.loading || !pickUsable(c)) { b.setAttribute('aria-disabled', 'true'); b.title = c?.status === 'error' ? 'Processing failed' : 'Processing'; }
     b.onclick = () => {
-      if (!P.selectMany) { closePick(); P.cb(ED.lib[b.dataset.id]); return; }
+      if (P.loading) return toast('Refreshing your library…');
+      if (!pickUsable(c)) return toast(c?.status === 'error' ? 'This file could not be processed. Re-upload it in Media Library.' : 'This visual is still processing. Try again shortly.');
+      if (!P.selectMany) { const latest = ED.lib[b.dataset.id]; if (!pickUsable(latest)) return toast('This visual is no longer available.'); closePick(); P.cb(latest); return; }
       const id = b.dataset.id;
       if (P.selected.has(id)) P.selected.delete(id);
       else if (P.selected.size >= P.max) { toast(`Choose up to ${P.max} videos`); return; }
@@ -878,9 +922,11 @@ function drawPick(toEnd) {
   if (toEnd) requestAnimationFrame(() => { $('#edPick').scrollTop = P.selectMany ? 0 : $('#edPick').scrollHeight; });
 }
 $('#pkFiles').onchange = e => { const f = [...e.target.files]; e.target.value = ''; uploadToPick(f); };
-function closePick() { $('#edPick').classList.add('hidden'); if (PICK) { PICK.token.cancel = true; PICK.ups.forEach(u => URL.revokeObjectURL(u.vid || u.img)); } }
+function closePick() { $('#edPick').classList.add('hidden'); if (PICK) { PICK.token.cancel = true; clearTimeout(PICK.timer); PICK.ups.forEach(u => URL.revokeObjectURL(u.vid || u.img)); } PICK = null; }
 async function uploadToPick(files) {
-  const P = PICK, tok = P.token; if (!files.length) return;
+  const P = PICK; if (!P || !files.length) return;
+  if (P.video) { files = files.filter(f => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(f.name)); if (!files.length) return toast('Choose a video'); }
+  const tok = P.token;
   const ups = files.map(f => { const url = URL.createObjectURL(f); return f.type.startsWith('video') ? {vid: url, pct: 0} : {img: url, pct: 0}; });
   P.ups.push(...ups); drawPick(true);
   const ids = [];
@@ -894,7 +940,7 @@ async function uploadToPick(files) {
     if (!ids[i]) continue;
     for (let n = 0; n < 300; n++) {
       let c = null; try { c = await api('/api/library/' + ids[i]); } catch (e) {}
-      if (c && USABLE.includes(c.status) && c.url) { ED.lib[c.id] = c; ups[i].done = 1; got.push(c); break; }
+      if (pickUsable(c)) { ED.lib[c.id] = c; ups[i].done = 1; if (!P.video || c.kind === 'video') got.push(c); break; }
       if (c && c.status === 'error') { ups[i].err = 1; toast('Could not process this file'); break; }
       await new Promise(r => setTimeout(r, 2000));
     }
@@ -961,7 +1007,7 @@ async function openCarousel(it) {
                                              sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, layers: layerCopy(s.layers),
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
-  try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
+  try { syncPickerLibrary(await api('/api/library', {cache: 'no-store'})); } catch (e) { toast(e.message); }
   if (CS.openToken !== token || $('#carEd').classList.contains('hidden')) return;
   CS.loading = false; cUndoState(); cDraw();
 }
