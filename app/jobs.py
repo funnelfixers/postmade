@@ -784,6 +784,21 @@ def layers_of(x):
     """Extra texts of a slide or reel block (editor 'Tekst +'): [{lines, x, y, size?, w?}], only the ones with words."""
     return [t for t in (x.get('layers') or []) if isinstance(t, dict) and any(l.strip() for l in t.get('lines') or [])]
 
+def keep_places(old, p):
+    """AI edit: Claude's plan often leaves out where a text was dragged (x, y) and the extra texts. What it does not mention stays."""
+    for key in ('blocks', 'slides'):
+        a, b = old.get(key) or [], p.get(key) or []
+        if len(a) != len(b): continue   # texts added or removed: no telling which is which
+        for o, n in zip(a, b):
+            if not isinstance(n, dict): continue
+            if o.get('x') is not None and 'x' not in n:
+                n['x'] = o['x']
+                if n.get('y') is None: n['y'] = o.get('y')
+                for k in ('tt', 'w'):   # a collage text dragged off its tile
+                    if k in o: n.setdefault(k, o[k])
+            if o.get('layers') and 'layers' not in n: n['layers'] = o['layers']
+    return p
+
 def engine_plan(it):
     p = it['plan']; kind = it['kind']; size = SIZES[kind].get(p.get('text_size', 'medium'), SIZES[kind]['medium'])
     if kind == 'reel':
@@ -829,7 +844,7 @@ def engine_plan(it):
             shots.append(e)
         if not shots: raise RuntimeError('No usable clips in the plan')
         shots[-1]['t1'] = dur
-        blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': 0.5 if it.get('edited') and b.get('y') is None else b.get('y'),
+        blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': 0.5 if it.get('edited') and b.get('y') is None else b.get('y'), 'x': b.get('x'),
                    'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx'), 'reveal': b.get('reveal')} for b in p.get('blocks', []) if b.get('lines')]
         fps = render.reel_fps(shots)
         # A reel cut on an example's cuts plays at the example's frame rate, so every cut lands on its own frame. At 24 fps the
@@ -885,7 +900,7 @@ def engine_plan(it):
                                  'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi, 'adj': s.get('adj')})
         else:
             c = _clip(s.get('clip_id'))
-            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'),
+            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'x': s.get('x'), 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'),
                                  **{k: s[k] for k in FRAMING if s.get(k) is not None}})
     if not slides: raise RuntimeError('No usable photos in the plan')
     return {'slides': slides}
@@ -1231,7 +1246,7 @@ def do_revise(item_id, feedback='', **_):
     try:
         db.update('items', item_id, status='working'); log(item_id, 'Processing feedback: ' + feedback[:120])
         p = planner.revise(brand(), it, feedback)
-        old = it.get('plan') or {}
+        old = it.get('plan') or {}; keep_places(old, p)
         if old.get('template') == 'textpost':   # the template, profile picture and @handle are not Claude's to drop
             p.update({k: old[k] for k in ('template', 'name', 'handle', 'avatar') if k in old}); p['slides'] = (p.get('slides') or old.get('slides') or [])[:1]
         if old.get('template') == 'talkinghead':   # the cuts follow his voice: only caption words and the caption may change

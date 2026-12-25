@@ -1135,6 +1135,11 @@ def bold_layout(b, size, W):
     if len(items) == 1: items[0]['dx'] = 0
     return items
 
+def bold_anchor(items, W, H, x, y):
+    """Anchor of a dragged cinematic-bold text: x/y shift the whole block, kept inside the frame (3% margin) like free_text."""
+    m = W * 0.03; x0, y0, x1, y1 = text_box(items)
+    return min(max(m - x0, W * float(x)), max(m - x0, W - m - x1)), min(max(m - y0, H * float(y)), max(m - y0, H - m - y1))
+
 def bold_states(b, items, fps):
     start, end = b['t0'], b['t1']; frames = {}
     for i, t in enumerate(bold_times(b, len(items))):
@@ -1179,11 +1184,16 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                         c = _shot_faces(s, W, H); face = c if face is None else np.maximum(face, c)
                         m = (c >= 10).astype(np.float32) * ov; wt = m if wt is None else wt + m
                 y = 0.5 if face is None else safezone.center_or_dodge(face, tw, th, weight=wt)
+            pos = (W / 2, H * y)
+            if b.get('x') is not None:   # dragged in the editor: exactly where it was left
+                if bold: pos = bold_anchor(items, W, H, b['x'], y)
+                else: items, pos = free_text(b['lines'], size, W, H, b['x'], y, 0.82, ls=b.get('ls'), fx=b.get('fx'))
+                y = pos[1] / H
             b['y_used'] = y
             if bold:
-                laid.extend((state, shown, (W / 2, H * y), None) for state, shown in bold_states(b, items, fps))
+                laid.extend((state, shown, pos, None) for state, shown in bold_states(b, items, fps))
             else:
-                laid.append((b, items, (W / 2, H * y), b.get('fx')))
+                laid.append((b, items, pos, b.get('fx')))
             for t in b.get('layers') or []:   # extra texts at the same moment, each where it was dragged
                 lines = [l for l in (t.get('lines') or []) if l.strip()]
                 if lines:
@@ -1603,6 +1613,9 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
         if items: a = draw_text(a, items, (x + cw / 2, y + ch / 2), s.get('fx'))
     elif s.get('grid') and s.get('tt') == -1 and s.get('lines'):   # collage text dragged off the tiles: exactly where it was left
         items, anchor = free_text(s['lines'], size, W, H, s.get('x'), s.get('y'), s.get('w'), ls=s.get('ls'), fx=s.get('fx'))
+        a = draw_text(a, items, anchor, s.get('fx'))
+    elif s.get('x') is not None and s.get('lines'):   # dragged in the editor: exactly where it was left
+        items, anchor = free_text(s['lines'], size, W, H, s['x'], s.get('y'), 0.8, ls=s.get('ls'), fx=s.get('fx'))
         a = draw_text(a, items, anchor, s.get('fx'))
     else:
         items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'), lh=lh_of(s.get('fx')))

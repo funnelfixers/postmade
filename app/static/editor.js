@@ -104,7 +104,7 @@ async function openEditor(it) {
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: ((i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)) || minShot(),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
-  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
+  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], x: b.x ?? null, y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
   $('#edFrame').dataset.reelFont = p.caption_style==='cinematic-bold'?'brand':(p.reel_style?.font==='soft-bold'?'blur-medium':(p.reel_style?.font || 'brand'));
   $('#edFrame').classList.toggle('cinematic-bold', p.caption_style === 'cinematic-bold');
@@ -125,7 +125,7 @@ function edMusic() {
       if (ED.dirty) await put(`/api/items/${it.id}/timeline`, {timing_v: 2, render: false, text_size: ED.size,
         shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                     fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
       await put(`/api/items/${it.id}/sound`, {sound});
       ED.dirty = false; closeEditor(true);
       toast(!sound ? 'Rendering without music…' : p.template === 'talkinghead' || p.narration ? `Adding ${soundName(sound)} under your voice…` : `Cutting your reel on the beat of ${soundName(sound)}…`); refreshOpen(true);
@@ -156,7 +156,7 @@ async function saveEditor() {
     await put(`/api/items/${ED.it.id}/timeline`, {timing_v: 2, render: true, text_size: ED.size,
       shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                   fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
     ED.dirty = false; closeEditor(true); toast('Saving and rendering…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   ED.saving = false; undoState();
@@ -212,11 +212,32 @@ function layerHtml(t, attrs, sc, size, sel) {
   const sz = t.size || size, w = t.w || 0.8;
   return `<div class="ed-blk free ${t.fx ? 'fxon' : ''} ${sel ? 'sel' : ''}" ${attrs} data-fx="${t.x ?? 0.5}" data-fy="${t.y ?? 0.5}" style="left:${(t.x ?? 0.5) * 100}%;top:${(t.y ?? 0.5) * 100}%;max-width:${w * 100}%;font-size:${sz * sc}px">${textInner(t, sz, sc, w)}</div>`;
 }
+const ED_W = 0.82, C_W = 0.8;   // wrap width of the main text on a reel and on a slide (render._render_reel, render._slide)
+function inkRect(el) {   // the words themselves: the box of a wrapped text is wider than its longest row, which kept it away from the sides
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange(); let b = null;
+  while (w.nextNode()) {
+    if (!w.currentNode.data.trim()) continue;
+    r.selectNodeContents(w.currentNode);
+    for (const q of r.getClientRects()) b = b ? {l: Math.min(b.l, q.left), t: Math.min(b.t, q.top), r: Math.max(b.r, q.right), b: Math.max(b.b, q.bottom)} : {l: q.left, t: q.top, r: q.right, b: q.bottom};
+  }
+  return b;
+}
+/* cinematic-bold: left-aligned rows that pop in one by one; x/y shift the block as a whole (render.bold_anchor). No transform: it would break the blend mode. */
+function placeBold(el, o) {
+  const box = el.parentElement.getBoundingClientRect(), m = box.width * 0.03; if (!box.width || !box.height) return;
+  const put = (x, y) => { el.style.left = 18.5 + (x - 0.5) * 100 + '%'; el.style.right = 12.5 - (x - 0.5) * 100 + '%'; el.style.top = y * 100 + '%'; el.dataset.cx = x; el.dataset.cy = y; };
+  const x = o.x ?? 0.5, y = o.y ?? 0.5; put(x, y);
+  const k = inkRect(el); if (!k) return;
+  const fix = (lo, hi, a, b) => lo < a ? a - lo : hi > b ? Math.max(a - lo, b - hi) : 0;
+  put(x + fix(k.l, k.r, box.left + m, box.right - m) / box.width, y + fix(k.t, k.b, box.top + m, box.bottom - m) / box.height);
+}
+/* remember where the text really is, not where the finger went past the edge: the next drag starts from what you see */
+function keepClamped(el, o) { if (el.dataset.cx) { o.x = +(+el.dataset.cx).toFixed(4); o.y = +(+el.dataset.cy).toFixed(4); } }
 function clampEl(el) {   // keep a free text inside the frame (3% margin), like render.free_text
-  const box = el.parentElement, W = box?.clientWidth, H = box?.clientHeight, m = W * 0.03, w = el.offsetWidth, h = el.offsetHeight;
+  const box = el.parentElement, W = box?.clientWidth, H = box?.clientHeight, m = W * 0.03, k = inkRect(el), w = k ? k.r - k.l : el.offsetWidth, h = el.offsetHeight;
   if (!W || !H) return;   // as a share of the frame, so a frame that still changes size (opening the editor) keeps it in place
-  el.style.left = clamp(+el.dataset.fx * W, m + w / 2, Math.max(m + w / 2, W - m - w / 2)) / W * 100 + '%';
-  el.style.top = clamp(+el.dataset.fy * H, m + h / 2, Math.max(m + h / 2, H - m - h / 2)) / H * 100 + '%';
+  const x = clamp(+el.dataset.fx * W, m + w / 2, Math.max(m + w / 2, W - m - w / 2)) / W, y = clamp(+el.dataset.fy * H, m + h / 2, Math.max(m + h / 2, H - m - h / 2)) / H;
+  el.style.left = x * 100 + '%'; el.style.top = y * 100 + '%'; el.dataset.cx = x; el.dataset.cy = y;
 }
 function freeClamp(box) { box.querySelectorAll('.ed-blk.free').forEach(clampEl); }
 /* during a drag or a pinch the text under the finger is changed in place, never rebuilt: on an iPhone a finger whose element
@@ -316,15 +337,16 @@ function drawText(T = ED.T, force) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
   const bold = ED.it?.plan?.caption_style === 'cinematic-bold';
   // only rebuild when what is on screen changes: rebuilding the text (shadow, balanced lines, serif) on every frame made playback stutter
-  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.y, b.size, b.ls, b.fx, b.layers, bold ? boldCount(b,T) : null] : 0)]);
+  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.x, b.y, b.size, b.ls, b.fx, b.layers, bold ? boldCount(b,T) : null] : 0)]);
   if (!force && key === ED.textKey) return; ED.textKey = key;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
     if (!(T >= b.t0 && T < b.t1)) return '';
     const sz = b.size || (bold ? 96 : ED_SIZE[ED.size]);
-    return `<div class="ed-blk ${bold ? 'cb-main' : ''} ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${bold ? boldHtml(b, boldCount(b,T), sz * sc) : textInner(b, sz, sc, 0.82)}</div>`
-      + (b.layers || []).map((t, j) => layerHtml(t, `data-b="${i}" data-l="${j}"`, sc, ED_SIZE[ED.size], ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j)).join('');
+    const main = !bold && b.x != null ? layerHtml({...b, w: ED_W}, `data-b="${i}"`, sc, sz, isSel('block', i)) : `<div class="ed-blk ${bold ? 'cb-main' : ''} ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" data-fx="${b.x ?? ''}" data-fy="${b.y ?? 0.5}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${bold ? boldHtml(b, boldCount(b,T), sz * sc) : textInner(b, sz, sc, ED_W)}</div>`;
+    return main + (b.layers || []).map((t, j) => layerHtml(t, `data-b="${i}" data-l="${j}"`, sc, ED_SIZE[ED.size], ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j)).join('');
   }).join('');
   freeClamp($('#edText'));
+  $('#edText').querySelectorAll('.cb-main').forEach(el => { if (el.dataset.fx !== '') placeBold(el, {x: +el.dataset.fx, y: +el.dataset.fy}); });
 }
 function edSeek(T, fromScroll) {
   ED.T = clamp(T, 0, Math.max(0, ED.dur - 0.01));
@@ -608,7 +630,7 @@ function tool(k) {
   }
   if (b) {
     if (k === 'edit') return openTextEd(i);
-    if (k === 'center') { edPush(); b.y = 0.5; return drawText(); }
+    if (k === 'center') { edPush(); b.x = null; b.y = 0.5; return drawText(); }
     if (k === 'fx') { if (!fishOk(b)) return toast('Fisheye works with one text layer. Remove extra text layers first.'); edPush(); b.fx = b.fx ? null : 'fish'; drawTools(); return drawText(ED.T, true); }
     if (k === 'addl') return b.fx ? toast('Fisheye supports one text layer. Turn it off to add more text.') : askText('', lines => {   // one more text at the same moment, free to drag anywhere
       if (!lines.length) return;
@@ -773,7 +795,7 @@ function addClip() {
   }, null, {video: ED.it?.plan?.template === 'talkinghead'});
 }
 
-/* ---------- text on the preview: drag up/down, tap to edit ---------- */
+/* ---------- text on the preview: drag anywhere, tap to edit ---------- */
 $('#edFrame').addEventListener('click', e => { if (!e.target.closest('.ed-blk') && !ED.justDragged) togglePlay(); });
 /* a tap on empty space (stage, around the frame, controls row) clears the selection, like the empty timeline does */
 $('#editor').addEventListener('click', e => {
@@ -786,32 +808,21 @@ $('#edText').addEventListener('pointerdown', e => {
   e.preventDefault(); e.stopPropagation(); edPause();
   const i = +el.dataset.b, b = ED.blocks[i], j = el.dataset.l != null ? +el.dataset.l : null, L = j != null ? b.layers[j] : null, o = L || b;
   const sc = () => $('#edFrame').clientWidth / 1080;
-  textPinch(e, () => o.size || ED_SIZE[ED.size], v => { o.size = v; ED.dirty = true; el.style.fontSize = v * sc() + 'px'; if (L) clampEl(el); },
+  textPinch(e, () => o.size || ED_SIZE[ED.size], v => { o.size = v; ED.dirty = true; el.style.fontSize = v * sc() + 'px'; if (el.classList.contains('free')) clampEl(el); },
     edPush, () => { afterDrag(); drawText(ED.T, true); });
   // select without rebuilding the text (see liveFree)
   const was = L ? ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j : isSel('block', i);
   if (!was) { ED.sel = L ? {type: 'layer', i, j} : {type: 'block', i}; closePanel(); drawTimeline(); drawTools(); selIn($('#edText'), el); ED.textKey = null; }
   if (L) {   // an extra text: drag anywhere, magnets at the centre; tap it again to type
     return freeDrag(e, $('#edFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, {xs: [0.5], ys: [0.5]}, edPush,
-      p => { L.x = p.x; L.y = p.y; liveFree(el, L); },
+      p => { L.x = p.x; L.y = p.y; liveFree(el, L); keepClamped(el, L); },
       moved => { if (moved) { afterDrag(); drawText(ED.T, true); } else if (was) openLayerEd(i, j); else drawText(ED.T, true); });
   }
-  const fr = $('#edFrame').getBoundingClientRect(), y0 = e.clientY, by0 = b.y ?? 0.5;
-  let moved = false;
-  const mv = ev => {
-    if (TPZ.pinched || ev.pointerId !== e.pointerId) return;
-    if (!moved && Math.abs(ev.clientY - y0) < 5) return;
-    if (!moved) { moved = true; edPush(); }
-    const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;   // snaps to the fixed centre
-    b.y = snapped ? 0.5 : +clamp(y, 0.12, 0.88).toFixed(3); $('#edFrame').classList.toggle('snap', snapped); el.style.top = (b.y ?? 0.5) * 100 + '%';
-  };
-  const up = ev => {
-    if (ev.pointerId !== e.pointerId) return;
-    removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-    $('#edFrame').classList.remove('snap');
-    if (moved || TPZ.pinched) { afterDrag(); drawText(ED.T, true); } else if (was) openTextEd(i); else drawText(ED.T, true);
-  };
-  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  // the block's own text: anywhere on the video too, same magnets
+  const cb = el.classList.contains('cb-main');
+  return freeDrag(e, $('#edFrame'), {x: b.x ?? 0.5, y: b.y ?? 0.5}, {xs: [0.5], ys: [0.5]}, edPush,
+    p => { b.x = p.x; b.y = p.y; if (cb) placeBold(el, b); else liveFree(el, {...b, w: ED_W}); keepClamped(el, b); },
+    moved => { if (moved) { afterDrag(); drawText(ED.T, true); } else if (was) openTextEd(i); else drawText(ED.T, true); });
 });
 /* full-screen text input, shared by the reel and carousel editors */
 let TXCB = null;
@@ -1111,6 +1122,16 @@ function gTextTile(s) {
   return null;   // not rendered yet: the render picks the calmest tile and stores it in tt
 }
 
+/* a slide with a sentence per photo (before / after): the editor did not show those sentences. They become free texts on
+   exactly the same spot, so they can be moved and typed like any other. */
+function tileTexts(s) {
+  if (!s.grid || s.layout) return;
+  const [gc, gr] = gShape(s), own = s.grid.map((g, k) => [g, k]).filter(([g, k]) => k < gc * gr && g.lines.some(l => l.trim()));
+  if (!own.length || own.length + s.layers.length > 8) return;   // the server keeps 8 extra texts
+  own.forEach(([g, k]) => { s.layers.push({lines: g.lines, x: +((k % gc + 0.5) / gc).toFixed(4), y: +((Math.floor(k / gc) + 0.5) / gr).toFixed(4), w: +(0.85 / gc).toFixed(4), size: s.size}); g.lines = []; });
+  if (s.lines.length && gMulti(s)) Object.assign(s, {tt: -1, x: 0.5, y: s.y ?? 0.5, w: null});   // stays in the middle, not in a photo
+}
+
 async function openCarousel(it) {
   const token = (CS.openToken || 0) + 1;
   Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium', group:'text', scrub:false, loading:true, saving:false, openToken:token});
@@ -1118,6 +1139,7 @@ async function openCarousel(it) {
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
                                              sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, adj: cAdjValues(s.adj), grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null, lines: [...(g.lines || [])]})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, layers: layerCopy(s.layers),
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
+  CS.slides.forEach(tileTexts);
   $('#cGrade').classList.remove('on'); $('#cLook').classList.remove('on');
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { syncPickerLibrary(await api('/api/library', {cache: 'no-store'})); } catch (e) { toast(e.message); }
@@ -1170,7 +1192,9 @@ function cPreview() {
     $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk tile ${fxc} ${CS.tsel ? 'sel' : ''}" style="left:${(c + 0.5) / gc * 100}%;top:${(r + 0.5) / gr * 100}%;width:${84 / gc}%;font-size:${px}px">${textInner(s, sz, sc, 0.84 / gc)}</div>` : '';
   } else if (s.grid && s.tt === -1) {   // collage text dragged off the tiles (the collage centre, or anywhere): free, like a layer
     $('#cText').innerHTML = s.lines.length ? layerHtml({...s, size: sz}, 'data-m="1"', sc, sz, CS.tsel) : '';
-  } else $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${fxc} ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${textInner(s, sz, sc, 0.8)}</div>` : '';
+  } else if (s.x != null && !s.layout) {   // dragged: anywhere on the photo
+    $('#cText').innerHTML = s.lines.length ? layerHtml({...s, w: C_W}, 'data-m="1"', sc, sz, CS.tsel) : '';
+  } else $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${fxc} ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${textInner(s, sz, sc, C_W)}</div>` : '';
   lay();
 }
 /* Text post: the Threads card as it will be rendered (textpost.py: 71% wide, same proportions), dragged anywhere on the photo */
@@ -1403,7 +1427,7 @@ function cTool(k) {
     $('#cT').onchange = () => { pushed = false; CS.scrub = false; cPreview(); cStripDraw(); };
   }
 }
-/* drag the text up or down on the slide, tap it to type */
+/* drag the text anywhere on the slide, tap it to type */
 $('#cText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
   if (pinchJoin(e)) return;   // second finger: resize the text the first finger holds
@@ -1421,13 +1445,13 @@ $('#cText').addEventListener('pointerdown', e => {
     cPreview(); if (mv) { cToolsDraw(); cStripDraw(); } };
   if (!CS.tp) textPinch(e, () => o.size || C_SIZE[CS.size], v => {   // the Threads card keeps its size
     freeUp(); o.size = v; CS.dirty = true;
-    if (L || collage) liveFree(el, o, v * sc); else el.style.fontSize = v * sc + 'px';
+    if (L || collage) liveFree(el, o, v * sc); else if (el.classList.contains('free')) liveFree(el, {...o, w: C_W}, v * sc); else el.style.fontSize = v * sc + 'px';
   }, cPush, () => done(true));
   // select without rebuilding the text (see liveFree)
   if (L) {   // an extra text: drag anywhere; on a collage it snaps to the middle of each photo and of the whole collage
     const j = +el.dataset.l, was = CS.lsel === j;
     if (!was) { CS.lsel = j; CS.tsel = false; CS.tile = null; selIn($('#cText'), el); cToolsDraw(); }
-    return freeDrag(e, $('#cFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, cTargets(s), cPush, p => { L.x = p.x; L.y = p.y; L.w = null; liveFree(el, L); },
+    return freeDrag(e, $('#cFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, cTargets(s), cPush, p => { L.x = p.x; L.y = p.y; L.w = null; liveFree(el, L); keepClamped(el, L); },
       mv => { if (!mv && was) { CS.moved = Date.now(); cTool('ledit'); } else done(mv); });
   }
   const wasSel = CS.tsel;
@@ -1435,22 +1459,24 @@ $('#cText').addEventListener('pointerdown', e => {
   if (collage) {   // collage text: free, with magnets in the middle of every photo and of the collage
     const [gc, gr] = gShape(s), tt = gTextTile(s);
     const start = tt != null ? {x: (tt % gc + 0.5) / gc, y: (Math.floor(tt / gc) + 0.5) / gr} : s.tt === -1 ? {x: s.x ?? 0.5, y: s.y ?? 0.5} : {x: 0.5, y: s.y ?? 0.5};
-    return freeDrag(e, $('#cFrame'), start, cTargets(s), cPush, p => { freeUp(); Object.assign(s, {x: p.x, y: p.y}); liveFree(el, s); },
+    return freeDrag(e, $('#cFrame'), start, cTargets(s), cPush, p => { freeUp(); Object.assign(s, {x: p.x, y: p.y}); liveFree(el, s); keepClamped(el, s); },
+      mv => { if (!mv) { CS.moved = Date.now(); cTool('text'); } else done(mv); });
+  }
+  if (!CS.tp && !s.layout) {   // the slide's own text: anywhere on the photo, same magnets
+    return freeDrag(e, $('#cFrame'), {x: s.x ?? 0.5, y: s.y ?? 0.5}, cTargets(s), cPush, p => { s.x = p.x; s.y = p.y; liveFree(el, {...s, w: C_W}); keepClamped(el, s); },
       mv => { if (!mv) { CS.moved = Date.now(); cTool('text'); } else done(mv); });
   }
   const mv = ev => {
     if (TPZ.pinched || ev.pointerId !== e.pointerId) return;
     if (!moved && Math.abs(ev.clientY - y0) < 5 && Math.abs(ev.clientX - x0) < 5) return;
+    if (s.layout) { if (!moved) { moved = true; toast('This layout places its own text. Use Text + for text you can move.'); } return; }
     if (!moved) { moved = true; cPush(); }
-    if (CS.tp) {   // Text post: the card goes anywhere; the render keeps it inside the frame the same way
-      const hw = el.offsetWidth / 2 / fr.width, hh = el.offsetHeight / 2 / fr.height, m = 0.03 * fr.width / fr.height;
-      s.x = +clamp(bx0 + (ev.clientX - x0) / fr.width, 0.03 + hw, 0.97 - hw).toFixed(3); s.y = +clamp(by0 + (ev.clientY - y0) / fr.height, m + hh, 1 - m - hh).toFixed(3);
-      el.style.left = s.x * 100 + '%'; el.style.top = s.y * 100 + '%'; return;
-    }
-    const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;
-    s.y = snapped ? 0.5 : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); el.style.top = (s.y ?? 0.5) * 100 + '%';
+    // Text post: the card goes anywhere; the render keeps it inside the frame the same way
+    const hw = el.offsetWidth / 2 / fr.width, hh = el.offsetHeight / 2 / fr.height, m = 0.03 * fr.width / fr.height;
+    s.x = +clamp(bx0 + (ev.clientX - x0) / fr.width, 0.03 + hw, 0.97 - hw).toFixed(3); s.y = +clamp(by0 + (ev.clientY - y0) / fr.height, m + hh, 1 - m - hh).toFixed(3);
+    el.style.left = s.x * 100 + '%'; el.style.top = s.y * 100 + '%';
   };
-  const up = ev => { if (ev.pointerId !== e.pointerId) return; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); $('#cFrame').classList.remove('snap');
+  const up = ev => { if (ev.pointerId !== e.pointerId) return; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     if (TPZ.pinched || moved) done(true); else { CS.moved = Date.now(); cTool('text'); } };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });

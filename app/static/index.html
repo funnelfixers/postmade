@@ -18,7 +18,7 @@
 @font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
 #mkCreative{margin:12px 0} #mkCreative summary{cursor:pointer} .mk-style-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px} .mk-style-grid .field{margin:0;min-width:0} .mk-style-grid select{width:100%} .mk-style-check{display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0} .mk-style-check input{width:auto} .mk-style-preview{width:min(190px,100%);aspect-ratio:9/16;position:relative;overflow:hidden;border-radius:12px;background:#282c2c;margin:12px auto 4px;container-type:inline-size} #mkStyleStill{position:absolute;inset:0;background-size:cover;background-position:center;background-color:#292b2e} #mkStyleStill.push{transform:scale(1.06);transition:transform 2s ease-out} #mkStyleCaption{position:absolute;left:50%;top:50%;width:82%;transform:translate(-50%,-50%);text-align:center;color:#fff;text-shadow:0 1px 5px #000;line-height:1.28;font-family:PC,PMReelSerif,Georgia,serif;overflow-wrap:anywhere} #mkStyleCaption em{font-style:normal;color:#e8fe84} #mkStyleCaption[data-font=serif],#edFrame[data-reel-font=serif] .ed-blk,#edFrame[data-reel-font=serif] .ed-layer{font-family:PMReelSerif,Georgia,serif!important} #mkStyleCaption[data-font=sans],#edFrame[data-reel-font=sans] .ed-blk,#edFrame[data-reel-font=sans] .ed-layer{font-family:PMReelSans,Arial,sans-serif!important}
 </style>
-<link rel="stylesheet" href="/static/editor.css?v=24">
+<link rel="stylesheet" href="/static/editor.css?v=25">
 <link rel="stylesheet" href="/static/feel.css?v=3">
 <link rel="stylesheet" href="/static/posh.css?v=4">
 <link rel="stylesheet" href="/static/look.css?v=5">
@@ -400,7 +400,7 @@
     <button id="edRedo" class="ed-ic" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
     <button id="edDone" class="btn small primary">Save</button></header>
   <div class="ed-stage"><div class="ed-frame" id="edFrame"><div class="ed-bg" id="edBg"></div><video id="edA" class="on" muted playsinline preload="auto"></video><video id="edB" muted playsinline preload="auto"></video>
-    <div class="ed-vig"></div><div class="ed-guide"></div><div class="ed-text" id="edText"></div></div><audio id="edAudio" preload="auto"></audio></div>
+    <div class="ed-vig"></div><div class="ed-text" id="edText"></div></div><audio id="edAudio" preload="auto"></audio></div>
   <div class="ed-ctl"><span class="ed-time"><b id="edT">0.0</b> / <span id="edDur"></span></span>
     <button id="edPlay" class="ed-playbtn" aria-label="Play"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></button>
     <span class="ed-right"><button id="edMusic" class="ed-music" type="button"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span id="edMusicName">Sound</span></button><button id="edSound" class="ed-ic small hidden" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button></span></div>
@@ -415,7 +415,7 @@
     <button id="cRedo" class="ed-ic" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
     <button id="cDone" class="btn small primary">Save</button></header>
   <div class="ed-stage c-stage"><div class="ed-frame c-frame" id="cFrame"><video id="cV" muted playsinline preload="auto"></video><img id="cLook" class="c-look" alt=""><canvas id="cGrade" class="c-grade c-main-grade" aria-hidden="true"></canvas><div class="c-grid" id="cGrid"></div>
-    <div class="ed-guide"></div><div class="ed-text" id="cText"></div></div></div>
+    <div class="ed-text" id="cText"></div></div></div>
   <div class="c-count" id="cCount"></div>
   <div class="c-strip" id="cStrip"></div>
   <aside class="ed-sidebar"><div class="ed-context" id="cContext" aria-live="polite"></div>
@@ -441,7 +441,7 @@
 <script src="/static/capture.js?v=6"></script>
 <script src="/static/caption.js?v=2"></script>
 <script src="/static/app.js?v=87"></script>
-<script src="/static/editor.js?v=36"></script>
+<script src="/static/editor.js?v=37"></script>
 <script src="/static/posh.js?v=11"></script>
 <script src="/static/daily.js?v=3"></script>
 </body>
