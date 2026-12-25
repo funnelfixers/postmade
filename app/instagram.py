@@ -1,5 +1,6 @@
 """Instagram: fetch example posts (Apify). Posting is done by Raoul in the Instagram app (no API posting, his choice)."""
 import os, re, time, httpx
+from urllib.parse import urlsplit, parse_qs
 from . import config
 
 class IGError(Exception):
@@ -7,6 +8,16 @@ class IGError(Exception):
 
 _POST = re.compile(r'instagram\.com/(?:[\w.]+/)?(reel|reels|p|tv)/([\w-]+)')
 _resolved = {}
+_resolved_slide = {}
+
+def slide_index(url):
+    """The one-based carousel slide selected by an Instagram shared link."""
+    try:
+        index = int(parse_qs(urlsplit(url).query).get('img_index', ['0'])[0])
+        return index if 1 <= index <= 50 else None
+    except (ValueError, TypeError):
+        return None
+
 
 def _resolve_share(u):
     """instagram.com/share/... links (what the iPhone app copies now) redirect to the real /reel/<code>/ address."""
@@ -18,7 +29,10 @@ def _resolve_share(u):
         print(f'IG share link not resolved: {u} ({e})', flush=True); hops = []
     for h in hops:
         m = _POST.search(h)
-        if m and m.group(2) != 'audio': _resolved[u] = m; return m
+        if m and m.group(2) != 'audio':
+            _resolved[u] = m
+            _resolved_slide[u] = slide_index(h)
+            return m
     print(f'IG share link gave no post: {u} -> {hops[-1:]}', flush=True)
     return None
 
@@ -46,6 +60,11 @@ def clean_url(u):
     kind = 'reel' if m.group(1) in ('reel', 'reels', 'tv') else 'p'
     return f'https://www.instagram.com/{kind}/{m.group(2)}/', m.group(2)
 
+def reference_target(url):
+    """Canonical post URL plus the selected slide; normal fetches keep the canonical shortcode."""
+    canonical, code = clean_url(url)
+    return canonical, code, slide_index(url) or _resolved_slide.get(url)
+
 def apify_error(status, text):
     """Apify's answer in plain English: an empty monthly budget must not look like a bad link."""
     t = (text or '').lower()
@@ -65,8 +84,11 @@ def fetch(url):
     if r.status_code >= 300:
         print(f'Apify {r.status_code}: {r.text[:300]}', flush=True); raise apify_error(r.status_code, r.text)
     items = r.json()
-    if not items or items[0].get('error'): raise IGError(f'Post not found or private: {u}')
+    if not isinstance(items, list) or not items or not isinstance(items[0], dict) or items[0].get('error'):
+        print(f'Instagram lookup {code}: no usable public post returned', flush=True)
+        raise IGError(f'Post not found or private: {u}')
     it = items[0]; it['_code'] = code; it['_url'] = u
+    print(f'Instagram lookup {code}: type={it.get("type")} video={bool(it.get("videoUrl"))} children={len(it.get("childPosts") or [])} images={len(it.get("images") or [])}', flush=True)
     return it
 
 def download(url, dst):

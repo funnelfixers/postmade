@@ -297,7 +297,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
                'or {"grid": [{"clip_id", "t"} one per tile, row by row], "cols": 1-4, "rows": 1-4, "lines": [..], "y"} for a photo collage], '
                '"text_size": "small|medium|large", "caption", "hashtags": ["#.."], "notes"}. '
                'Use a different clip moment for every tile. Prefer clips with a low "used" count when a fresh clip fits just as well. Moody frames work best, but the subject must stay clearly visible: '
-               'never a near-black unreadable frame; purposeful low-key light is fine if the subject is visible, and pick t inside a good segment. Max 10 slides.' +
+               'never a near-black unreadable frame; purposeful low-key light is fine if the subject is visible, and pick t inside a good segment. Max 20 slides. If the request contains an ordered original slide outline, preserve its number and order unless the user specifically asks to shorten it.' +
                (' This is a single-image POST like the example: return exactly ONE slide.' if post else ''))
         timing = ''
     if kind == 'reel' and caption_style in ('cinematic-bold', 'cinematic-film'):

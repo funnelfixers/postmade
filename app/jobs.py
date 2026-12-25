@@ -589,6 +589,12 @@ def create(item_id, **_):
             except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
         log(item_id, f'Creating plan ({kind})')
         p = planner.plan(b, kind, plan_text, ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
+        wanted_slides = req.get('carousel_slide_count') if kind == 'carousel' else None
+        if wanted_slides and len(p.get('slides') or []) != wanted_slides:
+            log(item_id, f'Correcting carousel slide count to {wanted_slides}')
+            p = planner.plan(b, kind, plan_text + f'\nReturn exactly {wanted_slides} slides, in the approved outline order.', ref, exact=exact, post=post, footage_ids=req.get('footage_ids'))
+            if len(p.get('slides') or []) != wanted_slides:
+                raise ai.AIError(f'Carousel plan did not contain all {wanted_slides} approved slides. Please retry.')
         if narr: narration.fit_plan(p, narr, cinematic)
         if narr and narr['voice'] == ownvoice.VOICE: ownvoice.snap(p, narr)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
@@ -636,6 +642,8 @@ def create(item_id, **_):
             # three opening lines for a reel. The opening he approved in chat or in a concept stays; cinematic phrases run on, so no separate hook there
             approved = (req.get('session') or {}).get('hook') or it.get('from_concept')
             p = voice.polish(b, kind, p, req.get('text', ''), hooks=None if kind != 'reel' or cinematic else 'offer' if approved else 'pick')
+        if wanted_slides and len(p.get('slides') or []) != wanted_slides:
+            raise ai.AIError(f'Carousel plan did not preserve all {wanted_slides} approved slides. Please retry.')
         hooks = p.pop('hooks', None)
         cap_story = _caption(item_id, b, kind, p, story_text, note='he tells this in the reel. The caption adds to it, it is not a transcript.' if req.get('effect') == 'ownvoice' else '')   # also for a remake: the words on screen may be someone else's, the caption is his
         p = voice.tidy(b, kind, p, story_text, words=not exact and not narr)
@@ -781,7 +789,8 @@ def engine_plan(it):
             raise RuntimeError('The reel plan does not match your selected footage. Create the reel again.')
         for i, s in enumerate(raw):
             c = _clip(s.get('clip_id'))
-            if c and c.get('kind') == 'photo': c = None   # a reel shows video only, never a photo (also edited and older plans)
+            if c and c.get('kind') == 'photo' and (not it.get('edited') or p.get('template') == 'talkinghead'):
+                c = None   # automatic reels and talking heads still use moving video; manual editor choices may be stills
             if not c and manual:
                 raise RuntimeError('A selected video is unavailable. Select your footage again and create a new reel.')
             if not c:   # clip deleted since the plan was made: other footage in its place, never a hole (the shot before it would stretch over the cut)
@@ -802,9 +811,11 @@ def engine_plan(it):
             if s.get('sync'): start = max(0.0, float(s.get('start', 0)))   # talking head: picture and voice stay in step, never shifted
             else: start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac * 1.3 - 0.2)))   # room for the frames a 24 fps clip skips
             e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}
+            if c.get('kind') == 'photo':
+                e.update(still=True, start=0.0); sp = None
             if s.get('sync') and s.get('clip_id') == c['id']: e['sync'] = True; e['th'] = s.get('th') or [0.5, 0.4]
             if sp: e['speed'] = sp
-            if s.get('zoom'): e['zoom'] = s['zoom']
+            if s.get('zoom') and not e.get('still'): e['zoom'] = s['zoom']
             if (p.get('reel_style') or {}).get('grade') == 'original': e['original_color'] = True
             for k in FRAMING:
                 if s.get(k) is not None: e[k] = s[k]
@@ -925,12 +936,12 @@ def _replace_repeat(it, ep, shot, count):
     already in the plan. Explicit selections and unique shots are protected.
     """
     shots = it['plan']['shots']
-    if (it.get('request') or {}).get('footage_ids'): return False
+    if it.get('edited') or (it.get('request') or {}).get('footage_ids'): return False
     if sum(s['clip_id'] == shot['clip_id'] for s in shots) < 2: return False
     i = shots.index(shot)
     nearby = {s['clip_id'] for s in shots[max(0,i-1):i+2]}
     for alt, eng in zip(shots, ep['shots']):
-        if alt['clip_id'] in nearby or alt.get('sync'): continue
+        if alt['clip_id'] in nearby or alt.get('sync') or eng.get('still'): continue
         c = _clip(alt['clip_id'])
         if not c: continue
         other = dict(eng, speed=shot.get('speed'))
@@ -1000,7 +1011,7 @@ def _repair_moments(it, ep, check, attempt, tried, used):
     endings = {round(t*fps) for t in check['unseen']}
     for s, e in zip(it['plan']['shots'], ep['shots']):
         a, b = round(e['t0']*fps), round(e['t1']*fps)
-        if e.get('sync') or (b not in endings and not any(a <= f < b for f in faults)): continue
+        if e.get('sync') or e.get('still') or (b not in endings and not any(a <= f < b for f in faults)): continue
         c = _clip(s.get('clip_id'))
         if not c: continue
         last = max(0., float(c['dur']) - render._src_need(e, b-a)/24 - .25)
@@ -1017,7 +1028,7 @@ def _repair_moments(it, ep, check, attempt, tried, used):
         if abs(target-start) < .04: continue
         s['start'] = round(target, 3)
         changed = True
-    if attempt == 2 and endings and not (it.get('request') or {}).get('footage_ids'):
+    if attempt == 2 and endings and not it.get('edited') and not (it.get('request') or {}).get('footage_ids'):
         # Look-alike shots that remain indistinguishable after a slip edit:
         # exchange two short, equally long inserts, retaining both clips.
         shots = it['plan']['shots']

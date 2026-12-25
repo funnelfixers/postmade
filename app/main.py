@@ -1,9 +1,9 @@
 """Postmade Studio: Raoul's content app. FastAPI + one background worker."""
-import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, time
+import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, daily, timing, reel_exports, talkstyle, ownvoice
+from . import studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -1328,6 +1328,8 @@ def mark_posted(iid: str):
 # ---------- Ask Cue: proposals and explicit Instagram remake commands ----------
 NO_STORE = {'Cache-Control': 'no-store'}
 _posh_locks = {}
+_posh_reference_active = {}  # thread id -> user turn id; pending turn is saved in SQLite
+_posh_reference_slots = threading.Semaphore(2)
 
 def _posh_on():
     if not config.POSH: raise HTTPException(404, 'Ask Cue is not switched on')
@@ -1338,6 +1340,10 @@ def _posh_thread(tid):
 
 def _posh_view(t):
     """Cards carry the live state of the post they made, so the chat shows Writing / Editing / Ready."""
+    active = _posh_reference_active.get(t['id'])
+    if t['messages'] and t['messages'][-1]['role'] == 'user' and active is None:
+        # A worker may have persisted the answer since the caller read this thread.
+        t = db.get(posh.COLLECTION, t['id']) or t
     items = {}
     for m in t['messages']:
         for c in m.get('cards') or []:
@@ -1357,7 +1363,9 @@ def _posh_view(t):
         return out
     msgs = [{**m, 'cards': [{**c, 'item': items.get(c.get('item_id')), 'clips': clips(c), 'coverage': posh_ai.coverage(c)} for c in m.get('cards') or []]} if m['role'] == 'assistant' else m for m in t['messages']]
     return {'id': t['id'], 'title': t['title'], 'updated': t['updated'], 'messages': msgs,
-            'pending': bool(msgs and msgs[-1]['role'] == 'user'), 'usage': studio.costs('posh:' + t['id'])}
+            'pending': bool(msgs and msgs[-1]['role'] == 'user'),
+            'reference_processing': bool(msgs and msgs[-1]['role'] == 'user' and active == msgs[-1]['turn_id']),
+            'usage': studio.costs('posh:' + t['id'])}
 
 @app.get('/api/posh/threads')
 def posh_threads():
@@ -1383,12 +1391,41 @@ def _posh_answer(tid):
     try: return posh_ai.reply(jobs.brand(), tid)
     finally: studio.local.item = None
 
+def _posh_reference_worker(tid, turn_id, url):
+    # A slow Instagram fetch/vision call must not hold an HTTP connection open.
+    with _posh_reference_slots:
+        studio.local.item = 'posh:' + tid
+        try:
+            print(f'Cue reference analysis started ({turn_id})', flush=True)
+            evidence = posh_reference.analyze(url)
+            print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
+            r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
+        except Exception as e:
+            print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}', flush=True)
+            r = {'text': posh_reference.failure(e), 'cards': []}
+        finally:
+            studio.local.item = None
+        try:
+            posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'))
+        except (ValueError, KeyError):
+            # The thread was deleted or the turn no longer belongs to it.
+            pass
+        finally:
+            _posh_reference_active.pop(tid, None)
+
 @app.post('/api/posh/threads/{tid}/turns')
 async def posh_turn(tid: str, req: Request):
     """{turn_id, text, selection?}: store his message, answer it. A retry with the same turn_id never answers twice."""
     _posh_on(); _posh_thread(tid); b = await req.json()
     lock = _posh_locks.setdefault(tid, asyncio.Lock())
     if lock.locked(): raise HTTPException(409, 'Cue is still answering')
+    active = _posh_reference_active.get(tid)
+    if active:
+        if active != b.get('turn_id'):
+            raise HTTPException(409, 'Cue is still analyzing the Instagram post')
+        try: posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'))
+        except ValueError as e: raise HTTPException(422, str(e))
+        return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
     async with lock:
         try:
             user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'))
@@ -1399,9 +1436,21 @@ async def posh_turn(tid: str, req: Request):
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=user['text'][:60])
             r = posh_remake.answer(t['messages'])
             item = None
-            if r is None:
-                try: r = await asyncio.to_thread(_posh_answer, tid)
-                except ai.AIError as e: raise HTTPException(502, str(e))
+            if r is None or r.get('reference_url'):
+                target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid))
+                if target and target.get('url'):
+                    _posh_reference_active[tid] = user['turn_id']
+                    try:
+                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url']), daemon=True).start()
+                    except Exception:
+                        _posh_reference_active.pop(tid, None)
+                        raise
+                    return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+                if target:
+                    r = {'text': target['error'], 'cards': []}
+                else:
+                    try: r = await asyncio.to_thread(_posh_answer, tid)
+                    except ai.AIError as e: raise HTTPException(502, str(e))
             elif r.get('url'):
                 card, item = posh_remake.draft(tid, r['url'])
                 r['cards'] = [card]
@@ -1414,7 +1463,7 @@ async def posh_turn(tid: str, req: Request):
 def posh_cancel(tid: str, turn_id: str):
     """Give up on a turn that failed: recorded as cancelled, never as an invented answer."""
     _posh_on(); _posh_thread(tid)
-    if (_posh_locks.get(tid) and _posh_locks[tid].locked()): raise HTTPException(409, 'Cue is still answering')
+    if tid in _posh_reference_active or (_posh_locks.get(tid) and _posh_locks[tid].locked()): raise HTTPException(409, 'Cue is still answering')
     pend = posh.pending_turn(tid)
     if not pend or pend['turn_id'] != turn_id: raise HTTPException(409, 'Nothing to cancel')
     posh.append_message(tid, turn_id, 'assistant', 'Cancelled.', cancelled=True)
@@ -1518,6 +1567,7 @@ async def posh_create(tid: str, cid: str, req: Request):
                               'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': None,
                                           'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                           **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
+                                          **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
         jobs.enqueue('create', iid)
