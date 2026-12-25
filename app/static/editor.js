@@ -981,19 +981,99 @@ function cAdjMatrix(a) {
   return [ .13, .015, -.15 ].flatMap((g, i) => [...y.map((v, j) => ((1 - sat) * v + (i === j ? sat : 0)) * (1 + (a.w || 0) * g)), 0, 0]).concat([0, 0, 0, 1, 0]);
 }
 const cHasAdj = s => Object.keys(cAdjValues(s?.adj)).length > 0;
-const cFilter = i => cHasAdj(CS.slides[i]) ? `url(#c-adj-${i})` : '';
-function cFilterDraw(i) {
-  const a = cAdjValues(CS.slides[i]?.adj), defs = $('#cAdjDefs'), id = `c-adj-${i}`;
-  let f = document.getElementById(id);
-  if (!Object.keys(a).length) { f?.remove(); return; }
-  if (!f) { f = document.createElementNS('http://www.w3.org/2000/svg', 'filter'); f.id = id; f.setAttribute('color-interpolation-filters', 'sRGB'); defs.append(f); }
-  const table = cAdjCurve(a).map(v => v.toFixed(7)).join(' ');
-  f.innerHTML = `<feComponentTransfer><feFuncR type="table" tableValues="${table}"/><feFuncG type="table" tableValues="${table}"/><feFuncB type="table" tableValues="${table}"/></feComponentTransfer><feColorMatrix type="matrix" values="${cAdjMatrix(a).map(v => v.toFixed(7)).join(' ')}"/>`;
+// Safari/iOS can ignore URL-based SVG filters on an HTML image, in particular
+// when the referenced filter is changed during a range gesture. Draw the same
+// RGB transfer/matrix into a real canvas instead. Read the original once and
+// always start from that immutable buffer, never from a previous adjustment.
+function cGradePixels(src, dst, a) {
+  const curve = cAdjCurve(a), m = cAdjMatrix(a), lut = new Float32Array(256);
+  for (let k = 0; k < 256; k++) {
+    const x = k * 64 / 255, j = Math.min(63, Math.floor(x));
+    lut[k] = (curve[j] + (curve[j + 1] - curve[j]) * (x - j)) * 255;
+  }
+  for (let i = 0; i < src.length; i += 4) {
+    const r = lut[src[i]], g = lut[src[i + 1]], b = lut[src[i + 2]];
+    dst[i] = m[0] * r + m[1] * g + m[2] * b;
+    dst[i + 1] = m[5] * r + m[6] * g + m[7] * b;
+    dst[i + 2] = m[10] * r + m[11] * g + m[12] * b;
+    dst[i + 3] = src[i + 3];
+  }
+  return dst;
 }
-function cFiltersDraw() { $('#cAdjDefs').replaceChildren(); CS.slides.forEach((s, i) => cFilterDraw(i)); }
+// Immediate native-CSS fallback for a frame still loading, restricted canvas
+// readback or a moving video during Moment scrubbing. Exact canvas wins when
+// available, including the independent shadow/highlight curves.
+function cGradeFallback(a) {
+  if (!Object.keys(a).length) return '';
+  const b = a.b || 0, c = a.c || 0, s = a.s || 0, w = a.w || 0, sh = a.sh || 0, hi = a.hi || 0;
+  return `brightness(${Math.max(.15, 2 ** (b * .7 + sh * .17 + hi * .13))}) contrast(${Math.max(.25, 1 + c * .45 - sh * .10 + hi * .10)}) saturate(${1 + s * .9})` +
+    (w > 0 ? ` sepia(${w * .25})` : w < 0 ? ` hue-rotate(${w * 12}deg) saturate(${1 + w * .15})` : '');
+}
+const cGradeCache = new WeakMap();
+function cReleaseGrade(root) {
+  for (const canvas of root.querySelectorAll('canvas.c-grade')) {
+    cGradeCache.delete(canvas); canvas.classList.remove('on'); canvas.width = canvas.height = 1;
+  }
+}
+function cGradeMedia(img, canvas, raw, maxSide = 960) {
+  if (!img || !canvas) return;
+  const a = cAdjValues(raw), key = JSON.stringify(a), url = img.currentSrc || img.src;
+  if (!Object.keys(a).length) {
+    canvas.classList.remove('on'); img.style.filter = ''; return;
+  }
+  // Avoid showing pixels from a different slide while the replacement loads.
+  let st = cGradeCache.get(canvas);
+  if (!img.complete || !img.naturalWidth || !img.naturalHeight) {
+    canvas.classList.remove('on'); img.style.filter = cGradeFallback(a); return;
+  }
+  if (st?.url === url && st.key === key && !st.failed) {
+    canvas.classList.add('on'); img.style.filter = ''; return;
+  }
+  try {
+    if (!st || st.url !== url) {
+      canvas.classList.remove('on');
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d', {willReadFrequently: true});
+      if (!ctx) throw new Error('Canvas 2D not available');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      st = {url, ctx, base: ctx.getImageData(0, 0, canvas.width, canvas.height), out: ctx.createImageData(canvas.width, canvas.height)};
+      cGradeCache.set(canvas, st);
+    }
+    if (st.failed) throw new Error('Canvas readback not available');
+    cGradePixels(st.base.data, st.out.data, a);
+    st.ctx.putImageData(st.out, 0, 0); st.key = key;
+    canvas.classList.add('on'); img.style.filter = '';
+  } catch (e) {
+    // Never leave an unchanged or blank preview if the browser blocks canvas.
+    cGradeCache.set(canvas, {url, failed: true});
+    canvas.classList.remove('on'); img.style.filter = cGradeFallback(a);
+  }
+}
+let cGradeRaf = 0;
 function cApplyGrade() {
-  const f = cFilter(CS.i);
-  [$('#cV'), $('#cLook'), ...$$('#cGrid [data-k]'), $('#cStrip .sel .c-thumb-img')].filter(Boolean).forEach(el => { el.style.filter = f; });
+  // Coalesce fast thumb movement into one paint per screen frame. CSS stays
+  // independent of SVG support; image loading calls this again when ready.
+  if (cGradeRaf) return;
+  cGradeRaf = requestAnimationFrame(() => {
+    cGradeRaf = 0;
+    if ($('#carEd').classList.contains('hidden')) return;
+    const s = CS.slides[CS.i], a = cAdjValues(s?.adj), lk = $('#cLook'), canvas = $('#cGrade');
+    $('#cV').style.filter = cGradeFallback(a);
+    if (s && !s.grid && !CS.scrub && lk.classList.contains('on')) cGradeMedia(lk, canvas, a);
+    else canvas.classList.remove('on');
+    $$('#cGrid [data-k]').forEach(sp => cGradeMedia(sp.querySelector('img'), sp.querySelector('canvas'), a, 720));
+    $$('#cStrip [data-i]').forEach(b => cGradeMedia(b.querySelector('img'), b.querySelector('canvas'), CS.slides[+b.dataset.i]?.adj, 160));
+  });
+}
+function cGradeSource(img, canvas, url) {
+  if (!img || !canvas) return;
+  if (img.dataset.u === url) return;
+  canvas.classList.remove('on'); img.style.filter = ''; img.dataset.u = url || '';
+  if (!url) { img.removeAttribute('src'); return; }
+  img.onload = () => cApplyGrade(); img.onerror = () => { canvas.classList.remove('on'); };
+  img.src = url;
 }
 
 const cSnap = () => JSON.stringify({slides: CS.slides, size: CS.size, i: CS.i});
@@ -1038,6 +1118,7 @@ async function openCarousel(it) {
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
                                              sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, adj: cAdjValues(s.adj), grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null, lines: [...(g.lines || [])]})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, layers: layerCopy(s.layers),
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
+  $('#cGrade').classList.remove('on'); $('#cLook').classList.remove('on');
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { syncPickerLibrary(await api('/api/library', {cache: 'no-store'})); } catch (e) { toast(e.message); }
   if (CS.openToken !== token || $('#carEd').classList.contains('hidden')) return;
@@ -1048,18 +1129,20 @@ function closeCarousel(force) {
   if (!force && CS.dirty && !confirm('Discard your changes?')) return;
   $('#carEd').classList.add('hidden'); document.body.classList.remove('editing'); CS.loading = false; CS.openToken++;
   const v = $('#cV'); v.pause(); v.src = ''; v.dataset.url = '';
+  cReleaseGrade($('#carEd')); if (cGradeRaf) cancelAnimationFrame(cGradeRaf); cGradeRaf = 0;
 }
-function cDraw() { cFiltersDraw(); cPreview(); cStripDraw(); cToolsDraw(); if (!$('#cPanel').classList.contains('hidden') && $('#cPanel').dataset.mode === 'adjust') cAdjustPanel(false); }
+function cDraw() { cPreview(); cStripDraw(); cToolsDraw(); if (!$('#cPanel').classList.contains('hidden') && $('#cPanel').dataset.mode === 'adjust') cAdjustPanel(false); }
 function cPreview() {
   const s = CS.slides[CS.i], v = $('#cV'), g = $('#cGrid');
   if (s?.grid && CS.tile != null && !s.grid[CS.tile]) CS.tile = null;
   $('#cCount').textContent = !CS.slides.length ? '' : `Slide ${CS.i + 1} of ${CS.slides.length}` + (s?.grid && CS.tile != null ? ` · Tile ${CS.tile + 1} of ${s.grid.length}` : '');
-  if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cText').innerHTML = ''; return; }
+  cReleaseGrade(g);
+  if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cLook').classList.remove('on'); $('#cGrade').classList.remove('on'); $('#cText').innerHTML = ''; return; }
   const lk = $('#cLook');
   if (s.grid) { const [gc, gr] = gShape(s);
     g.style.gridTemplateColumns = `repeat(${gc},1fr)`; g.style.gridTemplateRows = `repeat(${gr},1fr)`;
     g.style.gap = gc * gr > 1 ? `${6 * $('#cFrame').clientWidth / 1080}px` : '0';   /* render.C_GAP */
-    v.style.opacity = 0; lk.classList.remove('on'); g.innerHTML = s.grid.map((x, k) => `<span data-k="${k}" class="${CS.tile === k ? 'sel' : ''} ${ED.lib[x.clip_id] ? '' : 'gone'}"></span>`).join('');
+    v.style.opacity = 0; lk.classList.remove('on'); $('#cGrade').classList.remove('on'); g.innerHTML = s.grid.map((x, k) => `<span data-k="${k}" class="${CS.tile === k ? 'sel' : ''} ${ED.lib[x.clip_id] ? '' : 'gone'}"><img class="c-tile-img" alt=""><canvas class="c-tile-grade c-grade" aria-hidden="true"></canvas></span>`).join('');
     g.querySelectorAll('[data-k]').forEach(sp => tilePaint(sp, s.grid[+sp.dataset.k], gMulti(s))); }
   else {
     g.innerHTML = ''; const c = ED.lib[s.clip_id];
@@ -1068,11 +1151,15 @@ function cPreview() {
     v.style.opacity = CS.scrub ? 1 : 0;
     if (!CS.scrub && c) {   // the finished-slide look (photo LUT + film finish), rendered by the server
       const [lw, lh] = cLookSize(c), u = lookUrl(c.id, s.t, lw, lh);
-      if (lk.dataset.u !== u) { lk.classList.remove('on'); lk.dataset.u = u; lk.onload = () => { if (lk.dataset.u === u) lk.classList.add('on'); }; lk.src = u; }
-      else lk.classList.add('on');
-    } else lk.classList.remove('on');
+      if (lk.dataset.u !== u) {
+        lk.classList.remove('on'); $('#cGrade').classList.remove('on'); lk.style.filter = ''; lk.dataset.u = u;
+        lk.onload = () => { if (lk.dataset.u === u && !CS.slides[CS.i]?.grid && !CS.scrub) { lk.classList.add('on'); cApplyGrade(); } };
+        lk.onerror = () => { lk.classList.remove('on'); $('#cGrade').classList.remove('on'); };
+        lk.src = u;
+      } else if (lk.complete && lk.naturalWidth) lk.classList.add('on');
+    } else { lk.classList.remove('on'); $('#cGrade').classList.remove('on'); }
   }
-  if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); }
+  if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); cPlace(s, $('#cGrade'), c); }
   cApplyGrade();
   const W = $('#cFrame').clientWidth, sc = W / 1080, sz = s.size || C_SIZE[CS.size], px = sz * sc;
   const lay = () => { $('#cText').insertAdjacentHTML('beforeend', (s.layers || []).map((t, j) => layerHtml(t, `data-l="${j}"`, sc, C_SIZE[CS.size], CS.lsel === j)).join('')); freeClamp($('#cText')); };
@@ -1119,16 +1206,17 @@ function cGeom(s, c, FW = $('#cFrame').clientWidth, FH = $('#cFrame').clientHeig
   const px = s.px ?? 0.5, py = s.py ?? 0.5;
   return {FW, FH, sw, sh, kmin, x: sw > FW ? -(sw - FW) * px : (FW - sw) * px, y: sh > FH ? -(sh - FH) * py : (FH - sh) * py};
 }
-/* a collage tile: same cover/zoom/position maths, painted as the tile's background */
+/* A collage tile uses the identical cover/zoom/position for source and canvas. */
 function tilePaint(sp, g, col = gMulti(CS.slides[CS.i] || {grid: [g]})) {
-  const c = ED.lib[g.clip_id]; if (!c) { sp.style.backgroundImage = ''; return; }
-  const r = sp.getBoundingClientRect(), G = cGeom(g, c, r.width, r.height), [lw, lh] = cLookSize(c);
-  Object.assign(sp.style, {backgroundImage: `url('${lookUrl(c.id, g.t, Math.round(lw / 2), Math.round(lh / 2), col)}')`,
-    backgroundSize: `${G.sw}px ${G.sh}px`, backgroundPosition: `${G.x}px ${G.y}px`});
+  const img = sp.querySelector('img'), canvas = sp.querySelector('canvas'), c = ED.lib[g.clip_id];
+  if (!c) { cGradeSource(img, canvas, null); return; }
+  const r = sp.getBoundingClientRect(), [lw, lh] = cLookSize(c);
+  cPlace(g, img, c, r.width, r.height); cPlace(g, canvas, c, r.width, r.height);
+  cGradeSource(img, canvas, lookUrl(c.id, g.t, Math.round(lw / 2), Math.round(lh / 2), col));
 }
 const cTgt = () => { const s = CS.slides[CS.i]; return !s ? null : s.grid ? (CS.tile != null ? s.grid[CS.tile] : null) : s; };
-function cPlace(s, el, c) {
-  const g = cGeom(s, c);
+function cPlace(s, el, c, W, H) {
+  const g = cGeom(s, c, W, H);
   Object.assign(el.style, {left: g.x + 'px', top: g.y + 'px', width: g.sw + 'px', height: g.sh + 'px', right: 'auto', bottom: 'auto', objectFit: 'fill'});
 }
 const CP = new Map(); let CF = null;
@@ -1171,7 +1259,7 @@ $('#cFrame').addEventListener('pointerdown', e => {
       if (Math.abs(g.sh - g.FH) > 2) s.py = +clamp(CF.py + (g.sh > g.FH ? -dy : dy) / Math.abs(g.sh - g.FH), 0, 1).toFixed(4);
     }
     if (box) { if (CS.tile !== +box.dataset.k) { CS.tile = +box.dataset.k; $$('#cGrid [data-k]').forEach(x => x.classList.toggle('sel', x === box)); } tilePaint(box, s); }
-    else { cPlace(s, $('#cLook'), c); cPlace(s, $('#cV'), c); }
+    else { cPlace(s, $('#cLook'), c); cPlace(s, $('#cV'), c); cPlace(s, $('#cGrade'), c); }
   };
   const up = ev => {
     CP.delete(ev.pointerId);
@@ -1192,11 +1280,14 @@ $('#cFrame').addEventListener('pointerdown', e => {
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
 function cStripDraw() {
+  cReleaseGrade($('#cStrip'));
   $('#cStrip').innerHTML = CS.slides.map((s, i) => { const c = cClip(s);
     const u = c && (s.grid ? lookUrl(s.grid[0].clip_id, s.grid[0].t, 104, 138) : lookUrl(s.clip_id, s.t, 104, 138));
-    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" aria-label="Slide ${i+1}" ${i === CS.i ? 'aria-current="true"' : ''} ><span class="c-thumb-img" style="${u ? `background-image:url('${u}');` : ''}${cHasAdj(s) ? `filter:url(#c-adj-${i});` : ''}"></span><i>${i + 1}</i></button>`; }).join('')
+    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" aria-label="Slide ${i+1}" ${i === CS.i ? 'aria-current="true"' : ''}><img class="c-thumb-img" alt=""${u ? ` data-look="${esc(u)}"` : ''}><canvas class="c-thumb-grade c-grade" aria-hidden="true"></canvas><i>${i + 1}</i></button>`; }).join('')
     + (CS.slides.length < 20 ? `<button class="c-th c-plus" id="cPlus" aria-label="Add slide">${svg(IC.plus)}</button>` : '');
   $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; CS.tile = null; CS.lsel = null; CS.tsel = false; CS.scrub = false; if ($('#cPanel').dataset.mode !== 'adjust') $('#cPanel').classList.add('hidden'); cDraw(); });
+  $$('#cStrip [data-i]').forEach(b => { const img = b.querySelector('img'); cGradeSource(img, b.querySelector('canvas'), img.dataset.look || null); });
+  cApplyGrade();
   if ($('#cPlus')) $('#cPlus').onclick = cAdd;
   $('#cStrip .sel')?.scrollIntoView({inline: 'center', block: 'nearest'});
 }
@@ -1243,15 +1334,17 @@ function cAdjustPanel(toggle = true) {
       <p class="ed-tip">Fine-tune the images on this slide. Text and original media stay unchanged.</p>`;
     panel.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { cur = CS.adjKey = b.dataset.k; draw(); });
     const r = $('#cAdj'); let pushed = false;
-    r.oninput = () => {
+    const update = () => {
       const val = +r.value / 100;
       if (val === (s.adj?.[cur] || 0)) return;
       if (!pushed) { cPush(); pushed = true; }
       s.adj = cAdjValues({...s.adj, [cur]: val});
       r.nextElementSibling.textContent = (+r.value > 0 ? '+' : '') + r.value;
-      cFilterDraw(CS.i); cApplyGrade();
+      cApplyGrade();
     };
-    r.onchange = () => { pushed = false; draw(); cToolsDraw(); };
+    r.oninput = update;
+    r.onchange = () => { update(); pushed = false; draw(); cToolsDraw(); };
+    // A final change event is enough even on browsers that coalesce input events.
     r.onblur = () => { pushed = false; };
     panel.querySelectorAll('[data-x]').forEach(b => b.onclick = () => {
       const val = b.dataset.x === 'reset' ? {} : cAdjValues(s.adj);
