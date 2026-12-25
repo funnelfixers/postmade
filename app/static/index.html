@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
 <link rel="manifest" href="/static/manifest.json?v=4">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=42">
+<link rel="stylesheet" href="/static/app.css?v=44">
 <style>
 @font-face{font-family:PMReelSerif;src:url('/static/fonts/NotoSerifCondensed-Medium.woff2');font-display:swap}
 @font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
@@ -151,7 +151,9 @@
   <section id="tab-discover" class="tab hidden">
     <div class="insp" id="insp">
       <header class="top"><h1>Discover</h1><button id="inRefresh" class="refresh" type="button">Refresh</button></header>
-      <div class="seg insrc" id="inSrc"><button data-v="disc" class="on">Discovered</button><button data-v="mine">My accounts</button><button data-v="viral">Viral Search</button></div>
+      <div class="seg insrc explore-tabs" id="inSrc"><button data-v="disc" class="on">For you</button><button data-v="trending">Trending</button><button data-v="rising">Rising</button><button data-v="mine">Following</button><button data-v="viral">Search</button></div>
+      <div id="exploreStatus" class="explore-status"></div>
+      <div id="exploreTrends" class="explore-trends"></div>
       <div id="viralPanel" class="hidden">
         <div id="vrSearchPane">
           <div class="vr-intro"><h2>Find proven formats</h2><p class="hint">Discover reels aligned with your Brand DNA, search by topic or paste a reel link.</p></div>
@@ -186,7 +188,14 @@
           </div>
         </div>
       </div>
-      <details class="discover-prefs" id="inPrefs"><summary>Search preferences</summary>
+      <details class="discover-prefs" id="inPrefs"><summary>Personalize your Explore</summary>
+      <div id="exploreImport" class="explore-import">
+        <p id="exploreImportSummary" class="hint">Learn from your Instagram saves from the last 60 days.</p>
+        <label class="btn small wide explore-upload">Import Instagram saves <input id="exploreFile" type="file" accept=".json,.zip,application/json,application/zip"></label>
+        <p class="hint">Export only Saved in Instagram Accounts Center, select JSON, then upload the ZIP or saved posts JSON. Daily discovery uses Apify; saved-post metadata lookup is capped at $0.10/day separately.</p>
+        <details><summary>Or paste post links</summary><textarea id="exploreLinks" rows="3" placeholder="Instagram reel or post links"></textarea><button class="btn small" id="exploreAddLinks" type="button">Import links</button></details>
+        <p id="exploreImportResult" class="hint" role="status"></p>
+      </div>
       <p class="hint" id="inState"></p>
       <div id="inDisc">
         <div class="chips small" id="inTerms"></div>
@@ -203,7 +212,7 @@
       </div>
       </details>
       <div id="inSounds"></div>
-      <div class="chips" id="inSort"><button data-v="trend" class="on">Trending</button><button data-v="vf">Views/followers</button><button data-v="new">Newest</button><button data-v="reach">Most views</button><button data-v="er">Engagement</button></div>
+      <div class="chips" id="inSort"><button data-v="trend" class="on">Recommended</button><button data-v="vf">Views/followers</button><button data-v="new">Newest</button><button data-v="reach">Most views</button><button data-v="er">Engagement</button></div>
       <div class="chips small" id="inKind"><button data-v="all" class="on">All</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button></div>
       <div id="inGrid" class="igrid"></div>
     </div>
@@ -432,7 +441,7 @@
 <script src="/static/swipeback.js?v=2"></script>
 <script src="/static/capture.js?v=6"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=86"></script>
+<script src="/static/app.js?v=88"></script>
 <script src="/static/editor.js?v=34"></script>
 <script src="/static/posh.js?v=11"></script>
 <script src="/static/daily.js?v=3"></script>

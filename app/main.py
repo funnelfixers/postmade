@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice
+from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice
 from .engine import render
 
 app = FastAPI(title='Postmade Studio')
@@ -1270,9 +1270,27 @@ async def inspo_want(req: Request):
 
 @app.post('/api/inspo/discover')
 def inspo_discover():
-    if not inspo.terms(): raise HTTPException(400, 'Add a hashtag first')
+    if not inspo.active_terms(): raise HTTPException(400, 'Import saved posts or add a search topic first')
     if not config.APIFY_TOKEN: raise HTTPException(400, 'APIFY_TOKEN is missing from Railway Variables')
     inspo.discover_bg(); return {'ok': True}
+
+@app.post('/api/explore/import')
+async def explore_import(req: Request):
+    b=await req.json()
+    try: return await asyncio.to_thread(explore.import_saved,b.get('content'))
+    except explore.ExploreError as e: raise HTTPException(400,str(e))
+
+@app.post('/api/explore/import-file')
+async def explore_import_file(file: UploadFile = File(...)):
+    data=await file.read(5_000_001)
+    try: return await asyncio.to_thread(explore.import_file,file.filename or '',data)
+    except explore.ExploreError as e: raise HTTPException(400,str(e))
+
+@app.post('/api/explore/feedback')
+async def explore_feedback(req: Request):
+    b=await req.json()
+    try: return await asyncio.to_thread(explore.feedback,str(b.get('code') or ''),str(b.get('action') or ''))
+    except explore.ExploreError as e: raise HTTPException(400,str(e))
 
 # ---------- Viral Search: on-demand public reel research ----------
 @app.get('/api/viral/search')
@@ -1628,7 +1646,7 @@ def _start():
             except OSError: pass
     import threading
     threading.Thread(target=storage.check_bucket, daemon=True).start()
-    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); daily.start()
+    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); inspo.schedule_explore(); daily.start()
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
         from .engine import look
         for st in [look.style_key()] + [k for k in look.STYLES if k != look.style_key()]:   # every style, the saved one first

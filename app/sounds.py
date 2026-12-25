@@ -1,5 +1,4 @@
-"""Find music backed by recent viral niche reels; cache evidence daily and fetch preview audio on demand.
-The legacy country chart is retained solely for previously selected sounds, never for new recommendations."""
+"""Discover niche and chart sound metadata, retaining recent evidence and a bounded daily scan budget."""
 import hashlib, math, os, re, statistics, threading, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 import httpx
@@ -11,7 +10,7 @@ DAYS = 60            # retain niche music evidence for discovery; viral indicati
 VIRAL_DAYS = 30
 SCAN_VERSION = 2
 SUGGEST = 12          # sounds shown before a reel is made
-COUNTRIES = ['US']   # legacy lookup only; no global chart refresh
+COUNTRIES = ['US']   # validated chart country; niche creators also cover UK/EU
 # Four high-fit anchors daily; sixteen adjacent makers in two balanced groups.
 NICHE_ANCHORS = ('ddaan.ct', 'danieldalen', 'noahafterwork', 'jun_yuh')
 NICHE_ROTATION = (
@@ -22,7 +21,14 @@ NICHE_SOURCES = NICHE_ANCHORS + tuple(u for batch in NICHE_ROTATION for u in bat
 NICHE_POSTS_PER_ACCOUNT = 8  # smaller rotating batches, more actual reels per creator
 NICHE_SCAN = 'niche_sound_scan_v1'
 TREND_TTL = 24 * 3600
-TOP_SOUNDS = 50
+TOP_SOUNDS = 50        # classification batch, not a catalog limit
+CATALOG_LIMIT = 300
+CHART_LIMIT = 100
+CHART_MAX_AGE = 7 * 86400
+CHART_ARCHIVE_AGE = 30 * 86400
+CHART_ARCHIVE_KEY = 'sound_chart_catalog_v1'
+DISCOVERY_KEY = 'sound_discovery_v3'
+DAILY_SCAN_BUDGET = 0.20
 GENRES = ('Cinematic', 'Ambient', 'Deep house', 'Hip-hop', 'Indie', 'Lo-fi', 'Electronic', 'Pop', 'Rock', 'Classical', 'Other')
 MOODS = ('Dark', 'Reflective', 'Calm', 'Energetic', 'Epic', 'Upbeat', 'Melancholic', 'Other')
 _tag_lock = threading.Lock()
@@ -43,7 +49,7 @@ def ready(sid):
     p = path(sid); return p if os.path.exists(p) and os.path.getsize(p) > 2000 else None
 
 def countries():
-    return COUNTRIES  # legacy chart lookup
+    return COUNTRIES
 
 def _code(url):
     m = re.search(r'/(?:reel|reels|p)/([\w-]+)', url or ''); return m.group(1) if m else None
@@ -66,14 +72,16 @@ def _run_trend(c):
     """One country's list. A fresh list (no shared one built yet today) takes a few minutes, longer than Apify's
     run-sync wait, so: start the run, wait for it, read its dataset."""
     tok = {'token': config.APIFY_TOKEN}
-    r = httpx.post(TREND_ACTOR, params=tok | {'timeout': 900, 'maxTotalChargeUsd': 0.20}, timeout=60,
-                   json={'countries': [c], 'maxSounds': TOP_SOUNDS, 'topReels': 3, 'soundType': 'all', 'trendingOnly': True})
+    r = httpx.post(TREND_ACTOR, params=tok | {'timeout': 900, 'maxTotalChargeUsd': DAILY_SCAN_BUDGET}, timeout=60,
+                   json={'countries': [c], 'maxSounds': CHART_LIMIT, 'topReels': 3, 'soundType': 'all', 'trendingOnly': True})
     if r.status_code >= 300: raise instagram.apify_error(r.status_code, r.text)
     run = r.json()['data']; t0 = time.time()
     while run.get('status') in ('READY', 'RUNNING') and time.time() - t0 < 960:
         run = httpx.get(f'https://api.apify.com/v2/actor-runs/{run["id"]}', params=tok | {'waitForFinish': 60}, timeout=90).json()['data']
-    if run.get('status') != 'SUCCEEDED': raise RuntimeError(f'run {run.get("status")}: {run.get("statusMessage")}')
+    if run.get('status') in ('READY','RUNNING') or not run.get('defaultDatasetId'):
+        raise RuntimeError('Chart scan did not finish')
     r = httpx.get(f'https://api.apify.com/v2/datasets/{run["defaultDatasetId"]}/items', params=tok | {'clean': 1}, timeout=60)
+    r.raise_for_status()
     return r.json() or []
 
 def niche_batch(snapshot):
@@ -88,46 +96,82 @@ def niche_batch(snapshot):
     return tuple(sorted(batch, key=lambda u: seen.get(u, 0))), (idx + 1) % len(groups)
 
 def scan_due(have, now=None):
-    now = now or time.time()
-    # One migration scan to repair the underfilled feed; regular budget/cadence is unchanged.
-    return have.get('version') != SCAN_VERSION or now - max(have.get('at') or 0, have.get('tried') or 0) >= TREND_TTL
+    """Never start a second paid scan within 24 hours, including after deployment."""
+    now = time.time() if now is None else now
+    return now - max(have.get('at') or 0, have.get('tried') or 0) >= TREND_TTL
+
+def discovery_state():
+    state = db.get('settings', DISCOVERY_KEY) or {}
+    niche = db.get('settings', NICHE_SCAN) or {}
+    # Respect the old scheduler's last attempt when migrating.
+    return dict(state, tried=max(state.get('tried') or 0, niche.get('tried') or 0, niche.get('at') or 0))
+
+def _sync_chart(now):
+    country = countries()[0]
+    rows = {}
+    for raw in _run_trend(country):
+        item = _trend_item(raw)
+        if item and (item['song'] or item['original']):
+            rows[item['id']] = item
+    if not rows: raise RuntimeError('No chart sounds returned')
+    items = list(rows.values())
+    archive = db.get('settings', CHART_ARCHIVE_KEY) or {}
+    kept = {str(x['id']):x for x in archive.get('items', []) if now-(x.get('seen') or 0) <= CHART_ARCHIVE_AGE}
+    kept.update({sid:dict(item, seen=now, country=country) for sid,item in rows.items()})
+    db.put('settings', CHART_ARCHIVE_KEY, {'items':sorted(kept.values(),key=lambda x:-x['seen'])[:CATALOG_LIMIT]})
+    record_history(country, items, now)
+    db.put('trend', country, {'at': now, 'items': items})
+    print(f'sound chart: {len(items)} metadata records from {country}', flush=True)
+    return len(items)
+
+def _sync_niche(have, now):
+    batch, next_batch = niche_batch(have)
+    state = dict(have, version=SCAN_VERSION, tried=now, error=None, next_batch=next_batch, last_batch=list(batch))
+    db.put('settings', NICHE_SCAN, state)
+    try:
+        # Metadata only; keep the existing known actor and price cap.
+        r = httpx.post(inspo.ACTOR, params={'token': config.APIFY_TOKEN, 'timeout': 280, 'maxTotalChargeUsd': DAILY_SCAN_BUDGET},
+                       timeout=300, json={'directUrls': [f'https://www.instagram.com/{u}/' for u in batch],
+                                          'resultsType': 'posts', 'resultsLimit': NICHE_POSTS_PER_ACCOUNT, 'addParentData': False})
+        r.raise_for_status()
+        rows = {k:v for k,v in _backfill_rows(r.json(), now).items() if v['owner'] in batch}
+        if not rows: raise RuntimeError('No recent creator reels received')
+        old = {x['code']: x for x in have.get('items', []) if 0 <= now-x['ts'] <= DAYS*86400}
+        for code, row in rows.items():
+            previous = old.get(code)
+            if previous:
+                row['views'] = max(row['views'], previous.get('views') or 0)
+                if not (row['music'].get('id') or row['music'].get('song')):
+                    row['music'] = previous.get('music') or row['music']
+            old[code] = row
+        db.put('settings', NICHE_SCAN, dict(state, at=time.time(), items=list(old.values())))
+        print(f'niche sounds: {len(rows)} reels from {len({x["owner"] for x in rows.values()})} creators', flush=True)
+        return len(rows)
+    except Exception as e:
+        db.put('settings', NICHE_SCAN, dict(state, error=type(e).__name__))
+        raise
 
 def refresh_trending(force=False):
-    """Replace the generic chart with a daily, budget-capped niche creator scan."""
+    """Alternate niche and general chart metadata scans; one paid attempt per 24h total.
+    A failed or partial scan never deletes the last successful data or triggers extra billing."""
     if not config.APIFY_TOKEN or not _tlock.acquire(blocking=False): return
     try:
-        have = db.get('settings', NICHE_SCAN) or {}
+        state = discovery_state()
         now = time.time()
-        if not scan_due(have, now): return
-        batch, next_batch = niche_batch(have)
-        state = dict(have, version=SCAN_VERSION, tried=now, error=None, next_batch=next_batch, last_batch=list(batch))
-        db.put('settings', NICHE_SCAN, state)
+        if not scan_due(state, now): return
+        source = state.get('next_source') or 'chart'
+        next_source = 'niche' if source == 'chart' else 'chart'
+        # Persist the attempt before starting the actor. A restart cannot bypass the budget.
+        state = dict(state, tried=now, next_source=next_source, last_source=source, error=None)
+        db.put('settings', DISCOVERY_KEY, state)
         try:
-            r = httpx.post(inspo.ACTOR, params={'token': config.APIFY_TOKEN, 'timeout': 280, 'maxTotalChargeUsd': 0.20},
-                           timeout=300, json={'directUrls': [f'https://www.instagram.com/{u}/' for u in batch],
-                                              'resultsType': 'posts', 'resultsLimit': NICHE_POSTS_PER_ACCOUNT, 'addParentData': False})
-            if r.status_code >= 300: raise RuntimeError(f'Apify HTTP {r.status_code}')
-            rows = {}
-            for it in r.json():
-                owner = (it.get('ownerUsername') or '').lower()
-                code = it.get('shortCode'); ts = inspo._ts(it.get('timestamp')); mi = it.get('musicInfo') or {}
-                if owner not in batch or not code or not ts or not (0 <= now-ts <= DAYS*86400): continue
-                if it.get('type') != 'Video' and it.get('productType') != 'clips': continue
-                views = it.get('videoPlayCount') or it.get('igPlayCount') or it.get('videoViewCount') or 0
-                rows[code] = {'owner': owner, 'code': code, 'ts': ts, 'views': views, 'dur': it.get('videoDuration'),
-                              'music': {'id': str(mi.get('audio_id') or ''), 'song': mi.get('song_name'), 'artist': mi.get('artist_name'),
-                                        'original': bool(mi.get('uses_original_audio'))}, 'pinned': bool(it.get('isPinned'))}
-            if not rows: raise RuntimeError('No recent creator reels received')
-            # Keep recent evidence from earlier scans when a source temporarily disappears.
-            old = {x['code']: x for x in have.get('items', []) if 0 <= now-x['ts'] <= DAYS*86400}
-            old.update(rows)
-            db.put('settings', NICHE_SCAN, dict(state, at=time.time(), items=list(old.values())))
-            ranked = candidates()
-            classify_bg(ranked[:TOP_SOUNDS])
-            print(f'niche sounds: {len(rows)} reels from {len({x["owner"] for x in rows.values()})} creators, {len(ranked)} qualifying sounds ({sum(bool(s["viral_reels"]) for s in ranked)} viral)', flush=True)
+            count = _sync_chart(now) if source == 'chart' else _sync_niche(db.get('settings', NICHE_SCAN) or {}, now)
+            db.put('settings', DISCOVERY_KEY, dict(state, at=time.time(), count=count, **{source+'_at':time.time()}))
+            classify_bg(catalog()[:TOP_SOUNDS])
+            print(f'sound discovery: {source} updated ({count} records)', flush=True)
         except Exception as e:
-            db.put('settings', NICHE_SCAN, dict(state, error=str(e)[:160]))
-            print(f'niche sounds failed: {str(e)[:160]}', flush=True)
+            db.put('settings', DISCOVERY_KEY, dict(state, error=type(e).__name__))
+            print(f'sound discovery: {source} scan failed ({type(e).__name__})', flush=True)
     finally:
         _tlock.release()
 
@@ -211,11 +255,10 @@ def backfill_niche_once():
 def maybe_trending():
     if not config.APIFY_TOKEN: return
     backfill = db.get('settings', BACKFILL_KEY) or {}
-    if not backfill.get('started') or backfill.get('status') == 'running':
+    if backfill.get('status') == 'running':
         threading.Thread(target=backfill_niche_once, daemon=True).start()
         return
-    have = db.get('settings', NICHE_SCAN) or {}
-    if scan_due(have):
+    if scan_due(discovery_state()):
         threading.Thread(target=refresh_trending, daemon=True).start()
 
 def schedule_trending():
@@ -245,7 +288,7 @@ def tally(items, owners):
     return n
 
 # ---------- merged and ranked ----------
-def candidates(now=None):
+def candidates(now=None, discovery=False):
     """Only real recent niche reel evidence; never fill the list from a country chart."""
     now = now or time.time()
     rows = {}
@@ -283,9 +326,12 @@ def candidates(now=None):
     for p in rows.values():
         mu = p.get('music') or {}; owner = p['owner']; views = p['views']
         song = str(mu.get('song') or '').strip(); artist = str(mu.get('artist') or '').strip()
-        if not song or mu.get('original') or re.search(r'^(original audio|origineel geluid|original sound)$', song, re.I): continue
+        original = bool(mu.get('original') or re.search(r'^(original audio|origineel geluid|original sound)$', song, re.I))
+        if original and discovery and mu.get('id'):
+            song = song or 'Original audio'; artist = artist or '@'+owner
+        if not song or (original and not discovery): continue
         if not artist and not mu.get('id'): continue
-        if p.get('pinned') or views < 5000: continue
+        if p.get('pinned') or (views < 5000 and not discovery): continue
         sid = str(mu.get('id') or f'{song}|{artist}')
         pr = profile(owner); base = baselines.get(owner, [])
         med = statistics.median(base) if len(base) >= 4 else pr.get('med')
@@ -293,15 +339,17 @@ def candidates(now=None):
         followers = p.get('followers') or pr.get('followers') or 0
         age = (now-p['ts'])/86400
         viral = age <= VIRAL_DAYS and views >= 10000 and (views >= 100000 or lift >= 2 or (followers > 0 and views >= 3*followers))
-        if not viral and views < 10000 and lift < 1.5: continue
-        s = groups.setdefault(sid, {'id':sid,'song':song,'artist':artist,'original':False,'posts':[],
+        proven = not original and views >= 5000 and (viral or views >= 10000 or lift >= 1.5)
+        if not discovery and not proven: continue
+        s = groups.setdefault(sid, {'id':sid,'song':song,'artist':artist,'original':original,'posts':[], 'proven':False,
                                     'trend':{},'accounts':set(),'newest':0,'lift':0,'uses':0,'best_views':0,
                                     'viral_reels':0,'source_views':0,'evidence':[]})
+        s['proven'] = s['proven'] or proven
         s['accounts'].add(owner); s['uses'] += 1; s['newest'] = max(s['newest'],p['ts'])
         s['lift'] = max(s['lift'], lift); s['best_views'] = max(s['best_views'],views); s['viral_reels'] += int(viral)
         age = (now-p['ts'])/86400
         # Prefer credible high-reach recent niche clips, and the reference creators.
-        weight = (math.log10(views) + min(lift,10)*0.15 + (0.9 if owner in NICHE_ANCHORS else 0.6 if owner in NICHE_SOURCES else 0))/(1+age/14)
+        weight = (math.log10(max(1, views)) + min(lift,10)*0.15 + (0.9 if owner in NICHE_ANCHORS else 0.6 if owner in NICHE_SOURCES else 0))/(1+age/14)
         thumb = p.get('thumb')
         if thumb and not str(thumb).startswith('/media/'):
             thumb = '/media/' + os.path.relpath(thumb,config.DATA) if os.path.isfile(thumb) else None
@@ -309,20 +357,21 @@ def candidates(now=None):
         s['evidence'].append({'code':p['code'],'owner':owner,'views':views,'ts':p['ts'],'viral':viral,'weight':weight})
     out = []
     for s in groups.values():
-        if is_seasonal(s): continue
+        if not discovery and is_seasonal(s): continue
         s['accounts'] = sorted(s['accounts']); s['niche'] = len(s['accounts'])
         s['posts'].sort(key=lambda p:-p[0]); s['evidence'].sort(key=lambda p:-p['weight'])
         s['source_views'] = s['evidence'][0]['views']
         s['thumb'] = next((p[5] for p in s['posts'] if p[5]),None)
         s['link'] = f'https://www.instagram.com/reels/audio/{s["id"]}/' if s['id'].isdigit() else None
         s['score'] = round(s['posts'][0][0] + 1.5*math.log2(s['niche']) + 0.5*math.log2(max(1,s['viral_reels'])),3)
+        s['metadata_only'] = bool(discovery and not s['proven'])
         out.append(s)
-    return sorted(out, key=lambda s:(not bool(s['viral_reels']),-s['score'],s['id']))[:TOP_SOUNDS]
+    return sorted(out, key=lambda s:(not bool(s['viral_reels']),not s['proven'],-s['score'],s['id']))[:CATALOG_LIMIT if discovery else TOP_SOUNDS]
 
 def _trend_best(s):
     if not s.get('trend'): return None
-    c, t = max(s['trend'].items(), key=lambda kv: kv[1]['per_day'])
-    return {'country': c, 'reels': t['reels'], 'per_day': t['per_day'], 'pos': t.get('pos'), 'creators': t.get('creators')}
+    c, t = max(s['trend'].items(), key=lambda kv: (kv[1].get('per_day') or 0))
+    return {'country': c, 'reels': t['reels'], 'per_day': t['per_day'], 'pos': t.get('pos'), 'creators': t.get('creators'), 'trending':bool(t.get('trending')), 'at':t.get('at')}
 
 # December charts can be dominated by holiday tracks. Keep the actual chart
 # intact, but default discovery to non-seasonal sounds from already collected data.
@@ -340,7 +389,8 @@ def view(s, why=None):
     return {'id': s['id'], 'song': s['song'], 'artist': s['artist'], 'original': s['original'], 'uses': s['uses'],
             'accounts': s['accounts'][:4], 'n_accounts': len(s['accounts']), 'lift': round(s['lift'], 1) if s['lift'] > 1 else None,
             'age_d': round((time.time() - s['newest']) / 86400, 1) if s['accounts'] else None, 'trend': _trend_best(s),
-            'thumb': s.get('thumb'), 'link': s.get('link'), 'best_views': s.get('best_views'), 'source_views': s.get('source_views'), 'viral_reels': s.get('viral_reels'), 'evidence_tier': 'viral' if s.get('viral_reels') else 'niche',
+            'thumb': s.get('thumb'), 'link': s.get('link'), 'best_views': s.get('best_views'), 'source_views': s.get('source_views'), 'viral_reels': s.get('viral_reels'), 'evidence_tier': 'viral' if s.get('viral_reels') else ('niche' if s.get('proven') else ('discovered' if s.get('accounts') else 'chart')),
+            'metadata_only': bool(s.get('metadata_only') and not a),
             'from': s['posts'][0][3] if s['posts'] else None, 'code': s['posts'][0][1] if s['posts'] else None,
             'audio': '/media/' + os.path.relpath(a, config.DATA) if a else None, 'dur': m.get('dur'),
             'error': m.get('error') if not a else None, 'why': why, 'bpm': m.get('bpm'),
@@ -424,25 +474,65 @@ def record_history(country, items, now):
     days.append({'at': now, 'counts': {str(t['id']): t['reels'] for t in items}})
     db.put('trend_history', country, {'days': days[-16:]})
 
-def trend_candidate(t):
-    th = os.path.join(DIR, key(t['id']) + '.jpg')
-    return {'id': str(t['id']), 'song': t.get('song',''), 'artist': t.get('artist',''), 'original': t.get('original',False),
+def trend_candidate(t, country='US', at=0):
+    sid = str(t['id'])
+    return {'id': sid, 'song': t.get('song') or ('Original audio' if t.get('original') else 'Sound'),
+            'artist': t.get('artist') or '', 'original': bool(t.get('original')),
             'uses':0, 'accounts':[], 'lift':0, 'newest':0, 'posts':t.get('posts') or [],
-            'thumb': '/media/' + os.path.relpath(th, config.DATA) if os.path.exists(th) else None,
-            'link': f'https://www.instagram.com/reels/audio/{t["id"]}/',
-            'trend': {'US': {k:t.get(k,0) for k in ('reels','per_day','creators','pos','trending')}}}
+            'thumb': None, 'link': f'https://www.instagram.com/reels/audio/{sid}/' if sid.isdigit() else None,
+            'trend': {country: {k:t.get(k,0) for k in ('reels','per_day','creators','pos','trending')} | {'at':at}},
+            'score':0, 'metadata_only':True, 'proven':False}
+
+def catalog(now=None):
+    now = time.time() if now is None else now
+    # Keep real niche evidence separate from general chart ranking; merge by audio id.
+    niche = candidates(now, discovery=True)
+    # Keep the existing eligible sound-selection scope; newly discovered metadata never starts a download.
+    established = {s['id']:s for s in candidates(now)}
+    by_id = {}
+    for item in niche:
+        old = established.get(item['id'])
+        if old:
+            item = dict(item, posts=old['posts'], metadata_only=False)
+        else:
+            item = dict(item, metadata_only=True)
+        by_id[item['id']] = item
+    for country in countries():
+        chart = db.get('trend', country) or {}
+        at = chart.get('at') or 0
+        if not at or now-at > CHART_MAX_AGE: continue
+        for t in chart.get('items') or []:
+            item = trend_candidate(t, country, at)
+            if item['id'] in by_id:
+                by_id[item['id']]['trend'].update(item['trend'])
+            else:
+                by_id[item['id']] = item
+    # Earlier chart sounds remain searchable, without claiming they are still trending.
+    archive = db.get('settings', CHART_ARCHIVE_KEY) or {}
+    for item in archive.get('items', []):
+        if str(item['id']) in by_id or now-(item.get('seen') or 0) > CHART_ARCHIVE_AGE: continue
+        by_id[str(item['id'])] = dict(trend_candidate(item), trend={})
+    return list(by_id.values())
 
 def library():
     maybe_trending()
     snapshot = db.get('settings', NICHE_SCAN) or {}
-    items = candidates()
+    state = discovery_state()
+    items = catalog()
     classify_bg(items)
     out = [view(s) | {'rank': i+1} for i,s in enumerate(items)]
     by_id = {x['id']:x for x in out}
-    favorites = [by_id.get(d['sound']['id']) or view(d['sound']) for d in db.all('sound_favs') if d.get('sound')]
-    return {'sounds':out,'niche':[s for s in out if s.get('evidence_tier') == 'niche'],'viral_count':sum(s.get('evidence_tier') == 'viral' for s in out),'favorites':favorites,'updated':max(snapshot.get('at') or 0,snapshot.get('backfill_at') or 0) or None,'genres':GENRES,'moods':MOODS,
-            'sources':NICHE_SOURCES,'last_batch':snapshot.get('last_batch', []),'scan_error':snapshot.get('error'),
-            'scanning':_tlock.locked()}
+    favorites = [by_id.get(d['sound']['id']) or view(dict(d['sound'], trend={})) for d in db.all('sound_favs') if d.get('sound')]
+    trending = sorted([s for s in out if s.get('trend') and s['trend'].get('trending')], key=lambda s:(s['trend'].get('pos') or 99999,-(s['trend'].get('reels') or 0)))
+    rising = sorted([s for s in out if s.get('trend') and (s['trend'].get('per_day') or 0)>0], key=lambda s:-s['trend']['per_day'])
+    chart_at = max(((db.get('trend',c) or {}).get('at') or 0 for c in countries()), default=0)
+    niche_at = max(snapshot.get('at') or 0,snapshot.get('backfill_at') or 0)
+    return {'sounds':out,'niche':[s for s in out if s.get('n_accounts')],'trending':trending,'rising':rising,
+            'viral_count':sum(s.get('evidence_tier') == 'viral' for s in out),'favorites':favorites,
+            'updated':max(niche_at,chart_at,state.get('at') or 0) or None,'niche_updated':niche_at or None,'trend_updated':chart_at or None,
+            'genres':GENRES,'moods':MOODS,'sources':NICHE_SOURCES,'last_batch':snapshot.get('last_batch', []),
+            'scan_error':state.get('error'),'last_source':state.get('last_source'),'next_source':state.get('next_source') or 'chart',
+            'next_scan':(state.get('tried') or time.time())+TREND_TTL,'scanning':_tlock.locked()}
 
 def set_favorite(sid, enabled):
     k = key(sid)
@@ -467,13 +557,14 @@ def request_preview(sid):
     if not s: return False
     if ready(sid):
         if 'bpm' not in (db.get('sounds', key(sid)) or {}): measure_bpm(sid)
-    else:
+    elif not s.get('metadata_only'):
         fetch_bg(s)
+    else: return False
     return True
 
 def find(sid):
     sid = str(sid)
-    match = next((s for s in candidates() if str(s['id']) == sid), None)
+    match = next((s for s in catalog() if str(s['id']) == sid), None)
     if match: return match
     fav = db.get('sound_favs', key(sid))
     if fav and fav.get('sound'): return fav['sound']
@@ -494,6 +585,7 @@ def prefetch(n=6):
 
 def fetch(s, log=print):
     """The sound's audio, from a reel that uses it. Returns the path or None. Tries the next reel when one has no sound track."""
+    if s.get('metadata_only'): return ready(s['id'])
     k = key(s['id']); lock = _locks.setdefault(k, threading.Lock())
     with lock:
         if ready(s['id']): return ready(s['id'])
@@ -526,14 +618,16 @@ def fetch(s, log=print):
 def chosen(sound):
     """A sound picked on the Maak page as stored on the item: only what the app needs later."""
     if not isinstance(sound, dict) or not sound.get('id'): return None
-    return {k: str(sound.get(k) or '')[:200] for k in ('id', 'song', 'artist', 'link', 'from', 'code')} | {'original': bool(sound.get('original'))}
+    return {k: str(sound.get(k) or '')[:200] for k in ('id', 'song', 'artist', 'link', 'from', 'code')} | {'original': bool(sound.get('original')), 'metadata_only': bool(sound.get('metadata_only'))}
 
 def audio_for(sound, log=print):
     """Local audio of the item's chosen sound, fetched now when it was not yet (his pick was made from the feed)."""
     if not sound: return None
     a = ready(sound['id'])
     if a: return a
+    if sound.get('metadata_only'): return None
     s = find(sound['id'])
+    if s and s.get('metadata_only'): return None
     if not s and sound.get('code'):   # dropped out of the feed since: the reel he saw it on still has it
         s = {'id': sound['id'], 'song': sound.get('song'), 'artist': sound.get('artist'),
              'posts': [(0, sound['code'], f'https://www.instagram.com/reel/{sound["code"]}/', sound.get('from'), None, None)]}
