@@ -270,9 +270,13 @@ body.editing #sndSheet{z-index:12!important}
 #typographyControls input[type=color]{width:48px;height:40px;padding:2px;flex-shrink:0;margin-left:12px;cursor:pointer}
 
 
-/* Per-slide image adjustments: the filter never covers the text layer. */
+/* Actual colour-corrected canvas pixels, on the photo layer below the text. */
 .c-th{overflow:hidden}
-.c-thumb-img{position:absolute;inset:0;background:center/cover;pointer-events:none}
+.c-grade{display:none;pointer-events:none;position:absolute;user-select:none;-webkit-user-select:none}
+.c-grade.on{display:block}
+.c-main-grade,.c-tile-grade,.c-tile-img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;max-width:none;max-height:none;pointer-events:none}
+.c-thumb-img,.c-thumb-grade{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;max-width:none;max-height:none}
+.c-grid span.sel::after,.c-grid span.drop::after,.c-grid span.lift::after{content:'';position:absolute;inset:0;box-shadow:inset 0 0 0 3px var(--acc);pointer-events:none}
 .c-adj-chips{flex-wrap:wrap}
 .c-adj-slider{margin:8px 0;grid-template-columns:78px minmax(0,1fr) 40px}
 .c-adj-slider input{min-height:36px;accent-color:var(--acc)}

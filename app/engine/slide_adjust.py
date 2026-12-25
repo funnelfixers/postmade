@@ -1,6 +1,6 @@
 """Non-destructive, per-slide colour correction, after the house photo look.
 
-The 65-point transfer curve and RGB matrix match the editor's SVG filter
+The 65-point transfer curve and RGB matrix match the editor's canvas pixel correction
 (cAdjCurve/cAdjMatrix). Apply to photo pixels before any text is drawn.
 """
 import math
