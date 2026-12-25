@@ -470,11 +470,11 @@ function sndStop() { if (SND_AU) { SND_AU.pause(); SND_AU = null; } $$('#sndBody
 function closeSounds() { sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll); $('#sndSheet').classList.add('hidden'); }
 $('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effect: segVal('mkFx'), source: makeSource(segVal('mkFx'))}, true);
 function sndActive(session) { return session === SND && !$('#sndSheet').classList.contains('hidden'); }
-function allSounds() { return [...SND.chart, ...(SND.niche || []), ...SND.favorites, ...SND.list]; }
+function allSounds() { return [...SND.chart, ...(SND.niche || []), ...(SND.trending || []), ...(SND.rising || []), ...SND.favorites, ...SND.list]; }
 function sndPick(s) { SND.selected = s; haptic('light'); }
 async function openSounds(body, selectOnly = false, onPick = null, labels = null) {   // labels: {go, none} button texts   // onPick: someone else (Ask Cue) makes the post with the picked sound
   sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll);
-  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) || isOwnVoice(body.effect) ? MK_SOUND || null : null,
+  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], trending:[], rising:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) || isOwnVoice(body.effect) ? MK_SOUND || null : null,
     pending:new Set(), tried:0, genres:[], moods:[], genre:'', mood:'', bpm:'', query:'', sort:'rank', includeSeasonal:false,
     loading:true, chartLoading:true, chartTries:0};
   const session = SND;
@@ -493,60 +493,68 @@ async function loadChart(session) {
   try {
     const r = await api('/api/sounds/library');
     if (!sndActive(session)) return;
-    SND.chart = r.sounds || []; SND.niche = r.niche || []; SND.favorites = r.favorites || []; SND.genres = r.genres || []; SND.moods = r.moods || [];
-    SND.sources = r.sources || []; SND.updated = r.updated; SND.chartLoading = !!r.scanning; SND.chartError = r.scan_error ? 'The creator scan could not be completed. Only available niche data is shown.' : '';
-    if (!SND.selected && SND.tab === 'chart') SND.selected = filteredSounds()[0] || null;
+    SND.chart = r.sounds || []; SND.niche = r.niche || []; SND.trending = r.trending || []; SND.rising = r.rising || []; SND.favorites = r.favorites || []; SND.genres = r.genres || []; SND.moods = r.moods || [];
+    SND.sources = r.sources || []; SND.updated = r.updated; SND.trendUpdated = r.trend_updated; SND.nicheUpdated = r.niche_updated; SND.nextScan = r.next_scan; SND.nextSource = r.next_source; SND.chartLoading = !!r.scanning; SND.chartError = r.scan_error ? 'The latest scan could not finish. Last successful results are still available.' : '';
+    if (!SND.selected && SND.tab === 'chart') SND.selected = filteredSounds().find(s=>!s.metadata_only) || null;
     if (!SND_AU && !$('#sndQuery')?.matches(':focus')) renderSounds();
-    if ((r.scanning || !SND.updated || SND.chart.some(s => !s.genre)) && SND.chartTries++ < 24)
+    if ((r.scanning || !SND.updated) && SND.chartTries++ < 48)
       SND.chartPoll = setTimeout(() => loadChart(session), 15000);
   } catch(e) { if (sndActive(session)) { SND.chartLoading = false; SND.chartError = e.message; renderSounds(); } }
 }
 function fmtAge(d) { return d < 1 ? 'today' : d < 2 ? 'yesterday' : Math.round(d) + ' days ago'; }
 function filteredSounds() {
-  let L = SND.tab === 'chart' ? SND.chart.filter(s=>SND.includeSeasonal || !s.seasonal) : SND.tab === 'viral' ? SND.chart.filter(s=>s.viral_reels > 0) : SND.tab === 'niche' ? SND.niche : SND.tab === 'fav' ? SND.favorites : SND.list;
-  if (SND.tab === 'suggest') return L;
+  let L = SND.tab === 'trending' ? (SND.trending || []) : SND.tab === 'rising' ? (SND.rising || []) : SND.tab === 'fav' ? SND.favorites : SND.tab === 'suggest' ? [...SND.list,...(SND.niche || []).filter(s=>!SND.list.some(x=>x.id===s.id))] : SND.chart;
   const q = SND.query.trim().toLowerCase();
-  L = L.filter(s => (!q || (s.song+' '+s.artist).toLowerCase().includes(q))
+  L = L.filter(s => (SND.tab==='fav' || SND.includeSeasonal || !s.seasonal) && (!q || [s.song,s.artist,s.from].join(' ').toLowerCase().includes(q))
     && (!SND.genre || s.genre === SND.genre) && (!SND.mood || s.mood === SND.mood)
     && (!SND.bpm || (SND.bpm === 'unknown' ? !s.bpm : s.bpm && (SND.bpm === 'slow' ? s.bpm < 90 : SND.bpm === 'mid' ? s.bpm >= 90 && s.bpm <= 120 : s.bpm > 120))));
-  if (SND.sort === 'growth') L.sort((a,b) => (b.n_accounts || 0)-(a.n_accounts || 0));
-  else if (SND.sort === 'popular') L.sort((a,b) => (b.best_views || 0)-(a.best_views || 0));
-  else if (SND.sort === 'rising') L.sort((a,b) => (a.age_d ?? 999)-(b.age_d ?? 999));
-  else if (['chart','viral'].includes(SND.tab)) L.sort((a,b) => (a.rank || 9999)-(b.rank || 9999));
+  if (SND.sort === 'growth') L.sort((a,b) => (b.trend?.per_day || 0)-(a.trend?.per_day || 0) || (b.n_accounts || 0)-(a.n_accounts || 0));
+  else if (SND.sort === 'popular') L.sort((a,b) => (b.trend?.reels || b.best_views || 0)-(a.trend?.reels || a.best_views || 0));
+  else if (SND.sort === 'recent') L.sort((a,b) => (a.age_d ?? 999)-(b.age_d ?? 999));
   return L;
 }
+function sndDate(t) { return t ? new Date(t*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : 'Not scanned yet'; }
+function sndLink(s) { if (!s?.link) return ''; try { const u=new URL(s.link); return u.protocol==='https:' && ['www.instagram.com','instagram.com'].includes(u.hostname) ? u.href : ''; } catch { return ''; } }
 function sndOptions(items, val, placeholder) { return '<option value="">'+placeholder+'</option>'+items.map(x=>'<option value="'+esc(x)+'"'+(x===val?' selected':'')+'>'+esc(x)+'</option>').join(''); }
 function renderSounds() {
-  const L = filteredSounds(), chart = SND.tab !== 'suggest';
-  const tabs = [['chart','All sounds'],['viral','Viral'],['suggest','For you'],['fav','Favorites']];
+  const L = filteredSounds();
+  const tabs = [['chart','All'],['trending','Trending'],['rising','Rising'],['suggest','For you'],['fav','Favorites']];
   let h = '<div class="sndtabs">'+tabs.map(([v,label])=>'<button data-tab="'+v+'" class="'+(v===SND.tab?'on':'')+'">'+label+'</button>').join('')+'</div>';
-  if (chart) {
-    h += '<div class="sndfilters"><input id="sndQuery" placeholder="Search song or artist" value="'+esc(SND.query)+'" aria-label="Search sound">'+
-      '<div class="sndfiltergrid"><select id="sndGenre" aria-label="Genre">'+sndOptions(SND.genres,SND.genre,'All genres')+'</select><select id="sndMood" aria-label="Mood">'+sndOptions(SND.moods,SND.mood,'All moods')+'</select>'+
-      '<select id="sndBpm" aria-label="BPM">'+[['','All BPM'],['slow','Below 90 BPM'],['mid','90–120 BPM'],['fast','Above 120 BPM'],['unknown','Not measured yet']].map(([v,t])=>'<option value="'+v+'"'+(SND.bpm===v?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
-      '<select id="sndSort" aria-label="Sort by">'+[['rank','Niche ranking'],['rising','Most recent'],['growth','Most creators'],['popular','Most views']].map(([v,t])=>'<option value="'+v+'"'+(SND.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
-    if(SND.tab==='chart') h += '<p class="hint">Up to 50 sounds from your niche. Viral = proven viral reel in the last 30 days; other sounds come from high-performing niche reels up to 60 days old.</p>';
-    h += '<p class="hint sndmeta">'+(SND.updated?'Updated '+new Date(SND.updated*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · ':'')+L.length+' sounds · '+SND.chart.filter(s=>s.viral_reels>0).length+' viral · estimated genre/mood · BPM after preview</p>';
-  } else h += '<p class="hint">'+(['speech','voiceover','recording'].includes(SND.body.source) ? 'Keep your voice prominent. Add the selected music at low volume in Instagram.' : 'Relevant sounds from your niche for this idea. I will cut your reel to your chosen beat.')+'</p>';
+  h += '<div class="sndfilters"><input id="sndQuery" placeholder="Search song, artist or creator" value="'+esc(SND.query)+'" aria-label="Search sound">'+
+    '<div class="sndfiltergrid"><select id="sndGenre" aria-label="Genre">'+sndOptions(SND.genres,SND.genre,'All genres')+'</select><select id="sndMood" aria-label="Mood">'+sndOptions(SND.moods,SND.mood,'All moods')+'</select>'+
+    '<select id="sndBpm" aria-label="BPM">'+[['','All BPM'],['slow','Below 90 BPM'],['mid','90–120 BPM'],['fast','Above 120 BPM'],['unknown','Not measured yet']].map(([v,t])=>'<option value="'+v+'"'+(SND.bpm===v?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
+    '<select id="sndSort" aria-label="Sort by">'+[['rank','Recommended'],['recent','Most recent'],['growth','Fastest growth'],['popular','Most popular']].map(([v,t])=>'<option value="'+v+'"'+(SND.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
+  if(SND.tab==='chart') h += '<label class="sndseason"><input type="checkbox" id="sndSeasonal" '+(SND.includeSeasonal?'checked':'')+'> Include seasonal sounds</label>';
+  const updated = ['trending','rising'].includes(SND.tab) ? SND.trendUpdated : SND.tab==='suggest' ? SND.nicheUpdated : SND.updated;
+  h += '<p class="hint sndmeta">'+L.length+' sounds · '+(updated?'Updated '+sndDate(updated):'Awaiting first scan')+(SND.chartLoading?' · Updating…':'')+'</p>';
+  if(SND.tab==='trending') h += '<p class="hint">Recent US chart sounds, ranked by the source chart.</p>';
+  if(SND.tab==='rising') h += '<p class="hint">Ranked by observed growth in reels per day, not guesses.</p>';
+  if(SND.tab==='suggest') h += '<p class="hint">Matched to your idea and creators in your niche.</p>';
+  if(SND.chartError) h += '<p class="hint">'+esc(SND.chartError)+'</p>';
+  if(SND.tab==='chart' && SND.nextScan) h += '<p class="hint sndmeta">Next scheduled scan: '+sndDate(SND.nextScan)+' · '+(SND.nextSource==='chart'?'Trending chart':'Niche creators')+'</p>';
   h += L.map((s,i) => {
-    const isFav = SND.favorites.some(f=>f.id===s.id), p = SND.pending.has(s.id);
+    const isFav = SND.favorites.some(f=>f.id===s.id), p = SND.pending.has(s.id), external = s.metadata_only && !s.audio, link = sndLink(s);
     const title = s.song || (s.original?'Original audio':'Sound');
     return '<div class="sndc '+(SND.selected?.id===s.id?'on':'')+'" data-i="'+i+'">'+
-      '<button class="sndp" data-i="'+i+'" aria-label="Listen" '+(s.thumb?'style="background-image:url('+esc(s.thumb)+')"':'')+'>'+(p?'<i class="spin"></i>':soundIcon)+'</button>'+
-      '<div class="sm"><b>'+(SND.tab==='chart'&&s.rank?'#'+s.rank+' · ':'')+esc(title)+'</b><span>'+esc(s.artist||'')+'</span>'+
+      '<button class="sndp" data-i="'+i+'" aria-label="'+(external?'Open in Instagram':'Listen')+'" '+(s.thumb?'style="background-image:url('+esc(s.thumb)+')"':'')+'>'+(external?'<b>↗</b>':p?'<i class="spin"></i>':soundIcon)+'</button>'+
+      '<div class="sm"><b>'+esc(title)+'</b><span>'+esc(s.artist||'')+'</span>'+
       ((s.genre||s.mood||s.bpm)?'<span class="kv">'+[s.genre,s.mood,s.bpm?s.bpm+' BPM':null].filter(Boolean).map(esc).join(' · ')+'</span>':'')+
       (s.trend?'<span class="kv tr">'+kfmt(s.trend.reels)+' reels'+(s.trend.per_day>0?' · +'+kfmt(s.trend.per_day)+'/day':'')+(s.trend.growth7!=null?' · '+(s.trend.growth7>=0?'+':'')+kfmt(s.trend.growth7)+'/7d':'')+'</span>':'')+
-      (s.n_accounts?'<span class="kv">'+(s.viral_reels?'Viral · '+s.viral_reels+' recent viral reels':'Niche selection · '+(s.age_d!=null?fmtAge(s.age_d):'') )+' · '+s.n_accounts+' creators</span>':'')+
+      (s.n_accounts?'<span class="kv">'+(s.viral_reels?'Viral · '+s.viral_reels+' recent viral reels':(s.evidence_tier==='discovered'?'Discovered':'Niche selection')+' · '+(s.age_d!=null?fmtAge(s.age_d):'') )+' · '+s.n_accounts+' creators</span>':'')+
       (s.source_views&&s.from&&s.code?'<span class="kv tr"><a class="sndSource" href="https://www.instagram.com/reel/'+encodeURIComponent(s.code)+'/" target="_blank" rel="noopener noreferrer">@'+esc(s.from)+' · '+kfmt(s.source_views)+' views ↗</a></span>':'')+
+      (external?'<span class="kv">Add in Instagram'+(link?' · <a class="sndSource" href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">Open sound ↗</a>':'')+'</span>':'')+
       (s.why?'<span class="why">'+esc(s.why)+'</span>':'')+
       (s.error&&!s.audio?'<span class="why err">Preview unavailable. Try again later.</span>':'')+
       '</div><button class="sndfav '+(isFav?'saved':'')+'" data-i="'+i+'" aria-label="'+(isFav?'Remove favorite':'Save favorite')+'">'+(isFav?'♥':'♡')+'</button></div>';
   }).join('');
-  if (!L.length) h += '<p class="hint sndempty">'+esc(SND.tab==='viral'&&!SND.chartLoading?'No proven viral sounds yet. Browse All sounds.':SND.tab==='suggest'?(SND.loading?'Loading suggestions…':SND.empty||'No suggestions found.'):SND.chartLoading?'Scanning reels in your niche…':SND.chartError|| (SND.tab==='fav'?'No favorites match your filters yet.':SND.tab==='niche'?'No niche sounds match these filters.':SND.chart.length?'No sounds match these filters.':'No suitable sounds with enough niche evidence yet. Generic music is not used as filler.'))+'</p>';
-  h += '<div class="sndgo">'+(SND.selected?'<div class="sndchosen">'+esc(SND.selected.song||'Original audio')+' · '+esc(SND.selected.artist||'')+'</div><button class="btn primary wide" id="sndGo">'+(SND.labels?.go||(SND.selectOnly?'Choose this sound':'Create with this sound'))+'</button>':'')+
+  if (!L.length) h += '<p class="hint sndempty">'+esc(SND.chartLoading?'Updating sound catalog…':SND.tab==='suggest'&&SND.loading?'Loading recommendations…':SND.tab==='fav'?'No favorites match your filters.':SND.tab==='trending'&&!SND.trendUpdated?'The first general trend scan is scheduled. Browse All or For you meanwhile.':SND.tab==='rising'?'No verified growth data yet, or no sounds match your filters.':'No sounds match your filters.')+'</p>';
+  const selectedExternal = !!SND.selected?.metadata_only && !SND.selected?.audio;
+  h += '<div class="sndgo">'+(SND.selected?'<div class="sndchosen">'+esc(SND.selected.song||'Original audio')+' · '+esc(SND.selected.artist||'')+'</div>':'')+
+    (SND.selected&&!selectedExternal?'<button class="btn primary wide" id="sndGo">'+(SND.labels?.go||(SND.selectOnly?'Choose this sound':'Create with this sound'))+'</button>':'')+
+    (selectedExternal&&sndLink(SND.selected)?'<a class="btn primary wide" href="'+esc(sndLink(SND.selected))+'" target="_blank" rel="noopener noreferrer">Open sound in Instagram ↗</a><p class="hint">Save it as a favorite and add it when posting. No audio is downloaded into Postmade.</p>':'')+
     '<button class="btn wide '+(SND.selected?'ghost':'primary')+'" id="sndNone">'+(SND.labels?.none||(SND.selectOnly?'Choose no music':'Create without music'))+'</button></div>';
   $('#sndBody').innerHTML = h;
-  $$('.sndtabs button').forEach(x=>x.onclick=()=>{sndStop(); SND.tab=x.dataset.tab; SND.query=''; SND.genre=''; SND.mood=''; SND.bpm=''; renderSounds();});
+  $$('.sndtabs button').forEach(x=>x.onclick=()=>{sndStop(); SND.tab=x.dataset.tab; SND.query=''; SND.genre=''; SND.mood=''; SND.bpm=''; SND.sort='rank'; SND.includeSeasonal=false; SND.selected=null; renderSounds();});
   const holiday=$('#sndSeasonal'); if(holiday) holiday.onchange=()=>{sndStop(); SND.includeSeasonal=holiday.checked; if(!holiday.checked && SND.selected?.seasonal) SND.selected=null; renderSounds();};
   for (const [id,k] of [['sndGenre','genre'],['sndMood','mood'],['sndBpm','bpm'],['sndSort','sort']]) { const el=$('#'+id); if(el) el.onchange=()=>{sndStop(); SND[k]=el.value;renderSounds();}; }
   const q=$('#sndQuery'); if(q) q.oninput=()=>{const pos=q.selectionStart; SND.query=q.value; sndStop(); renderSounds(); const n=$('#sndQuery'); n.focus(); n.setSelectionRange(pos,pos);};
@@ -558,7 +566,7 @@ function renderSounds() {
       SND.favorites=enabled?[s,...SND.favorites.filter(f=>f.id!==s.id)]:SND.favorites.filter(f=>f.id!==s.id); sndStop(); renderSounds();
     }catch(err){toast(err.message);b.disabled=false;}
   });
-  const go = s => { const body={...SND.body}; if(s)body.sound={id:s.id,song:s.song,artist:s.artist,original:s.original,link:s.link,from:s.from,code:s.code};
+  const go = s => { const body={...SND.body}; if(s)body.sound={id:s.id,song:s.song,artist:s.artist,original:s.original,link:s.link,from:s.from,code:s.code,metadata_only:!!s.metadata_only};
     closeSounds(); if(SND.onPick){SND.onPick(body.sound||null);return;} if(SND.selectOnly){MK_SOUND=body.sound||null;mkState();return;} startMake(body); };
   if($('#sndGo'))$('#sndGo').onclick=()=>go(SND.selected);
   $('#sndNone').onclick=()=>go(null);
@@ -566,6 +574,7 @@ function renderSounds() {
 async function sndListen(s,b) {
   const session=SND, card=b.closest('.sndc'), was=card.classList.contains('play');
   sndStop(); if(was)return;
+  if(s.metadata_only && !s.audio) { const link=sndLink(s); if(link) window.open(link,'_blank','noopener,noreferrer'); return; }
   if(s.audio){
     SND_AU=new Audio(s.audio); const au=SND_AU; card.classList.add('play');
     au.onended=()=>{card.classList.remove('play');if(SND_AU===au)SND_AU=null;};
