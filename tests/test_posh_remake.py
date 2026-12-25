@@ -61,14 +61,51 @@ class Remake(unittest.TestCase):
         db.update('items', card['item_id'], status='ready')
         self.assertEqual(self.client.get(self.path).json()['messages'][-1]['cards'][0]['item']['status'], 'ready')
 
-    def test_share_separate_turn_analyzes_before_proposing(self):
-        with patch.object(main.posh_reference, 'analyze', side_effect=instagram.IGError('Post not found or private')) as fetch:
+    def test_share_separate_turn_reports_unavailable_post(self):
+        with patch.object(main.posh_reference, 'analyze', side_effect=instagram.IGError('Post not found or private')) as fetch, \
+             patch.object(instagram, 'clean_url', return_value=('https://www.instagram.com/p/Ab_c-D1/', 'Ab_c-D1')):
             self.assertFalse(self.send(SHARE)['cards'])
             answer = self.send('Kun je deze reel namaken?', 'two')
             self.assertFalse(answer['cards'])
             self.assertIn('openbare media', answer['text'])
             self.assertEqual(fetch.call_count, 2)
         self.queue.assert_not_called()
+
+    def test_share_link_with_same_sounds_starts_the_remake(self):
+        """Raoul 2026-12-25: this exact message only got an analysis, and that failed."""
+        with patch.object(instagram, 'clean_url', return_value=(REEL, 'Ab_c-D1')), \
+             patch.object(main.posh_reference, 'analyze') as look:
+            answer = self.send(SHARE + '\n\nMaak na met mijn beelden en zelfde sounds\n(Make it a reel.)')
+        look.assert_not_called()
+        card = answer['cards'][0]
+        self.queue.assert_called_once_with('create', card['item_id'])
+        self.assertEqual(db.get('items', card['item_id'])['request']['urls'], [REEL])
+        self.assertNotIn(self.tid, main._posh_reference_active)
+
+    def test_again_repeats_the_failed_remake(self):
+        cmd = SHARE + ' Maak na met mijn beelden en zelfde sounds'
+        with patch.object(instagram, 'clean_url', side_effect=instagram.IGError('Could not open the share link.')):
+            self.assertFalse(self.send(cmd)['cards'])
+            self.assertFalse(self.send('Bekijk opnieuw', 'two')['cards'])
+        with patch.object(instagram, 'clean_url', return_value=(REEL, 'Ab_c-D1')):
+            self.assertTrue(self.send('opnieuw', 'three')['cards'])
+            self.assertEqual(self.queue.call_count, 1)
+        self.chat.assert_not_called()
+        self.assertIsNone(posh_remake.answer(posh.get_thread(self.tid)['messages'] + [{'role': 'user', 'text': 'nog een keer'}]))
+
+    def test_carousel_share_link_is_not_made_as_a_reel(self):
+        with patch.object(instagram, 'clean_url', return_value=('https://www.instagram.com/p/Ab_c-D1/', 'Ab_c-D1')), \
+             patch.object(main.posh_reference, 'analyze', return_value={'kind': 'carousel'}), \
+             patch.object(main.posh_ai, 'reply', return_value={'text': 'Een carousel', 'cards': []}):
+            self.assertEqual(self.send('Maak deze na ' + SHARE)['text'], 'Een carousel')
+        self.queue.assert_not_called()
+
+    def test_command_wording(self):
+        for text in ('Maak na met dezelfde muziek', 'maak deze na met mijn beelden, zelfde geluid', 'Recreate this with my footage and the same sound',
+                     'Maak deze reel na met mijn eigen video\'s en het originele geluid'):
+            self.assertTrue(posh_remake.answer([{'text': REEL + ' ' + text}]), text)
+        for text in ('Maak na met mijn beelden maar andere tekst', 'Maak deze na zonder geluid'):
+            self.assertIsNone(posh_remake.answer([{'text': REEL + ' ' + text}]), text)
 
     def test_link_after_command(self):
         self.assertFalse(self.send('maak deze na')['cards'])

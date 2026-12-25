@@ -15,7 +15,15 @@ _COMMAND = re.compile(
     r'(?:voor mij )?(?:kunnen )?namaken'
     r'|(?:deze |dit |die )?(?:reel )?namaken'
     r'|(?:can you )?(?:remake|recreate)(?: (?:this|that|it|the)(?: (?:one|reel|video))?)?)'
-    r'(?: voor mij| met (?:mijn|m’n|m\x27n) (?:eigen )?(?:beelden|footage|clips))?(?: aub| alsjeblieft| please)?', re.I)
+    r'(?: voor mij)?(?: (?:met|with) (?:mijn|m’n|m\x27n|my) (?:eigen |own )?(?:beelden|video\x27?s|footage|clips))?'
+    r'(?:,? (?:en |and )?(?:met |with )?(?:de |het |the )?(?:de)?(?:zelfde|originele?|same|original) (?:sounds?|geluid|muziek|audio|music))?'
+    r'(?: aub| alsjeblieft| please)?', re.I)
+# Added by the app when he picked "Reel" before his first message; a remake of a reel is one anyway.
+_REEL_NOTE = re.compile(r'\s*\(Make it a reel\.\)\s*$')
+_RETRY = re.compile(
+    r'(?:(?:ok|oke|oké|ja|nee),? )?(?:(?:bekijk|kijk|probeer|doe|analyseer|check|try)(?: (?:het|de|deze|die|dit|hem|it|this|the))?'
+    r'(?: (?:post|reel|link|video|carrou?sel))? )?(?:nog (?:een |één |1 )?keer|nog eens|nogmaals|opnieuw|again|retry)'
+    r'(?: proberen| bekijken| analyseren)?(?: aub| alsjeblieft| please)?', re.I)
 _TRIM = ' \n\t.,!?:;…–—-()[]<>"\'“”‘’'
 
 
@@ -31,14 +39,34 @@ def _parse(text):
     return links, words
 
 
+def is_retry(text):
+    """'Bekijk opnieuw', 'nog een keer': do the last thing again, nothing new."""
+    links, words = _parse(text)
+    return not links and bool(_RETRY.fullmatch(words))
+
+
+def _again(messages):
+    """The remake he asked for before saying 'again', unless it already led to a card."""
+    for i in range(len(messages) - 2, -1, -1):
+        m = messages[i]
+        if m.get('cards'):
+            return None
+        if m.get('role') == 'user' and not is_retry(m['text']):
+            r = answer(messages[:i + 1])
+            return r if r and (r.get('url') or r.get('reference_url')) else None
+    return None
+
+
 def answer(messages):
     """Handle a link with an instruction, or two consecutive turns in this thread."""
-    links, words = _parse(messages[-1]['text'])
+    if is_retry(messages[-1]['text']):
+        return None if messages[-1].get('selection') else _again(messages)
+    links, words = _parse(_REEL_NOTE.sub('', messages[-1]['text']))
     command = _COMMAND.fullmatch(words)
     if words and not command:
         return None
     if len(messages) >= 3 and not messages[-2].get('cancelled') and not messages[-2].get('cards'):
-        prior_links, prior_words = _parse(messages[-3]['text'])
+        prior_links, prior_words = _parse(_REEL_NOTE.sub('', messages[-3]['text']))
         if command and not links and not prior_words:
             links = prior_links
         elif links and not words and not prior_links:
@@ -53,11 +81,10 @@ def answer(messages):
         return {'text': 'Stuur de link van de reel zelf via Delen → Link kopiëren in Instagram.'}
     if not command:
         return None  # a pasted URL starts reference analysis, not a generic chat reply
-    if re.search(r'instagram\.com/(?:[\w.]+/)?(?:p|share)/', links[0]):
-        # A share link may resolve to a carousel. Analyze before deciding the output format.
-        return {'reference_url': links[0]}
     english = re.search(r'\b(?:remake|recreate)\b', words, re.I)
-    return {'url': links[0], 'text': "Okay, I’ll get started with your footage and look for the original sound." if english else
+    # A share or /p/ link may be a carousel: the worker finds out what it is before the remake starts.
+    unknown = re.search(r'instagram\.com/(?:[\w.]+/)?(?:p|share)/', links[0])
+    return {'reference_url' if unknown else 'url': links[0], 'text': "Okay, I’ll get started with your footage and look for the original sound." if english else
             'Oké, is goed. Ik ga beginnen met jouw beelden en zoek de originele sound erbij.'}
 
 

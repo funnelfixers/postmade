@@ -1421,24 +1421,37 @@ def _posh_answer(tid):
     try: return posh_ai.reply(jobs.brand(), tid)
     finally: studio.local.item = None
 
-def _posh_reference_worker(tid, turn_id, url):
+def _posh_reference_worker(tid, turn_id, url, remake=None):
+    """remake: what Cue answers when he asked to remake this post; a reel then goes straight to the maker."""
     # A slow Instagram fetch/vision call must not hold an HTTP connection open.
+    def start(link):
+        card, item = posh_remake.draft(tid, link)
+        return {'text': remake, 'cards': [card], 'item': item}
     with _posh_reference_slots:
         studio.local.item = 'posh:' + tid
         try:
-            print(f'Cue reference analysis started ({turn_id})', flush=True)
-            pending = posh.pending_turn(tid) or {}
-            wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
-            evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
-            print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
-            r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
+            link = instagram.clean_url(url)[0] if remake else ''
+            if '/reel/' in link:
+                # No separate look first: making it analyses the reel anyway, and brings the original sound.
+                print(f'Cue remake started from link ({turn_id})', flush=True)
+                r = start(link)
+            else:
+                print(f'Cue reference analysis started ({turn_id})', flush=True)
+                pending = posh.pending_turn(tid) or {}
+                wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
+                evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
+                print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
+                if remake and evidence.get('kind') == 'reel': r = start(link)   # a video behind a /p/ link
+                else: r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
         except Exception as e:
-            print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}', flush=True)
+            print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}' +
+                  (f': {str(e)[:300]}' if isinstance(e, (ai.AIError, instagram.IGError)) else ''), flush=True)
             r = {'text': posh_reference.failure(e), 'cards': []}
         finally:
             studio.local.item = None
         try:
-            posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'))
+            posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'), new_item=r.get('item'))
+            if r.get('item'): jobs.enqueue('create', r['item']['id'])
         except (ValueError, KeyError):
             # The thread was deleted or the turn no longer belongs to it.
             pass
@@ -1473,7 +1486,7 @@ async def posh_turn(tid: str, req: Request):
                 if target and target.get('url'):
                     _posh_reference_active[tid] = user['turn_id']
                     try:
-                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url']), daemon=True).start()
+                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url'], r and r.get('text')), daemon=True).start()
                     except Exception:
                         _posh_reference_active.pop(tid, None)
                         raise
