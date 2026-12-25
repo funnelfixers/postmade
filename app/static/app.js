@@ -1326,7 +1326,8 @@ $('#pvDel').onclick = async () => {
 
 /* ---------- inspiratie: posts with traction, from accounts you follow and small accounts found via hashtags ---------- */
 let INSP = {posts: [], accounts: [], sounds: [], state: {}, discover: {}}, IN_ACC = null, IN_TAG = null, IN_SOUND = null, inPoll = null, IN_SUGG = [];
-let IN_SRC = localStorage.pmInSrc || 'disc';
+let IN_SRC = ['disc','trending','rising','mine','viral'].includes(localStorage.pmInSrc) ? localStorage.pmInSrc : 'disc';
+let IN_FORMAT = null;
 const nf = n => n == null ? '–' : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(',', '.') + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(',', '.') + 'K' : String(n);
 const ago = h => h < 1 ? 'now' : h < 24 ? Math.round(h) + ' h' : h < 24 * 14 ? Math.round(h / 24) + ' d' : Math.round(h / 168) + ' w';
 const agoLong = h => h < 1 ? 'just posted' : h < 24 ? Math.round(h) + ' hours ago' : Math.round(h / 24) === 1 ? 'yesterday' : Math.round(h / 24) + ' days ago';
@@ -1345,7 +1346,7 @@ async function loadInspo() {
   clearTimeout(inPoll); if (IN_SRC !== 'viral' && (INSP.state.status === 'working' || INSP.discover?.status === 'working')) inPoll = setTimeout(loadInspo, 6000);
 }
 function setSrc(v) {
-  IN_SRC = v; localStorage.pmInSrc = v; IN_SOUND = null;
+  IN_SRC = v; localStorage.pmInSrc = v; IN_SOUND = null; IN_FORMAT = null;
   $$('#inSrc button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   $$('#inSort button').forEach(b => b.classList.toggle('on', b.dataset.v === 'trend'));
   renderInspo();
@@ -1353,14 +1354,14 @@ function setSrc(v) {
 }
 function renderDisc() {
   const d = INSP.discover || {}, ts = d.terms || [];
-  const rule = `Small accounts (under ${nf(d.max_followers || 10000)} followers) with a reel that has at least ${xf(d.min_ratio || 2)} as many views as followers.`;
-  $('#inState').textContent = !ts.length ? rule + ' I search using hashtags from your niche. Add a few or ask me to suggest some.'
+  const rule = IN_SRC==='rising'?'Recent reach outliers or measured growth.':IN_SRC==='trending'?'Popular content with demonstrated reach.':'Recent high-performing reels from creators of all sizes, ranked by fit and real performance.';
+  $('#inState').textContent = !ts.length ? rule + ' Import Instagram saves to learn your interests automatically.'
     : d.status === 'working' ? `${d.step || 'Searching'}… (takes a few minutes)`
     : d.status === 'error' ? 'Searching failed: ' + (d.error || '')
     : rule + (d.at ? ` Updated ${sinceTxt(d.at)}. Refreshed daily.` : '');
   const fu = d.funnel;
   $('#inFunnel').innerHTML = fu && d.status !== 'working' ? (fu.relevant != null
-    ? `Last scan: ${fu.reels} reels from ${fu.owners} accounts matching your hashtags. ${fu.relevant} accounts match what you are looking for, ${fu.small} are small${fu.deep ? `, checked reels from ${fu.deep}` : ''}. <b>${fu.hits} reels from ${fu.accounts} accounts reached 2x their follower count</b> (and above their own baseline), ${fu.fit} match your niche. Showing up to 2 per account.`
+    ? `Last scan: ${fu.reels} reels from ${fu.owners} accounts matching your hashtags. ${fu.relevant} accounts match what you are looking for, ${fu.small} are small${fu.deep ? `, checked reels from ${fu.deep}` : ''}. <b>${fu.hits} reels from ${fu.accounts} accounts reached 2x their follower count</b> (and above their own baseline), ${fu.fit} match your niche. Showing a diverse mix of creators.`
     : `Last scan: ${fu.reels} reels matching your hashtags, ${fu.small} small accounts found, ${fu.scored} reels with views. <b>${fu.hits} reached 2x their follower count</b>, ${fu.fit} match your niche.`) : '';
   const look = d.taste || d.want;
   $('#inWant').innerHTML = `<div class="accinfo"><span>${look ? 'Looking for: <b>' + esc(look) + '</b>' : 'I search based on the accounts you follow. Tell me what you are looking for.'}</span><button id="inWantB" type="button">Edit</button></div>`;
@@ -1396,57 +1397,96 @@ function renderMine() {
     await api('/api/inspo/accounts/' + encodeURIComponent(a.username), {method: 'DELETE'}); IN_ACC = null; toast('Deleted'); loadInspo();
   };
 }
+function exploreStatus() {
+  const x=INSP.explore || {}, d=INSP.discover || {};
+  const count=x.saved_count||0, known=x.known_count||0;
+  $('#exploreImportSummary').textContent=count ? count+' saved posts in the last 60 days · '+known+' with known content metadata' : 'Import your saved posts from the last 60 days to personalize this feed.';
+  $('#exploreStatus').innerHTML='<div><b>'+ (count?'Your personal Explore':'Your inspiration feed')+'</b><p>'+esc(d.status==='working'?(d.step||'Updating recommendations')+'…':count?('Based on '+count+' recent saves'+(d.at?' · Updated '+sinceTxt(d.at):'')):'Import your Instagram saves to make this feed personal.')+'</p></div><button type="button" class="btn small ghost" id="explorePersonalize">'+(count?'Tune':'Connect saves')+'</button>';
+  $('#explorePersonalize').onclick=()=>{$('#inPrefs').open=true;$('#inPrefs').scrollIntoView({behavior:'smooth',block:'start'});};
+  const formats=(x.format_trends||[]);
+  if(IN_FORMAT && !formats.some(f=>f.id===IN_FORMAT)) IN_FORMAT=null;
+  $('#exploreTrends').innerHTML=formats.length?'<h3>Recurring high-performing formats</h3><div class="chips">'+formats.map(f=>'<button data-format="'+esc(f.id)+'" class="'+(IN_FORMAT===f.id?'on':'')+'">'+esc(f.label)+' · '+f.creators+' creators</button>').join('')+'</div>':'';
+  $$('#exploreTrends [data-format]').forEach(b=>b.onclick=()=>{IN_FORMAT=IN_FORMAT===b.dataset.format?null:b.dataset.format;renderInspo();});
+}
+async function exploreImport(raw,file) {
+  const el=$('#exploreImportResult'); el.textContent='Importing saved posts…';
+  try {
+    let r;
+    if(file){const form=new FormData();form.append('file',file);r=await api('/api/explore/import-file',{method:'POST',body:form});}
+    else r=await post('/api/explore/import',{content:raw});
+    el.textContent=r.added+' new saves · '+r.saved_count+' recent saves'+(r.older?' · '+r.older+' older items skipped':'')+(r.invalid?' · '+r.invalid+' unreadable items skipped':'')+'. Personalization updates during the next refresh.';
+    await loadInspo();
+  } catch(e){el.textContent=e.message;}
+}
+$('#exploreFile').onchange=async e=>{const file=e.target.files?.[0];if(file){await exploreImport(null,file);e.target.value='';}};
+$('#exploreAddLinks').onclick=async()=>{const t=$('#exploreLinks').value.trim();if(t){await exploreImport(t,null);$('#exploreLinks').value='';}};
+async function exploreFeedback(code,action) {
+  try {
+    await post('/api/explore/feedback',{code,action});
+    $('#inSheet').classList.add('hidden');
+    if(action==='dismiss')toast('Not interested',async()=>{await post('/api/explore/feedback',{code,action:'undo'});loadInspo();});
+    else if(action==='save')toast('Saved · more like this',async()=>{await post('/api/explore/feedback',{code,action:'unsave'});loadInspo();});
+    await loadInspo();
+  } catch(e){toast(e.message);}
+}
 function renderInspo() {
   const viral = IN_SRC === 'viral';
   $('#viralPanel').classList.toggle('hidden', !viral);
-  for (const id of ['inPrefs','inSounds','inSort','inGrid','inNote']) $('#'+id)?.classList.toggle('hidden',viral);
+  for (const id of ['inPrefs','inSounds','inSort','inGrid','inNote','exploreStatus','exploreTrends']) $('#'+id)?.classList.toggle('hidden',viral);
   if (viral) {
     $$('#inSrc button').forEach(b=>b.classList.toggle('on',b.dataset.v===IN_SRC));
     $('#inRefresh').classList.add('hidden'); $('#inKind').classList.add('hidden');
     clearTimeout(inPoll); showViral(); return;
   }
-  const disc = IN_SRC === 'disc';
+  const disc = IN_SRC !== 'mine';
+  exploreStatus();
+  $('#exploreTrends').classList.toggle('hidden',!disc);
   $$('#inSrc button').forEach(b => b.classList.toggle('on', b.dataset.v === IN_SRC));
-  $('#inDisc').classList.toggle('hidden', !disc); $('#inMine').classList.toggle('hidden', disc); $('#inKind').classList.toggle('hidden', disc);
+  $('#inDisc').classList.toggle('hidden', !disc); $('#inMine').classList.toggle('hidden', disc); $('#inKind').classList.remove('hidden');
   const working = disc ? INSP.discover?.status === 'working' : INSP.state?.status === 'working';
-  $('#inRefresh').classList.toggle('hidden', working || !(disc ? (INSP.discover?.terms || []).length : (INSP.accounts || []).length));
+  $('#inRefresh').classList.toggle('hidden', working || !(disc ? (INSP.discover?.active_terms || INSP.discover?.terms || []).length : (INSP.accounts || []).length));
   disc ? renderDisc() : renderMine();
   // posts in view
-  const sort = segVal('inSort'), kind = disc ? 'all' : segVal('inKind');
-  const pool = (INSP.posts || []).filter(p => disc ? p.tags.length && (!IN_TAG || p.tags.includes(IN_TAG)) : p.followed && (!IN_ACC || p.account === IN_ACC))
-    .filter(p => kind === 'all' || (kind === 'carousel' ? p.kind !== 'reel' : p.kind === kind));
+  const sort = segVal('inSort'), kind = segVal('inKind');
+  const mode=IN_SRC==='mine'?'following':IN_SRC==='trending'?'trending':IN_SRC==='rising'?'rising':'for_you';
+  const ranked=INSP.explore?.feeds?.[mode], ids=ranked?new Set(ranked):null;
+  const order=new Map((ranked||[]).map((code,i)=>[code,i]));
+  const pool = (INSP.posts || []).filter(p => ids ? ids.has(p.code) : disc ? p.tags.length || p.followed : p.followed)
+    .filter(p=> (!disc||!IN_TAG||p.tags.includes(IN_TAG)) && (disc||!IN_ACC||p.account===IN_ACC) && (!IN_FORMAT||p.format===IN_FORMAT))
+    .filter(p => kind === 'all' || (kind === 'carousel' ? p.kind === 'carousel' : p.kind === kind));
   // sounds that are going round in this view
   const used = {}; pool.forEach(p => { if (p.music) used[soundId(p.music)] = 1; });
   const snd = (INSP.sounds || []).filter(s => used[s.id]);
   if (IN_SOUND && !snd.some(s => s.id === IN_SOUND)) IN_SOUND = null;
-  $('#inSounds').innerHTML = snd.length ? `<h3>Trending sounds</h3><div class="sounds">${snd.map(s => `<button class="snd ${IN_SOUND === s.id ? 'on' : ''}" data-s="${esc(s.id)}">
+  $('#inSounds').innerHTML = snd.length ? `<h3>Sounds used in this feed</h3><div class="sounds">${snd.map(s => `<button class="snd ${IN_SOUND === s.id ? 'on' : ''}" data-s="${esc(s.id)}">
       <span class="sth" ${s.thumb ? `style="background-image:url('${s.thumb}')"` : ''}>${NOTE_IC}</span><span class="sm"><b>${esc(s.original ? 'Original audio' : s.song)}</b><span>${esc(s.artist || '')}</span>
       <span class="su">${s.uses}× used${s.accounts.length > 1 ? ` · ${s.accounts.length} accounts` : ''} · ${ago((Date.now() / 1000 - s.newest) / 3600)}</span></span></button>`).join('')}</div>` : '';
   $$('#inSounds [data-s]').forEach(b => b.onclick = () => { IN_SOUND = IN_SOUND === b.dataset.s ? null : b.dataset.s; renderInspo(); });
   let xs = pool.filter(p => !IN_SOUND || (p.music && soundId(p.music) === IN_SOUND));
-  const by = {vf: p => -(p.vf || 0), trend: p => -p.score, new: p => p.age_h, reach: p => -(reach(p) || 0), er: p => -(p.er || 0)}[sort];
+  const by = {vf: p => -(p.vf || 0), trend: p => order.has(p.code)?order.get(p.code):-p.score, new: p => p.age_h, reach: p => -(reach(p) || 0), er: p => -(p.er || 0)}[sort];
   xs = xs.slice().sort((a, b) => by(a) - by(b));
-  const none = disc ? !(INSP.discover?.terms || []).length : !(INSP.accounts || []).length;
-  if (none) { $('#inPrefs').open = true; $('#inGrid').innerHTML = ''; $('#inNote') && ($('#inNote').innerHTML = ''); return; }
+  if (!xs.length && !INSP.explore?.saved_count && disc && !(INSP.discover?.active_terms||[]).length) $('#inPrefs').open=true;
   const badge = p => p.small ? `<i class="xb">${xf(p.vf)} followers</i>` : p.hot ? `<i class="xb">${xf(p.x)}</i>` : '';
   const grid = $('#inGrid');
   let note = $('#inNote');
   if (!note) { note = document.createElement('div'); note.id = 'inNote'; grid.before(note); }
   note.innerHTML = IN_SOUND ? `<button class="filterpill" id="inClrSnd">Only this sound ✕</button>` : '';
   grid.classList.toggle('none', !xs.length); grid.scrollLeft = 0;
-  grid.innerHTML = (xs.length ? xs.map(p => `<button class="ipost" data-c="${esc(p.code)}">
+  grid.innerHTML = (xs.length ? xs.map(p => `<article class="explore-card"><button class="ipost" data-c="${esc(p.code)}">
       <span class="ith" ${p.thumb ? `style="background-image:url('${p.thumb}')"` : ''}>
         ${badge(p)}<i class="kd">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Photo'}</i>
         <i class="rc">${p.kind === 'reel' && p.views ? PLAY_IC + nf(p.views) : HEART_IC + nf(p.likes)}</i></span>
       <span class="im"><b>@${esc(p.owner)}</b> · ${disc && p.followers ? nf(p.followers) + ' followers · ' : ''}${ago(p.age_h)}${p.pinned ? ' · pinned' : ''}</span>
-      ${p.music && p.kind === 'reel' ? `<span class="isnd ${p.sound_hot ? 'hot' : ''}">${NOTE_IC}${esc(soundName(p.music))}</span>` : ''}</button>`).join('')
-    : `<div>${pimEmpty(working ? 'Searching…' : disc ? 'No small accounts outperforming their follower count yet. Try a more specific hashtag.' : 'Nothing here yet.')}</div>`);
+      ${p.music && p.kind === 'reel' ? `<span class="isnd ${p.sound_hot ? 'hot' : ''}">${NOTE_IC}${esc(soundName(p.music))}</span>` : ''}</button><div class="explore-actions"><button type="button" data-save="${esc(p.code)}" aria-label="Save inspiration">♡ Save</button><button type="button" data-hide="${esc(p.code)}" aria-label="Not interested">× Hide</button></div></article>`).join('')
+    : `<div>${pimEmpty(working ? 'Searching…' : disc ? 'No matching high-performing posts yet. Import saves or refresh your interests.' : 'Nothing here yet.')}</div>`);
   $('#inClrSnd') && ($('#inClrSnd').onclick = () => { IN_SOUND = null; renderInspo(); });
   $$('#inGrid .ipost').forEach(b => b.onclick = () => openInspo(b.dataset.c));
+  $$('#inGrid [data-save]').forEach(b=>b.onclick=()=>exploreFeedback(b.dataset.save,'save'));
+  $$('#inGrid [data-hide]').forEach(b=>b.onclick=()=>exploreFeedback(b.dataset.hide,'dismiss'));
 }
 $$('#inSrc button').forEach(b => b.onclick = () => setSrc(b.dataset.v));
 seg('inSort', () => renderInspo()); seg('inKind', () => renderInspo());
-$('#inRefresh').onclick = async () => { try { await post(IN_SRC === 'disc' ? '/api/inspo/discover' : '/api/inspo/refresh'); toast(IN_SRC === 'disc' ? 'Searching…' : 'Loading…'); loadInspo(); } catch (e) { toast(e.message); } };
+$('#inRefresh').onclick = async () => { try { await post(IN_SRC !== 'mine' ? '/api/inspo/discover' : '/api/inspo/refresh'); toast(IN_SRC !== 'mine' ? 'Searching…' : 'Loading…'); loadInspo(); } catch (e) { toast(e.message); } };
 async function addTerms(list) {
   try {
     const r = await post('/api/inspo/terms', {terms: list}); IN_SUGG = IN_SUGG.filter(t => !list.includes(t));
@@ -1484,7 +1524,7 @@ function openInspo(code) {
     <p class="kv" style="text-align:center;margin:10px 0 14px">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Photo'}${p.dur ? ' · ' + Math.round(p.dur) + 's' : ''} · ${agoLong(p.age_h)}${p.pinned ? ' · pinned' : ''}${p.tags.length ? ' · ' + p.tags.map(t => '#' + esc(t)).join(' ') : ''}</p>
     ${why ? `<p class="why ${p.hot || p.small ? 'hot' : ''}">${why}</p>` : ''}
     ${p.why && !p.followed ? `<p class="kv" style="text-align:center;margin:-8px 0 14px">${esc(p.why)}</p>` : ''}
-    ${p.works ? `<div class="sec"><h3>Why it works</h3><div class="box"><p>${esc(p.works)}</p></div></div>` : ''}
+    ${p.works ? `<div class="sec"><h3>Why it may work</h3><div class="box"><p>${esc(p.works)}</p><p class="hint">Based on the available cover, caption and performance numbers.</p></div></div>` : ''}
     ${p.stale ? `<p class="hint" style="text-align:center">Already ${Math.round(p.age_h / 24 / 7)} weeks old. Check whether the format is becoming saturated.</p>` : ''}
     <div class="stats">${p.kind === 'reel' ? stat(nf(p.views), 'views') : ''}${stat(nf(p.likes), 'likes')}${stat(nf(p.comments), 'comments')}
       ${stat(p.followers ? nf(p.followers) : '–', 'followers')}${stat(p.vf != null ? xf(p.vf) : '–', 'views/followers')}${stat(p.er != null ? String(p.er).replace(',', '.') + '%' : '–', 'engagement')}
@@ -1497,7 +1537,7 @@ function openInspo(code) {
     ${p.caption ? `<details class="more"><summary>Caption</summary><div class="box"><p style="white-space:pre-wrap">${esc(p.caption)}</p></div></details>` : ''}
     <div class="sec"><h3>Use as inspiration</h3><div class="useacts">
       <button class="btn primary" data-use="remake">Recreate exactly<span>Same timing and text. Specify your changes.</span></button>
-      <button class="btn" data-use="make">Create my version<span>Same type of post, with your own twist</span></button>
+      <button class="btn" data-use="make">Apply this format<span>Make your own original version for your Brand DNA</span></button>
       <button class="btn" data-use="concept">Write a concept<span>Start with an idea and create it later</span></button></div></div>`;
   $('#inSheet').classList.remove('hidden'); $('#inSheet').scrollTop = 0;
   $('#inCopySnd') && ($('#inCopySnd').onclick = async () => { const t = p.music.original ? `${p.music.artist} original audio` : `${p.music.song} ${p.music.artist}`; try { await navigator.clipboard.writeText(t.trim()); toast('Sound copied'); } catch (e) { toast(t); } });
