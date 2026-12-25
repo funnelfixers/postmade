@@ -191,7 +191,7 @@ def catalog(selected_ids=None):
         kept.append(c)
         out.append({'id': c['id'], 'type': c.get('kind'), 'used': used.get(c['id'], 0), 'dur': round(c.get('dur', 0), 1), 'desc': c.get('desc', ''),
                     'tags': c.get('tags', []), 'people': c.get('people'), 'light': c.get('light'), 'framing': c.get('framing'), 'camera': c.get('camera'),
-                    'good': [[s['s'], s['e']] for s in c.get('segs', []) if s.get('use')], 'note': c.get('note', '')})
+                    'good': [[s['s'], s['e']] for s in c.get('segs', []) if s.get('use')], 'note': c.get('note', ''), **({'calm': True} if c.get('calm') else {})})
     history = reel_history(db.all('items'), aliases)
     for c in out:
         c.update(history.get(c['id'], {'total_uses': 0, 'recent_reels': 0, 'recent_openings': 0,
@@ -289,7 +289,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
                '"shots": [{"t0", "t1", "clip_id": id from LIBRARY, "start": second inside that clip (inside a good segment), "speed": optional whole-number speed-up 2 or 3, or a ramp like [3, 1] for movement (whole numbers only and never below 1: 1.5x or 0.85x plays as a stutter)}], '
                '"blocks": [{"t0", "t1", "lines": ["text with one *lime* span"]}], "text_size": "small|medium|large", '
                '"caption", "hashtags": ["#.."], "sound": "type of sound to pick in Instagram (or keep original audio)", "notes": what you changed vs the example}. '
-               'Shots must be contiguous from 0 to dur. Every shot shows something moving (him, hands, light, traffic): in a fast edit a still photo or a frame where nothing moves looks like the video froze. Only video clips, never a photo. The first shot hooks (the hook moves and is clearly visible: avoid near-black or unreadable clips as the opening shot; purposeful low-key light is fine if the subject is visible). '
+               'Shots must be contiguous from 0 to dur. Every shot shows something moving (him, hands, light, traffic): in a fast edit a still photo or a frame where nothing moves looks like the video froze. Only video clips, never a photo. A clip marked calm hardly moves: use it only for a shot under 1 second. The first shot hooks (the hook moves and is clearly visible: avoid near-black or unreadable clips as the opening shot; purposeful low-key light is fine if the subject is visible). '
                'VARIETY IS A PRIORITY: choose a different set of clips from his last five reels. Avoid any clip with recent_reels > 0 whenever a relevant usable alternative exists. Prefer total_uses=0, then the least-used clips. Never choose an opening shot with recent_openings > 0 if another relevant readable moving shot exists. If reusing a clip is necessary, choose a different good moment from recent_starts. Match the story, light and people; never use unrelated footage just for variety. '
                'Do not reuse the same clip moment twice. Keep each block on screen long enough to read (min 1.5s).')
     else:

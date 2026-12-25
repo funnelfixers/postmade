@@ -114,7 +114,7 @@ def cache_entries():
         if not folder:
             continue
         for p in folder.iterdir():
-            if re.fullmatch(r'(?:base|cut)-[0-9a-f]{12}\.mp4', p.name) and not p.is_symlink() and p.is_file():
+            if re.fullmatch(r'(?:base|cut|shot)-[0-9a-f]{12}\.mp4', p.name) and not p.is_symlink() and p.is_file():
                 yield p, 'item', item['id']
     for clip in db.all('library'):
         f = clip.get('file')

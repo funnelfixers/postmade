@@ -1,6 +1,5 @@
 /* Ask Posh: chat Home in the current app style (dark, cream text, lime accent via --acc) */
 #tab-posh{padding-bottom:170px}
-.posh-manual{display:block;margin:18px auto 0;color:var(--mute);font-size:14px;padding:8px}
 .posh-top{display:flex;align-items:center;gap:6px;margin:18px 0 8px}
 .posh-top h1{flex:1;font-family:var(--hf);font-weight:700;font-size:28px;letter-spacing:-.035em}
 .posh-ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--soft);border:1px solid var(--line);background:var(--card)}
@@ -97,7 +96,7 @@
 .posh-home .posh-top h1,.posh-home #poshBack{visibility:hidden;width:0;overflow:hidden;white-space:nowrap}
 .posh-home .posh-top{position:absolute;right:0;top:0;margin:0;z-index:2}
 .posh-home{position:relative;margin-top:16px}
-.posh-home #poshNew,.posh-home #poshManual,.posh-home #poshBack,#tab-posh:not(.posh-home) #poshAfter{display:none}
+.posh-home #poshNew,.posh-home #poshBack,#tab-posh:not(.posh-home) #poshAfter{display:none}
 #poshBack{font-size:15px;font-weight:500;color:var(--soft);padding:10px 10px 10px 0;flex:none}
 #tab-posh:not(.posh-home) .posh-top h1{font-size:20px;text-align:center}
 .posh-knows{display:inline-flex;align-items:center;gap:8px;max-width:calc(100% - 100px);margin:0 auto;white-space:nowrap;background:var(--card);box-shadow:var(--lift);border-radius:999px;padding:6px 14px 6px 7px;font-size:13px;color:var(--mute);letter-spacing:-.01em;min-height:40px;text-align:left;line-height:1.2}
@@ -183,3 +182,12 @@
 .posh-made>.cue-avatar{width:40px;height:40px}
 .cue-error-line{display:flex;align-items:center;gap:8px}
 .cue-error-line .cue-avatar{width:30px;height:30px}
+
+/* the one door to all settings, next to the format chips */
+.pc-fmt .pc-opts{display:inline-flex;align-items:center;gap:6px;background:none;color:var(--mute)}
+.pc-opts svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.pc-trend{display:block;font-size:14px;line-height:1.4;color:var(--mute);text-decoration:none;background:var(--card2);border-radius:12px;padding:10px 12px}
+.pc-trend b{display:block;color:var(--text);font-weight:600}
+/* Options is part of Cue's route: Home already shows the ideas, Discover and Knowledge */
+.posh-on #tab-make .home-aside{display:none}
+.posh-on #tab-make .home-layout{display:block;max-width:640px}
