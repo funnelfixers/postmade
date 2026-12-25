@@ -1,6 +1,6 @@
 """Explicit reel commands from the creator. No model output can start a remake."""
 import re
-from . import db
+from . import db, instagram
 
 # Keep share tokens intact. Resolving iPhone links can take seconds, so only
 # validate the path here and let the normal item worker resolve the redirect.
@@ -24,7 +24,9 @@ def _parse(text):
     for match in _LINK.finditer(text):
         path = match[1].rstrip(_TRIM.replace('-', ''))
         m = _PATH.fullmatch(path)
-        links.append('https://www.instagram.com/' + path if m and m[1] != 'audio' else None)
+        link = 'https://www.instagram.com/' + path if m and m[1] != 'audio' else None
+        index = instagram.slide_index(match[0].rstrip(_TRIM))
+        links.append(link + '?img_index=' + str(index) if link and index else link)
     words = ' '.join(_LINK.sub(' ', text).strip(_TRIM).split())
     return links, words
 
@@ -50,7 +52,10 @@ def answer(messages):
     if not links[0]:
         return {'text': 'Stuur de link van de reel zelf via Delen → Link kopiëren in Instagram.'}
     if not command:
-        return {'text': 'Ik heb de link. Wil je dat ik de reel analyseer, herschrijf of een eigen versie maak met jouw beelden?'}
+        return None  # a pasted URL starts reference analysis, not a generic chat reply
+    if re.search(r'instagram\.com/(?:[\w.]+/)?(?:p|share)/', links[0]):
+        # A share link may resolve to a carousel. Analyze before deciding the output format.
+        return {'reference_url': links[0]}
     english = re.search(r'\b(?:remake|recreate)\b', words, re.I)
     return {'url': links[0], 'text': "Okay, I’ll get started with your footage and look for the original sound." if english else
             'Oké, is goed. Ik ga beginnen met jouw beelden en zoek de originele sound erbij.'}

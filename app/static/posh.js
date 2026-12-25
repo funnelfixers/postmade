@@ -175,7 +175,7 @@ async function poshSend(text) {
   const t = $('#poshText');
   text = (text ?? t.value).trim();
   if (!text || POSH.busy) return;
-  if (POSH.t?.reference_processing) return toast('Cue is analyzing the reel…');
+  if (POSH.t?.reference_processing) return toast('Cue is analyzing the Instagram post…');
   if (POSH.t?.pending) return toast('Retry or cancel the last message first.');
   const f = $('#poshFmt .on')?.dataset.v;
   if (f && !(POSH.t?.messages || []).length) text += f === 'reel' ? '\n(Make it a reel.)' : '\n(Make it a carousel.)';
@@ -341,6 +341,7 @@ function poshCard(c, old) {
     <h3>${esc(p.title)}</h3>
     ${p.hook ? `<p class="pc-hook">${lime(p.hook)}</p>` : ''}
     ${p.why ? `<p class="pc-why">${esc(p.why)}</p>` : ''}
+    ${p.slide_outline?.length ? `<details class="posh-old"><summary>${p.slide_outline.length} slides · View outline</summary><ol>${p.slide_outline.map(s => `<li>${esc(s)}</li>`).join('')}</ol></details>` : ''}
     ${clips ? `<div class="pc-clips" aria-label="${(c.clips || []).length} clips">${clips}</div>` : p.format === 'reel' ? '<p class="pc-auto">Clips: Cue picks from your library</p>' : ''}
     ${poshShots(c)}
     ${foot}
@@ -359,7 +360,7 @@ function poshRender(scroll) {
     log.innerHTML = msgs.map(m => m.role === 'user'
       ? `<div class="pm-me">${esc(m.text).replace(/\n/g, '<br>')}</div>`
       : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${cueAvatar(cueMessageState(m))}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}</div></div>`).join('')
-      + (POSH.busy || POSH.t?.reference_processing ? `<div class="pm-posh"><span class="pm-av">${cueAvatar('scan')}</span><div>${POSH.t?.reference_processing ? '<p>Analyzing the Instagram reel…</p>' : ''}<p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
+      + (POSH.busy || POSH.t?.reference_processing ? `<div class="pm-posh"><span class="pm-av">${cueAvatar('scan')}</span><div>${POSH.t?.reference_processing ? '<p>Analyzing the Instagram post…</p>' : ''}<p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
       + (!POSH.busy && POSH.t?.pending && !POSH.t?.reference_processing ? `<div class="pm-err"><p class="cue-error-line">${cueAvatar('error')}<span>${esc(POSH.err || 'Cue did not answer this one.')}</span></p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
       + (POSH.t?.usage?.estimated_model_usd ? `<p class="pm-cost">This conversation ≈ $${POSH.t.usage.estimated_model_usd.toFixed(2)} in AI</p>` : '');
   }

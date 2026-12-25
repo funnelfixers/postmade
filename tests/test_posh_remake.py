@@ -61,19 +61,14 @@ class Remake(unittest.TestCase):
         db.update('items', card['item_id'], status='ready')
         self.assertEqual(self.client.get(self.path).json()['messages'][-1]['cards'][0]['item']['status'], 'ready')
 
-    def test_share_separate_turn_deferred_then_unavailable(self):
-        with patch.object(instagram, '_resolve_share', return_value=None) as resolve:
+    def test_share_separate_turn_analyzes_before_proposing(self):
+        with patch.object(main.posh_reference, 'analyze', side_effect=instagram.IGError('Post not found or private')) as fetch:
             self.assertFalse(self.send(SHARE)['cards'])
-            self.queue.assert_not_called()
-            iid = self.send('Kun je deze reel namaken?', 'two')['cards'][0]['item_id']
-            self.chat.assert_not_called()
-            resolve.assert_not_called()
-            with patch.object(jobs.traceback, 'print_exc'):
-                jobs.create(iid)
-            resolve.assert_called_once_with(SHARE)
-        item = self.client.get(self.path).json()['messages'][-1]['cards'][0]['item']
-        self.assertEqual(item['status'], 'error')
-        self.assertIn('openbaar', item['hint'])
+            answer = self.send('Kun je deze reel namaken?', 'two')
+            self.assertFalse(answer['cards'])
+            self.assertIn('openbare media', answer['text'])
+            self.assertEqual(fetch.call_count, 2)
+        self.queue.assert_not_called()
 
     def test_link_after_command(self):
         self.assertFalse(self.send('maak deze na')['cards'])
@@ -91,7 +86,8 @@ class Remake(unittest.TestCase):
         self.queue.assert_not_called()
 
     def test_no_stale_link_or_model_supplied_url(self):
-        self.send(REEL)
+        with patch.object(main.posh_reference, 'analyze', return_value={'summary':'A visual example'}), patch.object(main.posh_ai, 'reply', return_value={'text':'Analysis only','cards':[]}):
+            self.send(REEL)
         self.chat.return_value = {'text': SHARE, 'cards': [], 'url': SHARE}
         self.send('Ander onderwerp', 'two')
         self.assertFalse(self.send('maak deze na', 'three')['cards'])
@@ -104,7 +100,7 @@ class Remake(unittest.TestCase):
                                ('Maak deze na ' + SHARE + '?igsh=zz', SHARE),
                                ('https://instagram.com/user.name/reel/ABC/ maak deze na',
                                 'https://www.instagram.com/user.name/reel/ABC/')]:
-            self.assertEqual(posh_remake.answer([{'text': text}])['url'], expected)
+            self.assertEqual(posh_remake.answer([{'text': text}])['reference_url' if expected == SHARE else 'url'], expected)
 
     @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
     def test_video_only_reference_is_analyzed_once(self):

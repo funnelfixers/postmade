@@ -589,6 +589,12 @@ def create(item_id, **_):
             except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
         log(item_id, f'Creating plan ({kind})')
         p = planner.plan(b, kind, plan_text, ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
+        wanted_slides = req.get('carousel_slide_count') if kind == 'carousel' else None
+        if wanted_slides and len(p.get('slides') or []) != wanted_slides:
+            log(item_id, f'Correcting carousel slide count to {wanted_slides}')
+            p = planner.plan(b, kind, plan_text + f'\nReturn exactly {wanted_slides} slides, in the approved outline order.', ref, exact=exact, post=post, footage_ids=req.get('footage_ids'))
+            if len(p.get('slides') or []) != wanted_slides:
+                raise ai.AIError(f'Carousel plan did not contain all {wanted_slides} approved slides. Please retry.')
         if narr: narration.fit_plan(p, narr, cinematic)
         if narr and narr['voice'] == ownvoice.VOICE: ownvoice.snap(p, narr)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
@@ -636,6 +642,8 @@ def create(item_id, **_):
             # three opening lines for a reel. The opening he approved in chat or in a concept stays; cinematic phrases run on, so no separate hook there
             approved = (req.get('session') or {}).get('hook') or it.get('from_concept')
             p = voice.polish(b, kind, p, req.get('text', ''), hooks=None if kind != 'reel' or cinematic else 'offer' if approved else 'pick')
+        if wanted_slides and len(p.get('slides') or []) != wanted_slides:
+            raise ai.AIError(f'Carousel plan did not preserve all {wanted_slides} approved slides. Please retry.')
         hooks = p.pop('hooks', None)
         cap_story = _caption(item_id, b, kind, p, story_text, note='he tells this in the reel. The caption adds to it, it is not a transcript.' if req.get('effect') == 'ownvoice' else '')   # also for a remake: the words on screen may be someone else's, the caption is his
         p = voice.tidy(b, kind, p, story_text, words=not exact and not narr)
