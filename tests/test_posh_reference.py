@@ -154,3 +154,36 @@ class Chat(unittest.TestCase):
         self.assertEqual(item['request']['carousel_slide_count'],12)
         self.assertIn('12. Original idea 12',item['request']['text'])
         self.queue.assert_called_once_with('create',item_id)
+
+
+    def test_explicit_followup_locks_exact_carousel_words_through_creation(self):
+        url = 'https://www.instagram.com/p/TestCopy/'
+        reference = {'kind':'carousel','url':url,'slide_count':2,'analyzed_slides':2,'complete':True,
+                     'slides':[{'index':1,'status':'image','text_status':'readable','text_lines':['My routine.']},
+                               {'index':2,'status':'image','text_status':'readable','text_lines':['Walk — outside.', 'Every day!']}]}
+        posh.append_message(self.tid,'old','user',url + ' Maak een carousel van deze post')
+        posh.append_message(self.tid,'old','assistant','Ik maak een eigen versie.')
+        model_response = {'reply':'Oké','cards':[{'type':'post','title':'Routine','format':'carousel','hook':'Different hook',
+                          'brief':'Different words', 'slide_outline':['wrong 1','wrong 2'], 'copy_reference_text':True}]}
+        with patch.object(instagram,'reference_target',return_value=(url,'TestCopy',None)), patch.object(posh_reference.visual_posts,'analyze',return_value=reference), patch.object(ai,'claude_json',return_value=model_response):
+            self.send('Jawel neem zijn teksten over','copy')
+            final = self.wait()
+        card = final['messages'][-1]['cards'][0]
+        expected = [['My routine.'], ['Walk — outside.', 'Every day!']]
+        self.assertEqual(card['payload']['locked_text'],expected)
+        self.assertEqual(card['payload']['slide_outline'],['My routine.','Walk — outside.\nEvery day!'])
+        with patch.object(main.memory, 'suggest_later'):
+            self.assertEqual(self.c.post(self.path+'/cards/'+card['id']+'/create',json={}).status_code,200)
+        iid=self.c.get(self.path).json()['messages'][-1]['cards'][0]['item_id']
+        self.addCleanup(db.delete,'items',iid)
+        item=db.get('items',iid)
+        self.assertEqual(item['request']['locked_text'],expected)
+        self.assertEqual(item['request']['carousel_slide_count'],2)
+        self.queue.assert_called_once_with('create',iid)
+
+    def test_copy_request_does_not_silently_create_rewrite(self):
+        with patch.object(refs,'visual_reel',return_value=REF), patch.object(ai,'claude_json',return_value={'reply':'Niet beschikbaar.','cards':[{'type':'post','title':'Rewrite','brief':'Different'}]}):
+            self.send(REEL+' Neem de tekst letterlijk over','copy')
+            final=self.wait()
+        self.assertFalse(final['messages'][-1]['cards'])
+        self.queue.assert_not_called()
