@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import copy, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice
+from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy
 from .engine import render
 
 Q = queue.Queue()
@@ -589,6 +589,9 @@ def create(item_id, **_):
             except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
         log(item_id, f'Creating plan ({kind})')
         p = planner.plan(b, kind, plan_text, ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
+        locked = req.get('locked_text')
+        if locked and kind == 'reel' and len(p.get('blocks') or []) != len(locked):
+            p = planner.plan(b, kind, plan_text + f'\nReturn exactly {len(locked)} text blocks in the approved order.', ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, footage_ids=req.get('footage_ids'), reel_options=req.get('reel_style'))
         wanted_slides = req.get('carousel_slide_count') if kind == 'carousel' else None
         if wanted_slides and len(p.get('slides') or []) != wanted_slides:
             log(item_id, f'Correcting carousel slide count to {wanted_slides}')
@@ -637,18 +640,20 @@ def create(item_id, **_):
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
             try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
             except Exception: traceback.print_exc()
-        if not exact and not narr:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
+        if not exact and not narr and not locked:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
             if voice.has_voice(b): log(item_id, 'Matching your voice' + (' (rendering visuals in parallel)' if pre else ''))
             # three opening lines for a reel. The opening he approved in chat or in a concept stays; cinematic phrases run on, so no separate hook there
             approved = (req.get('session') or {}).get('hook') or it.get('from_concept')
             p = voice.polish(b, kind, p, req.get('text', ''), hooks=None if kind != 'reel' or cinematic else 'offer' if approved else 'pick')
         if wanted_slides and len(p.get('slides') or []) != wanted_slides:
             raise ai.AIError(f'Carousel plan did not preserve all {wanted_slides} approved slides. Please retry.')
+        if locked: reference_copy.apply(p, kind, locked)
         hooks = p.pop('hooks', None)
         cap_story = _caption(item_id, b, kind, p, story_text, note='he tells this in the reel. The caption adds to it, it is not a transcript.' if req.get('effect') == 'ownvoice' else '')   # also for a remake: the words on screen may be someone else's, the caption is his
-        p = voice.tidy(b, kind, p, story_text, words=not exact and not narr)
+        p = voice.tidy(b, kind, p, story_text, words=not exact and not narr and not locked)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if kind == 'reel' and not exact: reel_style.apply(p, req.get('reel_style'))
+        if locked: reference_copy.apply(p, kind, locked)
         if pre: pre.join()
         p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
         voice.remember_draft(item_id, kind, p)
@@ -863,7 +868,7 @@ def engine_plan(it):
     if p.get('template') == 'textpost':   # one photo with his words, profile picture and @handle
         s = (p.get('slides') or [{}])[0]; c = _clip(s.get('clip_id'))
         if not c: raise RuntimeError('The background photo is no longer in your library')
-        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
+        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y', 'adj') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
         out = {'template': 'textpost', 'slides': [sl], **{k: p.get(k) for k in ('name', 'handle', 'avatar')}}
         prof = instagram.own_profile(brand().get('ig_handle') or '')   # his Instagram name from Merk wins, also for posts made before he filled it in (cached)
         if prof.get('handle'): out.update(handle='@' + prof['handle'], name=prof.get('name') or out.get('name'), avatar=prof.get('avatar') or out.get('avatar'))
@@ -873,7 +878,7 @@ def engine_plan(it):
         for s in p['slides'][:20]:
             g = [{'clip': c['file'], 't': min(float(x.get('t', 0)), max(0, c['dur'] - 0.1)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py')}
                  for x in (s.get('grid') or ([{'clip_id': s['clip_id'], 't': s.get('t', 0)}] if s.get('clip_id') else [])) for c in [_clip(x.get('clip_id'))] if c]
-            if g: slides.append({'grid': g, 'lines': s.get('lines') or [], 'layers': layers_of(s), 'size': size, **{k: s[k] for k in BTB_KEYS if s.get(k)}})
+            if g: slides.append({'grid': g, 'lines': s.get('lines') or [], 'layers': layers_of(s), 'size': size, 'adj': s.get('adj'), **{k: s[k] for k in BTB_KEYS if s.get(k)}})
         if not slides: raise RuntimeError('No usable photos in the plan')
         return {'template': 'btb', 'slides': slides, **{k: p[k] for k in ('week', 'year', 'handle', 'issue_title') if p.get(k)}}
     slides = []
@@ -882,7 +887,7 @@ def engine_plan(it):
             g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or []}
                  for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
-                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi})
+                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi, 'adj': s.get('adj')})
         else:
             c = _clip(s.get('clip_id'))
             if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'),
@@ -1385,5 +1390,6 @@ def grade_backlog():
         if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f) and os.path.exists(render.edit_name(f)) and maintenance.cache_has_room():
             try: render.edit_copy(f)
             except Exception: traceback.print_exc()
+
 
 

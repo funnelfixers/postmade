@@ -1,6 +1,6 @@
 """Resolve user-owned chat turns to visual Instagram reference evidence, not a render job."""
 import re
-from . import instagram, posh_remake, refs, visual_posts
+from . import instagram, posh_remake, refs, visual_posts, reference_copy
 
 # A follow-up may refer to a link in the preceding user turns, never an assistant-supplied URL.
 _ACTION = re.compile(r'\b(?:bekijk\w*|kijk\w*|analy[sz]\w*|check\w*|herschrijf\w*|rewrite\w*|watch\w*|review\w*|'
@@ -20,7 +20,7 @@ def target(messages):
     if re.search(r'\b(?:maak .* niet na|(?:don.t|do not) (?:watch|analy[sz]e|review|rewrite)|niet (?:bekijken|analyseren|herschrijven))\b', words, re.I):
         return None
     if not links:
-        if latest.get('selection') or not ((_ACTION.search(words) and _REF.search(words)) or _SIMILAR.search(words)):
+        if latest.get('selection') or not ((_ACTION.search(words) and _REF.search(words)) or _SIMILAR.search(words) or reference_copy.requested(words)):
             return None
         for m in reversed(users[:-1]):
             links, _ = posh_remake._parse(m['text'])
@@ -36,11 +36,11 @@ def target(messages):
     return {'url': links[0]}
 
 
-def analyze(url):
+def analyze(url, require_text=False):
     """Visual-only reference: measured cuts, sampled frames, observed text and caption. No soundtrack."""
     canonical, code, selected = instagram.reference_target(url)
     if '/p/' in canonical:
-        post = visual_posts.analyze(canonical, code, selected)
+        post = visual_posts.analyze(canonical, code, selected, require_text=True) if require_text else visual_posts.analyze(canonical, code, selected)
         if post.get('kind') != 'reel':
             return post
         ref = post
@@ -50,14 +50,19 @@ def analyze(url):
     if not isinstance(a, dict) or not any(a.get(k) for k in ('summary', 'hook', 'text_blocks', 'shots')):
         raise instagram.IGError('No usable visual analysis received.')
     blocks = []
-    for b in (a.get('text_blocks') or [])[:24]:
+    raw_blocks = a.get('text_blocks') or []
+    text_complete = len(raw_blocks) <= 24
+    for b in raw_blocks[:24]:
         if not isinstance(b, dict):
+            text_complete = False
             continue
         lines = b.get('lines') or []
         if not isinstance(lines, list):
             lines = [lines]
+        if len(lines) > 8 or any(not isinstance(x, str) or len(x) > 1200 for x in lines):
+            text_complete = False
         blocks.append({'t0': b.get('t0'), 't1': b.get('t1'),
-                       'lines': [str(x)[:220] for x in lines[:8]],
+                       'lines': [str(x)[:1200 if require_text else 220] for x in lines[:8]],
                        'position': b.get('position'), 'size': b.get('size')})
     shots = [{'t0': s.get('t0'), 't1': s.get('t1'), 'what': str(s.get('what') or '')[:250]}
              for s in (a.get('shots') or [])[:24] if isinstance(s, dict)]
@@ -65,7 +70,7 @@ def analyze(url):
             'caption': str(ref.get('caption') or '')[:1800], 'summary': str(a.get('summary') or '')[:1600],
             'hook': str(a.get('hook') or '')[:500], 'duration': a.get('duration'),
             'cuts': (a.get('cuts') or [])[:100], 'pace': str(a.get('pace') or '')[:60],
-            'text_blocks': blocks, 'shots': shots, 'audio_analyzed': False}
+            'text_blocks': blocks, 'text_complete': text_complete, 'shots': shots, 'audio_analyzed': False}
 
 
 def failure(error):
@@ -81,3 +86,4 @@ def failure(error):
         if 'apify' in msg and ('token' in msg or 'key' in msg):
             return 'De Instagram-koppeling werkt nu niet: de Apify-sleutel moet worden gecontroleerd.'
     return 'Het ophalen of analyseren van deze Instagram-post is mislukt. Ik heb de inhoud niet kunnen verifiëren. Zeg “bekijk de post opnieuw” om het nog eens te proberen.'
+

@@ -17,7 +17,7 @@ import io, os, re, subprocess, tempfile, threading, time, json
 from functools import lru_cache
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from . import safezone, light, look, thlook
+from . import safezone, light, look, thlook, slide_adjust
 from .. import storage, maintenance
 
 E = os.path.dirname(os.path.abspath(__file__))
@@ -1605,6 +1605,13 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     else:
         s = {**s, 'cover': True}
         a = photo(s['clip'], s.get('t', 0), W, H, s)
+    if s.get('grid'):
+        # Adjust the photos, not the gap colour or text overlay.
+        if s.get('adj'):
+            for x, y, cw, ch in rects[:n]:
+                a[y:y + ch, x:x + cw] = slide_adjust.apply(a[y:y + ch, x:x + cw], s['adj'])
+    else:
+        a = slide_adjust.apply(a, s.get('adj'))
     a = a * 255
     if clean:
         os.makedirs(clean, exist_ok=True)

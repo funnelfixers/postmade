@@ -1127,6 +1127,8 @@ async def edit_slides(iid: str, req: Request):
     slides = []
     for s in (b.get('slides') or [])[:20]:
         sl = {'lines': [l for l in (s.get('lines') or []) if l.strip()], 'y': s.get('y')}
+        adj = render.slide_adjust.normalize(s.get('adj'))
+        if adj: sl['adj'] = adj
         try:   # Tekstpost: where the card sits across (0..1, centre)
             if s.get('x') is not None: sl['x'] = round(max(0.0, min(1.0, float(s['x']))), 4)
         except (TypeError, ValueError): pass
@@ -1415,7 +1417,9 @@ def _posh_reference_worker(tid, turn_id, url):
         studio.local.item = 'posh:' + tid
         try:
             print(f'Cue reference analysis started ({turn_id})', flush=True)
-            evidence = posh_reference.analyze(url)
+            pending = posh.pending_turn(tid) or {}
+            wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
+            evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
             print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
             r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
         except Exception as e:
@@ -1586,6 +1590,7 @@ async def posh_create(tid: str, cid: str, req: Request):
                                           'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                           **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
                                           **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
+                                          **({'locked_text': p['locked_text']} if p.get('locked_text') else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
         jobs.enqueue('create', iid)
@@ -1663,5 +1668,6 @@ def index():
 @app.get('/healthz')
 def health():
     return {'ok': True}
+
 
 
