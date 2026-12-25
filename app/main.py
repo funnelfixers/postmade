@@ -1022,6 +1022,12 @@ async def edit_item(iid: str, req: Request):
         jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
 
+def _share(v):
+    """A text position from the editor as a share of the frame (0..1), None when it has none."""
+    try: v = float(v)
+    except (TypeError, ValueError): return None
+    return round(max(0.0, min(1.0, v)), 4) if v == v else None
+
 def _layers(x):
     """Extra texts from the editor: [{lines, x, y, size?, w?}], at most 8, positions clamped to the frame."""
     out = []
@@ -1040,7 +1046,7 @@ def _layers(x):
 @app.put('/api/items/{iid}/timeline')
 async def edit_timeline(iid: str, req: Request):
     """Video editor save: {shots: [{clip_id, start, len, speed?, zoom?}] in play order,
-    blocks: [{t0, t1, lines[], y?, size?}], text_size?, render: bool}. Shots run back to back."""
+    blocks: [{t0, t1, lines[], x?, y?, size?}], text_size?, render: bool}. Shots run back to back."""
     b = await req.json(); it = db.get('items', iid)
     if not it or it.get('kind') != 'reel' or not it.get('plan'): raise HTTPException(404)
     if it.get('status') in ('queued', 'working', 'rendering'):
@@ -1076,7 +1082,8 @@ async def edit_timeline(iid: str, req: Request):
         lines = [l for l in (x.get('lines') or []) if l.strip()]
         t0 = max(0.0, min(dur, float(x.get('t0', 0)))); t1 = max(0.0, min(dur, float(x.get('t1', dur))))
         if not lines or t1 - t0 < 0.1: continue
-        bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': 0.5 if x.get('y') is None else x['y']}
+        bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': 0.5 if _share(x.get('y')) is None else _share(x['y'])}
+        if _share(x.get('x')) is not None: bl['x'] = _share(x['x'])   # dragged off the middle
         if x.get('size'): bl['size'] = x['size']
         if isinstance(x.get('reveal'), list) and len(x['reveal']) <= 100 and all(isinstance(v, (int, float)) and 0 <= v < 1 for v in x['reveal']): bl['reveal'] = sorted(x['reveal'])
         if isinstance(x.get('ls'), list) and len(x['ls']) == len(lines): bl['ls'] = x['ls']   # words in different sizes (remake)
@@ -1116,7 +1123,7 @@ async def change_sound(iid: str, req: Request):
 
 @app.put('/api/items/{iid}/slides')
 async def edit_slides(iid: str, req: Request):
-    """Carousel editor save: {slides: [{clip_id, t, lines[], y?, size?} | {grid: [{clip_id, t}], lines, y?}], text_size?, render: bool}."""
+    """Carousel editor save: {slides: [{clip_id, t, lines[], x?, y?, size?} | {grid: [{clip_id, t}], lines, y?}], text_size?, render: bool}."""
     b = await req.json(); it = db.get('items', iid)
     if not it or it.get('kind') != 'carousel' or not it.get('plan'): raise HTTPException(404)
     def ok(cid):
@@ -1125,12 +1132,10 @@ async def edit_slides(iid: str, req: Request):
         return c
     slides = []
     for s in (b.get('slides') or [])[:20]:
-        sl = {'lines': [l for l in (s.get('lines') or []) if l.strip()], 'y': s.get('y')}
+        sl = {'lines': [l for l in (s.get('lines') or []) if l.strip()], 'y': _share(s.get('y'))}
         adj = render.slide_adjust.normalize(s.get('adj'))
         if adj: sl['adj'] = adj
-        try:   # Tekstpost: where the card sits across (0..1, centre)
-            if s.get('x') is not None: sl['x'] = round(max(0.0, min(1.0, float(s['x']))), 4)
-        except (TypeError, ValueError): pass
+        if _share(s.get('x')) is not None: sl['x'] = _share(s['x'])   # where the text (Tekstpost: the card) sits across, its centre
         if s.get('size'): sl['size'] = s['size']
         if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
         if _layers(s): sl['layers'] = _layers(s)

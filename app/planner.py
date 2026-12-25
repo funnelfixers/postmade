@@ -324,7 +324,8 @@ def revise(brand, item, feedback):
     return ai.claude_json(sysp, [f'CURRENT PLAN:\n{json.dumps(item["plan"], ensure_ascii=False)}',
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
                                  f'FEEDBACK (may be Dutch):\n{feedback}', f'LIBRARY:\n{lib_txt}',
-                                 'Return the full updated plan in the same JSON schema, including "caption" and "hashtags".'], max_tokens=8000, temperature=0.4)
+                                 'Return the full updated plan in the same JSON schema, including "caption" and "hashtags". '
+                                 'He placed texts himself: keep "x", "y" and "layers" (extra texts) as they are unless the feedback asks; to remove all extra texts return "layers": [].'], max_tokens=8000, temperature=0.4)
 
 # ---------- template: Behind The Build (weekly magazine carousel) ----------
 BTB = """FORMAT: "BEHIND THE BUILD", Raoul's weekly recap carousel, laid out like a magazine issue (one issue per week).
