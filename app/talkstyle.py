@@ -150,7 +150,7 @@ def rows(text, style):
     key = key.upper() if style['case'] == 'upper' else key.lower() if style['case'] == 'lower' else key
     before, after = parts[0].strip(), parts[2].strip()
     if after and not any(ch.isalnum() for ch in after): key, after = key + after, ''   # a loose '!' stays with its word
-    longest = max(render.text_width(render.fit_chars(w, True), SMALL, True) for w in key.split())
+    with render.heading(): longest = max(render.text_width(render.fit_chars(w, True), SMALL, True) for w in key.split())   # the large row is a heading (render.head_rows)
     scale = round(max(1.0, min(style['big'], W * 0.80 / longest)), 2)   # one long word never runs out of the frame
     lines, ls = [], []
     if before: lines.append(before); ls.append(1)
@@ -164,7 +164,7 @@ def style_blocks(blocks, style):
     for b in blocks:
         b['lines'], ls = rows(' '.join(b['lines']), style); b['size'] = SMALL if ls else 64
         if ls: b['ls'] = ls
-        tall = max(tall, render.layout(b['lines'], b['size'], W * 0.82, ls=ls)[2])
+        tall = max(tall, render.layout(b['lines'], b['size'], W * 0.82, ls=ls, head=render.head_rows(b))[2])
     return tall
 
 # ---------- moments: his speech <-> the reel ----------
@@ -283,7 +283,7 @@ def _caption_band(plan, t0, t1):
     ys = []
     for b in plan.get('blocks') or []:
         if not b.get('lines') or b['t1'] <= t0 or b['t0'] >= t1: continue
-        tall = render.layout(b['lines'], b.get('size') or 64, W * 0.82, ls=b.get('ls'))[2]; y = b.get('y')
+        tall = render.layout(b['lines'], b.get('size') or 64, W * 0.82, ls=b.get('ls'), head=render.head_rows(b))[2]; y = b.get('y')
         y = (0.62 if y is None else float(y)) * H; ys += [y - tall / 2 - 20, y + tall / 2 + 20]
     return (min(ys), max(ys)) if ys else None
 

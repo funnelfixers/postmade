@@ -775,3 +775,20 @@ h4,h5,h6,.ed-heading b{font-family:var(--hf)}
 .explore-import textarea{width:100%;margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text);font:inherit}
 .explore-card{min-width:0}.explore-actions{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:3px}
 .explore-actions button{flex:1;text-align:center;font-size:12px;color:var(--mute);min-height:34px;border-radius:8px;background:var(--card)}
+
+/* Brand > Font: heading, body and highlight font, picked from names shown in their own font */
+.typrev{padding:16px;background:#282c2c}.typrev img{width:100%;display:block}
+.fprow{flex:1;min-width:0;min-height:44px;display:flex;flex-direction:column;justify-content:center;gap:2px;text-align:left}
+.fprow small{font-size:13px;color:var(--mute)}
+.fprow b{font-weight:400;font-size:21px;line-height:1.25;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fprow[aria-expanded=true] small::after{content:" · tap to close"}
+.fontpick{padding:4px 14px 14px;background:var(--card2)}
+.fontpick h4{margin:14px 0 8px;font-size:13px;font-weight:500;color:var(--mute)}
+.fpg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.fontpick>.fpg:first-child{grid-template-columns:1fr;margin-top:10px}
+.fp{min-height:52px;padding:6px 10px;border-radius:12px;background:var(--card);color:var(--text);font-size:18px;line-height:1.15;overflow-wrap:anywhere}
+.fp.on{background:var(--text);color:var(--card)}
+/* the preview stays in view while you try fonts further down the list */
+#typographyControls{overflow:clip}
+#typographyControls .typrev{position:sticky;top:calc(env(safe-area-inset-top) + 62px);z-index:3;padding:0}
+.typrev img{aspect-ratio:2.9;object-fit:cover}

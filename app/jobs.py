@@ -797,6 +797,7 @@ def keep_places(old, p):
                 for k in ('tt', 'w'):   # a collage text dragged off its tile
                     if k in o: n.setdefault(k, o[k])
             if o.get('layers') and 'layers' not in n: n['layers'] = o['layers']
+            if o.get('role') and 'role' not in n: n['role'] = o['role']   # heading or body, picked in the editor
     return p
 
 def engine_plan(it):
@@ -846,6 +847,9 @@ def engine_plan(it):
         shots[-1]['t1'] = dur
         blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': 0.5 if it.get('edited') and b.get('y') is None else b.get('y'), 'x': b.get('x'),
                    'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx'), 'reveal': b.get('reveal')} for b in p.get('blocks', []) if b.get('lines')]
+        # the hook is the heading; a talking head's first caption is just his first words
+        hook = min((x['t0'] for x in blocks), default=0) if p.get('template') != 'talkinghead' else None
+        for x, b in zip(blocks, [b for b in p.get('blocks', []) if b.get('lines')]): x['head'] = render.head_rows({**x, 'role': b.get('role')}, x['t0'] == hook)
         fps = render.reel_fps(shots)
         # A reel cut on an example's cuts plays at the example's frame rate, so every cut lands on its own frame. At 24 fps the
         # 3-frame shots of a 30 fps example came out as 2, 3, 2, 3 frames: an uneven rhythm against the music.
@@ -902,10 +906,10 @@ def engine_plan(it):
             g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or []}
                  for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
-                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi, 'adj': s.get('adj')})
+                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi, 'adj': s.get('adj'), 'head': render.head_rows({**s, 'ls': row_scales(s)}, pi == 0)})
         else:
             c = _clip(s.get('clip_id'))
-            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'x': s.get('x'), 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'),
+            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'x': s.get('x'), 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'), 'head': render.head_rows({**s, 'ls': row_scales(s)}, pi == 0),
                                  **{k: s[k] for k in FRAMING if s.get(k) is not None}})
     if not slides: raise RuntimeError('No usable photos in the plan')
     return {'slides': slides}

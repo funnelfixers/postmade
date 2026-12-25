@@ -4,7 +4,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice
-from .engine import render
+from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
@@ -155,11 +155,14 @@ def _font_info():
     from PIL import ImageFont
     paths = render.font_paths()
     active = render.selected_font_id()
-    choices = [{'id': 'default', 'name': 'Noto Serif Condensed'}]
+    v = lambda p: str(os.stat(p).st_mtime_ns)
+    choices = [{'id': 'default', 'name': 'Noto Serif Condensed', 'group': 'serif', 'scale': 1, 'v': v(render.NOTO)}]
     for key, path in paths.items():
+        if key in fontlib.LIBRARY:
+            name, group, scale = fontlib.LIBRARY[key]; choices.append({'id': key, 'name': name, 'group': group, 'scale': scale, 'v': v(path)}); continue
         try:
             fam, sty = ImageFont.truetype(path, 20).getname()
-            choices.append({'id': key, 'name': f'{fam} {sty}'.replace(' Regular', '').strip()})
+            choices.append({'id': key, 'name': f'{fam} {sty}'.replace(' Regular', '').strip(), 'group': 'sans' if key.startswith('inter-tight-') else 'own', 'scale': 1, 'v': v(path)})
         except (OSError, ValueError):
             continue
     cfg = render.typography_settings()
@@ -167,10 +170,9 @@ def _font_info():
     extra = {'typography': cfg, 'typography_v': signature}
     p = paths.get(active)
     if not p: return {'font': None, 'active': 'default', 'fonts': choices, **extra}
-    fam, sty = ImageFont.truetype(p, 20).getname()
     cov = render.coverage(p) or set()
     missing = sorted({c for c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?\'"’‘“”–—…éëèêáàäóöüïçÉËÈ' if cov and ord(c) not in cov})
-    return {'font': f'{fam} {sty}'.replace(' Regular', '').strip(), **extra, 'v': f'{active}-{os.stat(p).st_mtime_ns}',
+    return {'font': next((c['name'] for c in choices if c['id'] == active), 'Font'), **extra, 'v': f'{active}-{os.stat(p).st_mtime_ns}',
             'active': active, 'fonts': choices,
             'subst': {c: r for c in missing if (r := render.SUBST.get(c)) and all(ord(x) in cov for x in r)},
             'missing': ''.join(c for c in missing if c not in render.SUBST)}
@@ -231,9 +233,9 @@ def font_delete():
     return _font_info()
 
 @app.get('/api/brand/font/file')
-def font_file(preset: str = ''):
-    """The uploaded font for the editor preview (behind the login, like everything under /api)."""
-    p = render.preset_font(preset) if preset in render.CAPTION_STYLES else render.custom_font()
+def font_file(preset: str = '', id: str = ''):
+    """A content font for the editor preview and the font picker (behind the login, like everything under /api): one by id, else the body font."""
+    p = (render.NOTO if id == 'default' else render.font_paths().get(id)) if id else render.preset_font(preset) if preset in render.CAPTION_STYLES else render.custom_font()
     if not p: raise HTTPException(404, 'No custom font')
     return FileResponse(p, media_type='font/otf' if p.endswith('otf') else 'font/ttf', headers={'Cache-Control': 'private, max-age=31536000'})
 
@@ -391,11 +393,12 @@ async def textfx(t: str):
         if 'typography' in o: o['typography'] = render.validate_typography(o['typography'])
         fx = o.get('fx') if o.get('fx') in render.FX else None
         ls = o.get('ls') if isinstance(o.get('ls'), list) and len(o['ls']) == len(lines) else None
+        head = o.get('head') if isinstance(o.get('head'), list) else None
     except (ValueError, TypeError, AttributeError): raise HTTPException(400)
     if not lines: raise HTTPException(400)
     import io
     def make():
-        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style'), reel_font=o.get('reel_font'), typography=o.get('typography')).save(b, 'PNG', compress_level=1); return b.getvalue()
+        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style'), reel_font=o.get('reel_font'), typography=o.get('typography'), head=head).save(b, 'PNG', compress_level=1); return b.getvalue()
     return Response(await asyncio.to_thread(make), media_type='image/png', headers={'Cache-Control': 'private, max-age=600'})
 
 @app.get('/api/library/{lid}/look.jpg')
@@ -1039,6 +1042,7 @@ def _layers(x):
         try:
             L = {'lines': lines, 'x': round(max(0.0, min(1.0, float(t.get('x', 0.5)))), 4), 'y': round(max(0.0, min(1.0, float(t.get('y', 0.5)))), 4)}
             if t.get('size'): L['size'] = int(max(12, min(240, float(t['size']))))
+            if t.get('role') in render.ROLES: L['role'] = t['role']   # heading or body font
             if t.get('w'): L['w'] = round(max(0.15, min(0.94, float(t['w']))), 4)
         except (TypeError, ValueError): continue
         out.append(L)
@@ -1086,6 +1090,7 @@ async def edit_timeline(iid: str, req: Request):
         bl = {'t0': round(t0, 3), 't1': round(t1, 3), 'lines': lines, 'y': 0.5 if _share(x.get('y')) is None else _share(x['y'])}
         if _share(x.get('x')) is not None: bl['x'] = _share(x['x'])   # dragged off the middle
         if x.get('size'): bl['size'] = x['size']
+        if x.get('role') in render.ROLES: bl['role'] = x['role']
         if isinstance(x.get('reveal'), list) and len(x['reveal']) <= 100 and all(isinstance(v, (int, float)) and 0 <= v < 1 for v in x['reveal']): bl['reveal'] = sorted(x['reveal'])
         if isinstance(x.get('ls'), list) and len(x['ls']) == len(lines): bl['ls'] = x['ls']   # words in different sizes (remake)
         if _layers(x): bl['layers'] = _layers(x)
@@ -1138,6 +1143,7 @@ async def edit_slides(iid: str, req: Request):
         if adj: sl['adj'] = adj
         if _share(s.get('x')) is not None: sl['x'] = _share(s['x'])   # where the text (Tekstpost: the card) sits across, its centre
         if s.get('size'): sl['size'] = s['size']
+        if s.get('role') in render.ROLES: sl['role'] = s['role']
         if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
         if _layers(s): sl['layers'] = _layers(s)
         if s.get('fx') in render.FX: sl['fx'] = s['fx']   # more texts on this slide, each where it was dragged
