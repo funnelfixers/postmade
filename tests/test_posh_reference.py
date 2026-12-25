@@ -27,6 +27,8 @@ class Target(unittest.TestCase):
         self.assertEqual(posh_reference.target(self.messages(REEL + ' Herschrijf deze post', 'Ik kan de link niet openen.',
                                                             'Bekijk de reel')), {'url': REEL})
         self.assertEqual(posh_reference.target(self.messages(REEL, 'What task?', 'Analyze this reel')), {'url': REEL})
+        self.assertEqual(posh_reference.target(self.messages(SHARE)), {'url':SHARE})
+        self.assertEqual(posh_reference.target(self.messages(SHARE, 'ok', 'en maak eenzelfde soort reel in mijn stijl')), {'url':SHARE})
         self.assertIsNone(posh_reference.target(self.messages(REEL, 'Welke opdracht?', 'Ik wil een nieuwe reel maken.')))
         self.assertIsNone(posh_reference.target(self.messages('Hoi', REEL, 'Bekijk de reel')))
 
@@ -130,3 +132,25 @@ class Chat(unittest.TestCase):
             self.assertNotIn('secret', final['messages'][-1]['text'])
             model.assert_not_called()
         self.queue.assert_not_called()
+
+    def test_carousel_reference_and_original_draft_preserve_outline(self):
+        reference = {'kind':'carousel','url':'https://www.instagram.com/p/TestCarousel/',
+                     'slide_count':12,'analyzed_slides':12,'selected_slide':10,'complete':True,
+                     'slides':[{'index':i,'status':'image','message':f'Test slide {i}'} for i in range(1,13)]}
+        outline = [f'Original idea {i}' for i in range(1,13)]
+        model_resp = {'reply':'Een carousel in jouw stijl','cards':[{'type':'post','title':'Design by intention','format':'carousel','hook':'Build with *intention*','brief':'A practical original angle','slide_outline':outline,'pillar':'The Build'}]}
+        with patch.object(instagram,'reference_target',return_value=(reference['url'],'TestCarousel',10)), patch.object(posh_reference.visual_posts,'analyze',return_value=reference) as fetch, patch.object(ai,'claude_json',return_value=model_resp) as model:
+            self.send(SHARE + ' Maak hier een eigen carousel van', 'carousel')
+            r = self.wait()
+            self.assertEqual(r['messages'][-1]['cards'][0]['payload']['slide_outline'],outline)
+            fetch.assert_called_once_with(reference['url'],'TestCarousel',10)
+            self.assertIn('Test slide 12','\n'.join(model.call_args.args[1]))
+        card = r['messages'][-1]['cards'][0]
+        self.assertEqual(self.c.post(self.path + '/cards/' + card['id'] + '/create',json={}).status_code,200)
+        item_id = self.c.get(self.path).json()['messages'][-1]['cards'][0]['item_id']
+        self.addCleanup(db.delete,'items',item_id)
+        item=db.get('items',item_id)
+        self.assertEqual(item['kind'],'carousel')
+        self.assertEqual(item['request']['carousel_slide_count'],12)
+        self.assertIn('12. Original idea 12',item['request']['text'])
+        self.queue.assert_called_once_with('create',item_id)

@@ -1421,7 +1421,7 @@ async def posh_turn(tid: str, req: Request):
     active = _posh_reference_active.get(tid)
     if active:
         if active != b.get('turn_id'):
-            raise HTTPException(409, 'Cue is still analyzing the reel')
+            raise HTTPException(409, 'Cue is still analyzing the Instagram post')
         try: posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'))
         except ValueError as e: raise HTTPException(422, str(e))
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
@@ -1435,8 +1435,8 @@ async def posh_turn(tid: str, req: Request):
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=user['text'][:60])
             r = posh_remake.answer(t['messages'])
             item = None
-            if r is None:
-                target = posh_reference.target(posh.content_messages(tid))
+            if r is None or r.get('reference_url'):
+                target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid))
                 if target and target.get('url'):
                     _posh_reference_active[tid] = user['turn_id']
                     try:
@@ -1566,6 +1566,7 @@ async def posh_create(tid: str, cid: str, req: Request):
                               'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': None,
                                           'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                           **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
+                                          **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
         jobs.enqueue('create', iid)
