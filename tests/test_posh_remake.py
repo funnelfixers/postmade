@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -33,7 +34,13 @@ class Remake(unittest.TestCase):
     def send(self, text, key='one'):
         response = self.client.post(self.path + '/turns', json={'turn_id': key, 'text': text})
         self.assertEqual(response.status_code, 200, response.text)
-        return response.json()['messages'][-1]
+        row = response.json()
+        until = time.monotonic() + 5
+        while row.get('reference_processing') and time.monotonic() < until:
+            time.sleep(.02)
+            row = self.client.get(self.path).json()
+        self.assertFalse(row.get('pending'))
+        return row['messages'][-1]
 
     def test_explicit_turn_starts_one_real_draft_even_on_retry(self):
         cmd = f'{REEL}?igsh=abc123\nMaak deze na!'
@@ -73,12 +80,14 @@ class Remake(unittest.TestCase):
         self.assertEqual(self.send(REEL, 'two')['cards'][0]['item']['status'], 'queued')
 
     def test_no_automatic_action_on_questions_negation_or_bad_links(self):
-        for i, text in enumerate(['Wat vind je van ' + REEL, 'Maak deze niet na ' + REEL,
+        with patch.object(main.posh_reference, 'analyze', return_value={'summary': 'A visual example'}), \
+             patch.object(main.posh_ai, 'reply', return_value={'text': 'Analysis only', 'cards': []}):
+            for i, text in enumerate(['Wat vind je van ' + REEL, 'Maak deze niet na ' + REEL,
                                   'Hoe maak ik deze na? ' + REEL, 'Maak deze na https://fakeinstagram.com/reel/foo',
                                   'Maak deze na https://instagram.com/reels/audio/123/',
                                   'Maak deze na https://instagram.com/creator/', f'Maak deze na {REEL} {SHARE}',
                                   'Maak deze na https://example.com/?url=' + REEL]):
-            self.assertFalse(self.send(text, str(i))['cards'])
+                self.assertFalse(self.send(text, str(i))['cards'])
         self.queue.assert_not_called()
 
     def test_no_stale_link_or_model_supplied_url(self):

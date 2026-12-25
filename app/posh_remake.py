@@ -50,7 +50,7 @@ def answer(messages):
     if not links[0]:
         return {'text': 'Stuur de link van de reel zelf via Delen → Link kopiëren in Instagram.'}
     if not command:
-        return {'text': 'Ik heb de link. Wil je dat ik deze reel namaak met jouw beelden? Zeg dan “maak deze na”.'}
+        return {'text': 'Ik heb de link. Wil je dat ik de reel analyseer, herschrijf of een eigen versie maak met jouw beelden?'}
     english = re.search(r'\b(?:remake|recreate)\b', words, re.I)
     return {'url': links[0], 'text': "Okay, I’ll get started with your footage and look for the original sound." if english else
             'Oké, is goed. Ik ga beginnen met jouw beelden en zoek de originele sound erbij.'}
