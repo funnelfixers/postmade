@@ -4,7 +4,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice
-from .engine import fontlib, render
+from .engine import fontlib, render, textpost
 
 app = FastAPI(title='Postmade Studio')
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
@@ -1142,6 +1142,9 @@ async def edit_slides(iid: str, req: Request):
         if adj: sl['adj'] = adj
         if _share(s.get('x')) is not None: sl['x'] = _share(s['x'])   # where the text (Tekstpost: the card) sits across, its centre
         if s.get('size'): sl['size'] = s['size']
+        try:   # Tekstpost: size of the card (1 = 71% of the width)
+            if s.get('cs') is not None: sl['cs'] = round(textpost.card_scale(s['cs']), 3)
+        except (TypeError, ValueError): pass
         if s.get('role') in render.ROLES: sl['role'] = s['role']
         if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
         if _layers(s): sl['layers'] = _layers(s)
