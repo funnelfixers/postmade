@@ -792,3 +792,16 @@ h4,h5,h6,.ed-heading b{font-family:var(--hf)}
 #typographyControls{overflow:clip}
 #typographyControls .typrev{position:sticky;top:calc(env(safe-area-inset-top) + 62px);z-index:3;padding:0}
 .typrev img{aspect-ratio:2.9;object-fit:cover}
+
+/* ready screen: the music with one swap button, and everything extra behind More */
+.sndrow{display:flex;align-items:center;gap:12px;margin:12px 0 0;padding:10px 10px 10px 14px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+.sndrow>svg{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--mute)}
+.sndrow span{flex:1;min-width:0;display:flex;flex-direction:column}
+.sndrow b,.sndrow small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sndrow b{font-size:15px;font-weight:600}.sndrow small{font-size:13px;color:var(--mute)}
+.sndrow .btn{flex:none}
+details.more.all{margin-top:18px}
+details.more.all>summary{font-size:16px;font-weight:600;color:var(--text);min-height:56px;gap:10px}
+details.more.all>summary small{flex:1;font-weight:400;font-size:13px;color:var(--mute);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sharerow .btn{white-space:nowrap}.sharerow .primary{flex:2.2}
+.sndrow+.state{margin-top:10px}

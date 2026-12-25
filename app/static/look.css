@@ -43,7 +43,7 @@ h3{letter-spacing:-.005em}
 .date-pill,.nav .dk{display:none}
 
 /* surfaces: no outlines, a soft lift */
-.card,.home-create,.home-discover,.idea,.partner,.sgroup,.kb-form,.kb-note,.vr-form,.vr-block,.vr-card,.vr-source,.box,.block,.state,.capbox,.fb,.stats div,.sndc,.snd,.strategy-panel,.posh-card,.posh-threads,.keys,.discover-prefs,.pm-err{border-color:transparent;box-shadow:var(--lift)}
+.card,.home-create,.home-discover,.idea,.partner,.sgroup,.kb-form,.kb-note,.vr-form,.vr-block,.vr-card,.vr-source,.box,.block,.state,.sndrow,.capbox,.fb,.stats div,.sndc,.snd,.strategy-panel,.posh-card,.posh-threads,.keys,.discover-prefs,.pm-err{border-color:transparent;box-shadow:var(--lift)}
 .swipe{overflow:visible}.swipe.sw,.swipe.open{overflow:hidden}.swipe .card{box-shadow:var(--lift)}
 .card{border-radius:18px}.card .t{font-weight:600;letter-spacing:-.015em}
 .snd.on,.sndc.on{border-color:var(--text)}

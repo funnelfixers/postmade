@@ -59,7 +59,7 @@ Calm and light, like cards laid on a desk. The person's own footage is the only 
 One family, Inter Tight. Hierarchy comes from size and from ink against muted ink, as in the greeting: first line black, second line grey. Sentence case.
 
 ## Layout
-- Home, top to bottom: what Posh knows, greeting, a fan of up to four cards, the composer, quick starts, the six steps, Daily Reel.
+- Home, top to bottom: what Cue knows, greeting, a fan of up to four cards, the composer, quick starts, the six steps, Daily Reel.
 - Phone: a floating white bar with five tabs. From 900 px: a floating white sidebar with New chat, groups and Brand & settings at the bottom.
 - 18 px side margins on the phone. Rows that scroll sideways run to the screen edge.
 
@@ -68,7 +68,8 @@ No outlines. `lift` for cards and chips, `float` for the composer, the fan and t
 
 ## Components
 - **Fan card**: white, 7 px inner margin, picture on top, white label pill on the picture, two-line title, one grey line. Turned between -4 and 5 degrees, straight on hover or press.
-- **Composer**: text on top, format chips bottom left, microphone and round black send button bottom right.
+- **Composer**: text on top, format chips and Options bottom left, microphone and round black send button bottom right. Everything starts here; Options holds the choices for who wants them.
+- **Ready screen**: the result, Share (the one black button) and Edit, the sound Cue picked with Change, the caption, one line to ask Cue for a change. Everything else goes under More, which starts closed.
 - **Step card**: small numbered circle, title, one live count. Counts are always real data.
 - **Selected chip**: black fill. **Segmented control**: grey track, white thumb.
 - **Settings**: short grouped rows that open their own screen.
