@@ -1126,6 +1126,8 @@ async def edit_slides(iid: str, req: Request):
     slides = []
     for s in (b.get('slides') or [])[:20]:
         sl = {'lines': [l for l in (s.get('lines') or []) if l.strip()], 'y': s.get('y')}
+        adj = render.slide_adjust.normalize(s.get('adj'))
+        if adj: sl['adj'] = adj
         try:   # Tekstpost: where the card sits across (0..1, centre)
             if s.get('x') is not None: sl['x'] = round(max(0.0, min(1.0, float(s['x']))), 4)
         except (TypeError, ValueError): pass

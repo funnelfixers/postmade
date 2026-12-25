@@ -268,3 +268,11 @@ body.editing #sndSheet{z-index:12!important}
 #typographyControls input[type=range]{width:100%;min-height:40px}
 #typographyControls select{width:100%;min-width:0}
 #typographyControls input[type=color]{width:48px;height:40px;padding:2px;flex-shrink:0;margin-left:12px;cursor:pointer}
+
+
+/* Per-slide image adjustments: the filter never covers the text layer. */
+.c-th{overflow:hidden}
+.c-thumb-img{position:absolute;inset:0;background:center/cover;pointer-events:none}
+.c-adj-chips{flex-wrap:wrap}
+.c-adj-slider{margin:8px 0;grid-template-columns:78px minmax(0,1fr) 40px}
+.c-adj-slider input{min-height:36px;accent-color:var(--acc)}

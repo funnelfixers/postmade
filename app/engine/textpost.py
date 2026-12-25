@@ -143,6 +143,7 @@ def render_textpost(plan, out_dir, W=1080, H=1440, log=print, clean=None):
     os.makedirs(out_dir, exist_ok=True)
     s = plan['slides'][0]
     a = render.photo(s['clip'], s.get('t', 0), W, H, {'cover': True, 'sc': s.get('sc'), 'px': s.get('px'), 'py': s.get('py')})
+    a = render.slide_adjust.apply(a, s.get('adj'))
     bg = Image.fromarray(np.clip(render.retro_np(a * 255), 0, 255).astype(np.uint8))
     if clean:
         os.makedirs(clean, exist_ok=True); bg.save(os.path.join(clean, 'slide-01.jpg'), quality=93)

@@ -964,9 +964,41 @@ addEventListener('resize', () => { if (!$('#editor').classList.contains('hidden'
 /* ---------- carousel editor: slides in a row, add from the library or the phone ---------- */
 const C_SIZE = {small: 30, medium: 34, large: 52, xl: 72, xxl: 96};   // jobs.SIZES['carousel']
 const CS = {it: null, slides: [], size: 'medium', i: 0, hist: [], fut: [], dirty: false};
+// Same 65-point sRGB transfer and colour matrix as engine/slide_adjust.py.
+const C_ADJ = [...ADJ, ['sh', 'Shadows'], ['hi', 'Highlights']];
+function cAdjValues(raw) {
+  return Object.fromEntries(C_ADJ.map(([k]) => [k, Number(raw?.[k])]).filter(([, v]) => Number.isFinite(v) && v !== 0).map(([k, v]) => [k, clamp(v, -1, 1)]));
+}
+function cAdjCurve(a) {
+  return Array.from({length: 65}, (_, i) => {
+    const y = (i / 64) ** (2 ** (-(a.b || 0) * .8));
+    const z = y + (a.sh || 0) * .7 * y * (1 - y) ** 3 + (a.hi || 0) * .7 * y ** 3 * (1 - y);
+    return clamp(.5 + (z - .5) * (1 + (a.c || 0) * .45), 0, 1);
+  });
+}
+function cAdjMatrix(a) {
+  const sat = 1 + (a.s || 0) * .9, y = [.2126, .7152, .0722];
+  return [ .13, .015, -.15 ].flatMap((g, i) => [...y.map((v, j) => ((1 - sat) * v + (i === j ? sat : 0)) * (1 + (a.w || 0) * g)), 0, 0]).concat([0, 0, 0, 1, 0]);
+}
+const cHasAdj = s => Object.keys(cAdjValues(s?.adj)).length > 0;
+const cFilter = i => cHasAdj(CS.slides[i]) ? `url(#c-adj-${i})` : '';
+function cFilterDraw(i) {
+  const a = cAdjValues(CS.slides[i]?.adj), defs = $('#cAdjDefs'), id = `c-adj-${i}`;
+  let f = document.getElementById(id);
+  if (!Object.keys(a).length) { f?.remove(); return; }
+  if (!f) { f = document.createElementNS('http://www.w3.org/2000/svg', 'filter'); f.id = id; f.setAttribute('color-interpolation-filters', 'sRGB'); defs.append(f); }
+  const table = cAdjCurve(a).map(v => v.toFixed(7)).join(' ');
+  f.innerHTML = `<feComponentTransfer><feFuncR type="table" tableValues="${table}"/><feFuncG type="table" tableValues="${table}"/><feFuncB type="table" tableValues="${table}"/></feComponentTransfer><feColorMatrix type="matrix" values="${cAdjMatrix(a).map(v => v.toFixed(7)).join(' ')}"/>`;
+}
+function cFiltersDraw() { $('#cAdjDefs').replaceChildren(); CS.slides.forEach((s, i) => cFilterDraw(i)); }
+function cApplyGrade() {
+  const f = cFilter(CS.i);
+  [$('#cV'), $('#cLook'), ...$$('#cGrid [data-k]'), $('#cStrip .sel .c-thumb-img')].filter(Boolean).forEach(el => { el.style.filter = f; });
+}
+
 const cSnap = () => JSON.stringify({slides: CS.slides, size: CS.size, i: CS.i});
 function cPush() { CS.hist.push(cSnap()); if (CS.hist.length > 80) CS.hist.shift(); CS.fut = []; CS.dirty = true; cUndoState(); }
-function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); CS.lsel = null; CS.tile = null; CS.tsel = false; }
+function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); CS.lsel = null; CS.tile = null; CS.tsel = false; CS.scrub = false; if ($('#cPanel').dataset.mode !== 'adjust') $('#cPanel').classList.add('hidden'); }
 function cUndoState() {
   const locked = CS.loading || CS.saving;
   $('#cUndo').disabled = !!locked || !CS.hist.length; $('#cRedo').disabled = !!locked || !CS.fut.length;
@@ -1001,10 +1033,10 @@ function gTextTile(s) {
 
 async function openCarousel(it) {
   const token = (CS.openToken || 0) + 1;
-  Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium', group:'text', loading:true, saving:false, openToken:token});
+  Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium', group:'text', scrub:false, loading:true, saving:false, openToken:token});
   CS.tp = it.plan.template === 'textpost' ? {handle: (typeof BRAND !== 'undefined' && BRAND.ig_handle) || it.plan.handle || '', name: it.plan.name || '', avatar: '/media/brand/avatar.jpg?v=' + Math.floor(Date.now() / 60000)} : null;
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
-                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, layers: layerCopy(s.layers),
+                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, adj: cAdjValues(s.adj), grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null, lines: [...(g.lines || [])]})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, layers: layerCopy(s.layers),
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { syncPickerLibrary(await api('/api/library', {cache: 'no-store'})); } catch (e) { toast(e.message); }
@@ -1017,7 +1049,7 @@ function closeCarousel(force) {
   $('#carEd').classList.add('hidden'); document.body.classList.remove('editing'); CS.loading = false; CS.openToken++;
   const v = $('#cV'); v.pause(); v.src = ''; v.dataset.url = '';
 }
-function cDraw() { cPreview(); cStripDraw(); cToolsDraw(); }
+function cDraw() { cFiltersDraw(); cPreview(); cStripDraw(); cToolsDraw(); if (!$('#cPanel').classList.contains('hidden') && $('#cPanel').dataset.mode === 'adjust') cAdjustPanel(false); }
 function cPreview() {
   const s = CS.slides[CS.i], v = $('#cV'), g = $('#cGrid');
   if (s?.grid && CS.tile != null && !s.grid[CS.tile]) CS.tile = null;
@@ -1041,6 +1073,7 @@ function cPreview() {
     } else lk.classList.remove('on');
   }
   if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); }
+  cApplyGrade();
   const W = $('#cFrame').clientWidth, sc = W / 1080, sz = s.size || C_SIZE[CS.size], px = sz * sc;
   const lay = () => { $('#cText').insertAdjacentHTML('beforeend', (s.layers || []).map((t, j) => layerHtml(t, `data-l="${j}"`, sc, C_SIZE[CS.size], CS.lsel === j)).join('')); freeClamp($('#cText')); };
   if (CS.tp) { tpPreview(s, W); return lay(); }
@@ -1161,13 +1194,13 @@ $('#cFrame').addEventListener('pointerdown', e => {
 function cStripDraw() {
   $('#cStrip').innerHTML = CS.slides.map((s, i) => { const c = cClip(s);
     const u = c && (s.grid ? lookUrl(s.grid[0].clip_id, s.grid[0].t, 104, 138) : lookUrl(s.clip_id, s.t, 104, 138));
-    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" aria-label="Slide ${i+1}" ${i === CS.i ? 'aria-current="true"' : ''} style="${u ? `background-image:url('${u}')` : ''}"><i>${i + 1}</i></button>`; }).join('')
+    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" aria-label="Slide ${i+1}" ${i === CS.i ? 'aria-current="true"' : ''} ><span class="c-thumb-img" style="${u ? `background-image:url('${u}');` : ''}${cHasAdj(s) ? `filter:url(#c-adj-${i});` : ''}"></span><i>${i + 1}</i></button>`; }).join('')
     + (CS.slides.length < 20 ? `<button class="c-th c-plus" id="cPlus" aria-label="Add slide">${svg(IC.plus)}</button>` : '');
-  $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; CS.tile = null; CS.lsel = null; CS.tsel = false; $('#cPanel').classList.add('hidden'); cDraw(); });
+  $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; CS.tile = null; CS.lsel = null; CS.tsel = false; CS.scrub = false; if ($('#cPanel').dataset.mode !== 'adjust') $('#cPanel').classList.add('hidden'); cDraw(); });
   if ($('#cPlus')) $('#cPlus').onclick = cAdd;
   $('#cStrip .sel')?.scrollIntoView({inline: 'center', block: 'nearest'});
 }
-const C_TOOLS = [['text', 'Text', IC.text], ['fill', 'Fill', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l-2-2M15 8l2-2M9 16l-2 2M15 16l2 2"/>'], ['moment', 'Moment', IC.speed], ['replace', 'Replace', IC.swap], ['left', 'Earlier', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Size', IC.size], ['del', 'Delete', IC.del]];
+const C_TOOLS = [['text', 'Text', IC.text], ['adjust', 'Adjust', IC.adjust], ['fill', 'Fill', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l-2-2M15 8l2-2M9 16l-2 2M15 16l2 2"/>'], ['moment', 'Moment', IC.speed], ['replace', 'Replace', IC.swap], ['left', 'Earlier', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Size', IC.size], ['del', 'Delete', IC.del]];
 const L_TOOLS = [['ledit', 'Edit', IC.edit], ['lsmall', 'Smaller', IC.size], ['lbig', 'Larger', IC.size], ['lcenter', 'Center', IC.center], ['ldel', 'Delete', IC.del]];
 const cLayer = () => CS.lsel == null ? null : CS.slides[CS.i]?.layers?.[CS.lsel] || null;
 function cToolsDraw() {
@@ -1177,7 +1210,7 @@ function cToolsDraw() {
   $$('#cGroups button').forEach(b => {
     const active=b.dataset.group===group; b.classList.toggle('on',active); b.setAttribute('aria-pressed',String(active));
   });
-  $('#cContext').textContent = L ? 'Extra text' : s?.grid && group === 'media' && CS.tile == null ? 'Tap a tile to edit the visual' : s?.grid && CS.tile != null ? `Tile ${CS.tile + 1} selected` : group === 'slide' ? 'Move or delete this slide' : group === 'media' ? 'Adjust this slide visual' : 'Edit this slide text';
+  $('#cContext').textContent = L ? 'Extra text' : s?.grid && group === 'media' && CS.tile == null ? 'Adjust the slide or tap a tile' : s?.grid && CS.tile != null ? `Tile ${CS.tile + 1} selected` : group === 'slide' ? 'Move or delete this slide' : group === 'media' ? 'Adjust this slide visual' : 'Edit this slide text';
   if (L) {   // an extra text is selected: its own tools
     $('#cTools').innerHTML = `<button class="bk" data-tool="lback" aria-label="Back">${svg(IC.back)}</button>` + L_TOOLS.map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'lfx' && L.fx ? 'on' : ''}">${svg(ic)}<span>${l}</span></button>`).join('');
     $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
@@ -1187,19 +1220,54 @@ function cToolsDraw() {
   $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ...(s?.fx ? [] : [['addl', 'Text +', IC.addt]]), ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
     .filter(([k]) => k !== 'fill' || (c && (tg.sc || tg.px != null || tg.py != null)))
     .filter(([k]) => !(s?.grid && CS.tile == null && k === 'replace'))
-    .filter(([k]) => ({text:['text','addl','fx','size'],media:['replace','fill','moment'],slide:['left','right','del']})[group].includes(k))
-    .map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && s?.fx ? 'on' : ''}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
+    .filter(([k]) => ({text:['text','addl','fx','size'],media:['adjust','replace','fill','moment'],slide:['left','right','del']})[group].includes(k))
+    .map(([k, l, ic]) => `<button data-tool="${k}" class="${(k === 'fx' && s?.fx) || (k === 'adjust' && cHasAdj(s)) ? 'on' : ''}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
   $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
 }
 $$('#cGroups [data-group]').forEach(b => b.onclick = () => { CS.group = b.dataset.group; $('#cPanel').classList.add('hidden'); cToolsDraw(); });
 function cAdd() {
   pickClip(c => { cPush(); const at = Math.min(CS.slides.length, CS.i + 1);
-    CS.slides.splice(at, 0, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), lines: [], y: null, size: null, grid: null}); CS.i = at; CS.tile = null; CS.lsel = null; CS.tsel = false; CS.group = 'text'; cDraw(); },
+    CS.slides.splice(at, 0, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), lines: [], y: null, size: null, grid: null}); CS.i = at; CS.tile = null; CS.lsel = null; CS.tsel = false; CS.group = 'text'; $('#cPanel').classList.add('hidden'); cDraw(); },
     null, {title: 'Add slide'});
+}
+function cAdjustPanel(toggle = true) {
+  const s = CS.slides[CS.i], panel = $('#cPanel'); if (!s) return;
+  if (toggle && panel.dataset.mode === 'adjust' && !panel.classList.contains('hidden')) return panel.classList.add('hidden');
+  panel.dataset.mode = 'adjust'; panel.classList.remove('hidden');
+  let cur = CS.adjKey || 'b';
+  const draw = () => {
+    const a = cAdjValues(s.adj), v = Math.round((a[cur] || 0) * 100);
+    panel.innerHTML = `<div class="chips c-adj-chips">${C_ADJ.map(([k, l]) => `<button type="button" data-k="${k}" class="${k === cur ? 'on' : ''}" aria-pressed="${k === cur}">${l}${a[k] ? ' •' : ''}</button>`).join('')}</div>
+      <label class="ed-sl c-adj-slider"><span>${C_ADJ.find(x => x[0] === cur)[1]}</span><input type="range" min="-100" max="100" step="1" value="${v}" id="cAdj"><b>${v > 0 ? '+' : ''}${v}</b></label>
+      <div class="chips"><button type="button" data-x="all">Apply to all slides</button><button type="button" data-x="reset">Reset</button></div>
+      <p class="ed-tip">Fine-tune the images on this slide. Text and original media stay unchanged.</p>`;
+    panel.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { cur = CS.adjKey = b.dataset.k; draw(); });
+    const r = $('#cAdj'); let pushed = false;
+    r.oninput = () => {
+      const val = +r.value / 100;
+      if (val === (s.adj?.[cur] || 0)) return;
+      if (!pushed) { cPush(); pushed = true; }
+      s.adj = cAdjValues({...s.adj, [cur]: val});
+      r.nextElementSibling.textContent = (+r.value > 0 ? '+' : '') + r.value;
+      cFilterDraw(CS.i); cApplyGrade();
+    };
+    r.onchange = () => { pushed = false; draw(); cToolsDraw(); };
+    r.onblur = () => { pushed = false; };
+    panel.querySelectorAll('[data-x]').forEach(b => b.onclick = () => {
+      const val = b.dataset.x === 'reset' ? {} : cAdjValues(s.adj);
+      if (b.dataset.x === 'reset' ? !cHasAdj(s) : CS.slides.every(x => JSON.stringify(cAdjValues(x.adj)) === JSON.stringify(val))) return;
+      cPush();
+      if (b.dataset.x === 'reset') s.adj = {};
+      else { CS.slides.forEach(x => { x.adj = {...val}; }); toast('Applied to all slides'); }
+      cDraw();
+    });
+  };
+  draw();
 }
 function cTool(k) {
   const s = CS.slides[CS.i], i = CS.i;
-  if (k !== 'moment') $('#cPanel').classList.add('hidden');
+  if (k === 'adjust') return cAdjustPanel();
+  if (k !== 'moment' || $('#cPanel').dataset.mode !== 'moment') $('#cPanel').classList.add('hidden');
   if (k === 'size') {   // slides with their own size (remakes, the cover) scale along: otherwise the button did nothing on them
     cPush(); const was = CS.size; CS.size = SIZE_NEXT[was] || 'medium';
     CS.slides.forEach(x => { if (x.size) x.size = Math.round(x.size * C_SIZE[CS.size] / C_SIZE[was]); (x.layers || []).forEach(t => { if (t.size) t.size = Math.round(t.size * C_SIZE[CS.size] / C_SIZE[was]); }); });
@@ -1235,6 +1303,7 @@ function cTool(k) {
     if (!$('#cPanel').classList.contains('hidden')) return $('#cPanel').classList.add('hidden');
     if (!tg) return;
     const c = ED.lib[tg.clip_id], max = Math.max(0, (c.dur || 0) - 0.1);
+    $('#cPanel').dataset.mode = 'moment';
     $('#cPanel').innerHTML = `<label class="c-moment"><span>Choose the frame</span><input type="range" id="cT" min="0" max="${max.toFixed(2)}" step="0.04" value="${tg.t}"></label>`;
     $('#cPanel').classList.remove('hidden'); let pushed = false;
     $('#cT').oninput = e => { if (!pushed) { cPush(); pushed = true; } tg.t = +e.target.value; if (!s.grid) { CS.scrub = true; cPreview(); } };
@@ -1307,8 +1376,8 @@ $('#cDone').onclick = async () => {
   CS.saving = true; cUndoState();
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, layers: layersOut(s.layers),
-        ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, x: s.x, y: s.y, w: s.w, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
+      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, adj: cAdjValues(s.adj), layers: layersOut(s.layers),
+        ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py, lines: g.lines})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, x: s.x, y: s.y, w: s.w, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
     CS.dirty = false; closeCarousel(true); toast('Save and render again…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   CS.saving = false; cUndoState();
