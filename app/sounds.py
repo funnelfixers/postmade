@@ -620,6 +620,20 @@ def chosen(sound):
     if not isinstance(sound, dict) or not sound.get('id'): return None
     return {k: str(sound.get(k) or '')[:200] for k in ('id', 'song', 'artist', 'link', 'from', 'code')} | {'original': bool(sound.get('original')), 'metadata_only': bool(sound.get('metadata_only'))}
 
+def auto(brand, text, prefer=None, log=print):
+    """Cue picks the music itself: the first fitting sound whose audio is really there, as (sound for the item, audio path), or
+    (None, None). prefer: the sound of the trend this reel rides on, tried first. He swaps it on the finished reel with one tap."""
+    picks = []
+    s = find(prefer) if prefer else None
+    if s and not s.get('metadata_only') and (not is_seasonal(s) or seasonal_request(text)): picks.append(view(s, 'The sound of the trend this reel follows'))
+    try: picks += [p for p in suggest(brand, text, n=4) if all(p['id'] != x['id'] for x in picks)]
+    except inspo.InspoError as e: log(f'auto sound: {e}')
+    for p in picks[:4]:
+        if p.get('metadata_only'): continue
+        snd = chosen(p); a = audio_for(snd, log)
+        if a: return {**snd, 'why': str(p.get('why') or '')[:160], 'auto': True}, a
+    return None, None
+
 def audio_for(sound, log=print):
     """Local audio of the item's chosen sound, fetched now when it was not yet (his pick was made from the feed)."""
     if not sound: return None

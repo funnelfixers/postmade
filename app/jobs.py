@@ -580,6 +580,15 @@ def create(item_id, **_):
             story_text = narr['text']; plan_text = ownvoice.brief(narr)
             if not (req.get('text') or '').strip(): db.update('items', item_id, said=story_text[:4000])   # told without a script: this is how he talks
         snd, sinfo = None, None
+        if req.get('sound_auto') and not req.get('sound') and kind == 'reel' and not ref:
+            try:
+                log(item_id, 'Picking a sound that fits')
+                pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), log=lambda m: print(m, flush=True))
+                if pick:
+                    req = {**req, 'sound': pick}; db.update('items', item_id, request=req, sound=pick)
+                    log(item_id, f'Sound: {pick.get("song") or "original audio"}')
+                else: log(item_id, 'No fitting sound available now: pick one on the finished reel')
+            except Exception as e: traceback.print_exc(); log(item_id, 'Sound not picked: ' + str(e)[:160])
         if req.get('sound') and kind == 'reel' and not ref:   # a trending sound he picked on Maak: the reel is cut on that music
             try:
                 log(item_id, f'Fetching sound: {req["sound"].get("song") or "trending sound"}')
@@ -919,7 +928,8 @@ def ensure_base(item_id, ep):
             os.makedirs(folder, exist_ok=True)
             render.render_base(ep, path)
             for f in os.listdir(folder):   # keep only the newest base per item (they are large)
-                if (f.startswith('base-') and f != os.path.basename(path)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:]):
+                if (f.startswith('base-') and f != os.path.basename(path)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:]) or \
+                        (f.startswith('shot-') and time.time() - os.path.getmtime(os.path.join(folder, f)) > render.SHOT_KEEP):
                     try: os.remove(os.path.join(folder, f))
                     except OSError: pass
     maintenance.touch(path)
@@ -1018,6 +1028,7 @@ def _replace_frozen(it, ep, shot, count, used):
             it['request'] = {**it['request'], 'footage_fixed': sorted(_his_clips(it)),
                              'footage_ids': list(dict.fromkeys(s['clip_id'] for s in it['plan']['shots']))}
         used.add(c['id'])
+        if was.get('id'): db.update('library', was['id'], calm=True)   # the planner keeps it for short shots from now on
         return True
     return False
 
