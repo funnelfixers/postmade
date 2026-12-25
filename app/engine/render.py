@@ -13,11 +13,11 @@ Reel plan:
 Carousel plan:
   {"slides": [{"clip":"/data/library/x.mp4","t":2.0,"lines":["He's *building* again."],"size":34?}]}
 """
-import os, re, subprocess, tempfile, threading, time, json
+import contextlib, os, re, subprocess, tempfile, threading, time, json
 from functools import lru_cache
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from . import safezone, light, look, thlook, slide_adjust
+from . import fontlib, safezone, light, look, thlook, slide_adjust
 from .. import storage, maintenance
 
 E = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +42,8 @@ def font_paths():
     for weight in ('Regular', 'Medium', 'SemiBold', 'Bold'):
         path = os.path.join(E, 'fonts', f'InterTight-{weight}.ttf')
         if os.path.isfile(path): out[f'inter-tight-{weight.lower()}'] = path
+    for key in fontlib.LIBRARY:
+        if os.path.isfile(fontlib.path(key)): out[key] = fontlib.path(key)
     for ext in ('otf', 'ttf'):
         p = os.path.join(CUSTOM, f'content.{ext}')
         if os.path.isfile(p):
@@ -77,8 +79,10 @@ def select_font(key):
     finally:
         if os.path.exists(tmp): os.remove(tmp)
 
+NOTO = os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')   # the font 'default' stands for
 CAPTION_STYLES = ('cinematic-bold', 'cinematic-film')
 _CAPTION = threading.local()
+REEL_FONTS = ('brand', 'serif', 'sans', 'soft-bold', 'blur-medium', *fontlib.LIBRARY)   # a font picked for one reel
 
 def preset_font(style):
     if style == 'cinematic-bold':
@@ -93,7 +97,8 @@ BLUR_FONT_ID = 'd845f81a66b3c2f6d1322c00c1326690856c583296b95e2d5447bc540cc6c692
 def typography_settings():
     cached = getattr(_CAPTION, 'typography', None)
     if cached is not None: return cached
-    out = {'normal_font': selected_font_id(), 'highlight_font': 'inherit',
+    # normal = body text. A heading follows it (font and spacing) until it gets its own font.
+    out = {'normal_font': selected_font_id(), 'heading_font': 'inherit', 'heading_letter_spacing': None, 'highlight_font': 'inherit',
            'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'line_height': 1.0, 'letter_spacing': None}   # None: the font's own default (see track)
     try:
         with open(os.path.join(CUSTOM, 'typography.json')) as fh: out.update(json.load(fh))
@@ -103,10 +108,10 @@ def typography_settings():
 def validate_typography(value):
     if not isinstance(value, dict): raise ValueError('Invalid typography settings')
     out = dict(typography_settings()); paths = font_paths()
-    for key in ('normal_font', 'highlight_font'):
+    for key in ('normal_font', 'heading_font', 'highlight_font'):
         if key not in value: continue
         v = value[key]
-        if not isinstance(v, str) or (v != 'default' and v not in paths and not (key == 'highlight_font' and v == 'inherit')):
+        if not isinstance(v, str) or (v != 'default' and v not in paths and not (key != 'normal_font' and v == 'inherit')):
             raise ValueError('Choose an available font')
         out[key] = v
     for key in ('normal_color', 'highlight_color'):
@@ -119,11 +124,12 @@ def validate_typography(value):
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.8 <= v <= 1.5:
             raise ValueError('Line spacing must be between 0.8 and 1.5')
         out['line_height'] = round(float(v), 2)
-    if 'letter_spacing' in value:
-        v = value['letter_spacing']
+    for key in ('letter_spacing', 'heading_letter_spacing'):
+        if key not in value: continue
+        v = value[key]
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not -0.12 <= v <= 0.12):
             raise ValueError('Letter spacing must be between -12% and 12%')
-        out['letter_spacing'] = None if v is None else round(float(v), 4)
+        out[key] = None if v is None else round(float(v), 4)
     return out
 
 def save_typography(value):
@@ -137,6 +143,28 @@ def save_typography(value):
     select_font(out['normal_font'])
     return out
 
+HEAD_RATIO = 1.25   # rows of one text this much larger than its smallest row are its heading (editor.js headRows must match)
+
+def head_rows(b, first=False):
+    """Which rows of a text are heading (True) and which are body: the choice made in the editor (role), else the large rows
+    of a text in different sizes, else the opening text of the post (first: the hook, the cover)."""
+    n = len(b.get('lines') or []); role = b.get('role'); ls = b.get('ls')
+    if role in ROLES: return [role == 'heading'] * n
+    if isinstance(ls, list) and len(ls) == n and n and max(ls) >= HEAD_RATIO * min(ls): return [x >= HEAD_RATIO * min(ls) for x in ls]
+    return [bool(first)] * n
+ROLES = ('heading', 'body')
+
+@contextlib.contextmanager
+def heading(on=True):
+    """Text measured or drawn inside uses the heading font."""
+    prev = getattr(_CAPTION, 'head', False); _CAPTION.head = bool(on)
+    try: yield
+    finally: _CAPTION.head = prev
+
+def own_heading():
+    """The text being set is a heading and headings have their own font."""
+    return getattr(_CAPTION, 'head', False) and typography_settings().get('heading_font', 'inherit') != 'inherit'
+
 def custom_font(highlight=False):
     """Role-specific private font; per-reel font overrides only the normal role."""
     settings = typography_settings(); paths = font_paths()
@@ -148,12 +176,13 @@ def custom_font(highlight=False):
         if override in ('soft-bold', 'blur-medium'): return paths.get(BLUR_FONT_ID)
         if override == 'serif': return os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')
         if override == 'sans': return paths.get('inter-tight-medium')
-    return preset_font(style) if style in CAPTION_STYLES else paths.get(settings['normal_font'])
+        if override in fontlib.LIBRARY: return paths.get(override)
+    return preset_font(style) if style in CAPTION_STYLES else paths.get(settings['heading_font' if own_heading() else 'normal_font'])
 
 def track(highlight=False):
     """Extra space between letters, as a share of the font size. The Brand setting belongs to the brand fonts:
     caption presets and a font picked for one reel keep their own spacing."""
-    settings = typography_settings(); v = settings.get('letter_spacing')
+    settings = typography_settings(); v = settings.get('heading_letter_spacing' if own_heading() else 'letter_spacing')
     own_role = highlight and settings['highlight_font'] != 'inherit'
     picked = getattr(_CAPTION, 'font', None) not in (None, 'brand') and not own_role
     if v is not None and not picked and getattr(_CAPTION, 'style', None) not in CAPTION_STYLES: return v
@@ -170,7 +199,7 @@ def font(size, name=None, highlight=False):
         cp = custom_font(highlight)
         if cp:
             k = (cp, os.path.getmtime(cp), size)
-            if k not in _fonts: _fonts[k] = ImageFont.truetype(cp, size)
+            if k not in _fonts: _fonts[k] = ImageFont.truetype(cp, max(1, int(round(size * fontlib.scale(cp)))))
             return _fonts[k]
     k = (name, size)
     if k not in _fonts:
@@ -268,21 +297,24 @@ def curly(t):
     t = re.sub(r"(^|[\s(])(\*?)'(?!\d{2}s?\b)", '\\1\\2‘', t).replace("'", '’')   # opening ‘, everything else ’ (it’s, ’25)
     return re.sub(r'(^|[\s(])(\*?)"', '\\1\\2“', t).replace('"', '”')
 
-def layout(lines, size, maxw, lh=1.28, ls=None):
+def layout(lines, size, maxw, lh=1.28, ls=None, head=None):
     """Text items (dx, dy relative to the block anchor) for a block of lines.
-    ls: optional scale per line (a remake whose rows have different sizes, e.g. a small 'he is' above a big 'DISCIPLINED.')."""
+    ls: optional scale per line (a remake whose rows have different sizes, e.g. a small 'he is' above a big 'DISCIPLINED.').
+    head: per line whether it is a heading (head_rows), for the heading font; None = all body."""
     rows = []
     if lh == 1.28: lh = typography_settings()['line_height']
     lines = [curly(ln) for ln in lines]
     for i, ln in enumerate(lines):
         sz = int(round(size * (ls[i] if ls and i < len(ls) else 1)))
-        rows += [(w, sz) for w in wrap(ln, sz, maxw)]
-    tot = sum(sz * lh for _, sz in rows); items = []; cy = -tot / 2
-    for ln, sz in rows:
-        LH = sz * lh; sg = role_segments(ln); ws = [text_width(t, sz, role) for t, _, role in sg]; gaps = _join(sg, sz); x = -(sum(ws) + sum(gaps)) / 2; dy = cy + LH / 2; cy += LH
+        hd = bool(head and i < len(head) and head[i])
+        with heading(hd): rows += [(w, sz, hd) for w in wrap(ln, sz, maxw)]
+    tot = sum(sz * lh for _, sz, _ in rows); items = []; cy = -tot / 2; width = 0
+    for ln, sz, hd in rows:
+        LH = sz * lh
+        with heading(hd): sg = role_segments(ln); ws = [text_width(t, sz, role) for t, _, role in sg]; gaps = _join(sg, sz)
+        x = -(sum(ws) + sum(gaps)) / 2; dy = cy + LH / 2; cy += LH; width = max(width, sum(ws) + sum(gaps))
         for (t, col, role), w, gap in zip(sg, ws, gaps):
-            items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'dx': x + w / 2, 'dy': dy}); x += w + gap
-    width = max([rich_width(l, sz) for l, sz in rows] + [0])
+            items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'head': hd, 'dx': x + w / 2, 'dy': dy}); x += w + gap
     return items, width, tot
 
 FISH = 0.5   # fisheye strength: the middle of the text comes out 1/(1-FISH) = 2x bigger, the edges stay put (editor preview uses the same code)
@@ -293,7 +325,10 @@ def lh_of(fx): return LH_FISH if fx == 'fish' else 1.28
 def text_box(items):
     """(x0, y0, x1, y1) of laid-out items relative to their anchor."""
     if not items: return (0, 0, 0, 0)
-    xs = [(it['dx'] - text_width(it['text'], it['size'], it.get('highlight', False)) / 2, it['dx'] + text_width(it['text'], it['size'], it.get('highlight', False)) / 2) for it in items]
+    xs = []
+    for it in items:
+        with heading(it.get('head')): w = text_width(it['text'], it['size'], it.get('highlight', False))
+        xs.append((it['dx'] - w / 2, it['dx'] + w / 2))
     return (min(a for a, _ in xs), min(it['dy'] - it['size'] * 0.64 for it in items), max(b for _, b in xs), max(it['dy'] + it['size'] * 0.64 for it in items))
 
 def fish_map(items, anchor, W, H, k=FISH):
@@ -316,7 +351,8 @@ def draw_text(a, items, anchor, fx=None):
         m = Image.new('L', (W, H), 0)
         for it in items:
             if it['color'] != col: continue
-            txt = it['text']; role = it.get('highlight', False); f, fs = _fonts_for(txt, it['size'], role); adv = _adv(fs, txt, track(role) * it['size'])
+            txt = it['text']; role = it.get('highlight', False)
+            with heading(it.get('head')): f, fs = _fonts_for(txt, it['size'], role); adv = _adv(fs, txt, track(role) * it['size'])
             asc, desc = f.getmetrics(); x = cx + it['dx'] - sum(adv) / 2; y = cy + it['dy'] - (asc + desc) / 2
             d = ImageDraw.Draw(m)
             for ch, fc, ad in zip(txt, fs, adv): d.text((x, y + asc), ch, font=fc, fill=255, anchor='ls'); x += ad   # shared baseline
@@ -336,11 +372,11 @@ def draw_text(a, items, anchor, fx=None):
         a = a * (1 - M) + C * M
     return a
 
-def free_text(lines, size, W, H, x, y, w=None, ls=None, fx=None):
+def free_text(lines, size, W, H, x, y, w=None, ls=None, fx=None, head=None):
     """A text placed anywhere (editor: dragged, snapped to a collage tile or the centre): (items, anchor).
     x, y: the centre as a share of the frame; w: wrap width as a share of the width (0.8 = like a normal block).
     The centre is pulled in so the whole text stays inside the frame (3% margin), the same way the editor does."""
-    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx))
+    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx), head=head)
     m = W * 0.03
     cx = min(max(m + tw / 2, W * float(0.5 if x is None else x)), W - m - tw / 2)
     cy = min(max(m + th / 2, H * float(0.5 if y is None else y)), H - m - th / 2)
@@ -351,27 +387,27 @@ def layers(a, ls, size, W, H):
     for t in ls or []:
         lines = [l for l in (t.get('lines') or []) if l.strip()]
         if not lines: continue
-        items, anchor = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'))
+        items, anchor = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), head=head_rows({**t, 'lines': lines}))
         a = draw_text(a, items, anchor)
     return a
 
-def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None, reel_font=None, typography=None):
+def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None, reel_font=None, typography=None, head=None):
     prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None); previous_type = getattr(_CAPTION, 'typography', None)
     try:
         settings = validate_typography(typography) if typography is not None else typography_settings()
         _CAPTION.typography = settings
         _CAPTION.style = caption_style
-        _CAPTION.font = reel_font if reel_font in ('brand', 'serif', 'sans', 'soft-bold', 'blur-medium') else None
-        return _text_png(lines, size, w, fx, ls, W)
+        _CAPTION.font = reel_font if reel_font in REEL_FONTS else None
+        return _text_png(lines, size, w, fx, ls, W, head)
     finally:
         _CAPTION.style = prev
         _CAPTION.font = previous_font
         _CAPTION.typography = previous_type
 
-def _text_png(lines, size, w=None, fx=None, ls=None, W=1080):
+def _text_png(lines, size, w=None, fx=None, ls=None, W=1080, head=None):
     """Editor preview of a text with an effect: transparent PNG, W wide, the text's anchor in the middle.
     Same layout + draw_text as the render, so the preview is exactly what the slide/reel gets."""
-    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx))
+    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx), head=head)
     H = int(max(th * 2.4, size * 3)) // 2 * 2
     anchor = (W / 2, H / 2)
     lo = draw_text(np.zeros((H, W, 3), np.float32), items, anchor, fx); hi = draw_text(np.full((H, W, 3), 255, np.float32), items, anchor, fx)
@@ -1174,7 +1210,7 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
             if bold:
                 items = bold_layout(b, size * W / 1080, W); tw, th = W * .69, size * 2.8
             else:
-                items, tw, th = layout(b['lines'], size, maxw, ls=b.get('ls'), lh=lh_of(b.get('fx')))
+                items, tw, th = layout(b['lines'], size, maxw, ls=b.get('ls'), lh=lh_of(b.get('fx')), head=b.get('head'))
             if b.get('y') is not None: y = b['y']
             else:
                 face = None; wt = None
@@ -1187,7 +1223,7 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
             pos = (W / 2, H * y)
             if b.get('x') is not None:   # dragged in the editor: exactly where it was left
                 if bold: pos = bold_anchor(items, W, H, b['x'], y)
-                else: items, pos = free_text(b['lines'], size, W, H, b['x'], y, 0.82, ls=b.get('ls'), fx=b.get('fx'))
+                else: items, pos = free_text(b['lines'], size, W, H, b['x'], y, 0.82, ls=b.get('ls'), fx=b.get('fx'), head=b.get('head'))
                 y = pos[1] / H
             b['y_used'] = y
             if bold:
@@ -1197,7 +1233,7 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
             for t in b.get('layers') or []:   # extra texts at the same moment, each where it was dragged
                 lines = [l for l in (t.get('lines') or []) if l.strip()]
                 if lines:
-                    it_, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w')); laid.append((b, it_, anc, None))
+                    it_, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), head=head_rows({**t, 'lines': lines})); laid.append((b, it_, anc, None))
             log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y} +{len(b.get("layers") or [])} layers')
         N = int(round(dur * fps))
         cmd = ['ffmpeg', '-v', 'error', '-y', '-i', base]; graph = []; k = 1
@@ -1606,19 +1642,19 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
     if tbox:   # collage: the text in the middle of its own tile, shrunk until it fits there, on a soft dark patch
         x, y, cw, ch = tbox; sz = size
         while True:
-            items, tw, th = layout(s.get('lines', []), sz, cw * 0.84, ls=s.get('ls'), lh=lh_of(s.get('fx')))
+            items, tw, th = layout(s.get('lines', []), sz, cw * 0.84, ls=s.get('ls'), lh=lh_of(s.get('fx')), head=s.get('head'))
             if (th <= ch * 0.86 and tw <= cw * 0.9) or sz <= 16: break
             sz -= 2
         a = text_scrim(a, x, y, cw, ch, tw, th)
         if items: a = draw_text(a, items, (x + cw / 2, y + ch / 2), s.get('fx'))
     elif s.get('grid') and s.get('tt') == -1 and s.get('lines'):   # collage text dragged off the tiles: exactly where it was left
-        items, anchor = free_text(s['lines'], size, W, H, s.get('x'), s.get('y'), s.get('w'), ls=s.get('ls'), fx=s.get('fx'))
+        items, anchor = free_text(s['lines'], size, W, H, s.get('x'), s.get('y'), s.get('w'), ls=s.get('ls'), fx=s.get('fx'), head=s.get('head'))
         a = draw_text(a, items, anchor, s.get('fx'))
     elif s.get('x') is not None and s.get('lines'):   # dragged in the editor: exactly where it was left
-        items, anchor = free_text(s['lines'], size, W, H, s['x'], s.get('y'), 0.8, ls=s.get('ls'), fx=s.get('fx'))
+        items, anchor = free_text(s['lines'], size, W, H, s['x'], s.get('y'), 0.8, ls=s.get('ls'), fx=s.get('fx'), head=s.get('head'))
         a = draw_text(a, items, anchor, s.get('fx'))
     else:
-        items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'), lh=lh_of(s.get('fx')))
+        items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'), lh=lh_of(s.get('fx')), head=s.get('head'))
         if items:
             y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
             a = draw_text(a, items, (W / 2, H * y), s.get('fx'))

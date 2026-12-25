@@ -104,9 +104,10 @@ async function openEditor(it) {
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: ((i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)) || minShot(),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
-  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], x: b.x ?? null, y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
+  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], x: b.x ?? null, y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, role: b.role ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
   $('#edFrame').dataset.reelFont = p.caption_style==='cinematic-bold'?'brand':(p.reel_style?.font==='soft-bold'?'blur-medium':(p.reel_style?.font || 'brand'));
+  reelFace($('#edFrame').dataset.reelFont);
   $('#edFrame').classList.toggle('cinematic-bold', p.caption_style === 'cinematic-bold');
   $('#edFrame').classList.toggle('cinematic-film', p.caption_style === 'cinematic-film');
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
@@ -125,13 +126,19 @@ function edMusic() {
       if (ED.dirty) await put(`/api/items/${it.id}/timeline`, {timing_v: 2, render: false, text_size: ED.size,
         shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                     fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, role: b.role, layers: layersOut(b.layers)}))});
       await put(`/api/items/${it.id}/sound`, {sound});
       ED.dirty = false; closeEditor(true);
       toast(!sound ? 'Rendering without music…' : p.template === 'talkinghead' || p.narration ? `Adding ${soundName(sound)} under your voice…` : `Cutting your reel on the beat of ${soundName(sound)}…`); refreshOpen(true);
     } catch (e) { toast(e.message); }
     ED.saving = false; undoState();
   }, {go: 'Cut my reel to this sound', none: 'No music'});
+}
+/* a library font picked for this one reel: the invisible words under the preview need its widths too */
+function reelFace(id) {
+  let st = $('#reelFace'); if (!st) { st = document.createElement('style'); st.id = 'reelFace'; document.head.appendChild(st); }
+  const f = ['brand', 'serif', 'sans', 'blur-medium'].includes(id) ? null : fontOf(id);
+  st.textContent = f ? `@font-face{font-family:PR;src:url("${fontUrl(f)}");size-adjust:${(f.scale || 1) * 100}%}#edFrame .ed-blk{font-family:PR,Georgia,serif!important;letter-spacing:0!important}` : '';
 }
 async function warmCopies() {   // make sure every clip of this reel has its editor copy, in timeline order, before playback reaches it
   const seen = new Set();
@@ -156,7 +163,7 @@ async function saveEditor() {
     await put(`/api/items/${ED.it.id}/timeline`, {timing_v: 2, render: true, text_size: ED.size,
       shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                   fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, role: b.role, layers: layersOut(b.layers)}))});
     ED.dirty = false; closeEditor(true); toast('Saving and rendering…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   ED.saving = false; undoState();
@@ -192,25 +199,39 @@ const rowSc = b => { const L = b.lines.filter(l => l.trim()); return Array.isArr
 const curly = t => t.replace(/(^|[\s(])(\*?)'(?!\d{2}s?\b)/g, '$1$2‘').replace(/'/g, '’').replace(/(^|[\s(])(\*?)"/g, '$1$2“').replace(/"/g, '”');
 // characters the uploaded font lacks become their plain version, like render.fit_chars (window.FONT_SUBST from Brand's font info)
 const fontPlain = t => window.FONT_SUBST ? [...t].map(c => window.FONT_SUBST[c] ?? c).join('') : t;
-const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()).map((l, k) => `<div${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(fontPlain(curly(l)))}</div>`).join(''); };
+/* heading or body, per row (render.head_rows): the choice made here (role), else the large rows of a text in different sizes,
+   else the opening text of the post. Only matters once headings have their own font (Brand > Font). */
+const HEAD_RATIO = 1.25;
+const isFirst = b => ED.blocks.includes(b) && !$('#editor').classList.contains('hidden') ? b === ED.blocks[0] && ED.it?.plan?.template !== 'talkinghead' : b === CS.slides[0];
+function headRows(b, first) {
+  const n = b.lines.filter(l => l.trim()).length, ls = rowSc(b), lo = ls ? Math.min(...ls) : 1;
+  if (b.role) return Array(n).fill(b.role === 'heading');
+  if (ls && Math.max(...ls) >= HEAD_RATIO * lo) return ls.map(x => x >= HEAD_RATIO * lo);
+  return Array(n).fill(!!first);
+}
+const hasHeadFont = () => (window.TYPOGRAPHY?.heading_font || 'inherit') !== 'inherit';
+/* the Heading / Body button of a text: shown when the choice changes something */
+const roleTool = (b, first) => hasHeadFont() && b?.lines?.length ? [['role', headRows(b, first).some(Boolean) ? 'Heading' : 'Body', IC.text]] : [];
+const flipRole = (b, first) => { b.role = headRows(b, first).some(Boolean) ? 'body' : 'heading'; };
+const rowsHtml = (b, first) => { const ls = rowSc(b), hd = headRows(b, first); return b.lines.filter(l => l.trim()).map((l, k) => `<div${hd[k] ? ' class="hd"' : ''}${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(fontPlain(curly(l)))}</div>`).join(''); };
 
 /* ---------- more texts: extra texts ("layers") anywhere on the frame, magnets, fisheye ----------
    A layer is {lines, x, y, size?, w?, fx?}: x/y = its centre as a share of the frame, w = wrap width (share of the width).
    The render draws it with the same layout (render.free_text), so where it sits here is where it sits in the post. */
 const layerCopy = ls => (ls || []).map(t => ({...t, lines: [...(t.lines || [])]}));
-const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null}));
+const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null, role: t.role || null}));
 /* fisheye is a look for ONE text on the image (Raoul, 2026-12-14): only on the main text, and only while there are no extra texts */
 const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim()));
 /* the words as HTML; with an effect (fisheye) the server's exact render of them lies on top of the invisible words (render.text_png) */
-function textInner(b, size, sc, w) {
+function textInner(b, size, sc, w, first) {
   const soft = !!window.TYPOGRAPHY;
-  if (!b.fx && !soft) return rowsHtml(b);
-  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), reel_font: $('#editor').classList.contains('hidden') ? null : $('#edFrame').dataset.reelFont, caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
-  return `<div class="fxw">${rowsHtml(b)}</div><img class="fx" src="/api/textfx.png?v=${window.TYPOGRAPHY_VERSION||'roles-1'}&t=${q}" style="width:${1080 * sc}px" alt="">`;
+  if (!b.fx && !soft) return rowsHtml(b, first);
+  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), head: headRows(b, first), reel_font: $('#editor').classList.contains('hidden') ? null : $('#edFrame').dataset.reelFont, caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
+  return `<div class="fxw">${rowsHtml(b, first)}</div><img class="fx" src="/api/textfx.png?v=${window.TYPOGRAPHY_VERSION||'roles-1'}&t=${q}" style="width:${1080 * sc}px" alt="">`;
 }
-function layerHtml(t, attrs, sc, size, sel) {
+function layerHtml(t, attrs, sc, size, sel, first) {
   const sz = t.size || size, w = t.w || 0.8;
-  return `<div class="ed-blk free ${t.fx ? 'fxon' : ''} ${sel ? 'sel' : ''}" ${attrs} data-fx="${t.x ?? 0.5}" data-fy="${t.y ?? 0.5}" style="left:${(t.x ?? 0.5) * 100}%;top:${(t.y ?? 0.5) * 100}%;max-width:${w * 100}%;font-size:${sz * sc}px">${textInner(t, sz, sc, w)}</div>`;
+  return `<div class="ed-blk free ${t.fx ? 'fxon' : ''} ${sel ? 'sel' : ''}" ${attrs} data-fx="${t.x ?? 0.5}" data-fy="${t.y ?? 0.5}" style="left:${(t.x ?? 0.5) * 100}%;top:${(t.y ?? 0.5) * 100}%;max-width:${w * 100}%;font-size:${sz * sc}px">${textInner(t, sz, sc, w, first)}</div>`;
 }
 const ED_W = 0.82, C_W = 0.8;   // wrap width of the main text on a reel and on a slide (render._render_reel, render._slide)
 function inkRect(el) {   // the words themselves: the box of a wrapped text is wider than its longest row, which kept it away from the sides
@@ -337,12 +358,12 @@ function drawText(T = ED.T, force) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
   const bold = ED.it?.plan?.caption_style === 'cinematic-bold';
   // only rebuild when what is on screen changes: rebuilding the text (shadow, balanced lines, serif) on every frame made playback stutter
-  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.x, b.y, b.size, b.ls, b.fx, b.layers, bold ? boldCount(b,T) : null] : 0)]);
+  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.x, b.y, b.size, b.ls, b.fx, b.role, b.layers, bold ? boldCount(b,T) : null] : 0)]);
   if (!force && key === ED.textKey) return; ED.textKey = key;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
     if (!(T >= b.t0 && T < b.t1)) return '';
     const sz = b.size || (bold ? 96 : ED_SIZE[ED.size]);
-    const main = !bold && b.x != null ? layerHtml({...b, w: ED_W}, `data-b="${i}"`, sc, sz, isSel('block', i)) : `<div class="ed-blk ${bold ? 'cb-main' : ''} ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" data-fx="${b.x ?? ''}" data-fy="${b.y ?? 0.5}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${bold ? boldHtml(b, boldCount(b,T), sz * sc) : textInner(b, sz, sc, ED_W)}</div>`;
+    const main = !bold && b.x != null ? layerHtml({...b, w: ED_W}, `data-b="${i}"`, sc, sz, isSel('block', i), isFirst(b)) : `<div class="ed-blk ${bold ? 'cb-main' : ''} ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" data-fx="${b.x ?? ''}" data-fy="${b.y ?? 0.5}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${bold ? boldHtml(b, boldCount(b,T), sz * sc) : textInner(b, sz, sc, ED_W, isFirst(b))}</div>`;
     return main + (b.layers || []).map((t, j) => layerHtml(t, `data-b="${i}" data-l="${j}"`, sc, ED_SIZE[ED.size], ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j)).join('');
   }).join('');
   freeClamp($('#edText'));
@@ -580,7 +601,8 @@ function drawTools() {
   $('#edContext').textContent = kind === 'shot' ? `Clip ${ED.sel.i + 1} · ${n1(ED.shots[ED.sel.i]?.len || 0)} s` : kind === 'block' ? `Text ${ED.sel.i + 1}` : kind === 'layer' ? 'Extra text' : 'Tap a clip or text in the timeline to edit';
   const fxOn = (selLayer() || (kind === 'block' && ED.blocks[ED.sel.i]) || {}).fx;
   const blk = kind === 'block' ? ED.blocks[ED.sel.i] : null;
-  const items = TOOLS[kind].filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => k !== 'speed' || clipOf(ED.shots[ED.sel.i])?.kind !== 'photo').filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
+  const txt = blk || selLayer(), rl = txt && !ED.it?.plan?.caption_style && $('#edFrame').dataset.reelFont === 'brand' ? roleTool(txt, blk && isFirst(blk)) : [];
+  const items = TOOLS[kind].flatMap(t => t[0] === 'edit' ? [t, ...rl] : [t]).filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => k !== 'speed' || clipOf(ED.shots[ED.sel.i])?.kind !== 'photo').filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
   $('#edTools').innerHTML = (ED.sel ? `<button class="bk" data-tool="back" aria-label="Back">${svg(IC.back)}</button>` : '') + items;
   $$('#edTools [data-tool]').forEach(b => b.onclick = () => tool(b.dataset.tool));
 }
@@ -593,6 +615,7 @@ function tool(k) {
     if (k === 'edit') return openLayerEd(i, sel.j);
     edPush();
     if (k === 'bsmall' || k === 'bbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || ED_SIZE[ED.size]) * (k === 'bbig' ? 1.15 : 1 / 1.15))));
+    if (k === 'role') flipRole(L);
     if (k === 'center') { L.x = 0.5; L.y = 0.5; }
     if (k === 'del') { ED.blocks[i].layers.splice(sel.j, 1); ED.sel = null; return redraw(); }
     drawTools(); return drawText(ED.T, true);
@@ -630,6 +653,7 @@ function tool(k) {
   }
   if (b) {
     if (k === 'edit') return openTextEd(i);
+    if (k === 'role') { edPush(); flipRole(b, isFirst(b)); drawTools(); return drawText(ED.T, true); }
     if (k === 'center') { edPush(); b.x = null; b.y = 0.5; return drawText(); }
     if (k === 'fx') { if (!fishOk(b)) return toast('Fisheye works with one text layer. Remove extra text layers first.'); edPush(); b.fx = b.fx ? null : 'fish'; drawTools(); return drawText(ED.T, true); }
     if (k === 'addl') return b.fx ? toast('Fisheye supports one text layer. Turn it off to add more text.') : askText('', lines => {   // one more text at the same moment, free to drag anywhere
@@ -1137,7 +1161,7 @@ async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium', group:'text', scrub:false, loading:true, saving:false, openToken:token});
   CS.tp = it.plan.template === 'textpost' ? {handle: (typeof BRAND !== 'undefined' && BRAND.ig_handle) || it.plan.handle || '', name: it.plan.name || '', avatar: '/media/brand/avatar.jpg?v=' + Math.floor(Date.now() / 60000)} : null;
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
-                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, adj: cAdjValues(s.adj), grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null, lines: [...(g.lines || [])]})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, layers: layerCopy(s.layers),
+                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, adj: cAdjValues(s.adj), grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null, lines: [...(g.lines || [])]})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, role: s.role ?? null, layers: layerCopy(s.layers),
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
   CS.slides.forEach(tileTexts);
   $('#cGrade').classList.remove('on'); $('#cLook').classList.remove('on');
@@ -1189,12 +1213,12 @@ function cPreview() {
   const tt = s.grid ? gTextTile(s) : null, fxc = s.fx ? 'fxon' : '';
   if (tt != null) {   // collage: the text in the middle of its own tile, on a soft dark patch (render: text in tbox + text_scrim)
     const [gc, gr] = gShape(s), c = tt % gc, r = Math.floor(tt / gc);
-    $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk tile ${fxc} ${CS.tsel ? 'sel' : ''}" style="left:${(c + 0.5) / gc * 100}%;top:${(r + 0.5) / gr * 100}%;width:${84 / gc}%;font-size:${px}px">${textInner(s, sz, sc, 0.84 / gc)}</div>` : '';
+    $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk tile ${fxc} ${CS.tsel ? 'sel' : ''}" style="left:${(c + 0.5) / gc * 100}%;top:${(r + 0.5) / gr * 100}%;width:${84 / gc}%;font-size:${px}px">${textInner(s, sz, sc, 0.84 / gc, isFirst(s))}</div>` : '';
   } else if (s.grid && s.tt === -1) {   // collage text dragged off the tiles (the collage centre, or anywhere): free, like a layer
-    $('#cText').innerHTML = s.lines.length ? layerHtml({...s, size: sz}, 'data-m="1"', sc, sz, CS.tsel) : '';
+    $('#cText').innerHTML = s.lines.length ? layerHtml({...s, size: sz}, 'data-m="1"', sc, sz, CS.tsel, isFirst(s)) : '';
   } else if (s.x != null && !s.layout) {   // dragged: anywhere on the photo
-    $('#cText').innerHTML = s.lines.length ? layerHtml({...s, w: C_W}, 'data-m="1"', sc, sz, CS.tsel) : '';
-  } else $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${fxc} ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${textInner(s, sz, sc, C_W)}</div>` : '';
+    $('#cText').innerHTML = s.lines.length ? layerHtml({...s, w: C_W}, 'data-m="1"', sc, sz, CS.tsel, isFirst(s)) : '';
+  } else $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${fxc} ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${textInner(s, sz, sc, C_W, isFirst(s))}</div>` : '';
   lay();
 }
 /* Text post: the Threads card as it will be rendered (textpost.py: 71% wide, same proportions), dragged anywhere on the photo */
@@ -1327,15 +1351,15 @@ function cToolsDraw() {
   });
   $('#cContext').textContent = L ? 'Extra text' : s?.grid && group === 'media' && CS.tile == null ? 'Adjust the slide or tap a tile' : s?.grid && CS.tile != null ? `Tile ${CS.tile + 1} selected` : group === 'slide' ? 'Move or delete this slide' : group === 'media' ? 'Adjust this slide visual' : 'Edit this slide text';
   if (L) {   // an extra text is selected: its own tools
-    $('#cTools').innerHTML = `<button class="bk" data-tool="lback" aria-label="Back">${svg(IC.back)}</button>` + L_TOOLS.map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'lfx' && L.fx ? 'on' : ''}">${svg(ic)}<span>${l}</span></button>`).join('');
+    $('#cTools').innerHTML = `<button class="bk" data-tool="lback" aria-label="Back">${svg(IC.back)}</button>` + L_TOOLS.flatMap(t => t[0] === 'ledit' ? [t, ...roleTool(L).map(([, l, ic]) => ['lrole', l, ic])] : [t]).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'lfx' && L.fx ? 'on' : ''}">${svg(ic)}<span>${l}</span></button>`).join('');
     $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
     return;
   }
   const fxOk = s && s.lines.length && !CS.tp && !s.layout && fishOk(s);   // the fisheye on the slide's own text (not on the Threads card or a magazine layout)
-  $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ...(s?.fx ? [] : [['addl', 'Text +', IC.addt]]), ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
+  $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ...(CS.tp || s?.layout ? [] : roleTool(s, isFirst(s))), ...(s?.fx ? [] : [['addl', 'Text +', IC.addt]]), ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
     .filter(([k]) => k !== 'fill' || (c && (tg.sc || tg.px != null || tg.py != null)))
     .filter(([k]) => !(s?.grid && CS.tile == null && k === 'replace'))
-    .filter(([k]) => ({text:['text','addl','fx','size'],media:['adjust','replace','fill','moment'],slide:['left','right','del']})[group].includes(k))
+    .filter(([k]) => ({text:['text','role','addl','fx','size'],media:['adjust','replace','fill','moment'],slide:['left','right','del']})[group].includes(k))
     .map(([k, l, ic]) => `<button data-tool="${k}" class="${(k === 'fx' && s?.fx) || (k === 'adjust' && cHasAdj(s)) ? 'on' : ''}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
   $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
 }
@@ -1396,6 +1420,7 @@ function cTool(k) {
     if (k === 'ledit') return askText(L.lines.join('\n'), lines => { cPush(); if (!lines.length) { s.layers.splice(CS.lsel, 1); CS.lsel = null; } else L.lines = lines; cDraw(); });
     cPush();
     if (k === 'lsmall' || k === 'lbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || C_SIZE[CS.size]) * (k === 'lbig' ? 1.15 : 1 / 1.15))));
+    if (k === 'lrole') flipRole(L);
     if (k === 'lcenter') { L.x = 0.5; L.y = 0.5; L.w = null; }
     if (k === 'ldel') { s.layers.splice(CS.lsel, 1); CS.lsel = null; }
     return cDraw();
@@ -1406,6 +1431,7 @@ function cTool(k) {
     cPush(); s.layers = s.layers || []; s.layers.push({lines, x: 0.5, y: (s.y ?? 0.5) > 0.4 ? 0.25 : 0.75}); CS.lsel = s.layers.length - 1; CS.tsel = false; cDraw();
   });
   if (k === 'fx') { if (!fishOk(s)) return toast('Fisheye works with one text layer. Remove extra text layers first.'); cPush(); s.fx = s.fx ? null : 'fish'; return cDraw(); }
+  if (k === 'role') { cPush(); flipRole(s, isFirst(s)); return cDraw(); }
   const tg = cTgt();
   if (k === 'fill') { if (!tg) return; cPush(); tg.sc = tg.px = tg.py = null; return cDraw(); }
   if (k === 'text') return askText(s.lines.join('\n'), lines => { cPush(); s.lines = lines; cDraw(); });
@@ -1495,7 +1521,7 @@ $('#cDone').onclick = async () => {
   CS.saving = true; cUndoState();
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, adj: cAdjValues(s.adj), layers: layersOut(s.layers),
+      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, role: s.role, adj: cAdjValues(s.adj), layers: layersOut(s.layers),
         ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py, lines: g.lines})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, x: s.x, y: s.y, w: s.w, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
     CS.dirty = false; closeCarousel(true); toast('Save and render again…'); refreshOpen(true);
   } catch (e) { toast(e.message); }

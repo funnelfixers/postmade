@@ -278,3 +278,7 @@ body.editing #sndSheet{z-index:12!important}
 .c-adj-chips{flex-wrap:wrap}
 .c-adj-slider{margin:8px 0;grid-template-columns:78px minmax(0,1fr) 40px}
 .c-adj-slider input{min-height:36px;accent-color:var(--acc)}
+
+/* headings have their own font (Brand > Font): same rows as render.head_rows; a caption preset or a font picked for one reel wins */
+body.ph .ed-frame:not(.cinematic-bold):not(.cinematic-film):not([data-reel-font]) .ed-blk:not(.tp) .hd,
+body.ph .ed-frame:not(.cinematic-bold):not(.cinematic-film)[data-reel-font=brand] .ed-blk:not(.tp) .hd{font-family:PH,PC,NSC,Georgia,serif;letter-spacing:var(--brand-heading-spacing,0)}

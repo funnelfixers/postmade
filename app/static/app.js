@@ -2054,27 +2054,14 @@ function brandDirty(d) { const b = $('#brandSave'); b.disabled = !d; b.parentEle
 $('#brandSave').onclick = async () => { try { await saveBrand(); toast('Saved'); } catch (e) { toast(e.message); } };
 $('#keyWarn').onclick = () => { tab('brand'); openPage('keys'); };
 // own content font (Brand > Font): shown in the Brand row and used by the editor preview, like the render
+let FONTS = [], TY = {};
 async function loadFont() {
   const r = await api('/api/brand/font').catch(() => ({font: null}));
   $('#fontName').textContent = r.font || 'Noto Serif Condensed';
   $('#fontNote').textContent = r.font ? (r.missing ? `custom font, missing ${r.missing.length} characters (fallback to Noto)` : 'custom font') : 'default';
-  $('#svFont').textContent = r.font || 'Default';
-  const list = $('#fontChoices');
-  const fonts = r.fonts || [{id: 'default', name: 'Noto Serif Condensed'}];
-  list.replaceChildren();
-  fonts.forEach(f => {
-    const row = document.createElement('button'); row.type = 'button'; row.className = 'srow';
-    row.setAttribute('aria-pressed', String(f.id === r.active));
-    const name = document.createElement('span'); name.className = 'sl'; name.textContent = f.name; row.append(name);
-    if (f.id === r.active) { const active = document.createElement('span'); active.className = 'sv'; active.textContent = 'Active'; row.append(active); }
-    row.onclick = async () => {
-      if (f.id === r.active) return;
-      row.disabled = true;
-      try { await api('/api/brand/font', {method: 'PUT', body: JSON.stringify({id: f.id})}); await loadFont(); toast('Font selected. New renders will use it.'); }
-      catch (err) { row.disabled = false; toast(err.message); }
-    };
-    list.append(row);
-  });
+  
+  const fonts = FONTS = r.fonts || [{id: 'default', name: 'Noto Serif Condensed', group: 'serif'}];
+  pickFaces();
   let st = $('#pcFace'); if (!st) { st = document.createElement('style'); st.id = 'pcFace'; document.head.appendChild(st); }
   window.FONT_SUBST = r.subst || null;
   window.TYPOGRAPHY = r.typography || null;
@@ -2084,36 +2071,78 @@ async function loadFont() {
   const ls=window.TYPOGRAPHY?.letter_spacing; document.body.classList.toggle('brand-tracking',ls!=null);
   if(ls!=null) document.documentElement.style.setProperty('--brand-letter-spacing',ls+'em');
   updateCreative();
-  st.textContent = r.font ? `@font-face{font-family:PC;src:url(/api/brand/font/file?v=${r.v});font-display:swap}` : '';
-  document.body.classList.toggle('pc', !!r.font);
-  if(r.typography){
-    const options=fonts.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
-    $('#tyNormalFont').innerHTML=options; $('#tyHighlightFont').innerHTML='<option value="inherit">Same as standard text</option>'+options;
-    $('#tyNormalFont').value=r.typography.normal_font; $('#tyHighlightFont').value=r.typography.highlight_font;
-    $('#tyNormalColor').value=r.typography.normal_color; $('#tyHighlightColor').value=r.typography.highlight_color; $('#tyLineHeight').value=r.typography.line_height;
-    tyLetterAuto=r.typography.letter_spacing==null; $('#tyLetterSpacing').value=tyLetterAuto?(r.font?0:-2):r.typography.letter_spacing*100;
-    $('#tyStatus').textContent=''; typographyPreview();
+  const cfg = r.typography, headName = fontOf(r.typography?.heading_font)?.name;
+  $('#svFont').textContent = [headName, r.font || 'Default'].filter(Boolean).join(' + ');
+  const own = !!cfg && (cfg.heading_font || 'inherit') !== 'inherit';
+  // PC = body font, PH = heading font. size-adjust = how much larger the render sets this font (fontlib.scale).
+  const face = (fam, id) => { const f = fontOf(id); return f ? `@font-face{font-family:${fam};src:url("${fontUrl(f)}");size-adjust:${(f.scale || 1) * 100}%;font-display:swap}` : ''; };
+  st.textContent = (r.font ? face('PC', r.active) : '') + (own ? face('PH', cfg.heading_font) : '');
+  document.body.classList.toggle('pc', !!r.font); document.body.classList.toggle('ph', own);
+  if (own) document.documentElement.style.setProperty('--brand-heading-spacing', (cfg.heading_letter_spacing ?? (cfg.heading_font === 'default' ? -.02 : 0)) + 'em');
+  if (cfg) {
+    TY = {...cfg, heading_font: cfg.heading_font || 'inherit', heading_letter_spacing: cfg.heading_letter_spacing ?? null};
+    $('#tyNormalColor').value = cfg.normal_color; $('#tyHighlightColor').value = cfg.highlight_color; $('#tyLineHeight').value = cfg.line_height;
+    $('#tyStatus').textContent = ''; closeFontPick(); typographyPreview();
   }
-
 }
-let tyLetterAuto=true;   // no own letter spacing yet: every font keeps its default
-function typographyDraft(){return {normal_font:$('#tyNormalFont').value,highlight_font:$('#tyHighlightFont').value,normal_color:$('#tyNormalColor').value,highlight_color:$('#tyHighlightColor').value,line_height:+$('#tyLineHeight').value,letter_spacing:tyLetterAuto?null:+$('#tyLetterSpacing').value/100};}
-function typographyLabels(){
-  const v=+$('#tyLetterSpacing').value; $('#tyLetterOut').textContent=tyLetterAuto?'Default':(v>0?'+':'')+v+'%';
-  $('#tyLineOut').textContent=(+$('#tyLineHeight').value).toFixed(2);
+/* Brand > Font: a font for headings and one for body text (render.head_rows decides which text is which), picked from a
+   list that shows every name in its own font. TY = the settings on screen, saved with 'Save text style'. */
+const TY_ROWS = [['heading_font', 'tyHeadingFont'], ['normal_font', 'tyNormalFont'], ['highlight_font', 'tyHighlightFont']];
+const TY_SPACE = [['heading_letter_spacing', 'tyHeadSpacing', 'tyHeadOut'], ['letter_spacing', 'tyLetterSpacing', 'tyLetterOut']];
+const TY_SAME = {heading_font: 'Same as body text', highlight_font: 'Same as the text around it'};
+const FONT_GROUPS = [['own', 'Your uploads'], ['sans', 'Sans serif'], ['hand', 'Handwritten'], ['serif', 'Serif']];
+const fontOf = id => FONTS.find(f => f.id === id);
+const fontUrl = f => `/api/brand/font/file?id=${encodeURIComponent(f.id)}&v=${f.v || 1}`;
+const fontFam = f => 'pick-' + f.id;
+function pickFaces() {   // the names in their own font; the browser only downloads a font once a name in it is on screen
+  let st = $('#pickFaces'); if (!st) { st = document.createElement('style'); st.id = 'pickFaces'; document.head.appendChild(st); }
+  const css = FONTS.map(f => `@font-face{font-family:"${fontFam(f)}";src:url("${fontUrl(f)}");size-adjust:${(f.scale || 1) * 100}%;font-display:swap}`).join('');
+  if (st.textContent !== css) st.textContent = css;
+}
+function typographyLabels() {
+  for (const [key, id] of TY_ROWS) {
+    const f = fontOf(TY[key]), el = $('#' + id).querySelector('b');
+    el.textContent = f ? f.name : TY_SAME[key] || 'Noto Serif Condensed'; el.style.fontFamily = f ? `"${fontFam(f)}"` : '';
+  }
+  for (const [key, id, out] of TY_SPACE) {
+    const font = key === 'letter_spacing' ? TY.normal_font : TY.heading_font, v = TY[key] == null ? (font === 'default' ? -2 : 0) : TY[key] * 100;
+    $('#' + id).value = v; $('#' + out).textContent = TY[key] == null ? 'Default' : (v > 0 ? '+' : '') + +v.toFixed(1) + '%';
+  }
+  $('#tyHeadSpaceRow').classList.toggle('hidden', TY.heading_font === 'inherit');
+  $('#tyLineOut').textContent = (+$('#tyLineHeight').value).toFixed(2);
 }
 let tyTimer;
-function typographyPreview(){
-  const cfg=typographyDraft(); typographyLabels();
-  const q=encodeURIComponent(JSON.stringify({lines:['Building my','*own way.*'],size:72,w:.85,typography:cfg}));
-  $('#tyPreview').src='/api/textfx.png?v=roles-1&t='+q;
+function typographyPreview() {
+  Object.assign(TY, {normal_color: $('#tyNormalColor').value, highlight_color: $('#tyHighlightColor').value, line_height: +$('#tyLineHeight').value});
+  typographyLabels();
+  const q = encodeURIComponent(JSON.stringify({lines: ['Building my *own way.*', 'One post a day, even on the *busy* ones.'], size: 46, ls: [2, 1], head: [true, false], w: .85, typography: TY}));
+  $('#tyPreview').src = '/api/textfx.png?v=roles-2&t=' + q;
 }
-for(const id of ['tyNormalFont','tyHighlightFont','tyNormalColor','tyHighlightColor','tyLineHeight','tyLetterSpacing']) $('#'+id).addEventListener('input',()=>{if(id==='tyLetterSpacing')tyLetterAuto=false;typographyLabels();clearTimeout(tyTimer);tyTimer=setTimeout(typographyPreview,120);$('#tyStatus').textContent='Unsaved changes';});
-$('#tySave').onclick=async()=>{const btn=$('#tySave');btn.disabled=true;try{await api('/api/brand/typography',{method:'PUT',body:JSON.stringify(typographyDraft())});await loadFont();$('#tyStatus').textContent='Saved';toast('Text style saved. Render existing reels again to apply it.');}catch(e){$('#tyStatus').textContent=e.message;}finally{btn.disabled=false;}};
+function tyChanged() { typographyLabels(); clearTimeout(tyTimer); tyTimer = setTimeout(typographyPreview, 120); $('#tyStatus').textContent = 'Unsaved changes'; }
+function closeFontPick() { $('#fontPick').classList.add('hidden'); $('#fontPick').dataset.key = ''; TY_ROWS.forEach(([, id]) => $('#' + id).setAttribute('aria-expanded', 'false')); }
+function openFontPick(key, btn) {
+  const box = $('#fontPick'); if (box.dataset.key === key) return closeFontPick();
+  closeFontPick(); box.dataset.key = key; btn.setAttribute('aria-expanded', 'true');
+  const opt = (id, name, fam) => `<button type="button" class="fp ${TY[key] === id ? 'on' : ''}" aria-pressed="${TY[key] === id}" data-id="${esc(id)}"${fam ? ` style="font-family:&quot;${esc(fam)}&quot;"` : ''}>${esc(name)}</button>`;
+  box.innerHTML = (TY_SAME[key] ? `<div class="fpg">${opt('inherit', TY_SAME[key])}</div>` : '')
+    + FONT_GROUPS.map(([g, l]) => { const fs = FONTS.filter(f => (f.group || 'own') === g); return fs.length ? `<h4>${l}</h4><div class="fpg">${fs.map(f => opt(f.id, f.name, fontFam(f))).join('')}</div>` : ''; }).join('');
+  btn.closest('.scell').after(box); box.classList.remove('hidden');
+  box.querySelectorAll('.fp').forEach(b => b.onclick = () => {
+    const was = fontOf(TY[key]), now = fontOf(b.dataset.id), sp = key === 'normal_font' ? 'letter_spacing' : key === 'heading_font' ? 'heading_letter_spacing' : null;
+    TY[key] = b.dataset.id;
+    if (sp && (was?.group === 'hand' || now?.group === 'hand')) TY[sp] = null;   // spacing set for a sans pulls handwriting apart or into itself
+    box.querySelectorAll('.fp').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    tyChanged();
+  });
+}
+TY_ROWS.forEach(([key, id]) => { $('#' + id).onclick = e => openFontPick(key, e.currentTarget); });
+TY_SPACE.forEach(([key, id]) => $('#' + id).addEventListener('input', e => { TY[key] = +e.target.value / 100; tyChanged(); }));
+for (const id of ['tyNormalColor', 'tyHighlightColor', 'tyLineHeight']) $('#' + id).addEventListener('input', tyChanged);
+$('#tySave').onclick=async()=>{const btn=$('#tySave');btn.disabled=true;clearTimeout(tyTimer);typographyPreview();try{await api('/api/brand/typography',{method:'PUT',body:JSON.stringify(TY)});await loadFont();$('#tyStatus').textContent='Saved';toast('Text style saved. Render existing reels again to apply it.');}catch(e){$('#tyStatus').textContent=e.message;}finally{btn.disabled=false;}};
 $('#fontFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const fd = new FormData(); fd.append('file', f);
-  try { await api('/api/brand/font', {method: 'POST', body: fd}); await loadFont(); toast('Font added. Select it from the list to use it.'); }
+  try { await api('/api/brand/font', {method: 'POST', body: fd}); await loadFont(); toast('Font added. Pick it for your headings or body text.'); }
   catch (err) { toast(err.message); }
 };
 
