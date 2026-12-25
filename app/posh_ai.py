@@ -3,10 +3,12 @@ memory and notes, library, recent posts, today's ideas) and answers with text an
 post cards. A card is only a proposal: the server validates it here, and nothing is made until the creator taps
 Create draft (see main.posh_create)."""
 import json
+import re
 import time
 from . import ai, config, copycheck, db, planner, posh, strategy, knowledge, reference_copy, trends
 
 MAX_CARDS = 3
+CREATE_NOW = re.compile(r'\n?\(Create it now\.\)')   # added by the Create button on the start screen (posh.js)
 MAX_CARD_CLIPS = 12
 LIB_ROWS = 60
 
@@ -23,6 +25,9 @@ How you work:
   Explicit reference-text requests are an exception; do not personalize the source wording.
   Ask at most one question per idea. After his answer, or when he says to just make it, propose the card with what you have.
   Never ask about format, style, length or music; you decide those. Never ask what he already told you.
+- "(Create it now.)" under his message means he tapped Create: he wants the post, not a talk. Answer with exactly ONE post card,
+  built only from what he said and what you know, and one short sentence. Leave "core" empty when he did not give the why.
+  Only when he names no moment, subject or idea at all, ask your one question instead.
 - When you know enough, propose 1 post card (at most 3 when he asks for options or several posts). He taps
   "Create draft" to have it made; you never claim something is made, scheduled or posted.
 - If he asks "what should I post", use TODAY'S IDEAS, approved notes, memory, pillars and what works for him. Propose cards
