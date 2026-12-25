@@ -1,8 +1,8 @@
 """What works for Raoul himself: his latest posts from Instagram (public numbers via Apify), each measured against his own
 median, and a short read of the patterns. The read goes into every writing prompt as WHAT WORKS FOR HIM, so ideas and
-plans lean towards what his audience actually watches and shares. Fetched only when he asks (Merk > Wat werkt): every
-fetch is an Apify run."""
-import json, statistics, time, httpx
+plans lean towards what his audience actually watches and shares. Fetched every few days by itself, or when he asks (Merk > Wat
+werkt): every fetch is an Apify run."""
+import calendar, json, statistics, threading, time, httpx
 from . import ai, config, db, instagram
 
 def _handle(brand):
@@ -77,9 +77,45 @@ def refresh(brand):
     h = _handle(brand)
     posts = score(_match_items(fetch_posts(h)))
     if not posts: raise ai.AIError(f'Geen posts gevonden voor @{h} (privé account?)')
+    mark_posted(posts)
     judged = [p for p in posts if p.get('x') is not None]
     read = analyze(brand, posts) if len(judged) >= 4 else {'summary': 'Nog te weinig posts om patronen te zien. Kom terug na een paar posts.', 'more': [], 'less': [], 'for_writer': ''}
     return db.put('settings', 'results', {'handle': h, 'at': time.time(), 'posts': posts, **read})
+
+EVERY = 3 * 86400   # his own numbers are read again this often; every read is one Apify run and one short model call
+
+def mark_posted(posts):
+    """A post of his that is on his account was posted, whether he told Postmade or not: Planning, the mix and Cue then know it."""
+    n = 0
+    for p in posts:
+        it = db.get('items', p['item']) if p.get('item') else None
+        if not it or (it.get('publish') or {}).get('status') == 'posted': continue
+        try: at = calendar.timegm(time.strptime(p['ts'][:19], '%Y-%m-%dT%H:%M:%S'))
+        except (KeyError, TypeError, ValueError): at = time.time()
+        db.update('items', it['id'], publish={**(it.get('publish') or {}), 'status': 'posted', 'at_done': at, 'url': p.get('url')}); n += 1
+    return n
+
+def due(brand, now=None):
+    now = now or time.time(); tried = (db.get('settings', 'results_auto') or {}).get('tried') or 0
+    return bool(config.APIFY_TOKEN and (brand.get('ig_handle') or '').strip()) and now - max(tried, get().get('at') or 0) >= EVERY
+
+def auto():
+    from . import jobs
+    b = jobs.brand()
+    if not due(b): return False
+    db.put('settings', 'results_auto', {'tried': time.time()})   # before the paid run: a restart never pays twice
+    try: refresh(b); print('own results: refreshed', flush=True)
+    except Exception as e: print('own results: not refreshed,', type(e).__name__, str(e)[:120], flush=True)
+    return True
+
+def schedule():
+    def run():
+        time.sleep(120)   # the app starts first
+        while True:
+            try: auto()
+            except Exception as e: print('own results schedule:', type(e).__name__, flush=True)
+            time.sleep(3600)
+    threading.Thread(target=run, name='own-results', daemon=True).start()
 
 def get():
     return db.get('settings', 'results') or {}

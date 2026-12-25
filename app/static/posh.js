@@ -36,7 +36,8 @@ function poshInit() {
   const home = $('.nav button[data-tab="make"]');
   home.dataset.tab = 'posh';
   home.onclick = () => { if (!$('#tab-posh').classList.contains('hidden')) poshReset(); tab('posh'); };   // tapped again inside a conversation: back to the start
-  $('#backPosh').classList.remove('hidden'); $('#backPosh').onclick = () => tab('posh');
+  $('#backPosh').classList.remove('hidden'); $('#backPosh').onclick = poshFromOptions;
+  $('#tab-make .top h1').textContent = 'Options'; $('#tab-make .home-sub').textContent = 'Choose the format, footage, sound and style yourself.';
   const t = $('#poshText');
   t.value = localStorage.poshDraft || '';
   t.oninput = () => { grow(t); try { localStorage.poshDraft = t.value; } catch (e) {} poshComposer(); };
@@ -45,17 +46,35 @@ function poshInit() {
   $('#poshSend').onclick = () => poshSend();
   $('#poshNew').onclick = () => poshReset(true);
   $('#poshBack').onclick = () => poshReset();
-  $$('#poshFmt button').forEach(b => b.onclick = () => $$('#poshFmt button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }));
-  $('#poshManual2').onclick = () => tab('make');
+  $$('#poshFmt button[data-v]').forEach(b => b.onclick = () => { const on = !b.classList.contains('on'); $$('#poshFmt button[data-v]').forEach(x => { x.classList.toggle('on', on && x === b); x.setAttribute('aria-pressed', String(on && x === b)); }); });   // none chosen: Cue decides
   $('#poshQuick').innerHTML = POSH_START.map((s, i) => `<button type="button" data-start="${i}" title="${esc(s.d)}">${esc(s.t)}</button>`).join('');
   $$('#poshQuick button').forEach(b => b.onclick = () => poshStart(POSH_START[b.dataset.start]));
   $('#poshHist').onclick = poshHistory;
-  $('#poshManual').onclick = () => tab('make');
+  $('#poshOpts').onclick = poshOptions;
+  $$('#tab-knowledge [data-tab="make"]').forEach(b => b.onclick = () => tab('posh'));
   POSH.rec = recorder($('#poshMic'), t, $('#recHintPosh'), {key: 'posh', persistText: false,
     onState: s => { $('#recHintPosh').classList.toggle('hidden', !(s.recording || s.busy || s.pending)); poshComposer(); }});
   tab('posh');
   poshLoad(true); poshKnows();
   if (typeof dailyInit === 'function') dailyInit(); else setTimeout(() => { if (typeof dailyInit === 'function') dailyInit(); }, 500);
+}
+
+/* the one door to every setting: what he already typed goes along, and comes back with him */
+function poshOptions() {
+  const said = $('#poshText').value.trim(), f = $('#poshFmt .on')?.dataset.v;
+  tab('make');
+  if (said) { $('#mkText').value = said; $('#mkText').dispatchEvent(new Event('input', {bubbles: true})); grow($('#mkText')); }
+  if (f) $(`#mkFmt button[data-v=${f}]`).click();
+}
+function poshFromOptions() {
+  const said = $('#mkText').value.trim();
+  tab('posh');
+  if (said && !(POSH.t?.messages || []).length) { const t = $('#poshText'); t.value = said; t.dispatchEvent(new Event('input', {bubbles: true})); }
+}
+/* another screen starts something here (Discover): always in a conversation of its own */
+function poshAsk(text) {
+  if (POSH.busy) return toast('Cue is still answering.');
+  poshReset(); tab('posh'); return poshSend(text);
 }
 
 function poshComposer() {
@@ -109,7 +128,7 @@ function poshSteps() {
   const busy = n(i => BUSY.includes(i.status)), made = n(i => ['reel', 'carousel'].includes(i.kind) && i.status === 'ready' && !['planned', 'posted'].includes(i.publish?.status));
   const go = f => () => { tab('content'); $(`#flt button[data-v=${f}]`).click(); };
   return [
-    ['Idea', (window.TODAY_IDEAS || []).length, 'for today', 'No ideas yet', () => tab('make')],
+    ['Idea', (window.TODAY_IDEAS || []).length, 'for today', 'No ideas yet', () => { scrollTo({top: 0, behavior: 'smooth'}); $('#poshText').focus({preventScroll: true}); }],
     ['Script', n(i => i.kind === 'concept'), 'worked out', 'No concepts yet', go('concept')],
     ['Footage', POSH.clips || 0, 'clips ready', 'Add your clips', () => tab('lib')],
     ['Edit', busy || made, busy ? 'in the works' : 'waiting for you', 'Nothing open', go('all')],
@@ -214,17 +233,10 @@ async function poshCancel() {
   poshRender();
 }
 
-/* a reel first gets its music: the same trending/viral sound picker as Create, then Cue makes it on that beat */
-function poshPickSound(cid, btn) {
-  const card = (POSH.t?.messages || []).flatMap(m => m.cards || []).find(c => c.id === cid);
-  const p = card?.payload || {};
-  if (p.format === 'carousel') return poshCreate(cid, btn);
-  openSounds({text: [p.hook, p.brief].filter(Boolean).join('\n'), effect: '', source: 'library'}, false, sound => poshCreate(cid, btn, sound));
-}
-
-async function poshCreate(cid, btn, sound) {
+/* one tap: Cue picks the clips and the sound. He swaps the sound on the finished reel */
+async function poshCreate(cid, btn) {
   btn.disabled = true; btn.textContent = 'Starting…'; haptic('medium');
-  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/cards/${cid}/create`, sound ? {sound} : {}); pim('done'); loadItems(); }
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/cards/${cid}/create`, {}); pim('done'); loadItems(); }
   catch (e) { toast(e.message); btn.disabled = false; btn.textContent = 'Try again'; }
   poshRender(); poshSchedule();
 }
@@ -323,15 +335,15 @@ function poshCard(c, old) {
   let foot;
   if (c.status === 'created' && it) {
     const st = it.hint || (p.mode === 'remake' && it.status === 'working' ? 'Making your reel…' : P_STATE[it.status] || it.status);
-    const sa = it.source_audio;
+    const sa = it.source_audio, snd = it.sound || c.sound;
     const label = sa ? (sa.state === 'pending' ? 'Finding original sound…' :
       sa.state === 'available' ? '♪ ' + (sa.music?.song || 'Original audio') + (sa.music?.artist ? ' · ' + sa.music.artist : '') :
       sa.state === 'off' ? 'No music' : 'Original audio unavailable · add in Instagram') :
-      (c.sound ? '♪ ' + (c.sound.song || 'Original audio') + (c.sound.artist ? ' · ' + c.sound.artist : '') : p.format === 'reel' ? 'No music' : '');
+      snd ? '♪ ' + (snd.song || 'Original audio') + (snd.artist ? ' · ' + snd.artist : '') : p.format !== 'reel' ? '' : it.sound_auto && BUSY.includes(it.status) ? '♪ Cue picks a sound' : 'No music';
     foot = (label ? `<p class="pc-auto">${esc(label)}</p>` : '') + `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : cueAvatar(it.status === 'error' ? 'error' : it.status === 'ready' ? 'done' : BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
     if (sa?.retry) foot += `<button class="btn small ghost" type="button" data-remake-sound="${esc(it.id)}">Retry original sound</button>`;
   } else if (c.status === 'created') foot = '<p class="hint">This post was deleted.</p>';
-  else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button" ${(c.coverage || []).some(s => !s.ready) ? 'disabled' : ''}>${p.format === 'carousel' ? 'Create draft' : 'Choose sound & create'}</button>`;
+  else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button" ${(c.coverage || []).some(s => !s.ready) ? 'disabled' : ''}>Make this ${p.format === 'carousel' ? 'carousel' : 'reel'}</button>`;
   if (p.mode === 'remake') return `<article class="posh-card">
     <div class="pc-top"><span class="pc-kind">Reel remake</span><span class="pc-pill">Your footage</span></div>
     ${foot}
@@ -340,9 +352,11 @@ function poshCard(c, old) {
     <div class="pc-top"><span class="pc-kind">${p.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${p.pillar ? `<span class="pc-pill">${esc(p.pillar)}</span>` : ''}</div>
     <h3>${esc(p.title)}</h3>
     ${p.hook ? `<p class="pc-hook">${lime(p.hook)}</p>` : ''}
+    ${p.core ? `<p class="pc-why"><b>About:</b> ${esc(p.core)}</p>` : ''}
     ${p.why ? `<p class="pc-why">${esc(p.why)}</p>` : ''}
+    ${p.trend ? `<a class="pc-trend" href="${esc(p.trend.url || '')}" target="_blank" rel="noopener"><b>Format from @${esc(p.trend.owner)} ↗</b>${p.trend.note ? esc(p.trend.note) : ''}</a>` : ''}
     ${p.slide_outline?.length ? `<details class="posh-old"><summary>${p.slide_outline.length} slides · View outline</summary><ol>${p.slide_outline.map(s => `<li>${esc(s)}</li>`).join('')}</ol></details>` : ''}
-    ${clips ? `<div class="pc-clips" aria-label="${(c.clips || []).length} clips">${clips}</div>` : p.format === 'reel' ? '<p class="pc-auto">Clips: Cue picks from your library</p>' : ''}
+    ${clips ? `<div class="pc-clips" aria-label="${(c.clips || []).length} clips">${clips}</div>` : p.format === 'reel' ? '<p class="pc-auto">Cue picks the clips and the sound</p>' : ''}
     ${poshShots(c)}
     ${foot}
   </article>`;
@@ -364,7 +378,7 @@ function poshRender(scroll) {
       + (!POSH.busy && POSH.t?.pending && !POSH.t?.reference_processing ? `<div class="pm-err"><p class="cue-error-line">${cueAvatar('error')}<span>${esc(POSH.err || 'Cue did not answer this one.')}</span></p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
       + (POSH.t?.usage?.estimated_model_usd ? `<p class="pm-cost">This conversation ≈ $${POSH.t.usage.estimated_model_usd.toFixed(2)} in AI</p>` : '');
   }
-  log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshPickSound(b.dataset.create, b));
+  log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshCreate(b.dataset.create, b));
   log.querySelectorAll('[data-project-save]').forEach(b => b.onclick = () => poshSaveProject(b));
   log.querySelectorAll('[data-knowledge]').forEach(b => b.onclick = () => tab('knowledge'));
   log.querySelectorAll('[data-shot-card]').forEach(b => b.onclick = () => poshShotPicker(b.dataset.shotCard, Number(b.dataset.shotIndex)));

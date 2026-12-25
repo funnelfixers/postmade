@@ -42,6 +42,16 @@ def _claude(system, parts, max_tokens=6000, model=None):
     return txt, j.get('stop_reason')
 
 def _parse(txt):
+    """The JSON object in an answer. Sometimes the model corrects itself and writes a second, complete object after the first
+    ("Correction: ... here is the final answer"): then the last one with the same fields counts. That used to cost a whole new call."""
+    try:
+        at = txt.index('{'); first, end = json.JSONDecoder().raw_decode(txt, at); best = first
+        while (at := txt.find('{', end)) >= 0:
+            try: nxt, end = json.JSONDecoder().raw_decode(txt, at)
+            except json.JSONDecodeError: break
+            if set(nxt) >= set(first): best = nxt
+        return best
+    except (ValueError, json.JSONDecodeError): pass
     m = re.search(r'\{.*\}', txt, re.S)
     if not m: raise ValueError('no JSON')
     s = m.group(0)
@@ -49,14 +59,16 @@ def _parse(txt):
     except json.JSONDecodeError:
         return json.loads(re.sub(r',\s*([}\]])', r'\1', s))   # trailing commas
 
-def claude_json(system, parts, tries=3, max_tokens=6000, temperature=None, model=None):
+def claude_json(system, parts, tries=3, max_tokens=6000, temperature=None, model=None, prose=None):
     """One JSON object from Claude. An empty or broken answer (it happens now and then, e.g. a stray quote inside a text
-    line) is asked again, up to `tries` times, instead of failing the whole item."""
+    line) is asked again, up to `tries` times, instead of failing the whole item.
+    prose: in a conversation a plain sentence is a fine answer too; it comes back as {prose: the text}."""
     sysj = system + '\n\nAnswer with ONE JSON object only. No markdown fences, no commentary. Escape double quotes inside strings.'
     err = None
     for i in range(tries):
         txt, stop = _claude(sysj, parts, max_tokens, model)
         if stop == 'max_tokens': max_tokens *= 2   # cut off: more room next time
+        if prose and '{' not in txt and txt.strip() and stop != 'max_tokens': return {prose: txt.strip()}
         try: return _parse(txt)
         except (ValueError, json.JSONDecodeError) as e:
             err = e; pos = getattr(e, 'pos', None)
