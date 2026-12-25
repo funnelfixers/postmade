@@ -1443,12 +1443,12 @@ def _posh_answer(tid):
     try: return posh_ai.reply(jobs.brand(), tid)
     finally: studio.local.item = None
 
-def _posh_reference_worker(tid, turn_id, url, remake=None):
+def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
     """remake: what Cue answers when he asked to remake this post; a reel then goes straight to the maker."""
     # A slow Instagram fetch/vision call must not hold an HTTP connection open.
     def start(link):
-        card, item = posh_remake.draft(tid, link)
-        return {'text': remake, 'cards': [card], 'item': item}
+        card, item = posh_remake.draft(tid, link, wish)
+        return {'text': remake or posh_remake.STARTED, 'cards': [card], 'item': item}
     with _posh_reference_slots:
         studio.local.item = 'posh:' + tid
         try:
@@ -1463,7 +1463,8 @@ def _posh_reference_worker(tid, turn_id, url, remake=None):
                 wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
                 evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
                 print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
-                if remake and evidence.get('kind') == 'reel': r = start(link)   # a video behind a /p/ link
+                copy = wants_copy and evidence.get('text_local')   # only the maker can place words the AI will not repeat
+                if (remake or copy) and evidence.get('kind') == 'reel': r = start(link or evidence.get('url') or url)   # a video behind a /p/ link
                 else: r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
         except Exception as e:
             print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}' +
@@ -1514,7 +1515,7 @@ async def posh_turn(tid: str, req: Request):
                 if target and target.get('url'):
                     _posh_reference_active[tid] = user['turn_id']
                     try:
-                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url'], r and r.get('text')), daemon=True).start()
+                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url'], r and r.get('text'), (r or {}).get('request') or ''), daemon=True).start()
                     except Exception:
                         _posh_reference_active.pop(tid, None)
                         raise
@@ -1525,7 +1526,7 @@ async def posh_turn(tid: str, req: Request):
                     try: r = await asyncio.to_thread(_posh_answer, tid)
                     except ai.AIError as e: raise HTTPException(502, str(e))
             elif r.get('url'):
-                card, item = posh_remake.draft(tid, r['url'])
+                card, item = posh_remake.draft(tid, r['url'], r.get('request') or '')
                 r['cards'] = [card]
             posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_item=item)
             if item:

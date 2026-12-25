@@ -5,6 +5,9 @@ from . import config, studio
 class AIError(Exception):
     pass
 
+class AIBlocked(AIError):
+    """The answer itself was refused (e.g. copying out a known quote or lyric). The same question gets the same refusal."""
+
 def _img_block(path_or_bytes, media='image/jpeg'):
     b = path_or_bytes if isinstance(path_or_bytes, bytes) else open(path_or_bytes, 'rb').read()
     return {'type': 'image', 'source': {'type': 'base64', 'media_type': media, 'data': base64.b64encode(b).decode()}}
@@ -26,7 +29,7 @@ def _post(body):
             why = f'Claude API {r.status_code}: {r.text[:400]}'; again = r.status_code in RETRY_STATUS
         again = again and wait is not None
         print(f'claude: {why}' + (f'; trying again in {wait}s' if again else ''), flush=True)
-        if not again: raise AIError(why)
+        if not again: raise (AIBlocked if 'content filtering' in why else AIError)(why)
         time.sleep(wait)
 
 THINK_ROOM = 16000   # the model thinks before it answers, and its thinking counts against max_tokens

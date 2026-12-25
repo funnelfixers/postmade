@@ -1,6 +1,6 @@
 """All the thinking: clip analysis, reference analysis, concepts, plans, revisions."""
 import json, os
-from . import ai, config, copycheck, db, knowledge, media, memory, results, voice
+from . import ai, config, copycheck, db, knowledge, media, memory, results, voice, screentext
 from .engine import look
 from . import brand_dna, strategy, footage, reel_style, story
 
@@ -209,17 +209,34 @@ def analyze_reference(ref, folder):
             fc = ex.submit(media.cuts, v)
             sp = os.path.join(folder, 'sheet.jpg'); media.sheet(v, sp, times=times, cols=6, w=200, h=356)
             cuts = fc.result()
-        res = ai.claude_json('You reverse-engineer Instagram reels precisely so they can be remade shot for shot.', [
+        ask = lambda read, lines, extra='': ai.claude_json('You reverse-engineer Instagram reels precisely so they can be remade shot for shot.', [
             f'Reel duration {d:.2f}s. Measured hard cuts at (s): {cuts}. Original caption: {ref.get("caption", "")[:500]}',
             ('image', sp),
-            'Read ALL on-screen text exactly. Return {"summary": what the reel is and why it works, "hook": the first-second hook, '
-            '"text_blocks": [{"t0","t1","lines": [exact text as shown, one entry per row on screen], "position": "center|upper|lower", "size": "small|medium|large", "case": "lower|sentence|upper", '
+            read + ' Return {"summary": what the reel is and why it works, "hook": the first-second hook, '
+            '"text_blocks": [{"t0","t1",' + lines + ', "position": "center|upper|lower", "size": "small|medium|large", "case": "lower|sentence|upper", '
             '"y": vertical centre of the text block as a fraction of the frame height (0 top, 1 bottom), '
             '"line_h": height of one text line as a fraction of the frame height (baseline to baseline; for one line: top of capitals to bottom of descenders, times 1.3), '
             '"line_hs": [the same height measured for EACH row in lines, one number per row: rows in a bigger font get a bigger number, so a big word stays big]}], '
             '"text_constant": true if one text block stays the whole reel, '
             '"shots": [{"t0","t1","what": short description of the shot}] using the measured cuts, '
-            '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}'], max_tokens=3000, temperature=0.1)
+            '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}' + extra], max_tokens=3000, temperature=0.1)
+        try: res = ask('Read ALL on-screen text exactly.', '"lines": [exact text as shown, one entry per row on screen]')
+        except ai.AIBlocked:
+            # The words on screen are a known quote the AI will not copy out (2026-12-25, reel Dfpxud1KW3t). It then only
+            # describes the form; the words are read from the picture itself, because a remake keeps them (Raoul 2026-12-25).
+            print(f'reference text not copied by the AI, reading it from the picture ({ref.get("url", "")})', flush=True)
+            try: res = ask('Do NOT transcribe, quote or translate any on-screen text or the caption; only describe the form of the text.',
+                           '"rows": number of rows on screen, "words": number of words, "role": what this text does (setup, turn, payoff, ...)',
+                           ' Describe summary and hook in your own words, without quoting.')
+            except ai.AIBlocked: res = {'summary': '', 'hook': '', 'text_blocks': [], 'shots': []}
+            try: read = screentext.read(v, res.get('text_blocks'))
+            except Exception as e: print(f'on-screen text not read: {type(e).__name__}: {str(e)[:200]}', flush=True); read = []
+            if read: res['text_blocks'] = read; res['text_local'] = True
+            else:
+                for x in res.get('text_blocks') or []:
+                    if isinstance(x, dict): x.pop('lines', None)
+                res['text_withheld'] = True
+            print(f'on-screen text read from the picture: {len(read)} blocks', flush=True)
         res['duration'] = round(d, 3); res['cuts'] = cuts; res['cuts_v'] = media.CUTS_V; res['fps'] = round(media.video_fps(v), 3)
     else:
         parts = [f'{"Single image post" if ref["kind"] == "photo" else "Carousel"} with {len(ref["slides"])} slides. Original caption: {ref.get("caption", "")[:600]}']
@@ -243,9 +260,20 @@ def concept(brand, text):
         '"idea": 2-3 sentences, "texts": [on-screen lines in order, with one *lime* span each], "shots": [what footage to use or shoot], '
         '"caption": full caption, "hashtags": ["#.."], "missing": what he still needs to shoot or tell, or ""}', strategy.label_instruction(brand)], temperature=0.7)
 
+TEXT_UNREADABLE = 'The on-screen text of this example could not be read'
+
+def without_words(a):
+    """An analysis whose words the AI must not repeat: every text block with its number of rows and words instead."""
+    out = []
+    for b in a.get('text_blocks') or []:
+        lines = b.get('lines') or []
+        out.append({k: v for k, v in b.items() if k != 'lines'} | {'rows': len(lines), 'words': sum(len(str(l).split()) for l in lines)})
+    return dict(a, text_blocks=out)
+
 def _ref_text(ref):
     if not ref: return 'No example post. Choose structure yourself following the brand formats.'
     a = ref.get('analysis', {})
+    if a.get('text_local'): a = without_words(a)
     return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
 
 def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None, footage_ids=None, reel_options=None):
@@ -257,9 +285,19 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
     if kind == 'reel':
         lib.sort(key=lambda c: freshness_key(c) + (c['id'],))
     lib_txt = json.dumps(lib, ensure_ascii=False)
+    an = (ref or {}).get('analysis') or {}
+    own_text = ''
+    if exact and an.get('text_local'):
+        own_text = ('THE APP ITSELF FILLS IN THE EXAMPLE\'S OWN WORDS afterwards. In "lines" write only the placeholder "…" for every row (as many as "rows"), one block per text_block at the same times. '
+                    'Do not guess or quote the words. ONLY if the request asks for other on-screen text: write that text instead of placeholders. ')
+    elif exact and an.get('text_withheld'):
+        if not (request or '').strip(): raise ai.AIError(TEXT_UNREADABLE)   # never other words than the example's unless he asks
+        own_text = 'The example\'s words are not available: use the on-screen text the request gives, in the form of the example (blocks, rows, case). If the request gives no such text, write only "…" in every row. '
     mode = ('EXACT REMAKE: copy the example exactly in form: same number of blocks/slides, same timing, same layout (a photo collage stays a collage '
             'with the same number of tiles, columns and rows), same text position, size, line breaks and case. '
-            'KEEP THE EXAMPLE\'S ON-SCREEN TEXT WORD FOR WORD (same language) and the same rows: every entry in "lines" is one row of the original, so rows in a different size stay their own row. '
+            + own_text +
+            ('' if own_text else 'KEEP THE EXAMPLE\'S ON-SCREEN TEXT WORD FOR WORD (same language) and the same rows: every entry in "lines" is one row of the original, so rows in a different size stay their own row. ')
+            +
             'Mark the most important word (or two) of every block/slide with one *lime* span (his accent colour; if the original colours a word, that word), max one span per block. '
             'unless the request asks for other text: then write that text in Raoul\'s voice, same length and line breaks. '
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
