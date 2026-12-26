@@ -93,6 +93,22 @@ def video_info(src):
         return {**s, 'format_bit_rate': f.get('bit_rate'), 'size': f.get('size')}
     except Exception: return {}
 
+def filmed_at(src, now=None):
+    """When a video was filmed (epoch seconds), from what the camera wrote in the file, or None. Apple's own date comes first: it
+    is the moment of filming, while creation_time can be the moment the phone exported the file."""
+    import datetime, time
+    r = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format_tags:stream_tags=creation_time', '-of', 'json', src], capture_output=True, text=True)
+    try: j = json.loads(r.stdout)
+    except ValueError: return None
+    tags = (j.get('format') or {}).get('tags') or {}
+    found = [tags.get('com.apple.quicktime.creationdate'), tags.get('creation_time')] + [(s.get('tags') or {}).get('creation_time') for s in j.get('streams') or []]
+    for v in found:
+        try: d = datetime.datetime.fromisoformat(re.sub(r'([+-]\d\d)(\d\d)$', r'\1:\2', str(v).replace('Z', '+00:00')))
+        except ValueError: continue
+        ts = (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).timestamp()
+        if 1262304000 < ts < (now or time.time()) + 86400: return ts   # an unset camera clock says 1904 or 1970
+    return None
+
 def frame_jpg(src, t, dst, w=360, h=640):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(max(0, t)), '-i', src, '-frames:v', '1', '-vf',
                     f'scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}', dst])
