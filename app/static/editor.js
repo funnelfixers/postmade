@@ -22,6 +22,10 @@ const IC = {
   fish: '<circle cx="12" cy="12" r="8.5"/><path d="M8 9.5c2.5-1.3 5.5-1.3 8 0M8 14.5c2.5 1.3 5.5 1.3 8 0M9.5 8c-.9 2.6-.9 5.4 0 8M14.5 8c.9 2.6.9 5.4 0 8"/>',
   moment: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2M4.5 4.5l-2 2M19.5 4.5l2 2"/>',
   frame: '<path d="M7 3v14h14"/><path d="M3 7h14v14"/>',
+  sound: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  beat: '<path d="M3 12h3l2-6 4 13 3-10 2 3h4"/>', cut: '<path d="M12 6v12"/>',
+  trans: '<path d="M4 6v12l8-6zM20 6v12l-8-6z"/>', motion: '<rect x="7.5" y="7.5" width="9" height="9" rx="1.5"/><path d="M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4"/>',
+  style: '<path d="M4 18L9 5l5 13M5.7 14h6.6"/><circle cx="18.5" cy="15.500" r="2.800"/>', anim: '<path d="M10 5h10M7 12h13M10 19h10M3 5h2.500M3 12h.5M3 19h2.500"/>',
   adjust: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'
 };
 const svg = p => `<svg viewBox="0 0 24 24">${p}</svg>`;
@@ -70,6 +74,7 @@ function applyLook(v, k) {
   const w = a.w || 0;
   v.style.filter = `${ED.it?.plan?.reel_style?.grade==='original'?'':(clipOf(s)?.graded || clipOf(s)?.edit ? GRADED_F : BASE_F)} brightness(${1 + (a.b || 0) * 0.25 * ADJ_R}) contrast(${1 + (a.c || 0) * 0.35 * ADJ_R}) saturate(${1 + (a.s || 0) * 0.7 * ADJ_R})` +
     (w > 0 ? ` sepia(${w * 0.35 * ADJ_R})` : w < 0 ? ` hue-rotate(${-w * 12 * ADJ_R}deg) saturate(${1 + w * 0.2 * ADJ_R})` : '');
+  v._tf = v.style.transform; v._fl = v.style.filter; v._live = null; liveLook();
   if (v.classList.contains('on')) {
     const bg = $('#edBg'), c = clipOf(s);
     bg.classList.toggle('on', fit === 'fit'); bg.style.backgroundImage = fit === 'fit' && c?.thumb ? `url('${c.thumb}')` : '';
@@ -77,7 +82,7 @@ function applyLook(v, k) {
 }
 const snap = () => JSON.stringify({shots: ED.shots, blocks: ED.blocks, size: ED.size});
 function restore(h) { const o = JSON.parse(h); ED.shots = o.shots; ED.blocks = o.blocks; ED.size = o.size; }
-function edPush() { ED.hist.push(snap()); if (ED.hist.length > 80) ED.hist.shift(); ED.fut = []; ED.dirty = true; undoState(); }
+function edPush() { ED.hist.push(snap()); if (ED.hist.length > 80) ED.hist.shift(); ED.fut = []; ED.dirty = true; undoState(); draftSoon(); }
 function edUndo() { const h = ED.hist.pop(); if (!h) return; ED.fut.push(snap()); restore(h); afterHistory(); }
 function edRedo() { const h = ED.fut.pop(); if (!h) return; ED.hist.push(snap()); restore(h); afterHistory(); }
 function afterHistory() { ED.sel = null; undoState(); closePanel(); redraw(); edSeek(Math.min(ED.T, ED.dur)); }
@@ -103,8 +108,8 @@ async function openEditor(it) {
   const p = it.plan, raw = [...(p.shots || [])].sort((a, b) => a.t0 - b.t0), dur = +p.dur;
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: ((i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)) || minShot(),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
-                                 fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
-  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], x: b.x ?? null, y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, role: b.role ?? null, layers: layerCopy(b.layers)}));
+                                 fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null, tr: s.tr ?? null}));
+  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], x: b.x ?? null, y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, role: b.role ?? null, col: b.col ?? null, bg: b.bg ?? null, anim: b.anim ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
   $('#edFrame').dataset.reelFont = p.caption_style==='cinematic-bold'?'brand':(p.reel_style?.font==='soft-bold'?'blur-medium':(p.reel_style?.font || 'brand'));
   reelFace($('#edFrame').dataset.reelFont);
@@ -114,7 +119,7 @@ async function openEditor(it) {
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
   const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
   $('#edMusicName').textContent = it.sound ? soundName(it.sound) : it.ref?.music ? soundName(it.ref.music) : it.ref?.kind === 'reel' && it.media?.audio ? 'Example sound' : 'Sound';
-  ED.loading = false; undoState(); redraw(); edSeek(0); warmCopies();
+  ED.loading = false; draftRestore(ED); undoState(); redraw(); edSeek(0); warmCopies(); loadWave(it);
 }
 /* Another sound: the reel is cut again on its beat (server side) and rendered. Unsaved edits are saved first, so they stay. */
 function edMusic() {
@@ -123,10 +128,7 @@ function edMusic() {
   openSounds({text, effect: '', source: 'library'}, false, async sound => {
     edPause(); ED.saving = true; undoState();
     try {
-      if (ED.dirty) await put(`/api/items/${it.id}/timeline`, {timing_v: 2, render: false, text_size: ED.size,
-        shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
-                                    fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, role: b.role, layers: layersOut(b.layers)}))});
+      if (ED.dirty) await put(`/api/items/${it.id}/timeline`, timelineOut(false));
       await put(`/api/items/${it.id}/sound`, {sound});
       ED.dirty = false; closeEditor(true);
       toast(!sound ? 'Rendering without music…' : p.template === 'talkinghead' || p.narration ? `Adding ${soundName(sound)} under your voice…` : `Cutting your reel on the beat of ${soundName(sound)}…`); refreshOpen(true);
@@ -151,19 +153,22 @@ async function warmCopies() {   // make sure every clip of this reel has its edi
 function closeEditor(force) {
   if (!force && ED.saving) return;
   if (!force && ED.dirty && !confirm('Discard your changes?')) return;
+  draftDrop(ED); $('#editor').classList.remove('full'); ED.wave = null;
   edPause(); $('#editor').classList.add('hidden'); document.body.classList.remove('editing'); ED.loading = false; ED.openToken++;
   ['#edA', '#edB', '#edAudio'].forEach(s => { const v = $(s); v.pause(); v.removeAttribute('src'); v.dataset.url = ''; v.load(); });
 }
+const timelineOut = render => ({timing_v: 2, render, text_size: ED.size,
+  shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
+                              fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj, tr: s.tr})),
+  blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, role: b.role,
+                                col: b.col, bg: b.bg, anim: b.anim, layers: layersOut(b.layers)}))});
 async function saveEditor() {
   if (ED.loading || ED.saving || !ED.dirty) return;
   const bad = ED.shots.findIndex(s => !clipOf(s));
   if (bad >= 0) { select('shot', bad); return toast(`Clip ${bad + 1} is no longer in your library. Replace it.`); }
   edPause(); ED.saving = true; undoState();
   try {
-    await put(`/api/items/${ED.it.id}/timeline`, {timing_v: 2, render: true, text_size: ED.size,
-      shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
-                                  fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, role: b.role, layers: layersOut(b.layers)}))});
+    await put(`/api/items/${ED.it.id}/timeline`, timelineOut(true));
     ED.dirty = false; closeEditor(true); toast('Saving and rendering…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   ED.saving = false; undoState();
@@ -219,15 +224,23 @@ const rowsHtml = (b, first) => { const ls = rowSc(b), hd = headRows(b, first); r
    A layer is {lines, x, y, size?, w?, fx?}: x/y = its centre as a share of the frame, w = wrap width (share of the width).
    The render draws it with the same layout (render.free_text), so where it sits here is where it sits in the post. */
 const layerCopy = ls => (ls || []).map(t => ({...t, lines: [...(t.lines || [])]}));
-const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null, role: t.role || null}));
+const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null, role: t.role || null, col: t.col || null, bg: t.bg || null, anim: t.anim || null}));
 /* fisheye is a look for ONE text on the image (Raoul, 2026-12-14): only on the main text, and only while there are no extra texts */
 const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim()));
 /* the words as HTML; with an effect (fisheye) the server's exact render of them lies on top of the invisible words (render.text_png) */
 function textInner(b, size, sc, w, first) {
   const soft = !!window.TYPOGRAPHY;
-  if (!b.fx && !soft) return rowsHtml(b, first);
-  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), head: headRows(b, first), reel_font: $('#editor').classList.contains('hidden') ? null : $('#edFrame').dataset.reelFont, caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
-  return `<div class="fxw">${rowsHtml(b, first)}</div><img class="fx" src="/api/textfx.png?v=${window.TYPOGRAPHY_VERSION||'roles-1'}&t=${q}" style="width:${1080 * sc}px" alt="">`;
+  if (!b.fx && !soft && !b.col && !b.bg && !b.anim) return rowsHtml(b, first);
+  const img = (n, x = '') => `<img class="fx" ${x} src="${textUrl(b, size, w, first, n)}" style="width:${1080 * sc}px" alt="">`;
+  const n = b.anim === 'words' ? wordsOf(b) : 0;   // one picture per word that joins, stacked; the last one is the whole text
+  return `<div class="an ${n || b.col || b.bg ? 'inv' : ''}" data-a="${b.anim || ''}">${`<div class="fxw">${rowsHtml(b, first)}</div>`}${Array.from({length: Math.max(0, n - 1)}, (_, i) => img(i + 1, `data-w="${i + 1}" hidden`)).join('')}${img(null, 'data-w="0"')}</div>`;
+}
+const wordsOf = b => { const n = plain(b.lines.join(' ')).split(/\s+/).filter(Boolean).length; return n <= 24 ? n : 0; };
+function textUrl(b, size, w, first, words) {
+  const reel = !$('#editor').classList.contains('hidden');
+  const o = {lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), head: headRows(b, first), reel_font: reel ? $('#edFrame').dataset.reelFont : null, caption_style: reel ? ED.it?.plan?.caption_style : null};
+  if (b.col) o.col = b.col; if (b.bg) o.bg = b.bg; if (words != null) o.words = words;
+  return `/api/textfx.png?v=${window.TYPOGRAPHY_VERSION || 'roles-1'}&t=${encodeURIComponent(JSON.stringify(o))}`;
 }
 function layerHtml(t, attrs, sc, size, sel, first) {
   const sz = t.size || size, w = t.w || 0.8;
@@ -358,7 +371,7 @@ function drawText(T = ED.T, force) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
   const bold = ED.it?.plan?.caption_style === 'cinematic-bold';
   // only rebuild when what is on screen changes: rebuilding the text (shadow, balanced lines, serif) on every frame made playback stutter
-  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.x, b.y, b.size, b.ls, b.fx, b.role, b.layers, bold ? boldCount(b,T) : null] : 0)]);
+  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.x, b.y, b.size, b.ls, b.fx, b.role, b.col, b.bg, b.anim, b.layers, bold ? boldCount(b,T) : null] : 0)]);
   if (!force && key === ED.textKey) return; ED.textKey = key;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
     if (!(T >= b.t0 && T < b.t1)) return '';
@@ -372,7 +385,7 @@ function drawText(T = ED.T, force) {
 function edSeek(T, fromScroll) {
   ED.T = clamp(T, 0, Math.max(0, ED.dur - 0.01));
   if (ED.shots.length) { const k = shotAt(ED.T), v = front(k, ED.T); if (!ED.playing) loadInto(v, k, srcTime(k, ED.T)); }
-  drawText(); edClock();
+  if (!ED.playing) underlay(); liveLook(); drawText(); edClock();
   if (!fromScroll) setScroll(ED.T);
 }
 function setScroll(T) { const tl = $('#edTl'); tl.scrollLeft = T * ED.PX; ED.prog = tl.scrollLeft; }
@@ -380,15 +393,15 @@ function edClock() { const a = n1(ED.T), b = n1(ED.dur); if (a !== ED.clockA) $(
 function edPlay() {
   if (!ED.shots.length) return;
   if (ED.T >= ED.dur - 0.05) edSeek(0);
-  ED.playing = true; $('#editor').classList.add('playing');
+  ED.playing = true; $('#editor').classList.add('playing'); warmText();
   const k = shotAt(ED.T), v = front(k, ED.T); loadInto(v, k, srcTime(k, ED.T)); playShot(v, k, ED.T);
-  ED.playK = k; ED.seekAt = 0; preloadNext(k);
+  ED.playK = k; ED.seekAt = 0; nextAfterTr(k, ED.T);
   const au = $('#edAudio'); if (au.getAttribute('src') && !au.muted) { au.currentTime = ED.T; au.play().catch(() => {}); }
   ED.t0 = performance.now() - ED.T * 1000; ED.last = performance.now(); cancelAnimationFrame(ED.raf); ED.raf = requestAnimationFrame(edTick);
 }
 function edPause() {
   ED.playing = false; $('#editor').classList.remove('playing'); cancelAnimationFrame(ED.raf);
-  VIDS().forEach(v => v.pause()); $('#edAudio').pause();
+  VIDS().forEach(v => v.pause()); $('#edAudio').pause(); ED.stopAt = null; animText();
 }
 const togglePlay = () => ED.playing ? edPause() : edPlay();
 function preloadNext(k) {
@@ -414,11 +427,13 @@ function edTick(now) {
   if (auOn) { T = au.currentTime; ED.t0 = now - T * 1000; }
   else if (waiting) { T = ED.T; ED.t0 = now - T * 1000; }
   else T = (now - ED.t0) / 1000;
+  if (ED.stopAt != null && T >= ED.stopAt) { edPause(); return edSeek(T); }   // a short look at one change (playSpan)
   if (T >= ED.dur - 0.005) { T = 0; ED.t0 = now; if (au.getAttribute('src')) au.currentTime = 0; }   // loop, like Instagram
   ED.T = T; const k = shotAt(T);
   if (k !== ED.playK) {   // a cut: the next shot is already waiting (preloadNext) in the hidden element, so only seek if it is clearly off
-    const v = front(k, T); loadInto(v, k, srcTime(k, T), 0.2); playShot(v, k, T); ED.playK = k; ED.seekAt = now; preloadNext(k);
+    const v = front(k, T); loadInto(v, k, srcTime(k, T), 0.2); playShot(v, k, T); ED.playK = k; ED.seekAt = now; nextAfterTr(k, T);
   }
+  if (ED.preAt != null && T >= ED.preAt) { ED.preAt = null; preloadNext(k); }
   const v = VIDS().find(x => x.classList.contains('on'));
   if (v && clipOf(ED.shots[k])?.kind !== 'photo') {
     setRate(v, rateAt(k, T));
@@ -427,7 +442,7 @@ function edTick(now) {
     if (!v.seeking && v.readyState > 2 && now - (ED.seekAt || 0) > 1000 && Math.abs(v.currentTime - srcTime(k, T)) > 0.35) { v.currentTime = srcTime(k, T); ED.seekAt = now; }
   }
   if (!auOn && au.getAttribute('src') && !au.muted && !au.paused && !au.seeking && Math.abs(au.currentTime - T) > 0.4) au.currentTime = T;
-  drawText(); edClock(); setScroll(T);
+  liveLook(T); drawText(); animText(T); edClock(); setScroll(T);
   ED.raf = requestAnimationFrame(edTick);
 }
 
@@ -440,9 +455,10 @@ function drawTimeline() {
     return `<div class="ed-shot ${sel ? 'sel' : ''} ${gone ? 'gone' : ''}" data-s="${i}"><div class="fs"></div>
       <i>${n1(s.len)}${avgSpeed(s) !== 1 ? ' · ' + (Array.isArray(spd(s)) ? 'ramp' : n1(spd(s)).replace('.0', '') + 'x') : ''}</i>
       ${sel ? '<span class="h l" data-h="l"></span><span class="h r" data-h="r"></span>' : ''}</div>`;
-  }).join('') + `<button class="ed-plus" id="edPlus" aria-label="Clip toevoegen">${svg(IC.plus)}</button>`;
+  }).join('') + ED.shots.map((s, i) => i ? `<button class="ed-cut ${s.tr ? 'on' : ''}" data-c="${i}" aria-label="Transition before clip ${i + 1}">${svg(s.tr ? IC.trans : IC.cut)}</button>` : '').join('')
+    + `<button class="ed-plus" id="edPlus" aria-label="Add clip">${svg(IC.plus)}</button>`;
   $('#edBlocks').innerHTML = ED.blocks.map((b, i) => `<div class="ed-bar ${isSel('block', i) || (ED.sel?.type === 'layer' && ED.sel.i === i) ? 'sel' : ''}" data-b="${i}"><span>${esc(plain(b.lines.find(l => l.trim()) || ''))}${b.layers?.length ? ` <b>+${b.layers.length}</b>` : ''}</span>
-      ${isSel('block', i) ? '<span class="h l" data-h="l"></span><span class="h r" data-h="r"></span>' : ''}</div>`).join('');
+      ${isSel('block', i) ? '<span class="h l" data-h="l"></span><span class="h r" data-h="r"></span>' : ''}</div>`).join('') || `<button class="ed-addt" id="edAddT">${svg(IC.plus)} Add text</button>`;
   posTimeline(); bindTimeline();
 }
 function posTimeline() {   // positions only, so elements (and a running drag) survive
@@ -457,6 +473,11 @@ function posTimeline() {   // positions only, so elements (and a running drag) s
       fs.style.backgroundImage = `url('${c.strip}')`; fs.style.backgroundSize = `${n / STRIP_FPS * P / a}px 100%`; fs.style.backgroundPosition = `${-s.start * P / a}px 0`;
     } else if (c?.thumb) fs.style.backgroundImage = `url('${c.thumb}')`;
   });
+  $$('#edShots .ed-cut').forEach(el => {   // the button on a cut: tap it for a transition. Hidden where there is no room for it
+    const i = +el.dataset.c, a = ED.shots[i - 1], b = ED.shots[i], near = ED.sel?.type === 'shot' && (ED.sel.i === i || ED.sel.i === i - 1);
+    el.style.left = b.t0 * P + 'px'; el.hidden = near || Math.min(a.len, b.len) * P < 34;
+  });
+  drawWave();
   $('#edPlus').style.left = w + 10 + 'px';
   $$('#edBlocks .ed-bar').forEach(el => { const b = ED.blocks[+el.dataset.b]; el.style.left = b.t0 * P + 'px'; el.style.width = Math.max(0.2, b.t1 - b.t0) * P + 'px'; });
   $('#edShots').style.width = $('#edBlocks').style.width = $('#edRuler').style.width = w + 70 + 'px';
@@ -466,6 +487,8 @@ function posTimeline() {   // positions only, so elements (and a running drag) s
 }
 function bindTimeline() {
   $('#edPlus').onclick = e => { e.stopPropagation(); addClip(); };
+  if ($('#edAddT')) $('#edAddT').onclick = e => { e.stopPropagation(); openTextEd(null); };
+  $$('#edShots .ed-cut').forEach(el => el.onclick = e => { e.stopPropagation(); if (ED.justDragged) return; const i = +el.dataset.c; select('shot', i); transPanel(i); });
   $$('#edShots .ed-shot').forEach(el => {
     const i = +el.dataset.s;
     el.addEventListener('click', e => { if (ED.justDragged || e.target.closest('.h')) return; e.stopPropagation(); isSel('shot', i) ? select(null) : select('shot', i); });
@@ -492,12 +515,13 @@ function drag(e, move, end) {
 }
 function trimShot(e, i, side) {
   const s = ED.shots[i], c = clipOf(s), still = c?.kind === 'photo', a = avgSpeed(s), cd = still ? 30.04 : (c?.dur || 60), st0 = s.start, len0 = s.len, t0 = s.t0, old = ED.dur, el = e.target.closest('.ed-shot');
+  const pts = [ED.T, ...ED.blocks.flatMap(b => [b.t0, b.t1])].filter(t => t > t0 + 0.05), fit = l => snapTo(t0 + l, pts) - t0;   // the cut after this clip clicks onto a beat, a text or the playhead
   drag(e, d => {
     if (side === 'r') {
-      s.len = clamp(len0 + d, minShot(), Math.max(minShot(), (cd - s.start) / a - 0.04));
+      s.len = clamp(fit(len0 + d), minShot(), Math.max(minShot(), (cd - s.start) / a - 0.04));
       fitBlocks(old); posTimeline(); showAt(s.t0 + s.len - 0.03);
     } else {   // the left edge follows the finger; the gap closes when you let go
-      const dd = clamp(d, still ? len0 - 30 : -st0 / a, len0 - minShot()); s.start = still ? 0 : st0 + dd * a; s.len = len0 - dd;
+      const dd = clamp(len0 - fit(len0 - d), still ? len0 - 30 : -st0 / a, len0 - minShot()); s.start = still ? 0 : st0 + dd * a; s.len = len0 - dd;
       el.style.left = (t0 + dd) * ED.PX + 'px'; el.style.width = s.len * ED.PX + 'px';
       el.querySelector('.fs').style.backgroundPosition = `${-s.start * ED.PX / a}px 0`; showAt(t0 + 0.01);
     }
@@ -516,7 +540,12 @@ function snapPts(skip) {
   ED.blocks.forEach((b, k) => { if (k !== skip) p.push(b.t0, b.t1); });
   return p;
 }
-function snapTo(t, pts) { let best = t, d = 12 / ED.PX; for (const p of pts) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; } return best; }
+function snapTo(t, pts) {
+  let best = t, d = 12 / ED.PX; for (const p of pts) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; }
+  if (best === t && beatsOn()) { d = 7 / ED.PX; for (const p of ED.wave.beats) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; } }   // the music pulls less hard than an edge
+  if (best !== t && best !== ED.snapped) haptic('light');
+  ED.snapped = best !== t ? best : null; return best;
+}
 function gapOf(i) {   // the free stretch a block sits in (other blocks left and right of it)
   const b = ED.blocks[i], m = (b.t0 + b.t1) / 2;
   return freeGaps(i).find(([g0, g1]) => g0 - 0.001 <= m && m <= g1 + 0.001) || [b.t0, b.t1];
@@ -575,7 +604,7 @@ function holdToMove(e, i, el) {   // hold a clip, then drag it to a new place
 
 /* scroll to scrub (only a scroll the user made), pinch to zoom, tap empty space to deselect */
 $('#edTl').addEventListener('scroll', () => { if (Math.abs($('#edTl').scrollLeft - (ED.prog ?? -9)) < 2) return; if (ED.playing) edPause(); edSeek($('#edTl').scrollLeft / ED.PX, true); }, {passive: true});
-$('#edTl').addEventListener('click', e => { if (!ED.justDragged && !e.target.closest('.ed-shot,.ed-bar,.ed-plus')) select(null); });
+$('#edTl').addEventListener('click', e => { if (!ED.justDragged && !e.target.closest('.ed-shot,.ed-bar,.ed-plus,.ed-cut,.ed-addt,.ed-music')) select(null); });
 (() => {
   let d0 = 0, p0 = 64; const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   const tl = $('#edTl');
@@ -590,11 +619,12 @@ $('#edTl').addEventListener('click', e => { if (!ED.justDragged && !e.target.clo
 /* ---------- selection + toolbar ---------- */
 function select(type, i, j) { ED.sel = type ? (type === 'layer' ? {type, i, j} : {type, i}) : null; closePanel(); drawTimeline(); drawTools(); drawText(); }
 const TOOLS = {
-  none: [['add', 'Clip', IC.plus], ['text', 'Text', IC.text], ['size', 'Text size', IC.size]],
-  shot: [['moment', 'Moment', IC.moment], ['frame', 'Visual', IC.frame], ['adjust', 'Edit', IC.adjust], ['split', 'Split', IC.split], ['speed', 'Speed', IC.speed], ['replace', 'Replace', IC.swap], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]],
-  block: [['edit', 'Edit', IC.edit], ['addl', 'Text +', IC.addt], ['bsmall', 'Smaller', IC.size], ['bbig', 'Larger', IC.size], ['fx', 'Fisheye', IC.fish], ['center', 'Center', IC.center], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]],
-  layer: [['edit', 'Edit', IC.edit], ['bsmall', 'Smaller', IC.size], ['bbig', 'Larger', IC.size], ['center', 'Center', IC.center], ['del', 'Delete', IC.del]]
+  none: [['add', 'Clip', IC.plus], ['text', 'Text', IC.text], ['sound', 'Sound', IC.sound], ['splitat', 'Split', IC.split], ['beats', 'Beat snap', IC.beat], ['size', 'Text size', IC.size]],
+  shot: [['split', 'Split', IC.split], ['speed', 'Speed', IC.speed], ['trans', 'Transition', IC.trans], ['motion', 'Motion', IC.motion], ['adjust', 'Adjust', IC.adjust], ['frame', 'Crop', IC.frame], ['moment', 'Moment', IC.moment], ['replace', 'Replace', IC.swap], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]],
+  block: [['edit', 'Edit', IC.edit], ['style', 'Style', IC.style], ['anim', 'Animate', IC.anim], ['bsmall', 'Smaller', IC.size], ['bbig', 'Larger', IC.size], ['addl', 'Text +', IC.addt], ['fx', 'Fisheye', IC.fish], ['center', 'Center', IC.center], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]],
+  layer: [['edit', 'Edit', IC.edit], ['style', 'Style', IC.style], ['anim', 'Animate', IC.anim], ['center', 'Center', IC.center], ['del', 'Delete', IC.del]]
 };
+const isBold = () => ED.it?.plan?.caption_style === 'cinematic-bold';   // that preset has its own colours and entrance: only its size can change
 const selLayer = () => ED.sel?.type === 'layer' ? ED.blocks[ED.sel.i]?.layers?.[ED.sel.j] : null;
 function drawTools() {
   const kind = ED.sel?.type || 'none';
@@ -602,19 +632,21 @@ function drawTools() {
   const fxOn = (selLayer() || (kind === 'block' && ED.blocks[ED.sel.i]) || {}).fx;
   const blk = kind === 'block' ? ED.blocks[ED.sel.i] : null;
   const txt = blk || selLayer(), rl = txt && !ED.it?.plan?.caption_style && $('#edFrame').dataset.reelFont === 'brand' ? roleTool(txt, blk && isFirst(blk)) : [];
-  const items = TOOLS[kind].flatMap(t => t[0] === 'edit' ? [t, ...rl] : [t]).filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => k !== 'speed' || clipOf(ED.shots[ED.sel.i])?.kind !== 'photo').filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
+  const items = TOOLS[kind].flatMap(t => t[0] === 'edit' ? [t, ...rl] : [t]).filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => (k !== 'speed' && k !== 'motion') || clipOf(ED.shots[ED.sel.i])?.kind !== 'photo').filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).filter(([k]) => k === 'bsmall' || k === 'bbig' ? isBold() : k === 'style' || k === 'anim' ? !(blk && isBold()) : k === 'trans' ? ED.shots.length > 1 : k === 'beats' ? !!ED.wave?.beats.length : true)
+    .map(([k, l, ic]) => `<button data-tool="${k}" class="${(k === 'fx' && fxOn) || (k === 'beats' && beatsOn()) || (k === 'anim' && txt?.anim) || (k === 'trans' && ED.shots[ED.sel.i]?.tr) || (k === 'motion' && Array.isArray(ED.shots[ED.sel.i]?.zoom)) ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
   $('#edTools').innerHTML = (ED.sel ? `<button class="bk" data-tool="back" aria-label="Back">${svg(IC.back)}</button>` : '') + items;
   $$('#edTools [data-tool]').forEach(b => b.onclick = () => tool(b.dataset.tool));
 }
 function tool(k) {
   const sel = ED.sel, i = sel?.i, s = sel?.type === 'shot' ? ED.shots[i] : null, b = sel?.type === 'block' ? ED.blocks[i] : null;
-  if (!['speed', 'frame', 'adjust', 'moment'].includes(k)) closePanel();
+  if (!['speed', 'frame', 'adjust', 'moment', 'style', 'anim', 'trans', 'motion'].includes(k)) closePanel();
   if (k === 'back') return select(null);
   const L = selLayer();
+  if (k === 'style' && (L || b)) return edStyle(L || b);
+  if (k === 'anim' && (L || b)) return animPanel(L || b, b || ED.blocks[i]);
   if (L) {   // an extra text
     if (k === 'edit') return openLayerEd(i, sel.j);
     edPush();
-    if (k === 'bsmall' || k === 'bbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || ED_SIZE[ED.size]) * (k === 'bbig' ? 1.15 : 1 / 1.15))));
     if (k === 'role') flipRole(L);
     if (k === 'center') { L.x = 0.5; L.y = 0.5; }
     if (k === 'del') { ED.blocks[i].layers.splice(sel.j, 1); ED.sel = null; return redraw(); }
@@ -622,6 +654,9 @@ function tool(k) {
   }
   if (k === 'add') return addClip();
   if (k === 'text') return openTextEd(null);
+  if (k === 'sound') return edMusic();
+  if (k === 'beats') { localStorage.edBeats = beatsOn() ? '0' : '1'; toast(beatsOn() ? 'Clips and texts click onto the beat' : 'Beat snap is off'); drawTools(); return drawWave(true); }
+  if (k === 'splitat') { edPause(); ED.sel = {type: 'shot', i: shotAt(ED.T)}; ED.didSplit = false; tool('split'); if (!ED.didSplit) { ED.sel = null; redraw(); } return; }
   if (k === 'size') {   // blocks with their own size (remakes, a headline) scale along, so the button always changes what you see
     edPush(); const was = ED.size; ED.size = SIZE_NEXT[was] || 'medium';
     ED.blocks.forEach(b => { if (b.size) b.size = Math.round(b.size * ED_SIZE[ED.size] / ED_SIZE[was]); (b.layers || []).forEach(t => { if (t.size) t.size = Math.round(t.size * ED_SIZE[ED.size] / ED_SIZE[was]); }); });
@@ -631,10 +666,14 @@ function tool(k) {
   if (s) {
     if (k === 'split') {
       const T = ED.T; if (T <= s.t0 + 0.15 || T >= s.t1 - 0.15) return toast('Move the playhead to the point where you want to split');
-      edPush(); const a = T - s.t0, m = rateAt(i, T), nb = {...s, start: srcTime(i, T), len: s.len - a}; s.len = a;
+      edPush(); const a = T - s.t0, m = rateAt(i, T), nb = {...s, start: srcTime(i, T), len: s.len - a, tr: null}, z = s.zoom;
+      if (Array.isArray(z)) { const mid = +(z[0] + (z[1] - z[0]) * a / s.len).toFixed(3); nb.zoom = [mid, z[1]]; s.zoom = [z[0], mid]; }   // a slow zoom runs on over the split
+      s.len = a; ED.didSplit = true;
       if (Array.isArray(s.speed)) { nb.speed = [m, s.speed[1]]; s.speed = [s.speed[0], m]; nb.ramp = nb.speed; s.ramp = s.speed; }
       ED.shots.splice(i + 1, 0, nb); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(T);
     }
+    if (k === 'trans') return transPanel(i);
+    if (k === 'motion') return motionPanel(i);
     if (k === 'moment') return momentPanel(i);
     if (k === 'speed') return speedPanel(i);
     if (k === 'frame') return framePanel(i);
@@ -645,7 +684,7 @@ function tool(k) {
       else s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s)));
       redraw(); edSeek(s.t0 + 0.01);
     }, s.clip_id, {multi: false, title: 'Replace with', video: ED.it?.plan?.template === 'talkinghead'});
-    if (k === 'dup') { edPush(); const old = ED.dur; ED.shots.splice(i + 1, 0, {...s}); fitBlocks(old); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(ED.shots[i + 1].t0 + 0.01); }
+    if (k === 'dup') { edPush(); const old = ED.dur; ED.shots.splice(i + 1, 0, {...s, tr: null}); fitBlocks(old); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(ED.shots[i + 1].t0 + 0.01); }
     if (k === 'del') {
       if (ED.shots.length === 1) return toast('A reel needs at least one clip');
       edPush(); const old = ED.dur; ED.shots.splice(i, 1); fitBlocks(old); ED.sel = null; redraw(); return edSeek(ED.T);
@@ -670,16 +709,17 @@ function tool(k) {
     if (k === 'del') { edPush(); ED.blocks.splice(i, 1); ED.sel = null; return redraw(); }
   }
 }
-function closePanel() { $('#edPanel').classList.add('hidden'); ED.panel = null; }
+function closePanel() { $('#edPanel').classList.add('hidden'); setPanel(null); }
+function setPanel(name) { ED.panel = name; $('#editor').dataset.panel = name || ''; }   // on a phone an open panel takes the place of the timeline, so the picture keeps its size
 function momentPanel(i) {
   if (ED.panel === 'moment' && !$('#edPanel').classList.contains('hidden')) return closePanel();
   const s = ED.shots[i], range = momentRange(s, clipOf(s));
   if (!range) return;
   const {span, max} = range;
-  edPause(); edSeek(s.t0); ED.panel = 'moment';
+  edPause(); edSeek(s.t0); setPanel('moment');
   const panel = $('#edPanel');
   const stamp = t => Math.max(0, t).toFixed(2).replace(',', '.') + ' s';
-  panel.innerHTML = `<label class="ed-sl" style="grid-template-columns:74px minmax(0,1fr) 58px"><span>Startpunt</span><input id="edMoment" type="range" min="0" max="${max}" step="0.01" value="${clamp(s.start, 0, max)}" aria-label="Startpunt bronvideo" ${max <= 0 ? 'disabled' : ''}><b id="edMomentValue">${stamp(s.start)}</b></label>
+  panel.innerHTML = `<label class="ed-sl" style="grid-template-columns:74px minmax(0,1fr) 58px"><span>Start</span><input id="edMoment" type="range" min="0" max="${max}" step="0.01" value="${clamp(s.start, 0, max)}" aria-label="Start in the source video" ${max <= 0 ? 'disabled' : ''}><b id="edMomentValue">${stamp(s.start)}</b></label>
     <div class="chips"><button id="edMomentPrev" aria-label="Half a second earlier">− 0.5 s</button><button id="edMomentNext" aria-label="Half a second later">+ 0.5 s</button></div>
     <p class="ed-tip" id="edMomentTip"></p>`;
   const slider = $('#edMoment'), prev = $('#edMomentPrev'), next = $('#edMomentNext');
@@ -688,7 +728,7 @@ function momentPanel(i) {
     $('#edMomentValue').textContent = stamp(s.start);
     prev.disabled = max <= 0 || s.start <= 0; next.disabled = max <= 0 || s.start >= max;
     $('#edMomentTip').textContent = max <= 0 ? 'This clip cannot be shifted without shortening it.' :
-      'Bron: ' + stamp(s.start) + ' – ' + stamp(s.start + span) + ' · Reel blijft ' + n1(ED.dur) + ' s';
+      'From the video: ' + stamp(s.start) + ' – ' + stamp(s.start + span) + ' · Reel stays ' + n1(ED.dur) + ' s';
   };
   const moveStart = v => {
     if (ED.sel?.type !== 'shot' || ED.sel.i !== i || ED.shots[i] !== s || max <= 0 || !Number.isFinite(v)) return;
@@ -706,7 +746,7 @@ function momentPanel(i) {
 }
 function speedPanel(i) {
   if (ED.panel === 'speed' && !$('#edPanel').classList.contains('hidden')) return closePanel();
-  ED.panel = 'speed';
+  setPanel('speed');
   const s = ED.shots[i], opts = [[0.5, '0.5x'], [1, '1x'], [2, '2x'], [3, '3x'], [4, '4x']];   // whole steps only: 1,5x or 0,75x skips/doubles a frame every few frames (stutter)
   $('#edPanel').innerHTML = `<div class="chips">${opts.map(([v, l]) => `<button data-v="${v}" class="${!Array.isArray(spd(s)) && spd(s) === v ? 'on' : ''}">${l}</button>`).join('')}${s.ramp ? `<button data-v="ramp" class="${Array.isArray(spd(s)) ? 'on' : ''}">Ramp</button>` : ''}</div>`;
   $('#edPanel').classList.remove('hidden');
@@ -723,7 +763,7 @@ function showShot(i) {   // put the playhead inside shot i so its changes are vi
 function refreshLook() { const k = shotAt(ED.T); VIDS().forEach(v => { if (+v.dataset.shot === k) applyLook(v, k); }); }
 function framePanel(i) {
   if (ED.panel === 'frame' && !$('#edPanel').classList.contains('hidden')) return closePanel();
-  const s = ED.shots[i]; showShot(i); ED.panel = 'frame';
+  const s = ED.shots[i]; showShot(i); setPanel('frame');
   const draw = () => {
     const fit = fitOf(s, $('#edFrame video.on'));
     $('#edPanel').innerHTML = `<div class="chips"><button data-f="fill" class="${fit === 'fill' ? 'on' : ''}">Fill</button>${ED.it?.plan?.caption_style === 'cinematic-film' ? '' : `<button data-f="fit" class="${fit === 'fit' ? 'on' : ''}">Fit</button>`}
@@ -745,7 +785,7 @@ function framePanel(i) {
 const ADJ = [['b', 'Brightness'], ['c', 'Contrast'], ['s', 'Saturation'], ['w', 'Warmth']];
 function adjustPanel(i) {
   if (ED.panel === 'adjust' && !$('#edPanel').classList.contains('hidden')) return closePanel();
-  const s = ED.shots[i]; showShot(i); ED.panel = 'adjust';
+  const s = ED.shots[i]; showShot(i); setPanel('adjust');
   let cur = ED.adjKey || 'b';
   const draw = () => {
     const a = s.adj || {}, v = Math.round((a[cur] || 0) * 100);
@@ -765,7 +805,7 @@ function adjustPanel(i) {
     $$('#edPanel [data-x]').forEach(b => b.onclick = () => {
       edPush();
       if (b.dataset.x === 'reset') s.adj = null;
-      else { ED.shots.forEach(x => x.adj = s.adj ? {...s.adj} : null); toast('Apply to all clips toegepast'); }
+      else { ED.shots.forEach(x => x.adj = s.adj ? {...s.adj} : null); toast('Applied to all clips'); }
       refreshLook(); draw();
     });
   };
@@ -823,7 +863,7 @@ function addClip() {
 $('#edFrame').addEventListener('click', e => { if (!e.target.closest('.ed-blk') && !ED.justDragged) togglePlay(); });
 /* a tap on empty space (stage, around the frame, controls row) clears the selection, like the empty timeline does */
 $('#editor').addEventListener('click', e => {
-  if (!ED.sel || ED.justDragged || !e.target.isConnected || e.target.closest('.ed-blk, .ed-shot, .ed-bar, .ed-plus, #edTools, #edPanel, .ed-top, .ed-ctl button, #edTl')) return;
+  if (!ED.sel || ED.justDragged || $('#editor').classList.contains('full') || !e.target.isConnected || e.target.closest('.ed-blk, .ed-shot, .ed-bar, .ed-plus, #edTools, #edPanel, .ed-top, .ed-ctl button, #edTl')) return;
   select(null);
 });
 $('#edText').addEventListener('pointerdown', e => {
@@ -1112,7 +1152,7 @@ function cGradeSource(img, canvas, url) {
 }
 
 const cSnap = () => JSON.stringify({slides: CS.slides, size: CS.size, i: CS.i});
-function cPush() { CS.hist.push(cSnap()); if (CS.hist.length > 80) CS.hist.shift(); CS.fut = []; CS.dirty = true; cUndoState(); }
+function cPush() { CS.hist.push(cSnap()); if (CS.hist.length > 80) CS.hist.shift(); CS.fut = []; CS.dirty = true; cUndoState(); draftSoon(); }
 function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); CS.lsel = null; CS.tile = null; CS.tsel = false; CS.scrub = false; if ($('#cPanel').dataset.mode !== 'adjust') $('#cPanel').classList.add('hidden'); }
 function cUndoState() {
   const locked = CS.loading || CS.saving;
@@ -1161,18 +1201,19 @@ async function openCarousel(it) {
   Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium', group:'text', scrub:false, loading:true, saving:false, openToken:token});
   CS.tp = it.plan.template === 'textpost' ? {handle: (typeof BRAND !== 'undefined' && BRAND.ig_handle) || it.plan.handle || '', name: it.plan.name || '', avatar: '/media/brand/avatar.jpg?v=' + Math.floor(Date.now() / 60000)} : null;
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
-                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, adj: cAdjValues(s.adj), grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null, lines: [...(g.lines || [])]})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, cs: s.cs ?? null, fx: s.fx ?? null, role: s.role ?? null, layers: layerCopy(s.layers),
+                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, adj: cAdjValues(s.adj), grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null, lines: [...(g.lines || [])]})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, cs: s.cs ?? null, fx: s.fx ?? null, role: s.role ?? null, col: s.col ?? null, bg: s.bg ?? null, layers: layerCopy(s.layers),
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
   CS.slides.forEach(tileTexts);
   $('#cGrade').classList.remove('on'); $('#cLook').classList.remove('on');
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
   try { syncPickerLibrary(await api('/api/library', {cache: 'no-store'})); } catch (e) { toast(e.message); }
   if (CS.openToken !== token || $('#carEd').classList.contains('hidden')) return;
-  CS.loading = false; cUndoState(); cDraw();
+  CS.loading = false; draftRestore(CS); cUndoState(); cDraw();
 }
 function closeCarousel(force) {
   if (!force && CS.saving) return;
   if (!force && CS.dirty && !confirm('Discard your changes?')) return;
+  draftDrop(CS);
   $('#carEd').classList.add('hidden'); document.body.classList.remove('editing'); CS.loading = false; CS.openToken++;
   const v = $('#cV'); v.pause(); v.src = ''; v.dataset.url = '';
   cReleaseGrade($('#carEd')); if (cGradeRaf) cancelAnimationFrame(cGradeRaf); cGradeRaf = 0;
@@ -1343,8 +1384,8 @@ function cStripDraw() {
   if ($('#cPlus')) $('#cPlus').onclick = cAdd;
   $('#cStrip .sel')?.scrollIntoView({inline: 'center', block: 'nearest'});
 }
-const C_TOOLS = [['text', 'Text', IC.text], ['adjust', 'Adjust', IC.adjust], ['fill', 'Fill', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l-2-2M15 8l2-2M9 16l-2 2M15 16l2 2"/>'], ['moment', 'Moment', IC.speed], ['replace', 'Replace', IC.swap], ['left', 'Earlier', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Size', IC.size], ['csmall', 'Smaller', IC.size], ['cbig', 'Larger', IC.size], ['ccenter', 'Center', IC.center], ['del', 'Delete', IC.del]];
-const L_TOOLS = [['ledit', 'Edit', IC.edit], ['lsmall', 'Smaller', IC.size], ['lbig', 'Larger', IC.size], ['lcenter', 'Center', IC.center], ['ldel', 'Delete', IC.del]];
+const C_TOOLS = [['text', 'Text', IC.text], ['adjust', 'Adjust', IC.adjust], ['fill', 'Fill', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l-2-2M15 8l2-2M9 16l-2 2M15 16l2 2"/>'], ['moment', 'Moment', IC.speed], ['replace', 'Replace', IC.swap], ['left', 'Earlier', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['cstyle', 'Style', IC.style], ['size', 'All text', IC.size], ['csmall', 'Smaller', IC.size], ['cbig', 'Larger', IC.size], ['ccenter', 'Center', IC.center], ['del', 'Delete', IC.del]];
+const L_TOOLS = [['ledit', 'Edit', IC.edit], ['lstyle', 'Style', IC.style], ['lcenter', 'Center', IC.center], ['ldel', 'Delete', IC.del]];
 const cLayer = () => CS.lsel == null ? null : CS.slides[CS.i]?.layers?.[CS.lsel] || null;
 function cToolsDraw() {
   const s = CS.slides[CS.i], tg = cTgt(), c = tg ? ED.lib[tg.clip_id] : null, L = cLayer();
@@ -1363,7 +1404,7 @@ function cToolsDraw() {
   $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ...(CS.tp || s?.layout ? [] : roleTool(s, isFirst(s))), ...(s?.fx ? [] : [['addl', 'Text +', IC.addt]]), ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
     .filter(([k]) => k !== 'fill' || (c && (tg.sc || tg.px != null || tg.py != null)))
     .filter(([k]) => !(s?.grid && CS.tile == null && k === 'replace'))
-    .filter(([k]) => ({text: CS.tp ? ['text','addl','csmall','cbig','ccenter'] : ['text','role','addl','fx','size'],media:['adjust','replace','fill','moment'],slide:['left','right','del']})[group].includes(k))
+    .filter(([k]) => ({text: CS.tp ? ['text','addl','csmall','cbig','ccenter'] : ['text',...(s?.lines.length && !s.layout ? ['cstyle'] : []),'role','addl','fx','size'],media:['adjust','replace','fill','moment'],slide:['left','right','del']})[group].includes(k))
     .map(([k, l, ic]) => `<button data-tool="${k}" class="${(k === 'fx' && s?.fx) || (k === 'adjust' && cHasAdj(s)) ? 'on' : ''}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
   $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
 }
@@ -1412,7 +1453,7 @@ function cAdjustPanel(toggle = true) {
 function cTool(k) {
   const s = CS.slides[CS.i], i = CS.i;
   if (k === 'adjust') return cAdjustPanel();
-  if (k !== 'moment' || $('#cPanel').dataset.mode !== 'moment') $('#cPanel').classList.add('hidden');
+  if (!['cstyle', 'lstyle'].includes(k) && (k !== 'moment' || $('#cPanel').dataset.mode !== 'moment')) $('#cPanel').classList.add('hidden');
   if (k === 'size') {   // slides with their own size (remakes, the cover) scale along: otherwise the button did nothing on them
     cPush(); const was = CS.size; CS.size = SIZE_NEXT[was] || 'medium';
     CS.slides.forEach(x => { if (x.size) x.size = Math.round(x.size * C_SIZE[CS.size] / C_SIZE[was]); (x.layers || []).forEach(t => { if (t.size) t.size = Math.round(t.size * C_SIZE[CS.size] / C_SIZE[was]); }); });
@@ -1420,10 +1461,11 @@ function cTool(k) {
   if (!s) return;
   const L = cLayer();
   if (k === 'lback') { CS.lsel = null; return cDraw(); }
+  if (k === 'lstyle' && L) return cStyle(L);
+  if (k === 'cstyle') return cStyle(s);
   if (L && k.startsWith('l')) {
     if (k === 'ledit') return askText(L.lines.join('\n'), lines => { cPush(); if (!lines.length) { s.layers.splice(CS.lsel, 1); CS.lsel = null; } else L.lines = lines; cDraw(); });
     cPush();
-    if (k === 'lsmall' || k === 'lbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || C_SIZE[CS.size]) * (k === 'lbig' ? 1.15 : 1 / 1.15))));
     if (k === 'lrole') flipRole(L);
     if (k === 'lcenter') { L.x = 0.5; L.y = 0.5; L.w = null; }
     if (k === 'ldel') { s.layers.splice(CS.lsel, 1); CS.lsel = null; }
@@ -1522,7 +1564,7 @@ $('#cDone').onclick = async () => {
   CS.saving = true; cUndoState();
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, role: s.role, adj: cAdjValues(s.adj), layers: layersOut(s.layers),
+      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, role: s.role, col: s.col, bg: s.bg, adj: cAdjValues(s.adj), layers: layersOut(s.layers),
         ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py, lines: g.lines})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, x: s.x, y: s.y, w: s.w, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, cs: s.cs, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
     CS.dirty = false; closeCarousel(true); toast('Save and render again…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
