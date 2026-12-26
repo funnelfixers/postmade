@@ -67,7 +67,7 @@ One family, Inter Tight. Hierarchy comes from size and from ink against muted in
 No outlines. `lift` for cards and chips, `float` for the composer and the navigation. Dark mode swaps shadows for a 1 px ring.
 
 ## Components
-- **Composer**: on Home text on top, then the choices (Format, Style, Sound, More), then microphone and a black Create. A choice shows its value on the chip; nothing chosen means Cue decides. In a conversation only text and microphone or send.
+- **Composer**: on Home text on top, then the choices (Format, Style, Footage, Sound, number of posts), then microphone and a black Create. A choice shows its value on the chip; nothing chosen means Cue decides. A style that needs something from him (his video, his voice, a photo) asks for it right there, above the choices; there is no separate options screen. In a conversation only text and microphone or send.
 - **Ready screen**: the result, Share (the one black button) and Edit, the sound Cue picked with Change, the caption, one line to ask Cue for a change. Everything else goes under More, which starts closed.
 - **Selected chip**: black fill. **Segmented control**: grey track, white thumb.
 - **Settings**: short grouped rows that open their own screen.

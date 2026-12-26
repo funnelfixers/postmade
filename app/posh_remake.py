@@ -48,6 +48,9 @@ def _parse(text):
 STARTED = 'Oké, is goed. Ik ga beginnen met jouw beelden en zoek de originele sound erbij.'
 
 
+NO_PICK = 'An exact remake picks the clips that fit each shot, so the footage you selected is not used here.'
+
+
 def is_retry(text):
     """'Bekijk opnieuw', 'nog een keer': do the last thing again, nothing new."""
     links, words = _parse(text)

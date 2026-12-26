@@ -79,7 +79,7 @@ def _selection(selection):
     return out
 
 
-def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False, *, new_items=None):
+def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False, *, new_items=None, footage_ids=None):
     """Serialize writes in the current single-process server.
 
     Each turn has one user message and at most one assistant message.
@@ -121,6 +121,7 @@ def append_message(thread_id, turn_id, role, text, selection=None, cards=None, c
             raise ValueError('Conversation is full. Start a new conversation.')
         message = {'id': db.new_id(), 'turn_id': turn_id, 'role': role, 'text': text,
                    'selection': _selection(selection) if role == 'user' else None}
+        if role == 'user' and footage_ids: message['footage_ids'] = list(footage_ids)
         if role == 'assistant':
             message['cards'] = list(cards or [])
             if cancelled: message['cancelled'] = True
@@ -189,6 +190,14 @@ def _with_cards(m):
         text += (f"\n[Proposed {p.get('format', 'post')} card {c['id']}: {p.get('title', '')} | hook: {p.get('hook', '')}"
                  f" | clips: {', '.join(p.get('footage_ids') or []) or 'automatic'} | status: {c.get('status')}]")
     return text
+
+
+def chosen_footage(thread_id):
+    """The clips he picked himself before Create. They hold, also after a question from Cue, until a post is made from them."""
+    for m in reversed(_thread(thread_id)['messages']):
+        if m.get('footage_ids'): return list(m['footage_ids'])
+        if any(c.get('item_id') for c in m.get('cards') or []): break
+    return []
 
 
 def content_messages(thread_id):

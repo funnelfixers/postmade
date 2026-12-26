@@ -99,7 +99,7 @@ class Routes(unittest.TestCase):
 
     def test_create_button_choices_go_along(self):
         from app import posh_remake
-        for fmt, fx, want, src in (('reel', 'cinematic-film', 'cinematic-film', 'library'), ('reel', 'silhouette', 'silhouette', None), ('carousel', 'textpost', 'textpost', None), ('carousel', 'silhouette', None, None), ('reel', 'nope', None, None)):
+        for fmt, fx, want, src in (('reel', 'cinematic-film', 'cinematic-film', 'library'), ('reel', 'silhouette', 'silhouette', None), ('carousel', 'textpost', None, None), ('carousel', 'silhouette', None, None), ('reel', 'nope', None, None)):
             tid = self.c.post('/api/posh/threads', json={}).json()['id']
             with patch.object(ai, 'claude_json', return_value={'reply': 'ok', 'cards': [{'title': 'T', 'format': fmt, 'hook': 'h', 'brief': 'b'}]}):
                 v = self.c.post(f'/api/posh/threads/{tid}/turns', json={'turn_id': 'x1', 'text': 'Laptop dicht\n(Create it now.)'}).json()
@@ -109,6 +109,31 @@ class Routes(unittest.TestCase):
             iid = v['messages'][1]['cards'][0]['item_id']; r = db.get('items', iid)['request']; db.delete('items', iid)
             self.assertEqual((r['effect'], r.get('source')), (want, src)); self.assertNotIn('Create it now', r['text'])
         self.assertTrue(posh_remake.answer([{'role': 'user', 'text': 'Maak deze na https://www.instagram.com/reel/ABC123/\n(Make it a reel.)\n(Create it now.)'}]))
+
+    def test_clips_he_picked_are_the_only_ones(self):
+        clip = lambda i: db.put('library', i, {'kind': 'video', 'status': 'ready', 'file': '/x.mp4', 'desc': 'desc ' + i, 'created': 1})
+        for i in ('mine1', 'mine2', 'other'): clip(i); self.addCleanup(db.delete, 'library', i)
+        tid = self.c.post('/api/posh/threads', json={}).json()['id']; url = f'/api/posh/threads/{tid}'
+        self.assertEqual(self.c.post(url + '/turns', json={'turn_id': 'x0', 'text': 'hoi', 'footage_ids': ['gone']}).status_code, 422)
+        with patch.object(ai, 'claude_json', return_value={'reply': 'Why?', 'cards': []}):   # Cue asks something first: his pick still holds after it
+            self.c.post(url + '/turns', json={'turn_id': 'x1', 'text': 'hoi', 'footage_ids': ['mine1', 'mine2']})
+        card = {'title': 'T', 'format': 'reel', 'hook': 'h', 'brief': 'b', 'footage_ids': ['other', 'mine2'], 'shotlist': ['Film the app']}
+        with patch.object(ai, 'claude_json', return_value={'reply': 'ok', 'cards': [card]}) as m:
+            v = self.c.post(url + '/turns', json={'turn_id': 'x2', 'text': 'because'}).json()
+        seen = '\n'.join(m.call_args[0][1]); self.assertIn('desc mine1', seen); self.assertNotIn('desc other', seen)
+        with patch.object(self.main.jobs, 'enqueue'), patch.object(self.main.memory, 'suggest_later'):
+            v = self.c.post(f"{url}/cards/{v['messages'][3]['cards'][0]['id']}/create", json={}).json()
+        iid = v['messages'][3]['cards'][0]['item_id']; self.addCleanup(db.delete, 'items', iid)
+        self.assertEqual(db.get('items', iid)['request']['footage_ids'], ['mine1', 'mine2'])
+        with patch.object(ai, 'claude_json', return_value={'reply': 'ok', 'cards': [card]}) as m:   # that post is made: the next one is free again
+            self.c.post(url + '/turns', json={'turn_id': 'x3', 'text': 'another one'})
+        self.assertIn('desc other', '\n'.join(m.call_args[0][1]))
+
+    def test_several_reels_share_his_clips(self):
+        from app import posh_ai
+        cards = [{'type': 'post', 'payload': {'format': f, 'footage_ids': ids, 'shotlist': []}} for f, ids in (('reel', ['a']), ('reel', []), ('carousel', []))]
+        posh_ai._use_own(cards, ['a', 'b'])
+        self.assertEqual([c['payload']['footage_ids'] for c in cards], [['a'], ['a', 'b'], []])
 
 
 @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
