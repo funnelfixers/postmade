@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="/static/feel.css?v=4">
 <link rel="stylesheet" href="/static/posh.css?v=9">
 <link rel="stylesheet" href="/static/look.css?v=8">
+<link rel="stylesheet" href="/static/prompter.css?v=1">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -93,6 +94,7 @@
       <p class="hint" style="text-align:center">Layout preview · exact cuts and color are applied at render.</p>
     </details>
     <button id="mkVid" class="bgpick hidden" type="button"><i id="mkVidTh"></i><span id="mkVidLbl">Choose your talking video</span></button>
+    <button id="mkPrompt" class="bgpick hidden" type="button"><span>Record yourself with a script on screen</span><span class="footage-arrow" aria-hidden="true">›</span></button>
     <div id="mkTalkWrap" class="mk-talk hidden"><p class="lbl2">Editing style</p>
       <div class="seg" id="mkTalk"><button data-v="clean" class="on" type="button">Clean</button><button data-v="big" type="button">Big words</button><button data-v="reel" type="button">Like a reel</button></div>
       <p class="hint" id="mkTalkHint"></p>
@@ -432,16 +434,42 @@
   <div id="pkFootageActions" class="hidden"><p id="pkFootageCount" class="hint" aria-live="polite"></p><button id="pkFootageClear" class="btn small ghost" type="button">Clear</button><button id="pkFootageDone" class="btn primary" type="button">Use selected</button></div>
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
+<!-- Teleprompter: script, camera, take -->
+<div id="tp" class="ed hidden" role="dialog" aria-label="Record yourself">
+  <div id="tpView" data-noswipe></div>
+  <header><button id="tpX" class="tp-ic" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2>Record yourself</h2><span id="tpTime" aria-live="off"></span></header>
+  <p id="tpErr" class="err" role="alert"></p>
+  <section id="tp-script" class="tp-step hidden">
+    <textarea id="tpScript" aria-label="Your script" placeholder="What do you want to talk about? Type your idea and let Cue write it, or paste your own script."></textarea>
+    <div class="tp-len"><p id="tpLen" class="hint"></p><button id="tpUndo" class="hidden" type="button">Undo</button></div>
+    <div id="tpChangeW" class="hidden"><p id="tpAsk"></p><input id="tpChange" maxlength="1000" aria-labelledby="tpAsk" placeholder="E.g. shorter, or start with my daughter" enterkeyhint="send"></div>
+    <div class="tp-two"><button id="tpWrite" class="btn" type="button">Let Cue write it</button><button id="tpToCam" class="btn primary" type="button">Open camera</button></div>
+  </section>
+  <section id="tp-cam" class="tp-step hidden">
+    <div id="tpBox"><div id="tpText"></div></div>
+    <div id="tpCount" aria-live="assertive"></div>
+    <div class="tp-foot">
+      <p id="tpHint" role="status"></p>
+      <div id="tpTools"><button id="tpBack" class="tp-ic" style="padding:0 16px" type="button">Edit text</button><button class="tp-ic" data-wpm="-10" type="button" aria-label="Slower">−</button><output><span id="tpWpm">150</span><small>words a minute</small></output><button class="tp-ic" data-wpm="10" type="button" aria-label="Faster">+</button><button id="tpSize" class="tp-ic" type="button" aria-label="Text size">Aa</button></div>
+      <button id="tpRec" type="button" aria-label="Start recording"><i></i></button>
+    </div>
+  </section>
+  <section id="tp-review" class="tp-step hidden">
+    <video id="tpPlay" controls playsinline preload="auto"></video>
+    <div class="tp-two"><button id="tpAgain" class="btn" type="button">Record again</button><button id="tpUse" class="btn primary" type="button">Make my reel</button></div>
+  </section>
+</div>
 <script src="/static/feel.js?v=1"></script>
-<script src="/static/swipeback.js?v=4"></script>
-<script src="/static/capture.js?v=6"></script>
+<script src="/static/swipeback.js?v=5"></script>
+<script src="/static/capture.js?v=7"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=95"></script>
+<script src="/static/app.js?v=96"></script>
 
 <script src="/static/editor.js?v=41"></script>
 <script src="/static/editor-extra.js?v=2"></script>
 
-<script src="/static/posh.js?v=17"></script>
+<script src="/static/posh.js?v=18"></script>
+<script src="/static/prompter.js?v=1"></script>
 <script src="/static/daily.js?v=4"></script>
 </body>
 </html>
