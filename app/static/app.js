@@ -121,6 +121,7 @@ const MAX_FOOTAGE = 20;
 let MK_SOUND = undefined; // undefined = not chosen; null = explicitly no music
 const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkSource') === 'speech');
 const TALK_HINT = {clean: 'Calm captions, tight cuts and a few zooms.', big: 'The words that matter large, the rest small.', reel: 'Paste a reel with someone talking. I copy how it is edited, with your words, font and colors.'};
+const TALK_NOTE = 'Optional: caption or editing instructions, such as what you are discussing or what to cut.';
 const talkReel = () => segVal('mkFx') === 'talkinghead' && segVal('mkTalk') === 'reel';   // the link is an example of the editing style
 const usesVoiceover = fx => isCinematic(fx) && segVal('mkSource') === 'voiceover';
 const isOwnVoice = fx => fx === 'ownvoice';   // his own recording, only library footage in view
@@ -253,7 +254,7 @@ seg('mkFmt', () => { formatLabel(); mkState(); partnerState(); }); seg('mkFx', v
   $('#mkText').placeholder = v === 'btb' ? 'What happened this week? Work, building, family, training… I will use this weekly visuals from your library.'
     : isOwnVoice(v) ? 'Optional: put your script here and read it from the screen while you record.'
     : isCinematic(v) ? cinematicHint(v)
-    : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? 'Optional: caption or editing instructions, such as what you are discussing or what to cut.'
+    : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? TALK_NOTE
     : v === 'textpost' ? 'Enter your text. It appears as a Threads-style post on your photo, with your profile photo and @handle. Use *asterisks* for lime text.'
     : segVal('mkMode') === 'remake' ? 'What should your version be about? (optional)' : 'Or write your idea here…';
   if (!isOwnVoice(v)) { stopRec(); $('#mkRecAudio').pause(); }
@@ -275,6 +276,7 @@ function updateCinematicSource(fx) {
 function updateTalk(fx = segVal('mkFx')) {
   const on = fx === 'talkinghead', v = segVal('mkTalk');
   $('#mkTalkWrap').classList.toggle('hidden', !on); $('#mkTalkHint').textContent = TALK_HINT[v]; $('#mkTalkExtras').classList.toggle('hidden', v === 'clean');
+  if (on) $('#mkText').placeholder = v === 'clean' ? TALK_NOTE : 'Optional: what to cut or show, like: show notion.com/pricing when I mention the price.';
   if (on) { showUrls(v === 'reel'); $('#mkAddUrl').classList.add('hidden'); }
   else if (!fx && segVal('mkMode') === 'make' && !$('#mkUrls').value.trim()) showUrls(false);
   if (segVal('mkMode') !== 'remake') $('#urlLbl').textContent = on ? 'Reel with the editing style you want' : 'One Instagram reference link';
@@ -446,7 +448,7 @@ $('#mkGo').onclick = async () => {
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx'), pillar: MK_PILLAR};
   if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
     if (!talkReel()) body.urls = [];
-    if (body.effect === 'talkinghead') body.talk = {style: segVal('mkTalk'), images: $('#mkTalkImages').checked, logos: $('#mkTalkLogos').checked, sounds: $('#mkTalkSounds').checked};
+    if (body.effect === 'talkinghead') body.talk = {style: segVal('mkTalk'), images: $('#mkTalkImages').checked, logos: $('#mkTalkLogos').checked, screens: $('#mkTalkScreens').checked, sounds: $('#mkTalkSounds').checked};
     body.format = 'reel'; body.source = makeSource(body.effect);
     if (body.source === 'voiceover') {
       if (!body.text.trim() || body.text.trim().length > 1000) return $('#mkErr').textContent='Enter a voice-over script of up to 1,000 characters.';
@@ -1070,9 +1072,9 @@ function hooksView(it) {
 /* a talking head with an editing style: its extras can go off (or back on) without making the reel again */
 function talkView(it) {
   const th = it.plan.th;
-  return `<div class="sec"><h3>Extras</h3><div class="box talk-x">${(th.pops || []).some(p => p.logos) ? `<label class="mk-style-check"><input type="checkbox" data-talk="logos" ${th.logos ? 'checked' : ''}> Logos of what you mention</label>` : ''}${(th.pops || []).some(p => p.items) ? `<label class="mk-style-check"><input type="checkbox" data-talk="images" ${th.images ? 'checked' : ''}> Pictures above your head</label>` : ''}
+  return `<div class="sec"><h3>Extras</h3><div class="box talk-x">${(th.pops || []).some(p => p.logos) ? `<label class="mk-style-check"><input type="checkbox" data-talk="logos" ${th.logos ? 'checked' : ''}> Logos of what you mention</label>` : ''}${(th.pops || []).some(p => p.screen) ? `<label class="mk-style-check"><input type="checkbox" data-talk="screens" ${th.screens ? 'checked' : ''}> Screenshots</label>` : ''}${(th.pops || []).some(p => p.items) ? `<label class="mk-style-check"><input type="checkbox" data-talk="images" ${th.images ? 'checked' : ''}> Pictures above your head</label>` : ''}
     <label class="mk-style-check"><input type="checkbox" data-talk="sounds" ${th.sounds ? 'checked' : ''}> Sound effects</label></div>
-    <p class="subtle">The reel renders again when you change this.</p></div>`;
+    <p class="subtle">The reel renders again when you change this.</p>${(th.missing || []).length ? `<p class="subtle talk-miss">Not shown: ${th.missing.map(esc).join('; ')}.</p>` : ''}</div>`;
 }
 /* silent when the caption is fine; one line when something would go wrong on Instagram */
 function capCheckView(cap, tags) {

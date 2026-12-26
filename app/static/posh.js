@@ -22,7 +22,7 @@ const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinem
   ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
 /* styles where his own video, voice or words are the post: no proposal from Cue in between, Create makes it right away */
 const DIRECT = {
-  talkinghead: {say: 'Optional: your idea, or what to cut'},
+  talkinghead: {say: 'Optional: your idea, or what to cut', show: 'Optional: your idea, or what to show, like: show notion.com/pricing'},
   voice: {say: 'Optional: your script, to read while you record', ai: 'The exact words the voice should read…'},
   textpost: {say: 'Your text, exactly as it should appear…', hint: 'Your own words, unchanged, as a post on your photo.'},
   btb: {say: 'What happened this week?', hint: 'A magazine carousel of your week. Your newest photos and videos come first.'}};
@@ -239,7 +239,7 @@ function poshComposer() {
   const start = !(POSH.t?.messages || []).length; $('#poshCreateGo').classList.toggle('hidden', !start); $('#poshPicks').classList.toggle('hidden', !start);
   const d = start && DIRECT[POSH.pick.fx], said = $('#poshText').value.trim();
   $('#poshSetup').classList.toggle('hidden', !d); $('#tab-posh').classList.toggle('posh-setting', !!d);
-  $('#poshText').placeholder = d ? poshAI() ? d.ai : d.say : start ? 'Tell Cue what happened…' : 'Reply to Cue…';
+  $('#poshText').placeholder = d ? poshAI() ? d.ai : d.show && segVal('mkTalk') !== 'clean' ? d.show : d.say : start ? 'Tell Cue what happened…' : 'Reply to Cue…';
   $('#poshCreateGo').disabled = d ? POSH.busy || s.recording || s.busy || !!poshMissing(said) : $('#poshSend').disabled;
   if (d && poshAI()) $('#poshSetErr').textContent = said.length > 1000 ? `${said.length} characters. The voice reads at most 1,000.` : '';
   $('#poshSend').classList.toggle('hidden', start || !$('#poshText').value.trim() && !POSH.busy);

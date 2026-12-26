@@ -739,7 +739,7 @@ async def new_items(req: Request):
         db.put('items', iid, {'title': (text[:60] or ('My voice' if own else 'Nieuw')), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
-                                          **({'clip': {'clip_id': str(b['clip']['clip_id']), **({'script': b['clip']['script'].strip()[:4000]} if isinstance(b['clip'].get('script'), str) and b['clip']['script'].strip() else {})}} if speech else {}),
+                                          **({'clip': {'clip_id': str(b['clip']['clip_id']), **{k: b['clip'][k].strip()[:4000] for k in ('script', 'idea') if isinstance(b['clip'].get(k), str) and b['clip'][k].strip()}}} if speech else {}),
                                           **({'talk': talk} if talk else {}),
                                           **({'source': 'speech' if speech else 'voiceover' if vo else 'library'} if cinematic else {}),
                                           **({'source': 'recording', 'recording': b['recording']} if own else {}),
@@ -1023,15 +1023,16 @@ async def pick_hook(iid: str, req: Request):
 
 @app.put('/api/items/{iid}/talk')
 async def talk_extras(iid: str, req: Request):
-    """{images?, logos?, sounds?}: pop-up pictures, logos or sound effects of a talking head on or off. The reel is rendered again."""
+    """{images?, logos?, screens?, sounds?}: pop-up pictures, logos, screenshots or sound effects of a talking head on or off. The reel is rendered again."""
     b = await req.json(); it = db.get('items', iid)
     p = (it or {}).get('plan') or {}; th = p.get('th') or {}
     if p.get('template') != 'talkinghead' or not th.get('style'): raise HTTPException(404)
     if it.get('status') in ('queued', 'working', 'rendering'): raise HTTPException(409, 'Wait until the post is ready.')
-    new = {k: b[k] for k in ('images', 'logos', 'sounds') if isinstance(b, dict) and k in b}
+    new = {k: b[k] for k in ('images', 'logos', 'screens', 'sounds') if isinstance(b, dict) and k in b}
     if not new or not all(isinstance(v, bool) for v in new.values()): raise HTTPException(422, 'Choose what to turn on or off.')
-    has = {'logos' if 'logos' in x else 'images' for x in th.get('pops') or []}
+    has = {talkstyle.kind(x) for x in th.get('pops') or []}
     if new.get('logos') and 'logos' not in has: raise HTTPException(409, 'There are no logos for what you say in this video.')
+    if new.get('screens') and 'screens' not in has: raise HTTPException(409, 'There are no screenshots in this video.')
     if new.get('images') and 'images' not in has: raise HTTPException(409, 'No picture in your library fits what you say in this video.')
     p['th'] = {**th, **new}; db.update('items', iid, plan=p); jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))

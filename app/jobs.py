@@ -839,8 +839,8 @@ def _create_talkinghead(item_id, b, req):
         log(item_id, f'Style of @{style["owner"]}: {style["summary"]}')
         # not stored as item['ref']: that would time the reel on the example's cuts and music, and his voice leads here
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'), style=style,
-                              images=bool(talk.get('images')), logos=bool(talk.get('logos')), sounds=bool(talk.get('sounds')),
-                              script=(req.get('clip') or {}).get('script') or '')
+                              images=bool(talk.get('images')), logos=bool(talk.get('logos')), screens=bool(talk.get('screens')), sounds=bool(talk.get('sounds')),
+                              script=(req.get('clip') or {}).get('script') or '', idea=(req.get('clip') or {}).get('idea') or '')
     said = ' '.join(w['w'] for w in tr['words']) + '\n' + note
     db.update('items', item_id, said=said[:4000])   # how he talks: caption.spoken learns from it
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
@@ -979,12 +979,17 @@ def engine_plan(it):
             if p['reel_style'].get('grade') == 'original': out['vig'] = 0
         if p.get('template') == 'talkinghead': out['vig'] = 0.5   # a close-up face: half the house vignette (dark corners looked heavy)
         if p.get('template') == 'talkinghead' and (p.get('th') or {}).get('pops'):
-            from . import logos, talkstyle
+            from . import logos, screens, talkstyle
             c = _clip(p['th'].get('clip_id'))
             for x in talkstyle.place(p, c['file']) if c else []:
                 if 'logos' in x:
                     gs = [{**{k: g[k] for k in ('x', 'y', 's', 't', 'tilt')}, 'file': f} for g in x['logos'] for f in [logos.find(g['name'], g['domain'])] if f]
                     if gs: out.setdefault('pops', []).append({'t0': x['t0'], 't1': x['t1'], 'logos': gs})
+                    continue
+                if 'screen' in x:
+                    s = x['screen']; k = _clip(s['clip_id']) if s.get('clip_id') else None
+                    f = k['file'] if k else screens.file(s.get('file'))
+                    if f: out.setdefault('pops', []).append({**{i: x[i] for i in ('t0', 't1', 'y', 'w', 'h')}, 'screen': f, 'label': s.get('label')})
                     continue
                 items = [{'clip': k['file'], 't': float(i.get('t') or 0)} for i in x['items'] for k in [_clip(i.get('clip_id'))] if k]   # a deleted picture just stays away
                 if items: out.setdefault('pops', []).append({**x, 'items': items})

@@ -13,7 +13,7 @@ Reel plan:
 Carousel plan:
   {"slides": [{"clip":"/data/library/x.mp4","t":2.0,"lines":["He's *building* again."],"size":34?}]}
 """
-import contextlib, os, re, subprocess, tempfile, threading, time, json
+import contextlib, io, os, re, subprocess, tempfile, threading, time, json
 from functools import lru_cache
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -1269,6 +1269,32 @@ def pop_card(im, h):
 POP_IN = ((.55, .45), (.88, 1), (1.05, 1), (1.05, 1), (1.02, 1))   # (size, opacity) per 1/30 s: it jumps in a little too big and settles
 POP_OUT = ((.94, .7), (.82, .3))
 
+SCREEN_BAR = 0.052   # height of the address bar as part of the card's width (talkstyle.place_screen counts on it)
+
+def screen_cards(p, W):
+    """One screenshot, whole and in its own colours (no grade: it is a screen, not footage). A web page gets an address bar."""
+    w, h = p['w'], p['h']; bar = int(w * SCREEN_BAR) if p.get('label') else 0
+    try:
+        if p['screen'].endswith('.jpg'):
+            with Image.open(p['screen']) as f: im = f.convert('RGB')
+        else:   # his own upload: photos are kept as a short still video
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-i', p['screen'], '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
+            im = Image.open(io.BytesIO(r.stdout)).convert('RGB')
+    except Exception as e: print('screenshot left out:', p['screen'], e, flush=True); return []
+    card = Image.new('RGB', (w, h), (240, 240, 242)); card.paste(im.resize((w, h - bar), Image.LANCZOS), (0, bar))
+    if bar:
+        d = ImageDraw.Draw(card); r = bar * 0.13
+        for i, c in enumerate(((255, 95, 87), (254, 188, 46), (40, 200, 64))):
+            x = bar * (0.6 + i * 0.48); d.ellipse([x - r, bar / 2 - r, x + r, bar / 2 + r], fill=c)
+        d.rounded_rectangle([bar * 2.2, bar * 0.18, w - bar * 0.6, bar * 0.82], bar * 0.32, fill=(255, 255, 255))
+        d.text((w / 2 + bar * 0.8, bar / 2), p['label'], font=font(int(bar * 0.42), 'Medium'), fill=(70, 70, 76), anchor='mm')
+    S = 2; pad = 40; rad = 26
+    m = Image.new('L', (w * S, h * S), 0); ImageDraw.Draw(m).rounded_rectangle([0, 0, w * S - 1, h * S - 1], rad * S, fill=255); m = m.resize((w, h), Image.LANCZOS)
+    big = Image.new('L', (w + 2 * pad, h + 2 * pad), 0); big.paste(m, (pad, pad + 8))
+    out = Image.new('RGBA', big.size, (0, 0, 0, 0)); out.putalpha(big.filter(ImageFilter.GaussianBlur(16)).point(lambda v: int(v * 0.55)))
+    top = Image.new('RGBA', big.size, (0, 0, 0, 0)); top.paste(card, (pad, pad)); a = Image.new('L', big.size, 0); a.paste(m, (pad, pad)); top.putalpha(a)
+    return [(Image.alpha_composite(out, top), W / 2, p['y'], 0)]
+
 def picture_cards(p, W):
     """Pictures side by side above his head, each three frames after the one before."""
     n = len(p['items']); out = []
@@ -1308,7 +1334,7 @@ def pop_overlay(pops, N, W, H, tmp, fps):
     step = max(1, round(fps / 30))
     for p in sorted(pops, key=lambda p: p['t0']):
         f0, f1 = max(at, int(round(p['t0'] * fps))), min(N, int(round(p['t1'] * fps)))
-        cards = logo_cards(p, f0, fps, step) if 'logos' in p else picture_cards(p, W)   # (tile, x, y, the step it appears on)
+        cards = logo_cards(p, f0, fps, step) if 'logos' in p else screen_cards(p, W) if 'screen' in p else picture_cards(p, W)   # (tile, x, y, the step it appears on)
         steps = max((c[3] for c in cards), default=0) + len(POP_IN)
         while cards and f0 + (steps + len(POP_OUT)) * step > f1:   # too short for all of them: the last ones stay away
             cards = cards[:-1]; steps = max((c[3] for c in cards), default=0) + len(POP_IN)

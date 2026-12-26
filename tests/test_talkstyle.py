@@ -3,7 +3,7 @@ from unittest import mock
 
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp())
 from PIL import Image
-from app import ai, jobs, logos, talkinghead, talkstyle
+from app import ai, jobs, logos, screens, talkinghead, talkstyle
 from app.engine import render
 
 BIG = talkstyle.BIG
@@ -15,16 +15,16 @@ def plan(**th):
         {'clip_id': 'me', 'start': 0.0, 't0': 0.0, 't1': 3.0, 'sync': True, 'vo': [[0.0, 3.0]]},
         {'clip_id': 'b', 'start': 0.0, 't0': 3.0, 't1': 4.0, 'broll': True, 'vo': [[3.0, 1.0]]},
         {'clip_id': 'me', 'start': 6.0, 't0': 4.0, 't1': 8.0, 'sync': True, 'emph': True, 'vo': [[6.0, 4.0]]}],
-        'th': {'clip_id': 'me', 'images': True, 'logos': True, 'sounds': True, 'face': {'x': .5, 'y': .45, 'w': .25}, **th}}
+        'th': {'clip_id': 'me', 'images': True, 'logos': True, 'screens': True, 'sounds': True, 'face': {'x': .5, 'y': .45, 'w': .25}, **th}}
 
 
 class OptionsTest(unittest.TestCase):
     def test_old_requests_stay_clean(self):
-        self.assertEqual(talkstyle.options(None), {'style': 'clean', 'images': False, 'logos': False, 'sounds': False})
+        self.assertEqual(talkstyle.options(None), {'style': 'clean', 'images': False, 'logos': False, 'screens': False, 'sounds': False})
         self.assertEqual(talkstyle.options({'style': 'clean', 'images': True})['images'], False)
 
     def test_extras_can_be_switched_off(self):
-        self.assertEqual(talkstyle.options({'style': 'big', 'sounds': False}), {'style': 'big', 'images': True, 'logos': True, 'sounds': False})
+        self.assertEqual(talkstyle.options({'style': 'big', 'sounds': False}), {'style': 'big', 'images': True, 'logos': True, 'screens': True, 'sounds': False})
 
     def test_bad_values(self):
         for bad in ({'style': '../x'}, {'style': 'big', 'images': 'yes'}):
@@ -162,6 +162,40 @@ class LogoTest(unittest.TestCase):
         self.assertEqual([e for e in talkstyle.events(p) if e[1] == 'tick'], [(.5, 'tick'), (.6, 'tick'), (1.5, 'tick')])
         p['th']['logos'] = False
         self.assertEqual(talkstyle.pops(p), [])
+
+
+class ScreenTest(unittest.TestCase):
+    def test_only_public_pages(self):
+        self.assertEqual(screens.page('www.notion.com/pricing'), 'https://www.notion.com/pricing')
+        self.assertEqual(screens.page('http://x.com/a?b=1#c'), 'https://x.com/a?b=1')
+        for bad in ('http://localhost/', 'http://127.0.0.1/', 'http://169.254.169.254/latest', 'https://me:pw@x.com', 'https://x.com:8080/', 'file:///etc/passwd',
+                    'https://postmade.railway.internal/', 'javascript:alert(1)', '', None, 'https://[::1]/'): self.assertEqual(screens.page(bad), '', bad)
+
+    def test_wrong_page_is_refused_and_second_address_tried(self):
+        im = Image.new('RGB', (1080, 3000), 'white')
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(screens, 'DIR', d), mock.patch.object(screens, 'shoot', return_value=im) as shoot, \
+                mock.patch.object(ai, 'claude_json', side_effect=[{'ok': False, 'why': 'page not found'}, {'ok': True, 'y': 2900, 'h': 5000}]):
+            got = screens.take(['https://a.com/x', 'https://www.a.com/y'], 'the plans')
+            self.assertEqual((got['w'], got['h'], got['label']), (1080, 1200, 'a.com/y')); self.assertTrue(screens.file(got['file'])); self.assertEqual(shoot.call_count, 2)
+        with mock.patch.object(screens, 'shoot', return_value=im), mock.patch.object(ai, 'claude_json', return_value={'ok': False, 'why': 'asks you to log in'}):
+            self.assertEqual(str(screens.take_all([(['https://a.com/'], 'x')])[0]), 'asks you to log in')
+
+    def test_moments_and_what_is_missing(self):
+        run_of = {i: 0 for i in range(10)}
+        def at(i, key='s'): return i * 1.0 + (0.8 if key == 'e' else 0)
+        raw = [{'a': 1, 'b': 2, 'what': 'the plans', 'urls': ['notion.com/pricing']}, {'a': 2, 'b': 3, 'what': 'overlaps', 'urls': ['b.com']},
+               {'a': 6, 'b': 6, 'what': 'his dashboard', 'urls': []}, {'a': 'x'}]
+        with mock.patch.object(screens, 'take', return_value={'file': 'f.jpg', 'w': 1080, 'h': 700, 'label': 'notion.com/pricing'}):
+            out, missing = talkinghead.screen_moments(raw, [], run_of, at, 10.0, log=lambda m: None)
+        self.assertEqual([(a, round(b, 1)) for a, b, _ in out], [(1.0, 3.2)]); self.assertEqual(len(missing), 1); self.assertIn('his dashboard', missing[0])
+
+    def test_card_is_whole_and_captions_stay_free(self):
+        for h in (700, 1200, 2348):   # a landscape part of a page, a tall one, a phone screenshot
+            p = plan(pops=[{'at': 0.5, 'd': 2.0, 'screen': {'w': 1080, 'h': h, 'label': 'a.com'}}]); p['blocks'] = [{'t0': 0, 't1': 3, 'lines': ['words here'], 'y': .72, 'size': 64}]
+            with mock.patch.object(render, 'dims', return_value=(1080, 1920)): x = talkstyle.place(p, 'v.mp4')[0]
+            self.assertAlmostEqual(x['h'] / x['w'], h / 1080 + render.SCREEN_BAR, delta=0.01)
+            self.assertTrue(x['y'] - x['h'] / 2 >= talkstyle.TOP - 1 and x['y'] + x['h'] / 2 <= .72 * 1920 - 40, x)
+            self.assertIn((0.5, 'whoosh'), talkstyle.events(p))
 
 
 if __name__ == '__main__': unittest.main()
