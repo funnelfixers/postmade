@@ -616,12 +616,50 @@ function itemSound(it) {
     <div class="row"><button class="btn small" id="itCopySnd">Copy name</button>${s.link ? `<a class="btn small ghost" href="${esc(s.link)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}</div>
     <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' || it.plan?.narration ? 'Your voice stays in the download. Add this sound in Instagram at low volume.' : 'Your reel is cut to this sound. Choose it in Instagram; the popular section is usually ready to use.') : 'Add this sound to your carousel in Instagram.'}</p></div></div>`;
 }
-/* the music under this reel, with one button to swap it */
+/* the music under this reel: its name in full, a button to swap it, and what you need to use it yourself (the file, the name, the sound on Instagram) */
 function soundRow(it) {
-  const m = it.media.music_details, s = m || it.sound, name = s ? [s.song || (s.original ? 'Original audio' : 'Unknown track'), s.artist].filter(Boolean).join(' · ') : it.media.has_music ? 'Reference sound' : '';
+  const m = it.media.music_details, s = m || it.sound, name = s ? soundTitle(s) : it.media.has_music ? 'Reference sound' : '';
   const missing = !!it.sound && !it.media.has_music && it.status === 'ready';   // its audio could not be loaded: the reel plays without it
   const sub = missing ? 'Could not load, pick another' : !name ? (it.media.voice ? 'Only your voice' : 'This reel plays without music') : it.sound?.auto ? 'Picked by Cue' + (it.sound.why ? ' · ' + it.sound.why.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase()) : '') : 'Your reel is cut to this sound';
-  return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}</div>`;
+  const ig = m?.instagram_url || it.sound?.link || '', link = /^https:\/\/(www\.)?instagram\.com\//.test(ig) ? ig : '';
+  const at = it.media.has_music ? m?.track_start_seconds : null;   // only known when the audio was cut from the official song itself
+  const part = it.media.music_file ? 'music' : it.media.voice_file ? 'voice' : '';
+  const acts = (part ? `<button class="btn small" data-audio="${part}" type="button">${part === 'music' ? 'Save audio' : 'Save voice'}</button>` : '')
+    + (s?.song || s?.artist ? '<button class="btn small" id="sndCopy" type="button">Copy name</button>' : '')
+    + (link ? `<a class="btn small" href="${esc(link)}" target="_blank" rel="noopener">Instagram</a>` : '');
+  return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}${at == null || missing ? '' : `<p class="sndat">In Instagram, start this sound at <b>${clock(at)}</b></p>`}${acts ? `<div class="sndacts">${acts}</div>` : ''}</div>`;
+}
+const clock = t => { t = Math.round(t); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const soundTitle = s => [s.song || (s.original ? 'Original audio' : 'Unknown track'), s.artist].filter(Boolean).join(' · ');
+/* the file carries the name of the sound, so he finds it again in Files and can search for it on Instagram */
+function audioName(it, part) {
+  const s = it.media.music_details || it.sound, known = part === 'music' && (s?.song || s?.artist);
+  const base = known ? soundTitle(s).replace(' · ', ' - ') : `${it.title || 'Reel'} - ${part}`;
+  return base.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.m4a';
+}
+/* On the phone the share sheet offers "Save to Files" and other apps. It only opens straight from a tap, so the file is fetched when
+   the reel opens (prepAudio). Elsewhere it is a normal download. */
+const AUDIO = {};   // item:version:part -> {file, p}
+function prepAudio(it, part) {
+  const key = `${it.id}:${it.version}:${part}`; if (AUDIO[key]) return AUDIO[key];
+  const c = AUDIO[key] = {file: null};
+  c.p = (async () => {
+    const r = await fetch(part === 'voice' ? it.media.voice_file : it.media.music_file);
+    if (!r.ok) throw new Error('Could not load the audio. Try again.');
+    c.file = new File([await r.blob()], audioName(it, part), {type: 'audio/mp4'});
+  })();
+  c.p.catch(() => { delete AUDIO[key]; });
+  return c;
+}
+async function saveAudio(it, part) {
+  const c = prepAudio(it, part);
+  try {
+    if (!c.file) { toast('Preparing the audio…'); await c.p; }
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({files: [c.file]})) return await navigator.share({files: [c.file]});
+    const a = document.createElement('a'), u = URL.createObjectURL(c.file);
+    a.href = u; a.download = c.file.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+    toast('Audio saved');
+  } catch (e) { if (e.name !== 'AbortError') toast(e.name === 'NotAllowedError' ? 'Audio is ready, tap again' : e.message); }
 }
 function swapSound(it) {
   const words = (it.plan?.blocks || []).map(b => (b.lines || []).join(' ')).join('\n').replace(/\*/g, '');
@@ -644,7 +682,7 @@ function reelPublishSound(it) {
 function reelExportsView(it) {
   const m=it.media, music=m.has_music;
   return `<div class="sec"><h3>Export</h3><div class="box sndbox">
-    <div class="row"><a class="btn small" id="save" href="${esc(m.music_free || m.video)}" download="reel.mp4">${music ? 'Without music' : 'Download reel'}</a>${music ? `<a class="btn small ghost" id="saveFull" href="${esc(m.full)}" download="reel-with-music.mp4">With music</a>` : ''}${m.music_file ? `<a class="btn small ghost" href="${esc(m.music_file)}" download="music.m4a">Audio only</a>` : ''}</div>
+    <div class="row"><a class="btn small" id="save" href="${esc(m.music_free || m.video)}" download="reel.mp4">${music ? 'Without music' : 'Download reel'}</a>${music ? `<a class="btn small ghost" id="saveFull" href="${esc(m.full)}" download="reel-with-music.mp4">With music</a>` : ''}${m.music_file ? '<button class="btn small ghost" data-audio="music" type="button">Audio only</button>' : ''}${m.voice_file ? '<button class="btn small ghost" data-audio="voice" type="button">Voice only</button>' : ''}</div>
     ${music ? '<p class="hint">Use the music-free version with the official Instagram sound. Download with music or audio only if you have the appropriate rights.</p>' : ''}
     ${m.voice ? `<p class="hint">${m.ai_voice ? 'Your AI voice-over stays in both video exports.' : 'Your own voice stays in both video exports.'}</p>` : ''}
   </div></div>`;
@@ -1130,6 +1168,9 @@ function bindItem(it) {
   $('#itMore')?.addEventListener('toggle', e => { if (e.target.id === 'itMore') MORE_OPEN = e.target.open ? it.id : null; });
   on('#share', () => shareNow(it, capText()));
   on('#itCopySnd', () => copySound(it.media?.music_details || it.sound || it.ref?.music));
+  on('#sndCopy', () => copySound(it.media?.music_details || it.sound));
+  $$('#sBody [data-audio]').forEach(b => b.onclick = () => saveAudio(it, b.dataset.audio));
+  const au = $('#sBody .sndrow [data-audio]'); if (au) prepAudio(it, au.dataset.audio);
   // Download: on a phone the share sheet with the real photo/video files offers "Save N afbeeldingen" / "Save video",
   // so it lands in the camera roll in full quality. Where files can't be shared (desktop) the link downloads the file/zip as before.
   const saveTap = (sel, clean) => on(sel, e => {
