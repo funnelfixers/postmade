@@ -1506,7 +1506,7 @@ async def posh_turn(tid: str, req: Request):
         t = _posh_thread(tid)
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
         if not done:
-            if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=user['text'][:60])
+            if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make it a|Create it now)', user['text'])[0][:60])
             r = posh_remake.answer(t['messages'])
             item = None
             if r is None or r.get('reference_url'):
@@ -1610,7 +1610,7 @@ async def posh_attach_shot(tid: str, cid: str, req: Request):
 @app.post('/api/posh/threads/{tid}/cards/{cid}/create')
 async def posh_create(tid: str, cid: str, req: Request):
     """He tapped Make it: one normal post through the usual create job. Tapping twice makes it once.
-    {sound?}: his own pick, or null for no music. Without it Cue picks a fitting sound itself while making the reel."""
+    {effect?}: the style he chose at the start. {sound?}: his own pick, or null for no music. Without it Cue picks a fitting sound itself while making the reel."""
     _posh_on(); t = _posh_thread(tid)
     try: b = await req.json()
     except ValueError: b = {}
@@ -1632,14 +1632,16 @@ async def posh_create(tid: str, cid: str, req: Request):
         source_turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
         said = []
         for m in posh.content_messages(tid):
-            if m['role'] == 'user': said.append(m['text'])
+            if m['role'] == 'user': said.append(posh_ai.CREATE_NOW.sub('', m['text']))
             if m['turn_id'] == source_turn and m['role'] == 'assistant': break
         snd = sounds.chosen(b.get('sound')) if fmt == 'reel' else None
         auto = fmt == 'reel' and 'sound' not in b and p.get('music') is not False
         ride = (p.get('trend') or {}).get('sound')
+        fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
+        if not ((fmt == 'reel' and (cinematic or fx == 'silhouette')) or (fmt == 'carousel' and fx == 'textpost')): fx, cinematic = None, False   # a style only fits its own format
         iid = db.new_id()
         db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
-                              'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': None,
+                              'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
                                           'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                           **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
                                           **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),

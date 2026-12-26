@@ -19,7 +19,7 @@ _COMMAND = re.compile(
     r'(?:,? (?:en |and )?(?:met |with )?(?:de |het |the )?(?:de)?(?:zelfde|originele?|same|original) (?:sounds?|geluid|muziek|audio|music))?'
     r'(?: aub| alsjeblieft| please)?', re.I)
 # Added by the app when he picked "Reel" before his first message; a remake of a reel is one anyway.
-_REEL_NOTE = re.compile(r'\s*\(Make it a reel\.\)\s*$')
+_REEL_NOTE = re.compile(r'(?:\s*\((?:Make it a reel|Create it now)\.\))+\s*$')
 _RETRY = re.compile(
     r'(?:(?:ok|oke|oké|ja|nee),? )?(?:(?:bekijk|kijk|probeer|doe|analyseer|check|try)(?: (?:het|de|deze|die|dit|hem|it|this|the))?'
     r'(?: (?:post|reel|link|video|carrou?sel))? )?(?:nog (?:een |één |1 )?keer|nog eens|nogmaals|opnieuw|again|retry)'
