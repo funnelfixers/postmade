@@ -533,7 +533,7 @@ def _analysis_worker(code,p):
 
 
 def generate_script(brand,analysis,angle):
-    prompt=planner.writer(brand,angle)
+    prompt=planner.writer(brand,angle,new=True)
     # Only the analysis blueprint, not the original creator's transcript, reaches the script model.
     data={k:analysis.get(k,'') for k in ('hook','storytelling','editing','sound','format')}
     r=ai.claude_json('You craft ORIGINAL scripts for Raoul. Use the abstract storytelling mechanism only; never reproduce another creator’s '

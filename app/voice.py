@@ -92,10 +92,11 @@ def polish(brand, kind, plan, request='', hooks=None):
     texts = texts_of(kind, plan)
     if not any(any(l.strip() for l in t) for t in texts) and not plan.get('caption'): return plan
     from .planner import RULES, brand_text
-    from . import story
+    from . import story, told
     sysp = ('You are Raoul\'s ghostwriter. A planner drafted the words for one Instagram post. Your only job: make every word sound like '
             'Raoul wrote it himself on a normal day. Read his real posts first, then read the draft out loud in his voice.\n\n'
-            + voice_text(brand) + '\n\n' + brand_text(brand) + '\n\n' + RULES + '\n\n' + story.SCREEN + ('\n\n' + copycheck.hooks_text() if hooks else ''))
+            + voice_text(brand) + '\n\n' + brand_text(brand) + '\n\n' + RULES + '\n\n' + story.SCREEN
+            + ('\n\n' + copycheck.hooks_text() + told.openings() if hooks else ''))
     n = _hook_words(kind, plan)
     ask = HOOKS.format(first='concept' if kind == 'concept' else 'reel', n=n) if hooks else ''
     try:

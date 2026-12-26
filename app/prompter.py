@@ -34,7 +34,7 @@ def script(brand, idea, current='', change='', form=None):
              f'CURRENT SCRIPT:\n{current}' if current else None, f'CHANGE: {change}' if change else None, example.for_script(form) if form else None,
              'Return {"hooks": [three first sentences], "rest": the text he reads aloud after the first sentence, "question": one short question or ""}']
     parts = [p for p in parts if p]
-    system = '\n\n'.join([SCRIPT, planner.writer(brand, idea or current), story.HOUSE, story.skill('storytelling'), copycheck.hooks_text(), story.SPOKEN])
+    system = '\n\n'.join([SCRIPT, planner.writer(brand, idea or current, new=not current), story.HOUSE, story.skill('storytelling'), copycheck.hooks_text(), story.SPOKEN])
     r = ai.claude_json(system, parts, max_tokens=2000, model=config.WRITER_MODEL)
     rest = str(r.get('rest') or '').replace('*', '').strip()
     if not rest: raise ai.AIError('Cue did not write a script. Try again.')

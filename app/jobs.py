@@ -689,7 +689,7 @@ def create(item_id, **_):
             if narr and narr['voice'] == ownvoice.VOICE: ownvoice.snap(p, narr)
             if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
             if req.get('sound'):
-                nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
+                nm = req['sound'].get('song') or 'Original audio'; ar = req['sound'].get('artist')
                 p['sound'] = nm + (f' · {ar}' if ar else '')
             if post: p['slides'] = (p.get('slides') or [])[:1]
             if not selected: _prog(item_id, p)
@@ -1336,7 +1336,7 @@ def _do_render(item_id, relook=False, beat_prefix=None, **_):
                 actual_ref = ref or it.get('ref') or {}
                 cache = (db.get('sounds', sounds.key(selected['id'])) or {}) if from_selected else {}
                 out['music'] = reel_exports.music_details(selected if from_selected else None,
-                    None if from_selected else actual_ref, cache.get('code'), rendered=True)
+                    None if from_selected else actual_ref, cache.get('code'), rendered=True, track_start=cache.get('start'))
                 try:
                     audio_path = os.path.join(folder, 'music.m4a')
                     if reel_exports.music_only(used_music, silent, audio_path): out['music_file'] = audio_path

@@ -25,13 +25,24 @@ function toast(t, undo, label) {
   if (undo) { const b = document.createElement('button'); b.textContent = label || 'Undo'; b.onclick = () => { el.classList.remove('on', 'act'); undo(); }; el.append(b); }
   el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on', 'act'), undo ? 4500 : 2600);
 }
+/* An error carries the server's status (0: no answer at all). Reading is tried again when the server cannot be reached, which happens
+   for some seconds at every update of the app; sending something is never repeated by itself. */
+function apiError(message, status) { return Object.assign(new Error(message), {api: true, status}); }
+const OFFLINE = 'Postmade cannot be reached right now. Try again in a moment.';
 async function api(path, opt = {}) {
-  const r = await fetch(path, {credentials: 'same-origin', ...opt, headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type': 'application/json', ...(opt.headers || {})} : opt.headers});
-  if (r.status === 401) { showLogin(); throw new Error('login'); }
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
-  return j;
+  const tries = !opt.method || opt.method === 'GET' ? 2 : 0;
+  for (let t = 0; ; t++) {
+    let r = null;
+    try { r = await fetch(path, {credentials: 'same-origin', ...opt, headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type': 'application/json', ...(opt.headers || {})} : opt.headers}); } catch (e) {}
+    if (r?.status === 401) { showLogin(); throw apiError('login', 401); }
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (r?.ok) return j;
+    const said = j.detail || j.error, away = !r || !said && [502, 503, 504].includes(r.status);   // our own errors always say why
+    if (away && t < tries) { await wait(1500 * (t + 1)); continue; }
+    throw apiError(away ? OFFLINE : said || r.statusText || 'Something went wrong. Try again.', r?.status || 0);
+  }
 }
+addEventListener('unhandledrejection', e => { if (e.reason?.api && e.reason.message !== 'login') toast(e.reason.message); });   // a button without its own message never fails silently
 const post = (p, b) => api(p, {method: 'POST', body: JSON.stringify(b || {})});
 const put = (p, b) => api(p, {method: 'PUT', body: JSON.stringify(b)});
 function fmtTime(ts) { return new Date(ts * 1000).toLocaleString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}); }
@@ -618,12 +629,50 @@ function itemSound(it) {
     <div class="row"><button class="btn small" id="itCopySnd">Copy name</button>${s.link ? `<a class="btn small ghost" href="${esc(s.link)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}</div>
     <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' || it.plan?.narration ? 'Your voice stays in the download. Add this sound in Instagram at low volume.' : 'Your reel is cut to this sound. Choose it in Instagram; the popular section is usually ready to use.') : 'Add this sound to your carousel in Instagram.'}</p></div></div>`;
 }
-/* the music under this reel, with one button to swap it */
+/* the music under this reel: its name in full, a button to swap it, and what you need to use it yourself (the file, the name, the sound on Instagram) */
 function soundRow(it) {
-  const m = it.media.music_details, s = m || it.sound, name = s ? [s.song || (s.original ? 'Original audio' : 'Unknown track'), s.artist].filter(Boolean).join(' · ') : it.media.has_music ? 'Reference sound' : '';
+  const m = it.media.music_details, s = m || it.sound, name = s ? soundTitle(s) : it.media.has_music ? 'Reference sound' : '';
   const missing = !!it.sound && !it.media.has_music && it.status === 'ready';   // its audio could not be loaded: the reel plays without it
   const sub = missing ? 'Could not load, pick another' : !name ? (it.media.voice ? 'Only your voice' : 'This reel plays without music') : it.sound?.auto ? 'Picked by Cue' + (it.sound.why ? ' · ' + it.sound.why.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase()) : '') : 'Your reel is cut to this sound';
-  return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}</div>`;
+  const ig = m?.instagram_url || it.sound?.link || '', link = /^https:\/\/(www\.)?instagram\.com\//.test(ig) ? ig : '';
+  const at = it.media.has_music ? m?.track_start_seconds : null;   // only known when the audio was cut from the official song itself
+  const part = it.media.music_file ? 'music' : it.media.voice_file ? 'voice' : '';
+  const acts = (part ? `<button class="btn small" data-audio="${part}" type="button">${part === 'music' ? 'Save audio' : 'Save voice'}</button>` : '')
+    + (s?.song || s?.artist ? '<button class="btn small" id="sndCopy" type="button">Copy name</button>' : '')
+    + (link ? `<a class="btn small" href="${esc(link)}" target="_blank" rel="noopener">Instagram</a>` : '');
+  return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}${at == null || missing ? '' : `<p class="sndat">In Instagram, start this sound at <b>${clock(at)}</b></p>`}${acts ? `<div class="sndacts">${acts}</div>` : ''}</div>`;
+}
+const clock = t => { t = Math.round(t); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const soundTitle = s => [s.song || (s.original ? 'Original audio' : 'Unknown track'), s.artist].filter(Boolean).join(' · ');
+/* the file carries the name of the sound, so he finds it again in Files and can search for it on Instagram */
+function audioName(it, part) {
+  const s = it.media.music_details || it.sound, known = part === 'music' && (s?.song || s?.artist);
+  const base = known ? soundTitle(s).replace(' · ', ' - ') : `${it.title || 'Reel'} - ${part}`;
+  return base.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.m4a';
+}
+/* On the phone the share sheet offers "Save to Files" and other apps. It only opens straight from a tap, so the file is fetched when
+   the reel opens (prepAudio). Elsewhere it is a normal download. */
+const AUDIO = {};   // item:version:part -> {file, p}
+function prepAudio(it, part) {
+  const key = `${it.id}:${it.version}:${part}`; if (AUDIO[key]) return AUDIO[key];
+  const c = AUDIO[key] = {file: null};
+  c.p = (async () => {
+    const r = await fetch(part === 'voice' ? it.media.voice_file : it.media.music_file);
+    if (!r.ok) throw new Error('Could not load the audio. Try again.');
+    c.file = new File([await r.blob()], audioName(it, part), {type: 'audio/mp4'});
+  })();
+  c.p.catch(() => { delete AUDIO[key]; });
+  return c;
+}
+async function saveAudio(it, part) {
+  const c = prepAudio(it, part);
+  try {
+    if (!c.file) { toast('Preparing the audio…'); await c.p; }
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({files: [c.file]})) return await navigator.share({files: [c.file]});
+    const a = document.createElement('a'), u = URL.createObjectURL(c.file);
+    a.href = u; a.download = c.file.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+    toast('Audio saved');
+  } catch (e) { if (e.name !== 'AbortError') toast(e.name === 'NotAllowedError' ? 'Audio is ready, tap again' : e.message); }
 }
 function swapSound(it) {
   const words = (it.plan?.blocks || []).map(b => (b.lines || []).join(' ')).join('\n').replace(/\*/g, '');
@@ -640,13 +689,13 @@ function reelPublishSound(it) {
   const ig = instagramLink(m?.instagram_url), example = instagramLink(m?.source_url);
   return `<div class="sec"><h3>Instagram sound</h3><div class="box sndbox"><p><b>${esc(name)}</b></p>
     <div class="row">${m?.song || m?.artist ? '<button class="btn small" id="itCopySnd">Copy name</button>' : ''}${ig ? `<a class="btn small ghost" href="${esc(ig)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}${example ? `<a class="btn small ghost" href="${esc(example)}" target="_blank" rel="noopener">Open source reel</a>` : ''}</div>
-    <p class="hint">${hasMusic ? 'Add this sound in Instagram and match its starting beat to the preview. ' : 'Music was not available in the render. Add it in Instagram. '}${m?.excerpt_start_seconds === 0 ? 'Postmade uses the excerpt from 0:00. ' : ''}The offset in the full Instagram track is not known; listen to the preview to align it.${it.media.voice ? ' Keep your original voice and add music at low volume.' : ''}</p>
+    <p class="hint">${m?.track_start_seconds != null ? `Add this sound in Instagram and let it start at ${Math.floor(m.track_start_seconds / 60)}:${String(Math.round(m.track_start_seconds % 60)).padStart(2, '0')}: then it matches your cuts.` : `${hasMusic ? 'Add this sound in Instagram and match its starting beat to the preview. ' : 'Music was not available in the render. Add it in Instagram. '}${m?.excerpt_start_seconds === 0 ? 'Postmade uses the excerpt from 0:00. ' : ''}The offset in the full Instagram track is not known; listen to the preview to align it.`}${it.media.voice ? ' Keep your original voice and add music at low volume.' : ''}</p>
     </div></div>`;
 }
 function reelExportsView(it) {
   const m=it.media, music=m.has_music;
   return `<div class="sec"><h3>Export</h3><div class="box sndbox">
-    <div class="row"><a class="btn small" id="save" href="${esc(m.music_free || m.video)}" download="reel.mp4">${music ? 'Without music' : 'Download reel'}</a>${music ? `<a class="btn small ghost" id="saveFull" href="${esc(m.full)}" download="reel-with-music.mp4">With music</a>` : ''}${m.music_file ? `<a class="btn small ghost" href="${esc(m.music_file)}" download="music.m4a">Audio only</a>` : ''}</div>
+    <div class="row"><a class="btn small" id="save" href="${esc(m.music_free || m.video)}" download="reel.mp4">${music ? 'Without music' : 'Download reel'}</a>${music ? `<a class="btn small ghost" id="saveFull" href="${esc(m.full)}" download="reel-with-music.mp4">With music</a>` : ''}${m.music_file ? '<button class="btn small ghost" data-audio="music" type="button">Audio only</button>' : ''}${m.voice_file ? '<button class="btn small ghost" data-audio="voice" type="button">Voice only</button>' : ''}</div>
     ${music ? '<p class="hint">Use the music-free version with the official Instagram sound. Download with music or audio only if you have the appropriate rights.</p>' : ''}
     ${m.voice ? `<p class="hint">${m.ai_voice ? 'Your AI voice-over stays in both video exports.' : 'Your own voice stays in both video exports.'}</p>` : ''}
   </div></div>`;
@@ -670,7 +719,7 @@ async function loadItems() {
     }
     SEEN_BUSY = now;
     renderList(); renderPlan(); tplThumbs(); schedulePoll(); window.poshHome?.();
-  } catch (e) {}
+  } catch (e) { if (e.message !== 'login') schedulePoll(); }   // one missed answer must not stop following a post that is being made
 }
 function schedulePoll() {
   clearTimeout(poll);
@@ -820,7 +869,15 @@ async function openItem(id, from) {
 }
 async function refreshOpen(force) {
   if (!OPEN) return;
-  const it = await api('/api/items/' + OPEN);
+  const id = OPEN; let it;
+  try { it = await api('/api/items/' + id); }
+  catch (e) {
+    if (OPEN !== id || e.message === 'login') return;
+    if (force) toast(e.message);
+    if (e.status !== 404) { clearTimeout(poll); poll = setTimeout(() => { loadItems(); refreshOpen(); }, 5000); }
+    return;
+  }
+  if (OPEN !== id) return;   // he opened another post meanwhile
   const was = $('#sheet').dataset.sig, sig = it.status + it.version + (it.prog ? ':' + (it.prog.n || 0) : '');
   $('#sTitle').textContent = it.title || 'Item';
   $('#sStatus').className = 'pill ' + (BUSY.includes(it.status) ? 'busy' : it.status === 'error' ? 'error' : 'hidden'); $('#sStatus').textContent = it.status === 'error' ? 'Failed' : ST[it.status] || it.status;
@@ -863,12 +920,11 @@ function renderItem(it) {
   const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>`;
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
-  if (has && reel && it.check && !it.check.ok) h += checkView(it);
   if (has && reel) h += soundRow(it);
   if (has) {
     h += publishState(it);
     h += `<div class="actions sharerow"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button>${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}</div>
-    <p class="subtle">Choose Instagram, then ${reel ? 'Reel' : 'Post'}. Your caption is copied, so you can paste it${it.media?.music_details || it.sound ? ', and add the sound there' : ''}.</p>`;
+    <p class="subtle">Choose Instagram, then ${reel ? 'Reel' : 'Post'}. Your caption is copied${it.media?.music_details || it.sound ? '; add the sound there' : ''}.</p>`;
   }
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it);
@@ -877,7 +933,7 @@ function renderItem(it) {
   const src = it.ref?.url || it.request?.urls?.[0];
   if (has) more += publishView(it);
   if (!busy && it.kind !== 'concept' && (has || it.caption)) more += `<div class="sec"><h3>Copy separately</h3><div class="actions"><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
-  if (has && reel) more += hooksView(it) + reelPublishSound(it) + reelExportsView(it) + (it.check?.ok ? checkView(it) : '');
+  if (has && reel) more += hooksView(it) + reelPublishSound(it) + reelExportsView(it);
   if (has && !reel && it.sound) more += itemSound(it);
   if (has && it.plan?.th?.style) more += talkView(it);
   if (!busy && it.plan && it.kind !== 'concept') more += editorView(it);
@@ -966,13 +1022,6 @@ function reveal(it) {
 }
 
 /* the render's own check: are all cuts that should be there really in the video */
-function checkView(it) {
-  const c = it.check; if (!c || c.v !== it.version || c.want_cuts == null) return '';
-  const what = c.remake ? 'cuts from the original' : 'planned cuts';
-  if (c.ok) return `<p class="subtle">Verified: ${c.seen_cuts} of ${c.want_cuts} ${what} included, no stutters.</p>`;
-  const why = {'shots dropped': 'shots were dropped', 'frame count': 'duration is incorrect', 'example cuts missing': `${(c.missing_cuts || []).length} original cuts are missing`, 'cuts not visible': `${(c.unseen || []).length} cuts are not visible`, 'frozen frames': `the video freezes ${c.hitches} times (around ${(c.hitch_at || []).slice(0, 3).map(t => t + 's').join(', ')})`};
-  return `<p class="err">Check: ${(c.bad || []).map(b => why[b] || b).join(', ')} (${c.seen_cuts ?? '?'} of ${c.want_cuts ?? '?'} ${what}). ${(c.bad || []).every(b => b === 'frozen frames' || b === 'cuts not visible') ? 'Pick another clip there with Edit.' : 'Retry the render or report it.'}</p>`;
-}
 function conceptView(it) {
   const c = it.concept;
   return `<div class="box"><p class="kv">${esc(KIND[c.format] || c.format)}${c.role ? ' · ' + esc(c.role) : ''}</p><p><b>${lime(c.hook)}</b></p><p>${esc(c.idea)}</p></div>
@@ -1013,24 +1062,36 @@ function talkView(it) {
     <label class="mk-style-check"><input type="checkbox" data-talk="sounds" ${th.sounds ? 'checked' : ''}> Sound effects</label></div>
     <p class="subtle">The reel renders again when you change this.</p>${(th.missing || []).length ? `<p class="subtle talk-miss">Not shown: ${th.missing.map(esc).join('; ')}.</p>` : ''}</div>`;
 }
+/* silent when the caption is fine; one line when something would go wrong on Instagram */
 function capCheckView(cap, tags) {
-  const c = captionCheck(cap, tags); if (!c.text) return '';
-  return `<p class="cc-feed">${esc(c.visible)}${c.cut ? '<span>… more</span>' : ''}</p>
-  <ul>${c.checks.map(x => `<li class="${x.ok ? 'ok' : 'no'}">${esc(x.text)}</li>`).join('')}</ul>`;
+  const c = captionCheck(cap, tags), bad = c.text ? c.checks.filter(x => !x.ok && !x.text.startsWith('First line')) : [];
+  return bad.length ? `<ul>${bad.map(x => `<li class="no">${esc(x.text)}</li>`).join('')}</ul>` : '';
 }
-/* the caption needs his why. Without it Postmade asks here; with it the page shows what the caption was built on, so a wrong reading stands out */
-function storyView(it) {
-  const s = it.cap_story || {}, form = `<div class="fb"><textarea id="story" class="auto" rows="2" placeholder="Tell it like you would tell a friend. Dutch is fine." aria-label="What this post is about"></textarea><button class="mic sm" id="storyRec" type="button" aria-label="Record your story">${MIC}</button></div>
-    <button class="btn small" id="storyGo" type="button" disabled>Write my caption</button><p class="hint err" id="storyErr" role="alert"></p>`;
-  if (s.core) return `<div class="cap-story"><p class="hint">Built on: ${esc(s.core)}</p><details class="more"><summary>Make it stronger</summary>${s.question ? `<p class="q">${esc(s.question)}</p>` : ''}${form}</details></div>`;
-  return `<div class="box cap-story"><p class="q">${esc(s.question || 'What is this post really about for you? The choice, and why.')}</p><p class="hint">${s.question ? 'I don’t know your why behind this one yet, so I kept the caption short. ' : ''}Tell me and I will write the caption around it.</p>${form}</div>`;
-}
+/* the caption and three buttons: copy, write it again, or say something and have it written around that. The question shows only while he talks */
+const AGAIN_IC = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 6M20 5v6h-6"/></svg>', CAP_PREV = {};
 function captionView(it) {
-  return `<div class="sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
+  const s = it.cap_story || {};
+  return `<div class="sec cap-sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
   <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (up to 5)"></div>
   <div class="capcheck" id="capCheck" aria-live="polite">${capCheckView(it.caption, it.hashtags)}</div>
-  <div class="actions copyrow"><button class="btn" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button></div>
-  ${it.plan ? storyView(it) : ''}</div>`;
+  <div class="actions copyrow${it.plan ? ' three' : ''}"><button class="btn" id="copyCap" type="button">${COPY_IC}<span>Copy</span></button>${it.plan ? `<button class="btn" id="capAgain" type="button">${AGAIN_IC}<span>Rewrite</span></button><button class="btn story-rec" id="storyRec" type="button">${MIC}<span>Speak</span></button>` : ''}</div>
+  ${it.plan ? `<textarea id="story" hidden></textarea><p class="cap-q" id="storyQ" hidden>${esc(s.question || 'What is this post really about for you?')}</p>
+  <p class="hint" id="storyHint" aria-live="polite"></p><p class="hint err" id="storyErr" role="alert"></p>
+  <button class="btn small" id="storyGo" type="button" hidden>Use my last recording</button>
+  ${s.no_story ? '<p class="hint">Your story is still empty. Add it in Brand &amp; settings, Brand DNA, My story, so I can use it here.</p>' : ''}` : ''}
+  ${CAP_PREV[it.id] ? '<button class="cap-undo" id="capUndo" type="button">Undo rewrite</button>' : ''}</div>`;
+}
+/* Writing takes most of a minute. When he leaves the app meanwhile the iPhone drops the answer, but the caption is written all the same: look it up. */
+async function writeCaption(it, body) {
+  const look = async () => { const now = await api('/api/items/' + it.id); return (now.cap_at || 0) !== (it.cap_at || 0) ? now : null; };
+  const wait = async () => {
+    for (let n = 0; n < 25; n++) { try { const now = await look(); if (now) return now; } catch {} await new Promise(r => setTimeout(r, 3000)); }
+    throw new Error('The connection dropped. Your caption is unchanged. Tap Rewrite to try again.');
+  };
+  let seen; const back = new Promise(ok => { seen = async () => { if (document.hidden) return; try { const now = await look(); if (now) ok(now); } catch {} }; });
+  document.addEventListener('visibilitychange', seen);
+  try { return await Promise.race([post(`/api/items/${it.id}/story`, body).catch(e => { if (e.api && !e.status) return wait(); throw e; }), back]); }
+  finally { document.removeEventListener('visibilitychange', seen); }
 }
 function publishView(it) {
   const p = it.publish;
@@ -1087,16 +1148,30 @@ function bindItem(it) {
   on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); try {localStorage.removeItem('feedback:'+it.id);}catch{} toast('Processing feedback…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('input', () => { $('#capCheck').innerHTML = capCheckView($('#cap').value, tags()); }));
   if ($('#storyRec')) {
-    const box = $('#story'), go = $('#storyGo'), key = 'story:' + it.id;
-    recorder($('#storyRec'), box);
-    try { box.value = localStorage.getItem(key) || ''; } catch {}
-    const state = () => { go.disabled = !box.value.trim(); }; state();
-    box.addEventListener('input', () => { state(); try { localStorage.setItem(key, box.value); } catch {} });
-    go.onclick = async () => {
-      go.disabled = true; go.textContent = 'Writing…'; $('#storyErr').textContent = '';
-      try { await post(`/api/items/${it.id}/story`, {text: box.value}); try { localStorage.removeItem(key); } catch {} toast('Caption written'); if (go.isConnected) refreshOpen(true); }
-      catch (e) { $('#storyErr').textContent = e.message; go.textContent = 'Write my caption'; state(); }
+    const box = $('#story'), go = $('#storyGo'), again = $('#capAgain'), rec = $('#storyRec'), hint = $('#storyHint'), err = $('#storyErr'), key = 'story:' + it.id; let writing = false;
+    const label = (b, t) => b.querySelector('span').textContent = t;
+    const write = async (body, b, idle) => {
+      if (writing) return;
+      writing = true; again.disabled = rec.disabled = true; go.hidden = true; label(b, 'Writing…'); hint.textContent = err.textContent = '';
+      const prev = {cap: $('#cap').value, tags: $('#tags').value};
+      try {
+        const now = await writeCaption(it, body); CAP_PREV[it.id] = prev;
+        if (body.text) try { localStorage.removeItem(key); } catch {}
+        toast('Caption written'); if (b.isConnected && OPEN === it.id) renderItem(now);
+      } catch (e) { err.textContent = e.message; go.hidden = !box.value.trim(); }
+      finally { writing = false; label(b, idle); again.disabled = rec.disabled = false; }
     };
+    recorder(rec, box, hint, {key, persistText: false, onState: x => {
+      $('#storyQ').hidden = !x.recording;
+      if (!writing) { label(rec, x.recording ? 'Stop' : x.busy ? 'Wait…' : 'Speak'); again.disabled = !!(x.recording || x.busy); }
+    }});
+    try { box.value = localStorage.getItem(key) || ''; } catch {}
+    go.hidden = !box.value.trim();   // said before, but the caption was never written
+    box.addEventListener('input', () => { try { localStorage.setItem(key, box.value); } catch {} });
+    box.addEventListener('spoken', () => setTimeout(() => write({text: box.value}, rec, 'Speak')));   // after the recorder let go of its button
+    go.onclick = () => write({text: box.value}, rec, 'Speak');
+    again.onclick = () => write({again: true}, again, 'Rewrite');
+    on('#capUndo', async () => { const p = CAP_PREV[it.id]; $('#cap').value = p.cap; $('#tags').value = p.tags; try { await saveCap(); delete CAP_PREV[it.id]; refreshOpen(true); } catch (e) { toast(e.message); } });
   }
   $$('[data-talk]').forEach(b => b.onchange = async () => {
     $$('[data-talk]').forEach(x => x.disabled = true);
@@ -1132,6 +1207,9 @@ function bindItem(it) {
   $('#itMore')?.addEventListener('toggle', e => { if (e.target.id === 'itMore') MORE_OPEN = e.target.open ? it.id : null; });
   on('#share', () => shareNow(it, capText()));
   on('#itCopySnd', () => copySound(it.media?.music_details || it.sound || it.ref?.music));
+  on('#sndCopy', () => copySound(it.media?.music_details || it.sound));
+  $$('#sBody [data-audio]').forEach(b => b.onclick = () => saveAudio(it, b.dataset.audio));
+  const au = $('#sBody .sndrow [data-audio]'); if (au) prepAudio(it, au.dataset.audio);
   // Download: on a phone the share sheet with the real photo/video files offers "Save N afbeeldingen" / "Save video",
   // so it lands in the camera roll in full quality. Where files can't be shared (desktop) the link downloads the file/zip as before.
   const saveTap = (sel, clean) => on(sel, e => {
@@ -2094,7 +2172,7 @@ addEventListener('popstate', () => { if (!$('#tab-brand').classList.contains('hi
 async function voiceEdits() {
   const v = await api('/api/brand/voice').catch(() => ({edits: 0}));
   $('#voiceEdits').innerHTML = v.edits ? `${v.edits} correction${v.edits === 1 ? '' : 's'} learned from you · <button class="linkbtn" id="voiceForget" type="button">forget</button>` : 'Edit text in a post and I will learn from your changes.';
-  const f = $('#voiceForget'); if (f) f.onclick = async () => { if (!confirm('Geleerde correcties vergeten?')) return; await api('/api/brand/edits', {method: 'DELETE'}); voiceEdits(); };
+  const f = $('#voiceForget'); if (f) f.onclick = async () => { if (!confirm('Forget the corrections Postmade learned from you?')) return; await api('/api/brand/edits', {method: 'DELETE'}); voiceEdits(); };
 }
 function setBrandField(key, val) { const t = $(`[data-b="${key}"]`); t.value = val; grow(t); brandDirty(true); }
 async function saveBrand() { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); BRAND.ig_handle = $('#igHandle').value.trim(); await put('/api/brand', BRAND); brandDirty(false); loadStrategy(); }
@@ -2305,7 +2383,7 @@ async function loadStatus() {
   $('#keyWarn').classList.toggle('hidden', !!all);
 }
 async function boot() {
-  try { await loadStatus(); } catch (e) { return; }
+  try { await loadStatus(); } catch (e) { if (e.message !== 'login') { toast(e.message); setTimeout(boot, 3000); } return; }
   if (!STATUS.authed) return showLogin();
   $('#app').classList.remove('hidden');
   restoreDraft();

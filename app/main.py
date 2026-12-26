@@ -587,6 +587,25 @@ def item_thumb(iid: str):
         return storage.pinned_file(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
 
 
+@app.get('/api/items/{iid}/voice.m4a')
+def voice_export(iid: str, version: int):
+    """Only the voice of a talking head or voice-over reel. The base video never holds the music, so its sound is the voice."""
+    import tempfile
+    with storage.item_lock(iid):
+        it = db.get('items', iid) or {}
+        o = it.get('outputs') or {}
+        if it.get('kind') != 'reel' or it.get('version') != version or not o.get('voice') or not o.get('video'):
+            raise HTTPException(404, 'Voice export unavailable')
+        try:
+            with storage.output_local(o['video']) as source, tempfile.TemporaryDirectory(prefix='postmade-voice-') as td:
+                dst = os.path.join(td, 'voice.m4a')
+                if not reel_exports.extract_rendered_audio(source, dst):
+                    raise HTTPException(503, 'Voice export unavailable')
+                return storage.pinned_file(dst, media_type='audio/mp4', filename='voice.m4a', headers={'Cache-Control': 'private, no-store'})
+        except FileNotFoundError:
+            raise HTTPException(404, 'Voice export unavailable')
+
+
 def _clean_slides(o):
     """the carousel slides without text, as single images (the zip sits next to their folder)"""
     d = os.path.join(os.path.dirname(o['clean']), 'zonder-tekst') if o.get('clean') else None
@@ -622,7 +641,8 @@ def _item_view(it):
         full = o.get('preview') or o['video']
         has_music = full != o['video']
         it['media'].update(full=media_url(full), music_free=media_url(o['video']), has_music=has_music,
-                           music_file=media_url(o.get('music_file')) or (f"/api/items/{it['id']}/music.m4a?version={it.get('version', 0)}" if has_music and not o.get('voice') else None))
+                           music_file=media_url(o.get('music_file')) or (f"/api/items/{it['id']}/music.m4a?version={it.get('version', 0)}" if has_music and not o.get('voice') else None),
+                           voice_file=f"/api/items/{it['id']}/voice.m4a?version={it.get('version', 0)}" if o.get('voice') else None)
         if has_music or it.get('sound') or (it.get('ref') or {}).get('music'):
             r = it.get('ref') or {}
             selected = it.get('sound')
@@ -876,14 +896,14 @@ async def partner_make(req: Request):
 
 @app.post('/api/items/{iid}/story')
 async def caption_story(iid: str, req: Request):
-    """{text}: what this post is about for him (the choice, the why, a moment), spoken or typed. Only the caption is written again; the reel stays as it is."""
-    t = _partner_text(await req.json()); it = db.get('items', iid)
+    """{text}: what this post is about for him, spoken or typed, or {again: true}: another caption from what is known. Only the caption is written again; the reel stays as it is."""
+    body = await req.json(); again = body.get('again') is True; t = '' if again else _partner_text(body); it = db.get('items', iid)
     if not it: raise HTTPException(404)
     if not it.get('plan') or it.get('status') in ('queued', 'working'): raise HTTPException(409, 'Wait until the post is ready.')
     r = it.get('request') or {}; b = jobs.brand(); p = {**it['plan'], 'caption': it.get('caption') or '', 'hashtags': it.get('hashtags') or []}
     told = '\n'.join(x for x in [it.get('told'), t] if x)[-caption.MAX_TOLD:]
     def work():
-        s = caption.write(b, it['kind'], p, r.get('text') or '', told=told, item_id=iid, strict=True)
+        s = caption.write(b, it['kind'], p, r.get('text') or '', told=told, item_id=iid, strict=True, instead=it.get('caption') or '' if again else '')
         voice.tidy(b, it['kind'], p, (r.get('text') or '') + '\n' + told, words=False)
         return s
     try: s = await asyncio.to_thread(work)
@@ -892,9 +912,10 @@ async def caption_story(iid: str, req: Request):
     now = db.get('items', iid)
     if not now: raise HTTPException(404)
     if now.get('status') in ('queued', 'working'): raise HTTPException(409, 'Wait until the post is ready.')
-    upd = {'caption': cap, 'hashtags': tags, 'cap_story': s, 'told': told}
+    upd = {'caption': cap, 'hashtags': tags, 'cap_story': s, 'told': told, 'cap_at': time.time()}
     if now.get('ai_draft'): upd['ai_draft'] = {**now['ai_draft'], 'caption': cap}   # only his own typing after this counts as a correction
-    db.update('items', iid, **upd); memory.suggest_later(t, iid)
+    db.update('items', iid, **upd)
+    if t: memory.suggest_later(t, iid)
     return _item_view(db.get('items', iid))
 
 # ---------- what works for him: his own Instagram results (Merk > Wat werkt) ----------
@@ -1182,7 +1203,7 @@ async def change_sound(iid: str, req: Request):
     if b.get('sound') and not snd: raise HTTPException(400, 'Unknown sound')
     p = it['plan']
     if snd:
-        nm = snd.get('song') or 'origineel geluid'; ar = snd.get('artist'); p['sound'] = nm + (f' · {ar}' if ar else '')
+        nm = snd.get('song') or 'Original audio'; ar = snd.get('artist'); p['sound'] = nm + (f' · {ar}' if ar else '')
     else: p.pop('sound', None)
     rq = dict(it.get('request') or {}); rq['sound'] = snd
     # edited: the reel is now timed on this sound; the automatic re-plans of an untouched reel (example cuts) leave it alone
@@ -1504,7 +1525,9 @@ async def posh_new(req: Request):
 
 @app.get('/api/posh/threads/{tid}')
 def posh_get(tid: str):
-    _posh_on(); return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+    _posh_on(); lock = _posh_locks.get(tid); answering = bool(lock and lock.locked())   # before reading the chat: once the lock is free the answer is in it
+    v = _posh_view(_posh_thread(tid))
+    return JSONResponse({**v, 'answering': answering and v['pending']}, headers=NO_STORE)
 
 @app.delete('/api/posh/threads/{tid}')
 def posh_delete(tid: str):
