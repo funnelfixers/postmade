@@ -468,6 +468,15 @@ async function poshShotPicker(cid, index) {
   } catch (e) { const root = sh.querySelector('[data-video-list]'); if(root) root.textContent=e.message; }
 }
 
+/* what he asked for in his own sentence, so he sees it was understood: which footage, in what order, on which sound */
+function poshAsked(p) {
+  const up = p.uploads, day = up && up.label !== 'last' ? new Date(up.label + 'T12:00') : null;
+  const from = !up ? '' : !day ? 'you just uploaded' : day.toDateString() === new Date().toDateString() ? 'from today' : 'from ' + day.toLocaleDateString('en-GB', {day: 'numeric', month: 'long'});
+  const foot = up ? `${up.n} ${up.n === 1 ? 'video' : 'videos'} ${from}${p.chrono ? ', in the order you filmed them' : ''}` : p.chrono ? 'In the order you filmed them' : '';
+  const snd = p.sound ? '♪ ' + (p.sound.song || 'Original audio') + (p.sound.artist ? ' · ' + p.sound.artist : '') : p.sound_pool === 'mine' ? '♪ From your sounds' : p.sound_pool ? '♪ A trending sound' : '';
+  return [foot, snd].filter(Boolean).map(x => `<p class="pc-auto">${esc(x)}</p>`).join('');
+}
+
 function poshCard(c, old) {
   if (c.type === 'project') return poshProject(c);
   if (c.type === 'story') return poshStory(c);
@@ -499,7 +508,8 @@ function poshCard(c, old) {
     ${p.why ? `<p class="pc-why">${esc(p.why)}</p>` : ''}
     ${p.trend ? `<a class="pc-trend" href="${esc(p.trend.url || '')}" target="_blank" rel="noopener"><b>Format from @${esc(p.trend.owner)} ↗</b>${p.trend.note ? esc(p.trend.note) : ''}</a>` : ''}
     ${p.slide_outline?.length ? `<details class="posh-old"><summary>${p.slide_outline.length} slides · View outline</summary><ol>${p.slide_outline.map(s => `<li>${esc(s)}</li>`).join('')}</ol></details>` : ''}
-    ${clips ? `<div class="pc-clips" aria-label="${(c.clips || []).length} clips">${clips}</div>` : p.format === 'reel' ? '<p class="pc-auto">Cue picks the clips and the sound</p>' : ''}
+    ${clips ? `<div class="pc-clips" aria-label="${(c.clips || []).length} clips">${clips}</div>` : p.format === 'reel' && !p.uploads ? '<p class="pc-auto">Cue picks the clips and the sound</p>' : ''}
+    ${poshAsked(p)}
     ${poshShots(c)}
     ${foot}
   </article>`;

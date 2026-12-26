@@ -168,6 +168,12 @@ def delete_thread(thread_id):
     db.delete(COLLECTION, thread_id)
 
 
+def _wishes(p):
+    """What he asked for on this proposal, so a changed proposal keeps it."""
+    up, snd = p.get('uploads'), (p.get('sound') or {}).get('song') or p.get('sound_pool')
+    return (f" | uploads: {up['label']}" if up else '') + (' | chronological: true' if p.get('chrono') else '') + (f' | sound: {snd}' if snd else '')
+
+
 def _with_cards(m):
     """History text for the model: an assistant turn includes the proposals it made, so 'use other clips' refers to them."""
     text = m['text']
@@ -188,7 +194,7 @@ def _with_cards(m):
                      f" | original audio preview: {audio.get('state', 'unknown')}]")
             continue
         text += (f"\n[Proposed {p.get('format', 'post')} card {c['id']}: {p.get('title', '')} | hook: {p.get('hook', '')}"
-                 f" | clips: {', '.join(p.get('footage_ids') or []) or 'automatic'} | status: {c.get('status')}]")
+                 f" | clips: {', '.join(p.get('footage_ids') or []) or 'automatic'}{_wishes(p)} | status: {c.get('status')}]")
     return text
 
 

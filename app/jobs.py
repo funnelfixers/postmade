@@ -129,6 +129,8 @@ def ingest(lib_id, **_):
         else:
             db.update('library', lib_id, status='working')
             upload = c['upload']
+            if not os.path.splitext(upload)[1].lower() in media.IMG_EXT and 'filmed' not in c:
+                c['filmed'] = media.filmed_at(upload); db.update('library', lib_id, filmed=c['filmed'])
             is_photo = os.path.splitext(upload)[1].lower() in media.IMG_EXT
             original = c.get('original')
             if not original and prompter.is_take(c.get('name')) and os.path.isfile(upload):
@@ -591,6 +593,32 @@ def _tidy_words(b, kind, p, source):
     voice.tidy(b, kind, p, source)
     if draft is not None: p['caption'] = draft
 
+UPLOAD_WAIT = 15 * 60
+
+def _filmed_order(clips):
+    """The clips in the order he filmed them. A clip from before the filming time was kept is measured once, on its original."""
+    for c in clips:
+        if 'filmed' in c: continue
+        try:
+            with storage.original(c) as rec: c['filmed'] = media.filmed_at(rec[0]) if rec else None
+        except Exception as e: print(f'filming time of {c["id"]} not read: {str(e)[:120]}', flush=True); continue
+        db.update('library', c['id'], filmed=c['filmed'])
+    out = footage.by_time(clips)
+    print('filmed order: ' + ', '.join(f'{c["id"]} {time.strftime("%m-%d %H:%M", time.gmtime(c["filmed"])) if c.get("filmed") else "upload time"}' for c in out), flush=True)
+    return out
+
+def _uploaded(item_id, window):
+    """The videos he uploaded in this window. He asks for the reel right after uploading, so first wait for what is still being processed."""
+    end = time.time() + UPLOAD_WAIT; told = False
+    while True:
+        clips = footage.within(window, db.all('library')); busy = [c for c in clips if c['status'] != 'ready']
+        if not busy or time.time() > end: break
+        if not told: log(item_id, f'Waiting for {len(busy)} of your new videos to be processed'); told = True
+        time.sleep(3)
+    clips = [c for c in clips if c.get('file') and c['status'] in USABLE]
+    if not clips: raise ValueError('None of the videos you uploaded then can be used. Check them in Library and try again.')
+    return clips
+
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
@@ -622,7 +650,10 @@ def create(item_id, **_):
         cinematic = req.get('effect') if req.get('effect') in render.CAPTION_STYLES else None
         if req.get('effect') == 'talkinghead' or (cinematic and (req.get('source') == 'speech' or (req.get('source') is None and req.get('clip')))):
             return _create_talkinghead(item_id, b, req)
-        selected = footage.validate(req.get('footage_ids'), lambda cid: db.get('library', cid))
+        chrono = bool(req.get('chrono'))
+        selected = _uploaded(item_id, req['uploads']) if req.get('uploads') else footage.validate(req.get('footage_ids'), lambda cid: db.get('library', cid))
+        if chrono: selected = _filmed_order(selected)
+        if req.get('uploads'): req = {**req, 'footage_ids': [c['id'] for c in selected]}
         if req.get('visual_only') and not req.get('posh'):
             log(item_id, 'Analyzing reference')
             ref = refs.visual_reel(req['urls'][0])
@@ -657,7 +688,7 @@ def create(item_id, **_):
         if req.get('sound_auto') and not req.get('sound') and kind == 'reel' and not ref:
             try:
                 log(item_id, 'Picking a sound that fits')
-                pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), claim=lambda sid: _claim_sound(item_id, sid), log=lambda m: print(m, flush=True))
+                pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), pool=req.get('sound_pool'), claim=lambda sid: _claim_sound(item_id, sid), log=lambda m: print(m, flush=True))
                 if pick:
                     req = {**req, 'sound': pick}; db.update('items', item_id, request=req, sound=pick)
                     log(item_id, f'Sound: {pick.get("song") or "original audio"}')
@@ -675,10 +706,10 @@ def create(item_id, **_):
         # made together do not all open on the same clip. A post with its own clips does not wait.
         if not selected and _PICKING.locked(): log(item_id, 'Waiting for your other post to pick its clips')
         with nullcontext() if selected else _PICKING:
-            p = planner.plan(b, kind, plan_text, ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
+            p = planner.plan(b, kind, plan_text, ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=[c['id'] for c in selected] if chrono else req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None), chrono=chrono)
             locked = req.get('locked_text')
             if locked and kind == 'reel' and len(p.get('blocks') or []) != len(locked):
-                p = planner.plan(b, kind, plan_text + f'\nReturn exactly {len(locked)} text blocks in the approved order.', ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, footage_ids=req.get('footage_ids'), reel_options=req.get('reel_style'))
+                p = planner.plan(b, kind, plan_text + f'\nReturn exactly {len(locked)} text blocks in the approved order.', ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, footage_ids=[c['id'] for c in selected] if chrono else req.get('footage_ids'), reel_options=req.get('reel_style'), chrono=chrono)
             wanted_slides = req.get('carousel_slide_count') if kind == 'carousel' else None
             if wanted_slides and len(p.get('slides') or []) != wanted_slides:
                 log(item_id, f'Correcting carousel slide count to {wanted_slides}')
@@ -710,9 +741,13 @@ def create(item_id, **_):
                 except Exception: traceback.print_exc()
             if kind == 'reel':
                 if selected:
+                    if req.get('uploads'):   # only his uploads, also when a shot has to be repaired later: nothing else comes in
+                        selected = footage.from_day(p, selected); ids = [c['id'] for c in selected]
+                        req = {**req, 'footage_ids': ids, 'footage_fixed': ids}; db.update('items', item_id, request=req)
                     footage.constrain(p, selected, _start_for)
+                    if chrono: footage.in_order(p, selected, _start_for)
                     p['start_v'] = START_V
-                    log(item_id, f'Using {len(selected)} manually selected videos')
+                    log(item_id, f'Using {len(selected)} ' + ('videos in the order you filmed them' if chrono else 'uploaded videos' if req.get('uploads') else 'manually selected videos'))
                     _prog(item_id, p)
                 else:
                     try: _whole_plan(p, ref, exact)
