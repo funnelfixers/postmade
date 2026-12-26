@@ -7,6 +7,7 @@ from . import ai, config, media, studio
 VOICES = ('cedar', 'marin', 'ash', 'my-voice')
 CUSTOM_VOICE = 'my-voice'
 ELEVEN_STYLE_VERSION = 'personal-voice-v1'
+ELEVEN_FALLBACK = 'eleven_multilingual_v2'   # when the account or voice cannot use the configured model
 ELEVEN_SETTINGS = {'stability': 0.45, 'similarity_boost': 0.8, 'style': 0.0, 'use_speaker_boost': True}
 MAX_CHARS = 1000
 MODEL = os.getenv('OPENAI_NARRATION_MODEL', 'gpt-realtime-2.1-mini')
@@ -35,6 +36,30 @@ def custom_voice_ready():
 
 def voice_status():
     return {'custom_ready': custom_voice_ready()}
+
+
+def _eleven_body(script, model):
+    # Eleven v4 only knows stability and similarity.
+    settings = {k: v for k, v in ELEVEN_SETTINGS.items() if not model.startswith('eleven_v4') or k in ('stability', 'similarity_boost')}
+    return {'text': script, 'model_id': model, 'voice_settings': settings}
+
+
+def _eleven_error(response):
+    """What he can do about it. The provider's code goes to the log, never its message or the key."""
+    try: detail = response.json().get('detail')
+    except Exception: detail = None
+    detail = detail if isinstance(detail, dict) else {}
+    code = re.sub(r'[^a-z0-9_]', '', str(detail.get('code') or detail.get('status') or '').lower())[:60]
+    status = response.status_code
+    print(f'elevenlabs failed: HTTP {status} {code}', flush=True)
+    if status == 402 or code in ('quota_exceeded', 'insufficient_credits'):
+        return 'Your ElevenLabs credits are used up, or your plan does not include this. Check your plan in ElevenLabs.'
+    if code in ('subscription_required', 'feature_not_available'): return 'Your ElevenLabs plan does not include this voice. Check your plan in ElevenLabs.'
+    if status == 404 or code == 'voice_not_found': return 'ElevenLabs does not know this voice. Check ELEVENLABS_VOICE_ID in Railway.'
+    if code in ('insufficient_permissions', 'missing_permissions'): return 'Your ElevenLabs API key may not make speech. Turn on Text to Speech for this key in ElevenLabs.'
+    if status in (401, 403): return 'Check your ElevenLabs API key and access to your voice.'
+    if status == 429: return 'ElevenLabs has reached a limit. Try again in a minute.'
+    return f'ElevenLabs could not generate the voice (HTTP {status}).'
 
 
 def cache_key(script, voice):
@@ -66,15 +91,19 @@ def _generate_elevenlabs(script, path):
     validate(script, CUSTOM_VOICE)
     # The voice identifier is set server-side, never taken from a request.
     url = 'https://api.elevenlabs.io/v1/text-to-speech/'+quote(config.ELEVENLABS_VOICE_ID, safe='')
-    try:
-        response = httpx.post(url, params={'output_format': 'mp3_44100_128'},
+    def call(model):
+        return httpx.post(url, params={'output_format': 'mp3_44100_128'},
             headers={'xi-api-key': config.ELEVENLABS_API_KEY, 'Accept': 'audio/mpeg'},
-            json={'text':script, 'model_id': config.ELEVENLABS_MODEL, 'voice_settings': ELEVEN_SETTINGS}, timeout=90)
+            json=_eleven_body(script, model), timeout=90)
+    model = config.ELEVENLABS_MODEL
+    try:
+        response = call(model)
+        if response.status_code in (400, 422) and model != ELEVEN_FALLBACK:
+            print(f'elevenlabs: {model} refused (HTTP {response.status_code}), using {ELEVEN_FALLBACK}', flush=True)
+            model = ELEVEN_FALLBACK; response = call(model)
     except httpx.RequestError:
         raise ai.AIError('ElevenLabs is unavailable. Try again shortly.') from None
-    if response.status_code in (401, 403): raise ai.AIError('Check your ElevenLabs API key and access to your voice.')
-    if response.status_code == 429: raise ai.AIError('ElevenLabs has reached a limit. Check your credits and try again later.')
-    if response.status_code != 200: raise ai.AIError('ElevenLabs could not generate the voice (HTTP %s).' % response.status_code)
+    if response.status_code != 200: raise ai.AIError(_eleven_error(response))
     if not response.content or len(response.content) > 20*1024*1024: raise ai.AIError('No usable ElevenLabs audio received')
     tmp = path+'.tmp'
     try:
@@ -87,7 +116,7 @@ def _generate_elevenlabs(script, path):
         raise ai.AIError('Could not process ElevenLabs audio') from None
     finally:
         if os.path.exists(tmp): os.remove(tmp)
-    studio.meter('elevenlabs:'+config.ELEVENLABS_MODEL, {'characters':len(script)})
+    studio.meter('elevenlabs:'+model, {'characters':len(script)})
 
 
 def _generate_openai(script, voice, path):
