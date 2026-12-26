@@ -1588,12 +1588,18 @@ def _posh_answer(tid):
     try: return posh_ai.reply(jobs.brand(), tid)
     finally: studio.local.item = None
 
-def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
+def _posh_remake_from(tid, r, url):
+    """Cue understood a follow-up as 'make the example again, but …': start that remake of the link he sent."""
+    wish = r['remake']['wish']; opts, note = posh_remake.options(r['remake']['sound'], footage_ids=posh.chosen_footage(tid), wish=wish)
+    card, item = posh_remake.draft(tid, url, wish, opts)
+    return {**r, 'text': r['text'] + note, 'cards': [card], 'item': item}
+
+def _posh_reference_worker(tid, turn_id, url, remake=None, wish='', opts=None):
     """remake: what Cue answers when he asked to remake this post; a reel then goes straight to the maker."""
     # A slow Instagram fetch/vision call must not hold an HTTP connection open.
     def start(link):
-        card, item = posh_remake.draft(tid, link, wish)
-        return {'text': remake or posh_remake.STARTED, 'cards': [card], 'item': item}
+        card, item = posh_remake.draft(tid, link, wish, opts)
+        return {'text': remake or posh_remake.started(), 'cards': [card], 'item': item}
     with _posh_reference_slots:
         studio.local.item = 'posh:' + tid
         try:
@@ -1615,6 +1621,7 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
                     except ai.AIBlocked:   # sung or quoted words the AI will not work with: the picture alone still gives an answer
                         if not evidence.get('speech'): raise
                         r = posh_ai.reply(jobs.brand(), tid, reference={k: v for k, v in evidence.items() if k not in ('speech', 'speech_note')} | {'audio_analyzed': False})
+                    if r.get('remake') and evidence.get('kind') == 'reel': r = _posh_remake_from(tid, r, evidence.get('url') or url)
         except Exception as e:
             print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}' +
                   (f': {str(e)[:300]}' if isinstance(e, (ai.AIError, instagram.IGError)) else ''), flush=True)
@@ -1639,7 +1646,8 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
 @app.post('/api/posh/threads/{tid}/turns')
 async def posh_turn(tid: str, req: Request):
     """{turn_id, text, selection?, footage_ids?}: store his message, answer it. A retry with the same turn_id never answers twice.
-    footage_ids: the clips he picked himself; the reel Cue proposes uses only those."""
+    footage_ids: the clips he picked himself; the reel Cue proposes uses only those. sound?, effect?: picked at the start too; a remake that starts
+    right away takes them along (for a proposal they come with create)."""
     _posh_on(); _posh_thread(tid); b = await req.json()
     try: own = [c['id'] for c in footage.validate(b.get('footage_ids'), lambda c: db.get('library', c))]
     except ValueError as e: raise HTTPException(422, str(e))
@@ -1661,14 +1669,20 @@ async def posh_turn(tid: str, req: Request):
         if not done:
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make (?:it a|\d)|Create it now)', user['text'])[0][:60])
             r = posh_remake.answer(t['messages'])
-            if own and r and (r.get('urls') or r.get('reference_url')): r['text'] += ' ' + posh_remake.NO_PICK
+            if r and r.get('default') and (b.get('effect') in render.CAPTION_STYLES or b.get('effect') == 'daylife'): r = None   # that style is a form of its own: Cue makes a proposal in it
+            opts = {}
+            if r and (r.get('urls') or r.get('reference_url')):
+                picked = (sounds.chosen(b['sound']),) if 'sound' in b else None
+                opts, note = posh_remake.options(r.get('sound'), picked, own, b.get('effect'), r.get('request') or '')
+                r['text'] += note
+                if picked: r['text'] = posh_remake.started(r.get('request') or '', len(r.get('urls') or [1]), 'own' if picked[0] else 'none')
             made = []
             if r is None or r.get('reference_url'):
                 target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid))
                 if target and target.get('url'):
                     _posh_reference_active[tid] = user['turn_id']
                     try:
-                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url'], r and r.get('text'), (r or {}).get('request') or ''), daemon=True).start()
+                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url'], r and r.get('text'), (r or {}).get('request') or '', opts), daemon=True).start()
                     except Exception:
                         _posh_reference_active.pop(tid, None)
                         raise
@@ -1678,8 +1692,10 @@ async def posh_turn(tid: str, req: Request):
                 else:
                     try: r = await asyncio.to_thread(_posh_answer, tid)
                     except ai.AIError as e: raise HTTPException(502, str(e))
+                    link = posh_remake.example_link(posh.content_messages(tid)) if r.get('remake') else None
+                    if link: r = _posh_remake_from(tid, r, link); made = [r['item']]
             elif r.get('urls'):   # one remake per link, all started together
-                drafts = [posh_remake.draft(tid, u, r.get('request') or '') for u in r['urls']]
+                drafts = [posh_remake.draft(tid, u, r.get('request') or '', opts) for u in r['urls']]
                 r['cards'], made = [c for c, _ in drafts], [i for _, i in drafts]
             posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_items=made)
             for item in made: jobs.enqueue('create', item['id'])
