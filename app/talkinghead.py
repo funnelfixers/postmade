@@ -116,7 +116,7 @@ Return ONE JSON object:
 - title: 2-5 words. caption + max 3 hashtags in his voice (rules below), about what he says, not a transcript.
 """
 
-def _ask(b, words, lib, note, style=None, images=False, pics=(), logos=False):
+def _ask(b, words, lib, note, style=None, images=False, pics=(), logos=False, script=''):
     who = ' '.join(x for x in ((b.get('name') or '').strip(), (b.get('ig_handle') or '').strip()) if x)
     lines = []
     for i, w in enumerate(words):
@@ -129,6 +129,7 @@ def _ask(b, words, lib, note, style=None, images=False, pics=(), logos=False):
         pictxt = '\n'.join(f'- {c["id"]}: {c.get("type")}, {c.get("desc", "")[:140]} (tags: {", ".join(c.get("tags") or [])[:80]})' for c in pics) or '(none)'
         parts.append(f'PICTURES FOR POP-UPS:\n{pictxt}')
     if note: parts.append(f'NOTE FROM RAOUL: {note}')
+    if script: parts.append('THE SCRIPT HE READ FROM (for spelling, and to spot a line he said twice; he may have said it differently, captions follow what he said):\n' + script[:4000])
     from . import strategy
     parts.append(strategy.label_instruction(b))
     edit = EDIT + ('\n' + talkstyle.prompt(style, images, logos) + '\n' if style else '')
@@ -143,8 +144,8 @@ def _ranges(xs, n):
         except (TypeError, ValueError, IndexError): pass
     return out
 
-def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None, images=False, sounds=False, logos=False):
-    """Reel plan from the clip (library record) and Whisper's words. style: a talkstyle dict, or None for the calm captions."""
+def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None, images=False, sounds=False, logos=False, script=''):
+    """Reel plan from the clip (library record) and Whisper's words. script: what he read from the teleprompter, if he did. style: a talkstyle dict, or None for the calm captions."""
     f = clip['file']; dur = float(clip.get('dur') or media_dur(f)); n = len(words)
     fps = render.native_fps(f) or 30
     everything = planner.catalog()
@@ -152,7 +153,7 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None
     images = bool(style and images and style['images'] > 0); pics = talkstyle.pictures(everything, clip['id']) if images else []
     logos = bool(style and logos); gap = style['gap'] if style else GAP
     punch, emph_z = talkstyle.PUNCH[style['punch']] if style else (PUNCH, EMPH)
-    try: e = _ask(b, words, lib, note, style, images, pics, logos)
+    try: e = _ask(b, words, lib, note, style, images, pics, logos, script)
     except Exception as ex: traceback.print_exc(); log(f'Montage-advies mislukt, ik knip alleen de stiltes: {str(ex)[:120]}'); e = {}
     cinema = caption_style in render.CAPTION_STYLES
     drop = _ranges(e.get('drop'), n)

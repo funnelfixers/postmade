@@ -1,0 +1,47 @@
+/* Teleprompter (prompter.js): dark like the editors, the words close under the camera */
+#tp{user-select:none;-webkit-user-select:none}
+#tp>header{position:relative;z-index:3;flex:none;display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 14px 8px}
+#tp>header h2{flex:1;font-size:17px;text-align:center}
+#tp .tp-ic{flex:none;min-width:44px;height:44px;border-radius:999px;display:grid;place-items:center;color:var(--text);background:var(--card2);font-size:15px;font-weight:600}
+#tp .tp-ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#tpTime{min-width:44px;text-align:right;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+#tpErr{position:relative;z-index:3;margin:0;padding:0 18px;color:#FF6A5F;text-align:center}#tpErr:empty{display:none}
+.tp-step{flex:1;min-height:0;width:100%;max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:12px;padding:6px 18px calc(env(safe-area-inset-bottom) + 16px)}
+.tp-step .btn{min-height:50px}
+#tp-script{overflow-y:auto}
+#tpScript{flex:1;min-height:180px;resize:none;padding:16px;border:0;border-radius:18px;background:var(--card);color:var(--text);font-size:19px;line-height:1.5;user-select:text;-webkit-user-select:text}
+#tpScript[readonly]{opacity:.55}
+.tp-len{display:flex;align-items:center;min-height:40px;margin:-8px 2px}.tp-len p{flex:1;margin:0;font-size:13px}.tp-len button{min-width:44px;height:40px;color:var(--text);font-size:14px;font-weight:600}
+#tpChangeW{display:grid;gap:8px}#tpChangeW p{margin:0 2px;font-size:15px;font-weight:500;line-height:1.35}
+#tpChange{width:100%;min-height:48px;padding:0 16px;border:0;border-radius:999px;background:var(--card2);color:var(--text);font-size:16px;user-select:text;-webkit-user-select:text}
+.tp-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+#tp:not([data-step=cam]) #tpView{display:none}
+#tpView{position:absolute;inset:0;background:#000}
+#tpView video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#tp[data-step=cam]>header{background:rgba(0,0,0,.62);padding-bottom:4px}
+#tp[data-step=cam]>header .tp-ic{background:rgba(255,255,255,.14)}
+#tp[data-step=cam]>header h2{visibility:hidden}
+#tp-cam{position:static;gap:0;padding:0;max-width:none}
+/* the line he reads is the second one: what he just said stays in view for a moment */
+#tpBox{position:relative;z-index:2;flex:none;height:min(43dvh,390px);overflow:hidden;padding:42px 26px 0;background:linear-gradient(rgba(0,0,0,.62) 62%,transparent);touch-action:none;cursor:grab;
+  -webkit-mask:linear-gradient(#000 70%,transparent);mask:linear-gradient(#000 70%,transparent)}
+#tpText{max-width:520px;margin:0 auto;color:#fff;font-weight:600;line-height:1.32;letter-spacing:-.015em;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:balance;will-change:transform;transition:opacity .2s}
+#tp.quiet[data-state=rec] #tpText{opacity:.72}
+#tpCount{position:absolute;inset:0;z-index:2;display:grid;place-items:center;font-size:110px;font-weight:600;color:#fff;text-shadow:0 2px 24px rgba(0,0,0,.5);pointer-events:none}
+.tp-foot{position:relative;z-index:2;margin-top:auto;display:grid;justify-items:center;gap:14px;padding:30px 18px calc(env(safe-area-inset-bottom) + 18px);background:linear-gradient(transparent,rgba(0,0,0,.5))}
+#tpHint{margin:0;max-width:330px;color:#fff;font-size:14px;line-height:1.4;text-align:center;text-shadow:0 1px 6px rgba(0,0,0,.6)}#tpHint:empty{display:none}
+#tpTools{display:flex;gap:8px;align-items:center}
+#tpTools .tp-ic{background:rgba(20,20,20,.6)}
+#tpTools output{min-width:96px;height:44px;padding:0 6px;border-radius:999px;background:rgba(20,20,20,.6);display:grid;place-items:center;align-content:center;font-size:15px;font-weight:600;line-height:1.05;font-variant-numeric:tabular-nums}
+#tpTools output small{font-size:11px;font-weight:500;opacity:.75}
+#tpRec{width:78px;height:78px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center}
+#tpRec i{width:60px;height:60px;border-radius:50%;background:#FF453A;transition:all .2s}
+#tpRec:disabled{opacity:.4}
+#tp:is([data-state=rec],[data-state=count]) #tpRec i{width:30px;height:30px;border-radius:8px}
+#tp:is([data-state=rec],[data-state=count]) #tpBack,#tp:is([data-state=rec],[data-state=count]) #tpHint{display:none}
+
+#tpPlay{flex:1;min-height:0;width:100%;border-radius:18px;background:#000;object-fit:contain}
+.tp-on #toast{z-index:20}
+@media(min-width:900px){#tp:not(.hidden){display:flex!important;flex-direction:column;align-items:center}#tpView{left:50%;right:auto;width:min(100vw,56.25dvh);transform:translateX(-50%)}#tp>header{width:100%;max-width:596px}#tp-cam,#tp[data-step=cam]>header{width:min(100vw,56.25dvh)}}
+@media(prefers-reduced-motion:reduce){#tpText,#tpRec i{transition:none}}

@@ -22,7 +22,7 @@ const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinem
   ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
 /* styles where his own video, voice or words are the post: no proposal from Cue in between, Create makes it right away */
 const DIRECT = {
-  talkinghead: {say: 'Optional: what should I know or cut?'},
+  talkinghead: {say: 'Optional: your idea, or what to cut'},
   voice: {say: 'Optional: your script, to read while you record', ai: 'The exact words the voice should read…'},
   textpost: {say: 'Your text, exactly as it should appear…', hint: 'Your own words, unchanged, as a post on your photo.'},
   btb: {say: 'What happened this week?', hint: 'A magazine carousel of your week. Your newest photos and videos come first.'}};
@@ -43,7 +43,7 @@ function poshInit() {
   document.body.classList.add('posh-on');
   const home = $('.nav button[data-tab="make"]');
   home.dataset.tab = 'posh';
-  $('#poshSetHint').before(...['mkVid', 'mkTalkWrap', 'urlWrap', 'pfHint', 'mkRecWrap', 'mkVoiceWrap', 'mkBg', 'mkIgW'].map(id => $('#' + id)));   // the same controls as the classic form, shown per style
+  $('#poshSetHint').before(...['mkPrompt', 'mkVid', 'mkTalkWrap', 'urlWrap', 'pfHint', 'mkRecWrap', 'mkVoiceWrap', 'mkBg', 'mkIgW'].map(id => $('#' + id)));   // the same controls as the classic form, shown per style
   seg('poshVoice', () => poshSetup());
   $('#vrUse').textContent = 'Make a voice-over reel'; $('#vrConcept').textContent = 'Work it out with Cue';
   const t = $('#poshText');
@@ -84,6 +84,7 @@ function poshSetup() {
   $('#mkMode button[data-v=make]').click();
   $(`#mkFx button[data-v="${!d ? '' : ai ? 'cinematic-film' : fx === 'voice' ? 'ownvoice' : fx}"]`).click();
   $(`#mkSource button[data-v=${ai ? 'voiceover' : 'library'}]`).click();
+  if (ai && !STATUS.narration?.custom_ready) loadStatus().catch(() => {});   // connected since the app was opened?
   if (fx === 'textpost' && POSH.ig) { $('#mkIg').value = POSH.ig; $('#mkIgW').classList.add('hidden'); }   // asked once, then it is in Brand
   poshComposer();
 }
