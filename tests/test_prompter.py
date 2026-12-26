@@ -12,17 +12,27 @@ class Script(unittest.TestCase):
         with mock.patch.object(ai, 'claude_json', return_value=answer) as m: return prompter.script({}, *a), m.call_args[0][1]
 
     def test_words_only(self):
-        r, _ = self.ask({'script': ' I *quit*.\n\nThen I started again. ', 'question': None}, 'quitting')
-        self.assertEqual(r, {'script': 'I quit.\n\nThen I started again.', 'question': ''})
-        with self.assertRaises(ai.AIError): self.ask({'script': ''}, 'quitting')
+        r, _ = self.ask({'hooks': ['I *quit*.', 'I quit.', 'Nobody saw me leave.'], 'rest': ' Then I *started* again. ', 'question': None}, 'quitting')
+        self.assertEqual(r, {'script': 'I quit.\n\nThen I started again.', 'hooks': ['I quit.', 'Nobody saw me leave.'], 'question': ''})
+        with self.assertRaises(ai.AIError): self.ask({'hooks': ['I quit.'], 'rest': ''}, 'quitting')
 
     def test_too_long_ends_on_a_sentence(self):
-        r, _ = self.ask({'script': 'This is one sentence. ' * 100}, 'x')
+        r, _ = self.ask({'hooks': ['Short one.', 'A much longer first sentence that he could pick instead.'], 'rest': 'This is one sentence. ' * 100}, 'x')
         self.assertLessEqual(len(r['script']), prompter.MAX); self.assertTrue(r['script'].endswith('sentence.'))
+        self.assertLessEqual(len(r['script']) - len(r['hooks'][0]) + len(r['hooks'][1]), prompter.MAX)   # also after picking the longest one
 
     def test_change_sends_the_current_script(self):
-        _, parts = self.ask({'script': 'New.'}, 'idea', 'Old script.', 'shorter')
+        _, parts = self.ask({'rest': 'New.'}, 'idea', 'Old script.', 'shorter')
         sent = '\n'.join(p for p in parts if p); self.assertIn('Old script.', sent); self.assertIn('CHANGE: shorter', sent)
+
+    def test_a_hook_with_a_made_up_number_is_not_offered(self):
+        r, _ = self.ask({'hooks': ['I made 50000 euros.', 'I quit with 3 clients.', 'In this video I tell you why.'], 'rest': 'Then.'}, 'quit with 3 clients')
+        self.assertEqual(r['hooks'], ['I quit with 3 clients.'])
+
+    def test_the_example_reaches_the_writer_as_form_only(self):
+        form = {'opening': 'names the result', 'beats': ['admits a mistake', 'shows the way out'], 'ending': 'stops on the result', 'pace': 'short', 'duration': 40}
+        with mock.patch.object(ai, 'claude_json', return_value={'rest': 'Go.'}) as m: prompter.script({}, 'idea', form=form)
+        sent = '\n'.join(m.call_args[0][1]); self.assertIn('2. shows the way out', sent); self.assertIn('about 92 words', sent)
 
 
 class Take(unittest.TestCase):
