@@ -231,12 +231,12 @@ def analyze_reference(ref, folder):
             except ai.AIBlocked: res = {'summary': '', 'hook': '', 'text_blocks': [], 'shots': []}
             try: read = screentext.read(v, res.get('text_blocks'))
             except Exception as e: print(f'on-screen text not read: {type(e).__name__}: {str(e)[:200]}', flush=True); read = []
-            if read: res['text_blocks'] = read; res['text_local'] = True
+            if read: res['text_blocks'] = read; res['text_local'] = screentext.VERSION
             else:
                 for x in res.get('text_blocks') or []:
                     if isinstance(x, dict): x.pop('lines', None)
                 res['text_withheld'] = True
-            print(f'on-screen text read from the picture: {len(read)} blocks', flush=True)
+            print(f'on-screen text read from the picture: {len(read)} blocks: ' + ' | '.join(' / '.join(b['lines']) for b in read), flush=True)
         res['duration'] = round(d, 3); res['cuts'] = cuts; res['cuts_v'] = media.CUTS_V; res['fps'] = round(media.video_fps(v), 3)
     else:
         parts = [f'{"Single image post" if ref["kind"] == "photo" else "Carousel"} with {len(ref["slides"])} slides. Original caption: {ref.get("caption", "")[:600]}']

@@ -3,6 +3,7 @@ Used when the AI refuses to copy the words out (a well-known quote, 2026-12-25),
 import re, subprocess
 from difflib import SequenceMatcher
 
+VERSION = 2   # bump when reading improves: examples read before are read again at their next remake
 FPS, W, H = 5, 720, 1280
 _engine = None
 
@@ -67,20 +68,32 @@ def _same(a, b):
 def _alike(a, b):
     return len(a) == len(b) and all(_same(x['text'], y['text']) and abs(x['y'] - y['y']) < 0.02 for x, y in zip(a, b))
 
+def _stacks(rs):
+    """Rows that stand together, as text laid over a video does: a new stack where the gap is more than a few rows."""
+    out = []
+    for r in rs:
+        if out and r['y'] - out[-1][-1]['y'] <= 0.08: out[-1].append(r)
+        else: out.append([r])
+    return out
+
 def _overlay(frames, form):
-    """Only the text laid over the video: where the AI saw text (form), else the rows on the axis most rows share. Leaves out
-    print on clothes and signs in the scene."""
+    """Only the text laid over the video, without print on clothes and signs in the scene: rows on the axis most rows share, and
+    of those the widest stack. A second stack stays only where the AI saw text too (form). The AI's places are a rough guess
+    (2026-12-26: 3 of 13 texts were lost when they had to match), so they can add text but never take the main text away."""
     form = [x for x in form or [] if isinstance(x, dict) and isinstance(x.get('y'), (int, float))]
     every = [r for _, rs in frames for r in rs]
     if not every: return frames
     mids = sorted((r['x0'] + r['x1']) / 2 for r in every); mid = mids[len(mids) // 2]
     left = sorted(r['x0'] for r in every)[len(every) // 2]
-    def keep(t, r):
-        if abs((r['x0'] + r['x1']) / 2 - mid) > 0.04 and abs(r['x0'] - left) > 0.03: return False
-        if not form: return True
-        return any(abs(r['y'] - x['y']) <= 0.07 + 0.5 * float(x.get('line_h') or 0.04) * float(x.get('rows') or 1)
-                   and float(x.get('t0') or 0) - 0.8 <= t <= float(x.get('t1') or 1e9) + 0.8 for x in form)
-    return [(t, [r for r in rs if keep(t, r)]) for t, rs in frames]
+    def seen(t, stack):
+        y = sum(r['y'] for r in stack) / len(stack)
+        return any(abs(y - x['y']) <= 0.07 and float(x.get('t0') or 0) - 0.5 <= t <= float(x.get('t1') or 1e9) + 0.5 for x in form)
+    out = []
+    for t, rs in frames:
+        stacks = _stacks([r for r in rs if abs((r['x0'] + r['x1']) / 2 - mid) <= 0.04 or abs(r['x0'] - left) <= 0.03])
+        main = max(stacks, key=lambda st: sum(r['x1'] - r['x0'] for r in st), default=None)
+        out.append((t, [r for st in stacks if st is main or seen(t, st) for r in st]))
+    return out
 
 def blocks(frames, form=None):
     """text_blocks like planner.analyze_reference: one per moment the words change, with measured place and row heights."""
