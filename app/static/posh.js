@@ -86,6 +86,7 @@ function poshSetup() {
   $('#mkMode button[data-v=make]').click();
   $(`#mkFx button[data-v="${!d ? '' : ai ? 'cinematic-film' : fx === 'voice' ? 'ownvoice' : fx}"]`).click();
   $(`#mkSource button[data-v=${ai ? 'voiceover' : 'library'}]`).click();
+  if (ai && !STATUS.narration?.custom_ready) loadStatus().catch(() => {});   // connected since the app was opened?
   if (fx === 'textpost' && POSH.ig) { $('#mkIg').value = POSH.ig; $('#mkIgW').classList.add('hidden'); }   // asked once, then it is in Brand
   poshComposer();
 }
