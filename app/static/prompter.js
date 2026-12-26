@@ -41,7 +41,8 @@ function tpScript() {
   $('#tpWrite').textContent = TP.busy ? 'Cue is writing…' : wait ? 'Listening…' : TP.asked !== '' ? 'Rewrite' : 'Let Cue write it';
   $('#tpWrite').disabled = TP.busy || !n || talk || wait; $('#tpToCam').disabled = TP.busy || talk; $('#tpScript').readOnly = TP.busy;
   $('#tpUndo').classList.toggle('hidden', !TP.undo || TP.busy);
-  $('#tpChangeW').classList.toggle('hidden', TP.asked === ''); $('#tpMic').classList.toggle('hidden', TP.asked !== ''); $('.tp-beats')?.classList.toggle('hidden', TP.asked !== '');   // the script needs the room tpHooks();
+  $('#tpChangeW').classList.toggle('hidden', TP.asked === ''); $('#tpMic').classList.toggle('hidden', TP.asked !== ''); $('.tp-beats')?.classList.toggle('hidden', TP.asked !== '');   // the script needs the room
+  tpHooks();
 }
 /* the first time his text is the idea; after that it is the script, and he only says what should change */
 async function tpWrite() {
