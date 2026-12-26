@@ -112,6 +112,13 @@ class Content(unittest.TestCase):
         sent = '\n'.join(map(str, m.call_args[0][1])); self.assertIn('2. "Write it down."', sent); self.assertIn('3. SPOKEN in the reel: Paper does not ping.', sent)
         self.assertTrue(caption.off_topic({'caption': 'I write.', 'about': [9]}, ['Write'])); self.assertFalse(caption.off_topic({'caption': 'x', 'about': None}, []))
 
+    def test_only_the_post_is_not_enough_when_his_story_is_known(self):
+        only = ans('I write everything in one notebook.', '', about=[2]); both = ans('I drove a bus for a year, and that is when the notebook started.', 'I drove a bus for a year', about=[2])
+        with patch.object(ai, 'claude_json', side_effect=[only, both]) as m:
+            p = {**self.reel, 'caption': 'draft'}; s = caption.write({'story': 'I drove a bus for a year.'}, 'reel', p, instead='An older one.')
+        self.assertEqual(p['caption'], both['caption']); self.assertIn('only talks about the post', m.call_args[0][1][-2]); self.assertNotIn('no_story', s)
+        self.assertIn('An older one.', '\n'.join(map(str, m.call_args[0][1])))
+
 class AlreadyTold(unittest.TestCase):
     """MY STORY is the same for every post, so each post has to pick another part of it (Raoul 2026-12-26: always the same story)."""
     STORY = 'I put all my money into two flower shops and made nothing. Then I set my ego aside and got a job as a bus driver.'
@@ -125,11 +132,11 @@ class AlreadyTold(unittest.TestCase):
         with patch.object(ai, 'claude_json', side_effect=list(answers)) as m: s = caption.write({'story': self.STORY}, 'reel', p, request, told=told)
         return p, s, m
 
-    def test_an_old_story_becomes_two_plain_lines_and_a_question(self):
+    def test_an_old_story_gets_another_part_of_his_life(self):
         again = ans('Two flower shops took every cent I had. Nothing came back, so I had to learn to count.', 'all my money into two flower shops', form='mistake')
-        short = ans('I start in January, not when it feels right.', '', form='plain')
+        short = ans('I set my ego aside once and drove a bus. In 2027 I go all in instead.', 'I set my ego aside and got a job', form='then_now')
         p, s, m = self.go(again, again, short)
-        self.assertEqual((p['caption'], s['core'], s['form'], m.call_count), (short['caption'], '', 'plain', 3))
+        self.assertEqual((p['caption'], s['core'], s['form'], m.call_count), (short['caption'], short['core'], 'then_now', 3))
         self.assertIn('repeats an earlier post', m.call_args_list[1][0][1][-2])
         self.assertIn('He lost his money on two shops.', '\n'.join(map(str, m.call_args[0][1])))
         self.assertIn('Take another one', '\n'.join(map(str, m.call_args[0][1])))
@@ -172,6 +179,11 @@ class Endpoint(unittest.TestCase):
         with patch.object(ai, 'claude_json', return_value=ans()) as m: r = self.post(TOLD)
         it = db.get('items', self.id)
         self.assertEqual((r.status_code, it['caption'], it['ai_draft']['caption'], it['told'], it['plan']), (200, GOOD, GOOD, TOLD, plan())); self.q.assert_not_called()
+
+    def test_again_needs_no_words(self):
+        with patch.object(ai, 'claude_json', return_value=ans('I go all in now.', '')) as m: r = self.c.post(f'/api/items/{self.id}/story', json={'again': True})
+        self.assertEqual((r.status_code, db.get('items', self.id)['caption']), (200, 'I go all in now.')); memory.suggest_later.assert_not_called()
+        self.assertIn('HE WANTS ANOTHER CAPTION', '\n'.join(map(str, m.call_args[0][1])))
 
     def test_failure_and_busy_leave_it(self):
         with patch.object(ai, 'claude_json', side_effect=ai.AIError('down')): self.assertEqual(self.post(TOLD).status_code, 502)

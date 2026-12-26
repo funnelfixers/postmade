@@ -221,5 +221,5 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
 
 /* the moment behind a caption */
 .cap-story{margin-top:12px}.cap-story p{margin:0}.cap-story .q{font-size:16px;font-weight:600;line-height:1.35}.cap-story .hint{margin-top:4px}
-.cap-story .fb{margin:12px 0 8px}.cap-story .err:empty{display:none}.cap-story .err{color:var(--red)}
+.cap-story{margin-top:18px}.cap-story .story-rec{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px}.story-rec svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}.story-rec.on{background:var(--live);color:#fff;border-color:var(--live)}.cap-story details .btn{margin-top:8px}#capUndo{margin-top:8px}.cap-story .err:empty{display:none}.cap-story .err{color:var(--red)}
 .mk-rec audio{width:100%;margin:8px 0}.mk-rec #mkRec{min-height:48px}.mk-rec #mkRec.on{background:var(--live);color:#fff}.mk-rec label.addlink{cursor:pointer}
