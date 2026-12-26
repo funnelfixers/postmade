@@ -53,9 +53,10 @@ def measure(path, it, ep, version):
     if missing: bad.append('example cuts missing')
     d, area, code = frame_scores(path)
     if code or len(d) != total or ends[-1] != total: bad.append('frame count')
+    trs = render.transitions(shots, [b - a for a, b in zip(borders, ends)], fps)
     for i, (a, b) in enumerate(zip(borders, ends)):
         if not 0 <= a < b <= len(d): continue
-        if a:
+        if a and not trs[i]:   # a transition he chose hides the hard cut on purpose
             # Compare to movement within each neighbour only, never another cut.
             sides = (d[max(borders[i-1]+1,a-4):a], d[a+1:min(b,a+5)])
             baseline = min((np.median(x) for x in sides if len(x)), default=0.)
@@ -70,6 +71,8 @@ def measure(path, it, ep, version):
             if rate < 1:
                 stride = round(1/rate)
                 held[start:start+count] &= np.arange(count) % stride == 0
+        if trs[i]: held[:trs[i][2]] = False
+        if i + 1 < len(trs) and trs[i+1] and trs[i+1][1]: held[-trs[i+1][1]:] = False
         hits.extend(a+int(j) for j in np.flatnonzero(held))
     if unseen: bad.append('cuts not visible')
     if hits: bad.append('frozen frames')
