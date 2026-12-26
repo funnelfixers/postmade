@@ -309,7 +309,7 @@ async function poshSend(text, make) {
   else if (make && pick.fmt) text += pick.fmt === 'reel' ? '\n(Make it a reel.)' : '\n(Make it a carousel.)';
   if (make) text += '\n(Create it now.)';
   POSH.busy = true; POSH.err = null; haptic('light');
-  const turn = {turn_id: turnId(), text, ...(make && pick.foot?.length ? {footage_ids: pick.foot} : {})};
+  const turn = {turn_id: turnId(), text, ...(make && pick.foot?.length ? {footage_ids: pick.foot} : {}), ...(make && 'snd' in pick ? {sound: pick.snd} : {}), ...(make && pick.fx ? {effect: pick.fx} : {})};
   POSH.lastTurn = turn;
   t.value = ''; grow(t); localStorage.removeItem('poshDraft');
   try {
@@ -335,7 +335,8 @@ async function poshRetry() {
   const last = POSH.t?.messages?.at(-1);
   if (!last || last.role !== 'user' || POSH.busy) return;
   POSH.busy = true; POSH.err = null; poshRender(true);
-  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined, footage_ids: last.footage_ids}); }
+  const wish = POSH.t.messages.length === 1 && poshWish() || {};
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined, footage_ids: last.footage_ids, ...('snd' in wish ? {sound: wish.snd} : {}), ...(wish.fx ? {effect: wish.fx} : {})}); }
   catch (e) { POSH.err = e.message; }
   finally { POSH.busy = false; poshRender(true); poshSchedule(); poshMakeNow(); }
 }
@@ -490,9 +491,9 @@ function poshCard(c, old) {
   if (c.status === 'created' && it) {
     const st = it.hint || (p.mode === 'remake' && it.status === 'working' ? 'Making your reel…' : P_STATE[it.status] || it.status);
     const sa = it.source_audio, snd = it.sound || c.sound;
-    const label = sa ? (sa.state === 'pending' ? 'Finding original sound…' :
+    const label = sa ? (sa.state === 'pending' ? (snd ? '♪ ' + (snd.song || 'Original audio') : it.sound_auto ? '♪ Cue picks a sound' : sa.off ? 'No music' : 'Finding original sound…') :
       sa.state === 'available' ? '♪ ' + (sa.music?.song || 'Original audio') + (sa.music?.artist ? ' · ' + sa.music.artist : '') :
-      sa.state === 'off' ? 'No music' : 'Original audio unavailable · add in Instagram') :
+      sa.state === 'off' ? 'No music' : snd ? '♪ ' + (snd.song || 'Original audio') + ' · add in Instagram' : 'Original audio unavailable · add in Instagram') :
       snd ? '♪ ' + (snd.song || 'Original audio') + (snd.artist ? ' · ' + snd.artist : '') : p.format !== 'reel' ? '' : it.sound_auto && BUSY.includes(it.status) ? '♪ Cue picks a sound' : 'No music';
     foot = (label ? `<p class="pc-auto">${esc(label)}</p>` : '') + `<button class="posh-made" data-open="${esc(it.id)}" type="button">${it.thumb ? `<i style="background-image:url('${esc(it.thumb)}')"></i>` : cueAvatar(it.status === 'error' ? 'error' : it.status === 'ready' ? 'done' : BUSY.includes(it.status) ? 'scan' : 'idle')}<span><b>${esc(it.title || p.title)}</b><small class="${it.status === 'error' ? 'bad' : ''}">${esc(st)}</small></span><em>Open</em></button>`;
     if (sa?.retry) foot += `<button class="btn small ghost" type="button" data-remake-sound="${esc(it.id)}">Retry original sound</button>`;
