@@ -484,7 +484,17 @@ const soundAuto = fx => !isOwnVoice(fx) && !usesSpeech(fx) && !usesVoiceover(fx)
 const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette'].includes(b.effect || '') || isCinematic(b.effect)) && b.format !== 'carousel';
 let SND = {body:null, list:[], chart:[], niche:[], favorites:[], tab:'suggest', pending:new Set()}, SND_AU = null;
 const soundIcon = '<svg viewBox="0 0 24 24"><path class="pl" d="M8 5v14l11-7z"/><path class="pa" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
-function sndStop() { if (SND_AU) { SND_AU.pause(); SND_AU = null; } $$('#sndBody .sndc.play').forEach(x => x.classList.remove('play')); }
+/* One player for every sound. iOS only lets a player start by itself once a tap has started it, so a tap on a sound that still has to
+   load plays silence on it right away; when the audio is there it starts on its own. */
+const SND_PLAYER = new Audio(), SND_SILENCE = 'data:audio/wav;base64,' + btoa('RIFF\x44\x03\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x20\x03\0\0' + '\x80'.repeat(800));
+function sndPlay(s) {
+  const id = SND.playing = s.id; SND.want = null; SND_AU = SND_PLAYER;
+  const card = [...$$('#sndBody .sndc')].find(c => c.dataset.id === id); card?.classList.add('play');
+  SND_PLAYER.onended = () => { if (SND.playing === id) sndStop(); };
+  SND_PLAYER.src = s.audio;
+  SND_PLAYER.play().catch(e => { if (SND.playing !== id || e.name === 'AbortError') return; sndStop(); toast(e.name === 'NotAllowedError' ? 'Sound ready · tap to listen' : 'Could not play audio'); });
+}
+function sndStop() { SND.want = SND.playing = null; if (SND_AU) { SND_AU.pause(); SND_AU = null; } $$('#sndBody .sndc.play').forEach(x => x.classList.remove('play')); }
 function closeSounds() { sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll); $('#sndSheet').classList.add('hidden'); }
 $('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effect: segVal('mkFx'), source: makeSource(segVal('mkFx'))}, true);
 function sndActive(session) { return session === SND && !$('#sndSheet').classList.contains('hidden'); }
@@ -556,7 +566,7 @@ function renderSounds() {
   h += L.map((s,i) => {
     const isFav = SND.favorites.some(f=>f.id===s.id), p = SND.pending.has(s.id), external = s.metadata_only && !s.audio, link = sndLink(s);
     const title = s.song || (s.original?'Original audio':'Sound');
-    return '<div class="sndc '+(SND.selected?.id===s.id?'on':'')+'" data-i="'+i+'">'+
+    return '<div class="sndc '+(SND.selected?.id===s.id?'on':'')+'" data-i="'+i+'" data-id="'+esc(s.id)+'">'+
       '<button class="sndp" data-i="'+i+'" aria-label="'+(external?'Open in Instagram':'Listen')+'" '+(s.thumb?'style="background-image:url('+esc(s.thumb)+')"':'')+'>'+(external?'<b>↗</b>':p?'<i class="spin"></i>':soundIcon)+'</button>'+
       '<div class="sm"><b>'+esc(title)+'</b><span>'+esc(s.artist||'')+'</span>'+(s.mine==='reel'?'<span class="kv">From a reel you recreated</span>':'')+
       ((s.genre||s.mood||s.bpm)?'<span class="kv">'+[s.genre,s.mood,s.bpm?s.bpm+' BPM':null].filter(Boolean).map(esc).join(' · ')+'</span>':'')+
@@ -597,12 +607,12 @@ async function sndListen(s,b) {
   sndStop(); if(was)return;
   if(s.metadata_only && !s.audio) { const link=sndLink(s); if(link) window.open(link,'_blank','noopener,noreferrer'); return; }
   if(s.audio){
-    SND_AU=new Audio(s.audio); const au=SND_AU; card.classList.add('play');
-    au.onended=()=>{card.classList.remove('play');if(SND_AU===au)SND_AU=null;};
-    au.play().catch(()=>{card.classList.remove('play');if(SND_AU===au)SND_AU=null;toast('Could not play audio');});
+    sndPlay(s);
     if(!s.bpm && !SND.pending.has(s.id)){SND.pending.add(s.id);try{await post('/api/sounds/preview',{id:s.id});if(sndActive(session))pollSounds();}catch(e){if(sndActive(session))SND.pending.delete(s.id);}}
     return;
   }
+  SND_PLAYER.onended=null; SND_PLAYER.src=SND_SILENCE; SND_PLAYER.play().catch(()=>{});
+  SND.want=s.id;
   if(SND.pending.has(s.id))return;
   SND.pending.add(s.id); SND.tried=0; renderSounds();
   try{await post('/api/sounds/preview',{id:s.id});if(sndActive(session))pollSounds();}
@@ -611,19 +621,20 @@ async function sndListen(s,b) {
 function pollSounds(){
   clearTimeout(SND.poll); const session=SND, ids=[...SND.pending];
   if(!ids.length||!sndActive(session))return;
-  if(SND.tried++>40){SND.pending.clear();if(!SND_AU)renderSounds();return;}
+  if(SND.tried++>70){SND.pending.clear();if(!SND_AU)renderSounds();return;}
   SND.poll=setTimeout(async()=>{
     try{
       const r=await api('/api/sounds/audio?ids='+encodeURIComponent(ids.slice(0,8).join(',')));
       if(!sndActive(session))return;
       for(const id of ids){const x=r[id];if(!x)continue;
-        if(x.audio||x.error){const targets=allSounds().filter(s=>s.id===id);if(x.audio&&targets.some(s=>!s.audio))toast('Sound ready · tap to listen');for(const s of targets){s.audio=x.audio;s.error=x.error;s.bpm=x.bpm;}
+        if(x.audio||x.error){const targets=allSounds().filter(s=>s.id===id);for(const s of targets){s.audio=x.audio;s.error=x.error;s.bpm=x.bpm;}
           SND.pending.delete(id);}
       }
       if(!SND_AU)renderSounds();
+      const next=SND.want&&allSounds().find(s=>s.id===SND.want&&s.audio); if(next)sndPlay(next);
     }catch(e){}
     if(sndActive(session))pollSounds();
-  },3000);
+  },SND.tried<20?800:2500);
 }
 $('#sndBack').onclick=closeSounds;
 function itemSound(it) {

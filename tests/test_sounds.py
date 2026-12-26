@@ -140,6 +140,28 @@ class Sounds(unittest.TestCase):
         self.assertEqual([bool(self.s.ready(x)) for x in ('5001', '5002', '5003')], [False, True, True])
         self.db.delete('items', 'it1')
 
+    def test_top_sounds_wait_ready_within_the_daily_limit(self):
+        own = [{'id': f'77{i}', 'song': 'S', 'artist': 'A', 'mine': 'reel', 'posts': [(0, 'C', 'u', 'o', None, None)]} for i in range(4)]
+        chart = [{'id': '881', 'song': 'S', 'artist': 'A', 'preview': 'p', 'posts': []}, {'id': '882', 'song': 'S', 'artist': 'A', 'posts': [(0, 'C', 'u', 'o', None, None)]}]
+        calls = []
+        def fetch(s, log=print, free=False):
+            if not free: calls.append(s['id'])
+            elif s.get('preview'): calls.append('free ' + s['id'])
+        with patch.object(self.s.config, 'APIFY_TOKEN', 'x'), patch.object(self.s, 'catalog', return_value=chart), patch.object(self.s, 'mine', return_value=own), \
+             patch.object(self.s, 'fetch', side_effect=fetch), patch.object(self.s, 'READY_PAID', 3):
+            self.s.prefetch(); self.s.prefetch()
+        self.assertEqual(calls, ['770', '771', '772', 'free 881', 'free 881'])   # paid lookups stop at the limit, also on the next open
+
+    def test_unused_free_audio_is_dropped_and_used_audio_stays(self):
+        old = self.s.time.time() - self.s.READY_KEEP - 60
+        for sid, free in (('5101', True), ('5102', False), ('5103', True)):
+            open(self.s.path(sid), 'wb').write(b'x' * 3000)
+            self.db.put('sounds', sid, {'sid': sid, 'at': old, **({'free': True} if free else {})})
+        self.db.put('items', 'keep5103', {'kind': 'reel', 'sound': {'id': '5103'}})
+        with patch.object(self.s.config, 'APIFY_TOKEN', 'x'), patch.object(self.s, 'catalog', return_value=[]), patch.object(self.s, 'mine', return_value=[]):
+            self.s.prefetch()
+        self.assertEqual([bool(self.s.ready(x)) for x in ('5101', '5102', '5103')], [False, True, True])
+
     def test_chosen_is_clean(self):
         self.assertIsNone(self.s.chosen({'song': 'x'}))
         c = self.s.chosen({'id': '900', 'song': 'Hot Song', 'artist': 'Singer', 'evil': 'x', 'original': 0})
