@@ -796,12 +796,14 @@ h4,h5,h6,.ed-heading b{font-family:var(--hf)}
 .typrev img{aspect-ratio:2.9;object-fit:cover}
 
 /* ready screen: the music with one swap button, and everything extra behind More */
-.sndrow{display:flex;align-items:center;gap:12px;margin:12px 0 0;padding:10px 10px 10px 14px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+.sndrow{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:12px 0 0;padding:10px 10px 10px 14px;background:var(--card);border:1px solid var(--line);border-radius:16px}
 .sndrow>svg{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--mute)}
 .sndrow span{flex:1;min-width:0;display:flex;flex-direction:column}
-.sndrow b,.sndrow small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sndrow small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sndrow b{overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
 .sndrow b{font-size:15px;font-weight:600}.sndrow small{font-size:13px;color:var(--mute)}
 .sndrow .btn{flex:none}
+.sndrow .sndat{flex:0 0 100%;margin:0;padding-left:32px;font-size:14px}
+.sndrow .sndacts{flex:0 0 100%;display:flex;gap:8px}.sndrow .sndacts .btn{flex:1;min-width:0;min-height:44px;padding:8px 6px;display:flex;align-items:center;justify-content:center;white-space:nowrap;background:var(--card2);box-shadow:none}
 details.more.all{margin-top:18px}
 details.more.all>summary{font-size:16px;font-weight:600;color:var(--text);min-height:56px;gap:10px}
 details.more.all>summary small{flex:1;font-weight:400;font-size:13px;color:var(--mute);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
