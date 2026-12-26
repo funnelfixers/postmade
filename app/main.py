@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends
+from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -1420,8 +1420,21 @@ def _posh_view(t):
             'usage': studio.costs('posh:' + t['id'])}
 
 @app.get('/api/posh/threads')
-def posh_threads():
-    _posh_on(); return JSONResponse(posh.list_threads()[:50], headers=NO_STORE)
+def posh_threads(q: str = ''):
+    """The menu's chats, each named after its post. {q}: words from the name or the conversation."""
+    _posh_on()
+    def thumb(it):
+        o = (it or {}).get('outputs') or {}
+        return f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else media_url((o.get('slides') or [None])[0])
+    return JSONResponse([{**c, 'item': None, 'thumb': thumb(c['item']), 'kind': (c['item'] or {}).get('kind'), 'busy': (c['item'] or {}).get('status') in ('queued', 'working', 'rendering')}
+                         for c in chats.listing(q[:200])], headers=NO_STORE)
+
+@app.put('/api/posh/threads/{tid}')
+async def posh_change(tid: str, req: Request):
+    _posh_on(); _posh_thread(tid)
+    try: chats.change(tid, await req.json())
+    except ValueError as e: raise HTTPException(422, str(e))
+    return {'ok': True}
 
 @app.post('/api/posh/threads', status_code=201)
 async def posh_new(req: Request):
@@ -1436,7 +1449,7 @@ def posh_get(tid: str):
 
 @app.delete('/api/posh/threads/{tid}')
 def posh_delete(tid: str):
-    _posh_on(); _posh_thread(tid); posh.delete_thread(tid); return {'ok': True}
+    _posh_on(); _posh_thread(tid); posh.delete_thread(tid); chats.forget(tid); return {'ok': True}
 
 def _posh_answer(tid):
     studio.local.item = 'posh:' + tid   # per-conversation model spend, shown in the chat
