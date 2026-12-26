@@ -1,7 +1,7 @@
 """An example reel in the chat is remade: same build-up, words and sound, with his footage. Only what he asks to be different changes
 (Raoul 2026-12-26). The link always comes from him, never from the model."""
 import re
-from . import db, instagram
+from . import db, instagram, sounds
 
 # Keep share tokens intact. Resolving iPhone links can take seconds, so only
 # validate the path here and let the normal item worker resolve the redirect.
@@ -37,6 +37,7 @@ _SOUND = r"(?:sounds?|geluid|muziek|audio|music|nummer|liedje|song|track)"
 _SAME_SOUND = re.compile(r"\b(?:(?:de)?zelfde|het zelfde|originele?|same|original) " + _SOUND + r"\b|\b" + _SOUND + r" (?:\w+ ){0,3}(?:voorbeeld|origineel|example|original)\b", re.I)
 _NO_SOUND = re.compile(r"\b(?:zonder|geen|without|no) (?:enige |any )?" + _SOUND + r"\b", re.I)
 _NEW_SOUND = re.compile(r"\b(?:andere?|nieuwe?|trending|different|another|other|new) (?:trending )?" + _SOUND + r"\b|\b(?:met|op|onder|gebruik|with|use) (?:de |het |the |een |a )?(?:sound|nummer|liedje|song|track)\b", re.I)
+_NAMED = re.compile(r"\b(?:met|op|onder|gebruik|with|use) (?:de |het |the )?(?:sound|nummer|liedje|song|track) (?!(?:van (?:de|het|een)|die|dat|als|eronder|erbij|erop|onder|en|of|from|that)\b)(.+?)(?=$|[.,;\n]| en | and | maar | but )", re.I)
 _NOT_SAME = re.compile(r"\b(?:niet|geen|not|don.?t) (?:\w+ ){0,2}(?:(?:de)?zelfde|originele?|same|original)\b", re.I)
 _AS_EXAMPLE = re.compile(r"\b(?:precies|exact\w*|gewoon|helemaal|just|hetzelfde|the same)\b.{0,40}\b(?:voorbeeld|origineel|example|original)\b", re.I)
 # Added by the app when he picked "Reel" before his first message; a remake of a reel is one anyway.
@@ -170,14 +171,21 @@ def answer(messages):
     return {**({'reference_url': links[0]} if unknown else {'urls': links}), **more, 'text': started(words, 1, sound)}
 
 
-def options(sound=None, picked=None, footage_ids=None, effect=None):
-    """What differs from the example, as the maker reads it. picked: (sound,) chosen on the screen, (None,) for no music."""
-    out = {}
+def options(sound=None, picked=None, footage_ids=None, effect=None, wish=''):
+    """(what differs from the example, as the maker reads it; what to add to the answer). sound: 'none', 'other', a name, or None for the
+    example's own. picked: (sound,) chosen on the screen, (None,) for no music. wish: his words, which may name the song."""
+    out, note = {}, ''
+    named = _NAMED.search(wish) if sound == 'other' else None
+    name = named[1].strip(_TRIM) if named else sound if sound not in (None, 'other', 'none') else ''
     if picked or sound == 'none': out['sound'] = picked[0] if picked else None
-    elif sound == 'other': out['sound_auto'] = True
+    elif name and (s := sounds.named(name)): out['sound'] = sounds.chosen(sounds.view(s))
+    elif sound:
+        out['sound_auto'] = True
+        if name or re.search(r'\btrending\b', wish, re.I): out['sound_pool'] = 'trending'
+        if name: note = f' "{name}" vind ik niet in je sound library, dus ik kies een trending sound. Je kunt hem op de reel nog wisselen.'
     if footage_ids: out['footage_ids'] = list(footage_ids)
     if effect == 'silhouette': out['effect'] = effect
-    return out
+    return out, note
 
 
 def draft(tid, url, wish='', opts=None):

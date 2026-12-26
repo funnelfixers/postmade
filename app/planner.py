@@ -189,7 +189,7 @@ def fresher_match(original, candidates, seconds, opening=False):
 def catalog(selected_ids=None):
     """The library as the planner sees it. The same clip uploaded twice is shown once, so a plan never uses the same footage twice."""
     out = []; kept = []; used = recent_use(); aliases = {}
-    records = footage.validate(selected_ids, lambda cid: db.get('library', cid)) if selected_ids else db.all('library')
+    records = footage.validate(selected_ids, lambda cid: db.get('library', cid), limit=None) if selected_ids else db.all('library')
     for c in records:
         if not selected_ids and c.get('status') != 'ready': continue
         duplicate = next((o for o in kept if _duplicate(c, [o])), None) if not selected_ids else None
@@ -283,13 +283,13 @@ def _ref_text(ref):
     if a.get('text_local'): a = without_words(a)
     return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
 
-def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None, footage_ids=None, reel_options=None):
+def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None, footage_ids=None, reel_options=None, chrono=False):
     lib = catalog(footage_ids)
     if kind == 'reel':   # Raoul 2026-12-13: a reel only ever shows video, never a photo
         lib = [c for c in lib if c.get('type') != 'photo']
         if not lib: raise ai.AIError('Er staan geen video\'s in je library. Een reel bestaat alleen uit video: upload eerst wat video\'s bij Library.')
     if not lib: raise ai.AIError('Je library is leeg. Upload eerst wat video\'s en foto\'s bij Library.')
-    if kind == 'reel':
+    if kind == 'reel' and not chrono:
         lib.sort(key=lambda c: freshness_key(c) + (c['id'],))
     lib_txt = json.dumps(lib, ensure_ascii=False)
     an = (ref or {}).get('analysis') or {}
@@ -352,7 +352,13 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
                  + ('Use a full-height frame, short conversational lowercase phrases, changing every 0.6-1.6 seconds (override the normal 2-second text grid). Let phrases start on shot cuts when practical. On roughly one in three phrases mark ONLY the final strong word with *asterisks* (e.g. having a lot of *passion*, wanted that *FREEDOM*). It appears on an oversized second row with contrast ink. Other phrases have NO marks. Avoid generic lime highlights.' if caption_style == 'cinematic-bold' else 'Use pure white captions without asterisks and a centered 4:3 film frame, favour wider compositions that can be cropped to 4:3, and small serif captions.'))
     if kind == 'reel' and not exact:
         mode += '\n' + reel_style.direction(reel_options)
-    if footage_ids:
+    if chrono:
+        many = len(footage_ids) > footage.USE_ALL
+        mode += ('\nHIS OWN FOOTAGE, IN THE ORDER IT WAS FILMED: the library below is exactly the footage this reel is about, first filmed first. Never choose an unlisted ID. This overrides freshness and variety, and '
+                 'the opening is simply the first clip. '
+                 + ('There is more than fits: pick 8 to 12 videos that together show the whole day from beginning to end, skip look-alikes, each used once. ' if many else 'Use EVERY listed video at least once. ')
+                 + 'The shots follow the order of the list and never go back to an earlier video. Let the text follow the same line, so the words fit what is on screen at that moment. The duration may go up to 16s when the videos need it.')
+    elif footage_ids:
         mode += '\nMANUAL FOOTAGE OVERRIDE: the library below is the exact set the user selected. Use EVERY listed video at least once. Never choose an unlisted ID. Manual selection overrides freshness, variety and other preferences. Arrange them meaningfully; use extra shots only if necessary.'
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
                                  f'LIBRARY (his footage):\n{lib_txt}', ask, strategy.label_instruction(brand)], max_tokens=8000, temperature=0.5)

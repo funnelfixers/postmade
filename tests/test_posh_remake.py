@@ -123,6 +123,15 @@ class Remake(unittest.TestCase):
             req = self.request(self.send(REEL + ' ' + text, f'k{i}')['cards'][0])
             self.assertEqual({k: v for k, v in req.items() if k.startswith('sound')}, want, text)
 
+    def test_a_song_he_names_is_used_or_he_hears_it_is_missing(self):
+        with patch.object(posh_remake.sounds, 'named', side_effect=lambda n: {'id': 's1'} if n == 'Espresso' else None) as look, \
+             patch.object(posh_remake.sounds, 'view', return_value={'id': 's1', 'song': 'Espresso'}):
+            self.assertEqual(self.request(self.send(REEL + ' met het nummer Espresso, zelfde tekst', 'a')['cards'][0])['sound']['song'], 'Espresso')
+            answer = self.send(REEL + ' met het nummer Onbekend', 'b')
+            self.assertEqual(self.request(answer['cards'][0])['sound_pool'], 'trending'); self.assertIn('"Onbekend" vind ik niet', answer['text'])
+            self.assertEqual(look.call_count, 2)
+            self.assertEqual(posh_remake.options('other', wish='met een andere sound'), ({'sound_auto': True}, ''))
+
     def test_choices_on_the_screen_go_along(self):
         self.addCleanup(db.delete, 'library', 'pick1')
         db.put('library', 'pick1', {'kind': 'video', 'status': 'ready', 'file': 'x.mp4'})
