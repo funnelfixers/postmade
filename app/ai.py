@@ -8,6 +8,8 @@ class AIError(Exception):
 class AIBlocked(AIError):
     """The answer itself was refused (e.g. copying out a known quote or lyric). The same question gets the same refusal."""
 
+CACHE = object()   # in parts: everything up to here comes back in a next call, so the API may keep it read (faster and cheaper)
+
 def _img_block(path_or_bytes, media='image/jpeg'):
     b = path_or_bytes if isinstance(path_or_bytes, bytes) else open(path_or_bytes, 'rb').read()
     return {'type': 'image', 'source': {'type': 'base64', 'media_type': media, 'data': base64.b64encode(b).decode()}}
@@ -15,9 +17,9 @@ def _img_block(path_or_bytes, media='image/jpeg'):
 RETRY_STATUS = (429, 500, 502, 503, 504, 529)   # busy or a hiccup at Anthropic: the same call usually works seconds later
 RETRY_WAIT = (2, 6, 15)
 
-def _post(body):
+def _post(body, retry=True):
     """One Messages API call. A busy or briefly unreachable API is tried again; every refusal is logged with its reason."""
-    for wait in (*RETRY_WAIT, None):
+    for wait in (*(RETRY_WAIT if retry else ()), None):
         try:
             r = httpx.post('https://api.anthropic.com/v1/messages', timeout=600,
                            headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
@@ -31,6 +33,17 @@ def _post(body):
         print(f'claude: {why}' + (f'; trying again in {wait}s' if again else ''), flush=True)
         if not again: raise (AIBlocked if 'content filtering' in why else AIError)(why)
         time.sleep(wait)
+
+def _send(body):
+    """(answer, whether it ran in fast mode). WRITER_SPEED=fast: the same writing model, up to 2.5x faster at twice its price. When fast
+    mode is refused or full, the call simply goes at normal speed."""
+    if config.WRITER_SPEED == 'fast' and body['model'] == config.WRITER_MODEL:
+        try:
+            j = _post({**body, 'speed': 'fast'}, retry=False)
+            return j, (j.get('usage') or {}).get('speed') != 'standard'
+        except AIBlocked: raise
+        except AIError: print('claude: fast mode unavailable, normal speed', flush=True)
+    return _post(body), False
 
 THINK_ROOM = 16000   # the model thinks before it answers, and its thinking counts against max_tokens
 
@@ -46,14 +59,20 @@ def _claude(system, parts, max_tokens=6000, model=None):
         raise AIError('ANTHROPIC_API_KEY missing from Railway Variables')
     content = []
     for p in parts:
-        if isinstance(p, tuple) and p[0] == 'image': content.append(_img_block(p[1]))
+        if p is CACHE:
+            if content: content[-1]['cache_control'] = {'type': 'ephemeral'}
+        elif isinstance(p, tuple) and p[0] == 'image': content.append(_img_block(p[1]))
         elif p is not None and str(p).strip():   # the API rejects empty text blocks
             content.append({'type': 'text', 'text': str(p)})
     if not content:
         raise AIError('Empty prompt: nothing to send to Claude')
-    j = _post({'model': model or config.CLAUDE_MODEL, 'max_tokens': max_tokens + THINK_ROOM, 'system': system,
-               'messages': [{'role': 'user', 'content': content}]})
-    studio.meter(model or config.CLAUDE_MODEL, j.get('usage') or {})
+    model = model or config.CLAUDE_MODEL; started = time.monotonic()
+    body = {'model': model, 'max_tokens': max_tokens + THINK_ROOM, 'system': system, 'messages': [{'role': 'user', 'content': content}]}
+    j, fast = _send(body)
+    usage = j.get('usage') or {}
+    studio.meter(model + ('-fast' if fast else ''), usage)
+    print(f'claude: {time.monotonic() - started:.1f}s {model}{" fast" if fast else ""} item={getattr(studio.local, "item", None)} in={usage.get("input_tokens")} '
+          f'cached={usage.get("cache_read_input_tokens") or 0} out={usage.get("output_tokens")} for "{system[:40]!r}"', flush=True)
     txt = ''.join(b.get('text', '') for b in j.get('content') or [])
     if j.get('stop_reason') not in ('end_turn', 'stop_sequence') or not txt.strip():
         print(f'claude: stop_reason={j.get("stop_reason")} text={len(txt)} chars, usage={j.get("usage")}', flush=True)

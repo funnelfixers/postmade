@@ -59,6 +59,7 @@ def costs(iid):
         # Standard public rates checked 2026-12-15. Overrides may include contract rates.
         rates = {'claude-sonnet-5-5': {'input_tokens':2, 'output_tokens':10, 'cache_creation_input_tokens':2.5, 'cache_read_input_tokens':0.1},
                  'claude-opus-5-5': {'input_tokens':4, 'output_tokens':20, 'cache_creation_input_tokens':5, 'cache_read_input_tokens':0.2},
+                 'claude-opus-5-5-fast': {'input_tokens':8, 'output_tokens':40, 'cache_creation_input_tokens':10, 'cache_read_input_tokens':0.4},
                  'whisper-1': {'minutes':0.006},
                  'gpt-realtime-2.1-mini': {'input_tokens':0.60, 'output_tokens':2.40,'audio_input_tokens':10.0,'audio_output_tokens':20.0}}
         rates.update(json.loads(os.getenv('MODEL_USD_RATES','{}')))
