@@ -69,5 +69,5 @@ class RemakeLinksTest(unittest.TestCase):
 
     def test_limits(self):
         self.assertNotIn('urls', self.ask('maak deze na ' + ' '.join(self.L)))
-        self.assertNotIn('urls', self.ask(' '.join(self.L[:2])))
+        self.assertEqual(len(self.ask(' '.join(self.L[:2]))['urls']), 2)   # only links: examples to remake
         self.assertEqual(len(self.ask('maak deze na ' + self.L[0] + ' ' + self.L[0])['urls']), 1)

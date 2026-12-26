@@ -190,9 +190,9 @@ class Chat(unittest.TestCase):
         self.assertEqual(item['request']['carousel_slide_count'],2)
         self.queue.assert_called_once_with('create',iid)
 
-    def test_copy_request_does_not_silently_create_rewrite(self):
-        with patch.object(refs,'visual_reel',return_value=REF), patch.object(ai,'claude_json',return_value={'reply':'Niet beschikbaar.','cards':[{'type':'post','title':'Rewrite','brief':'Different'}]}):
-            self.send(REEL+' Neem de tekst letterlijk over','copy')
-            final=self.wait()
-        self.assertFalse(final['messages'][-1]['cards'])
-        self.queue.assert_not_called()
+    def test_copy_request_for_a_reel_is_a_remake_and_never_a_rewrite(self):
+        with patch.object(ai,'claude_json') as model:
+            card = self.send(REEL+' Neem de tekst letterlijk over','copy')['messages'][-1]['cards'][0]
+        self.addCleanup(db.delete,'items',card['item_id'])
+        self.assertEqual(card['payload']['mode'],'remake')
+        model.assert_not_called()

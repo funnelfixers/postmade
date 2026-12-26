@@ -729,7 +729,9 @@ def create(item_id, **_):
             narr = ownvoice.prepare(item_id, req.get('recording'), req.get('text'), b, log=lambda m: log(item_id, m))
             story_text = narr['text']; plan_text = ownvoice.brief(narr)
             if not (req.get('text') or '').strip(): db.update('items', item_id, said=story_text[:4000])   # told without a script: this is how he talks
-        req, snd, sinfo = _reel_sound(item_id, b, req) if kind == 'reel' and not ref else (req, None, None)
+        req, snd, sinfo = _reel_sound(item_id, b, req) if kind == 'reel' and (exact or not ref) else (req, None, None)
+        retimed = False
+        if exact and it.get('custom_timing'): db.update('items', item_id, custom_timing=None)   # made again: the timing starts from the example
         log(item_id, f'Creating plan ({kind})')
         # Posts that choose from the whole library do so one after the other: each sees what the one before it took, so five posts
         # made together do not all open on the same clip. A post with its own clips does not wait.
@@ -761,6 +763,13 @@ def create(item_id, **_):
             if exact and ref and kind == 'reel':
                 try: _ref_timing(p, ref)
                 except Exception: traceback.print_exc()
+                if snd:   # he wants another sound under it: the example's shots, moved onto the beat of that music
+                    try:
+                        timing.conform(p, ref, _split_shots)
+                        if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])
+                        _beat_timing(p, snd); retimed = True; db.update('items', item_id, custom_timing=True)
+                        log(item_id, f'Cuts aligned to the beat ({sinfo.get("bpm") or "?"} BPM)')
+                    except Exception: traceback.print_exc()
             elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
                 try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
                 except Exception: traceback.print_exc()
@@ -779,7 +788,7 @@ def create(item_id, **_):
                     log(item_id, f'Using {len(selected)} ' + ('videos in the order you filmed them' if chrono else 'uploaded videos' if req.get('uploads') else 'manually selected videos'))
                     _prog(item_id, p)
                 else:
-                    try: _whole_plan(p, ref, exact)
+                    try: _whole_plan(p, ref, exact and not retimed)
                     except Exception: traceback.print_exc()
                     try: _fresh_clips(p)
                     except Exception: traceback.print_exc()
@@ -794,7 +803,7 @@ def create(item_id, **_):
             if not exact: reel_style.apply(p, req.get('reel_style'))
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
-            try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
+            try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req, 'custom_timing': retimed}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
             except Exception: traceback.print_exc()
         if not exact and not narr and not locked:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
             if voice.has_voice(b): log(item_id, 'Matching your voice' + (' (rendering visuals in parallel)' if pre else ''))
