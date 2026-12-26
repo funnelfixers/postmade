@@ -1446,20 +1446,32 @@ def _posh_answer(tid):
     try: return posh_ai.reply(jobs.brand(), tid)
     finally: studio.local.item = None
 
-def _posh_reference_worker(tid, turn_id, url):
+def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
+    """remake: what Cue answers when he asked to remake this post; a reel then goes straight to the maker."""
     # A slow Instagram fetch/vision call must not hold an HTTP connection open.
+    def start(link):
+        card, item = posh_remake.draft(tid, link, wish)
+        return {'text': remake or posh_remake.STARTED, 'cards': [card], 'item': item}
     with _posh_reference_slots:
         studio.local.item = 'posh:' + tid
         try:
-            print(f'Cue reference analysis started ({turn_id})', flush=True)
-            pending = posh.pending_turn(tid) or {}
-            wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
-            evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
-            print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
-            r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
+            link = instagram.clean_url(url)[0] if remake else ''
+            if '/reel/' in link:
+                # No separate look first: making it analyses the reel anyway, and brings the original sound.
+                print(f'Cue remake started from link ({turn_id})', flush=True)
+                r = start(link)
+            else:
+                print(f'Cue reference analysis started ({turn_id})', flush=True)
+                pending = posh.pending_turn(tid) or {}
+                wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
+                evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
+                print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
+                copy = wants_copy and evidence.get('text_local')   # only the maker can place words the AI will not repeat
+                if (remake or copy) and evidence.get('kind') == 'reel': r = start(link or evidence.get('url') or url)   # a video behind a /p/ link
+                else: r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
         except Exception as e:
-            why = str(e)[:160] if isinstance(e, instagram.IGError) else ''
-            print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__} {why}', flush=True)
+            print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}' +
+                  (f': {str(e)[:300]}' if isinstance(e, (ai.AIError, instagram.IGError)) else ''), flush=True)
             r = None
             if isinstance(e, instagram.IGError) and not posh_reference.reference_copy.requested((posh.pending_turn(tid) or {}).get('text', '')):
                 try:   # Discover may know this post: then its cover, caption and numbers are enough for an own version
@@ -1470,7 +1482,8 @@ def _posh_reference_worker(tid, turn_id, url):
         finally:
             studio.local.item = None
         try:
-            posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'))
+            posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'), new_item=r.get('item'))
+            if r.get('item'): jobs.enqueue('create', r['item']['id'])
         except (ValueError, KeyError):
             # The thread was deleted or the turn no longer belongs to it.
             pass
@@ -1497,7 +1510,7 @@ async def posh_turn(tid: str, req: Request):
         t = _posh_thread(tid)
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
         if not done:
-            if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=user['text'][:60])
+            if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make it a|Create it now)', user['text'])[0][:60])
             r = posh_remake.answer(t['messages'])
             item = None
             if r is None or r.get('reference_url'):
@@ -1505,7 +1518,7 @@ async def posh_turn(tid: str, req: Request):
                 if target and target.get('url'):
                     _posh_reference_active[tid] = user['turn_id']
                     try:
-                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url']), daemon=True).start()
+                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url'], r and r.get('text'), (r or {}).get('request') or ''), daemon=True).start()
                     except Exception:
                         _posh_reference_active.pop(tid, None)
                         raise
@@ -1516,7 +1529,7 @@ async def posh_turn(tid: str, req: Request):
                     try: r = await asyncio.to_thread(_posh_answer, tid)
                     except ai.AIError as e: raise HTTPException(502, str(e))
             elif r.get('url'):
-                card, item = posh_remake.draft(tid, r['url'])
+                card, item = posh_remake.draft(tid, r['url'], r.get('request') or '')
                 r['cards'] = [card]
             posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_item=item)
             if item:
@@ -1601,7 +1614,7 @@ async def posh_attach_shot(tid: str, cid: str, req: Request):
 @app.post('/api/posh/threads/{tid}/cards/{cid}/create')
 async def posh_create(tid: str, cid: str, req: Request):
     """He tapped Make it: one normal post through the usual create job. Tapping twice makes it once.
-    {sound?}: his own pick, or null for no music. Without it Cue picks a fitting sound itself while making the reel."""
+    {effect?}: the style he chose at the start. {sound?}: his own pick, or null for no music. Without it Cue picks a fitting sound itself while making the reel."""
     _posh_on(); t = _posh_thread(tid)
     try: b = await req.json()
     except ValueError: b = {}
@@ -1623,14 +1636,16 @@ async def posh_create(tid: str, cid: str, req: Request):
         source_turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
         said = []
         for m in posh.content_messages(tid):
-            if m['role'] == 'user': said.append(m['text'])
+            if m['role'] == 'user': said.append(posh_ai.CREATE_NOW.sub('', m['text']))
             if m['turn_id'] == source_turn and m['role'] == 'assistant': break
         snd = sounds.chosen(b.get('sound')) if fmt == 'reel' else None
         auto = fmt == 'reel' and 'sound' not in b and p.get('music') is not False
         ride = (p.get('trend') or {}).get('sound')
+        fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
+        if not ((fmt == 'reel' and (cinematic or fx == 'silhouette')) or (fmt == 'carousel' and fx == 'textpost')): fx, cinematic = None, False   # a style only fits its own format
         iid = db.new_id()
         db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
-                              'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': None,
+                              'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
                                           'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                           **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
                                           **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),

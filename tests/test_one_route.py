@@ -97,6 +97,19 @@ class Routes(unittest.TestCase):
             iid = v['messages'][1]['cards'][0]['item_id']
             self.assertEqual(bool(db.get('items', iid)['request'].get('sound_auto')), want); db.delete('items', iid)
 
+    def test_create_button_choices_go_along(self):
+        from app import posh_remake
+        for fmt, fx, want, src in (('reel', 'cinematic-film', 'cinematic-film', 'library'), ('reel', 'silhouette', 'silhouette', None), ('carousel', 'textpost', 'textpost', None), ('carousel', 'silhouette', None, None), ('reel', 'nope', None, None)):
+            tid = self.c.post('/api/posh/threads', json={}).json()['id']
+            with patch.object(ai, 'claude_json', return_value={'reply': 'ok', 'cards': [{'title': 'T', 'format': fmt, 'hook': 'h', 'brief': 'b'}]}):
+                v = self.c.post(f'/api/posh/threads/{tid}/turns', json={'turn_id': 'x1', 'text': 'Laptop dicht\n(Create it now.)'}).json()
+            self.assertEqual(v['title'], 'Laptop dicht')
+            with patch.object(self.main.jobs, 'enqueue'), patch.object(self.main.memory, 'suggest_later'):
+                v = self.c.post(f"/api/posh/threads/{tid}/cards/{v['messages'][1]['cards'][0]['id']}/create", json={'effect': fx}).json()
+            iid = v['messages'][1]['cards'][0]['item_id']; r = db.get('items', iid)['request']; db.delete('items', iid)
+            self.assertEqual((r['effect'], r.get('source')), (want, src)); self.assertNotIn('Create it now', r['text'])
+        self.assertTrue(posh_remake.answer([{'role': 'user', 'text': 'Maak deze na https://www.instagram.com/reel/ABC123/\n(Make it a reel.)\n(Create it now.)'}]))
+
 
 @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
 class ShotReuse(unittest.TestCase):

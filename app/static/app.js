@@ -59,7 +59,7 @@ function tab(name) {
     toast('Finish recording or saving first.'); return;
   }
   stopMedia();
-  $$('.nav button, .profile-btn').forEach(b => {
+  $$('.nav button, .profile-btn, .nav-fast').forEach(b => {
     const active = b.dataset.tab === name;
     b.classList.toggle('on', active);
     if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -328,9 +328,9 @@ $('#mkRec').onclick = async () => {
 $('#mkRecRetry').onclick = () => { if (REC_BLOB) sendRec(REC_BLOB, REC_BLOB.recName); };
 $('#mkRecFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) sendRec(f, f.name); };
 /* the template tiles show your own latest post in that form; until there is one, a drawn preview (CSS) */
-function tplThumbs() {
+function tplThumbs(sel = '#mkFx .tim') {
   const img = it => it.kind === 'reel' ? it.media?.thumb : it.media?.slides?.[0];
-  $$('#mkFx .tim').forEach(el => {
+  $$(sel).forEach(el => {
     const fx = el.dataset.fx, it = ITEMS.find(i => !i.archived && i.status === 'ready' && ((i.request || {}).effect || '') === fx && img(i));
     el.style.backgroundImage = it ? `url('${img(it)}')` : ''; el.classList.toggle('own', !!it);
   });
@@ -718,7 +718,7 @@ function renderList(force) {
     $('#list').innerHTML = xs.map(tile).join(''); $('#list').classList.toggle('enter', first);
     $('#swipeHint').classList.add('hidden');
     $$('#list .ft').forEach(t => t.onclick = () => openItem(t.dataset.id, t));
-    $('#busyBadge').classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+    for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
     return;
   }
   $('#list').dataset.g = '';
@@ -727,7 +727,7 @@ function renderList(force) {
     : pimEmpty(arch ? 'The archive is empty.' : f === 'all' ? 'Nothing yet. Start on Home.' : 'Nothing here yet.');
   $('#swipeHint').classList.toggle('hidden', !xs.length || localStorage.pmSwiped);
   $$('#list .swipe').forEach(swipeRow);
-  $('#busyBadge').classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+  for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
 }
 async function setArchived(id, on) {
   OPEN_ROW = null; DRAG = false; const it = ITEMS.find(i => i.id === id); if (it) it.archived = on; renderList(); renderPlan();

@@ -1,13 +1,36 @@
 """Claude (writing, vision, planning) and Whisper (voice) over plain HTTP."""
-import base64, json, re, httpx
+import base64, json, re, time, httpx
 from . import config, studio
 
 class AIError(Exception):
     pass
 
+class AIBlocked(AIError):
+    """The answer itself was refused (e.g. copying out a known quote or lyric). The same question gets the same refusal."""
+
 def _img_block(path_or_bytes, media='image/jpeg'):
     b = path_or_bytes if isinstance(path_or_bytes, bytes) else open(path_or_bytes, 'rb').read()
     return {'type': 'image', 'source': {'type': 'base64', 'media_type': media, 'data': base64.b64encode(b).decode()}}
+
+RETRY_STATUS = (429, 500, 502, 503, 504, 529)   # busy or a hiccup at Anthropic: the same call usually works seconds later
+RETRY_WAIT = (2, 6, 15)
+
+def _post(body):
+    """One Messages API call. A busy or briefly unreachable API is tried again; every refusal is logged with its reason."""
+    for wait in (*RETRY_WAIT, None):
+        try:
+            r = httpx.post('https://api.anthropic.com/v1/messages', timeout=600,
+                           headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
+                           json=body)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as e:
+            why = f'Claude API unreachable ({type(e).__name__})'; again = True
+        else:
+            if r.status_code == 200: return r.json()
+            why = f'Claude API {r.status_code}: {r.text[:400]}'; again = r.status_code in RETRY_STATUS
+        again = again and wait is not None
+        print(f'claude: {why}' + (f'; trying again in {wait}s' if again else ''), flush=True)
+        if not again: raise (AIBlocked if 'content filtering' in why else AIError)(why)
+        time.sleep(wait)
 
 THINK_ROOM = 16000   # the model thinks before it answers, and its thinking counts against max_tokens
 
@@ -28,13 +51,8 @@ def _claude(system, parts, max_tokens=6000, model=None):
             content.append({'type': 'text', 'text': str(p)})
     if not content:
         raise AIError('Empty prompt: nothing to send to Claude')
-    r = httpx.post('https://api.anthropic.com/v1/messages', timeout=600,
-                   headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
-                   json={'model': model or config.CLAUDE_MODEL, 'max_tokens': max_tokens + THINK_ROOM, 'system': system,
-                         'messages': [{'role': 'user', 'content': content}]})
-    if r.status_code != 200:
-        raise AIError(f'Claude API {r.status_code}: {r.text[:400]}')
-    j = r.json()
+    j = _post({'model': model or config.CLAUDE_MODEL, 'max_tokens': max_tokens + THINK_ROOM, 'system': system,
+               'messages': [{'role': 'user', 'content': content}]})
     studio.meter(model or config.CLAUDE_MODEL, j.get('usage') or {})
     txt = ''.join(b.get('text', '') for b in j.get('content') or [])
     if j.get('stop_reason') not in ('end_turn', 'stop_sequence') or not txt.strip():
