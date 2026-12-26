@@ -899,7 +899,6 @@ function renderItem(it) {
   const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>`;
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
-  if (has && reel && it.check && !it.check.ok) h += checkView(it);
   if (has && reel) h += soundRow(it);
   if (has) {
     h += publishState(it);
@@ -914,7 +913,7 @@ function renderItem(it) {
   const src = it.ref?.url || it.request?.urls?.[0];
   if (has) more += publishView(it);
   if (!busy && it.kind !== 'concept' && (has || it.caption)) more += `<div class="sec"><h3>Copy separately</h3><div class="actions"><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
-  if (has && reel) more += hooksView(it) + openingsStart(it) + reelPublishSound(it) + reelExportsView(it) + (it.check?.ok ? checkView(it) : '');
+  if (has && reel) more += hooksView(it) + openingsStart(it) + reelPublishSound(it) + reelExportsView(it);
   if (has && !reel && it.sound) more += itemSound(it);
   if (has && it.plan?.th?.style) more += talkView(it);
   if (!busy && it.plan && it.kind !== 'concept') more += editorView(it);
@@ -1003,13 +1002,6 @@ function reveal(it) {
 }
 
 /* the render's own check: are all cuts that should be there really in the video */
-function checkView(it) {
-  const c = it.check; if (!c || c.v !== it.version || c.want_cuts == null) return '';
-  const what = c.remake ? 'cuts from the original' : 'planned cuts';
-  if (c.ok) return `<p class="subtle">Verified: ${c.seen_cuts} of ${c.want_cuts} ${what} included, no stutters.</p>`;
-  const why = {'shots dropped': 'shots were dropped', 'frame count': 'duration is incorrect', 'example cuts missing': `${(c.missing_cuts || []).length} original cuts are missing`, 'cuts not visible': `${(c.unseen || []).length} cuts are not visible`, 'frozen frames': `the video freezes ${c.hitches} times (around ${(c.hitch_at || []).slice(0, 3).map(t => t + 's').join(', ')})`};
-  return `<p class="err">Check: ${(c.bad || []).map(b => why[b] || b).join(', ')} (${c.seen_cuts ?? '?'} of ${c.want_cuts ?? '?'} ${what}). ${(c.bad || []).every(b => b === 'frozen frames' || b === 'cuts not visible') ? 'Pick another clip there with Edit.' : 'Retry the render or report it.'}</p>`;
-}
 function conceptView(it) {
   const c = it.concept;
   return `<div class="box"><p class="kv">${esc(KIND[c.format] || c.format)}${c.role ? ' · ' + esc(c.role) : ''}</p><p><b>${lime(c.hook)}</b></p><p>${esc(c.idea)}</p></div>
