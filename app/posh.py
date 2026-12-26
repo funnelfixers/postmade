@@ -1,4 +1,4 @@
-"""Small, additive conversation foundation for Ask Posh (no routes or AI calls yet).
+"""Small, additive conversation foundation for Ask Cue (no routes or AI calls yet).
 
 Postmade is currently a single-user workspace. Every future route must use the
 existing API authentication guard. A thread is not a long-term memory or a

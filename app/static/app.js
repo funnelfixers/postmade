@@ -5,7 +5,7 @@ const BUSY = ['queued', 'working', 'rendering'];
 const ST = {queued: 'Queued', working: 'Working', rendering: 'Rendering', ready: 'Ready', error: 'Error'};
 let ITEMS = [], LIB = [], STATUS = {}, OPEN = null, poll = null;
 
-/* ---------- Pim: animated Postmade Frame mark ---------- */
+/* ---------- Cue: animated Postmade Frame mark ---------- */
 const PIM = st => `<svg class="pim ${st || 'idle'}" viewBox="-4 -15 243 239" aria-hidden="true"><g class="pb" fill="currentColor"><path d="M163.5 1.1 Q180 -4 180 13.5 V52 L68 90.5 Q56 94.5 56 106 V145 L16 158 Q0 163.5 0 146 V74 Q0 57 16 51 Z"/><path class="pf" d="M71.5 207.9 Q55 213 55 195.5 V157 L167 118.5 Q179 114.5 179 103 V64 L219 51 Q235 45.5 235 63 V135 Q235 152 219 158 Z"/></g></svg>`;
 let PIM_LOCK = 0;
 function pim(st, el) {
@@ -1273,7 +1273,7 @@ let LIB_LOOK = null;
 async function loadLib(toEnd) {
   try {
     LIB = await api('/api/library');
-    // clips Pim finished looking at since the last poll: one short line on what he saw
+    // clips Cue finished looking at since the last poll: one short line on what he saw
     const now = new Set(LIB.filter(c => LOOKING.includes(c.status)).map(c => c.id));
     if (LIB_LOOK) {
       const done = LIB.filter(c => LIB_LOOK.has(c.id) && c.status === 'ready');
@@ -1290,7 +1290,7 @@ const libFilter = (xs, f) => xs.filter(c => f === 'all' || c.kind === f).sort((a
 const libShown = () => libFilter(LIB, LIBF);
 const mmss = s => { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 /* one square tile, shared by the Library tab and the picker in the editors */
-const LOOKING = ['queued', 'working', 'analysing'];   // Pim is still looking at this clip: a scan line runs over the tile
+const LOOKING = ['queued', 'working', 'analysing'];   // Cue is still looking at this clip: a scan line runs over the tile
 const libTile = (c, cur) => `<button data-id="${c.id}" class="${cur ? 'cur' : ''}${LOOKING.includes(c.status) && c.thumb ? ' scan' : ''}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Photo' : 'Video'}">${
   c.status === 'error' ? '<i class="st">!</i>' : !c.file && !c.url ? '<i class="spin"></i>' : ''}${c.kind !== 'photo' && c.dur ? `<i class="dur">${mmss(c.dur)}</i>` : ''}${cur ? '<i class="ck"></i>' : ''}</button>`;
 const upTile = u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}${u.err ? '<i class="st">!</i>' : u.pct >= 100 ? '<i class="spin"></i>' : ''}<b style="width:${u.err ? 0 : u.pct}%"></b></button>`;

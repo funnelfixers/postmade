@@ -137,7 +137,7 @@
 .rv-row .rv-ic{flex:none;background:rgba(244,239,231,.14)}
 .rv-row .btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:rgba(244,239,231,.14);border-color:transparent;color:#fff;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:0 6px;height:40px;min-height:0;font-size:14px}
 
-/* ---------- Library: a scan line while Pim looks at a clip ---------- */
+/* ---------- Library: a scan line while Cue looks at a clip ---------- */
 .pgrid button.scan::before{content:'';position:absolute;left:0;right:0;height:40%;top:-40%;background:linear-gradient(180deg,transparent,rgba(242,84,45,.38),transparent);animation:scanLine 1.8s var(--ease) infinite}
 @keyframes scanLine{to{top:100%}}
 

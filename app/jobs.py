@@ -69,7 +69,7 @@ _brand_upgrade_lock = threading.RLock()
 
 
 def _strategy_v2_fields():
-    """Editorial direction shared by the existing planner and Ask Posh."""
+    """Editorial direction shared by the existing planner and Ask Cue."""
     return {
         'positioning': 'Building cool things with AI. Documenting the journey.',
         'concept': ('A modern builder documenting real projects and entrepreneurial life. '
@@ -90,7 +90,7 @@ def _strategy_v2_fields():
                     'THE JOURNEY: tell one real personal moment, choice, setback or lesson from building a life and business. '
                     'Use personal B-roll or an authentic voice; avoid abstract motivational filler.\n'
                     'CREATIVE EXPERIMENTS: free creative space with no required script.\n'
-                    'These are subject categories, not creation methods. A reference-inspired remix, a Posh idea '
+                    'These are subject categories, not creation methods. A reference-inspired remix, a Cue idea '
                     'or a manual creation can belong to any category. Classify each by its actual subject once. '
                     'Use the mix only for open suggestions. Honor user-selected footage and explicit briefs.'),
     }
@@ -597,7 +597,7 @@ def create(item_id, **_):
         if req.get('knowledge_token') is not None:
             from . import knowledge
             if req['knowledge_token'] != knowledge.fingerprint():
-                raise ValueError('Content notes changed. Ask Posh for a fresh proposal.')
+                raise ValueError('Content notes changed. Ask Cue for a fresh proposal.')
         db.update('items', item_id, status='working', prog=None, picked=None)   # a new making-of: no clips from an earlier run
         if not req.get('session') and not it.get('memo') and req.get('text'):   # lasting facts from his idea become suggestions in Merk > Geheugen (once per item)
             db.update('items', item_id, memo=True); memory.suggest_later(req.get('text'), item_id)

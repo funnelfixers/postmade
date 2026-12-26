@@ -1,4 +1,4 @@
-/* Ask Posh: chat Home in the current app style (dark, cream text, lime accent via --acc) */
+/* Ask Cue: chat Home in the current app style (dark, cream text, lime accent via --acc) */
 #tab-posh{padding-bottom:170px}
 .posh-ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--soft);border:1px solid var(--line);background:var(--card)}
 .posh-ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
