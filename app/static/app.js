@@ -933,31 +933,32 @@ function makingOf(it) {
     <p class="mo-foot">You can close this screen. You will be notified when it's ready.</p></div>`;
 }
 
-/* reveal: when it is done it opens full screen and plays, with the share button under your thumb */
+/* reveal: when it is done it opens full screen and plays, with the buttons under the picture */
 let OPEN_RV = null;
 function reveal(it) {
   const el = $('#reveal'), reel = it.kind === 'reel';
   if (!it.media || !(reel ? it.media.video : it.media.slides?.length)) return;
   stopMedia(); OPEN_RV = it;
   const n = (it.media.slides || []).length;
-  const len = reel ? '' : ` · ${n} ${n === 1 ? 'slide' : 'slides'}`;
-  el.innerHTML = `<div class="rv-media">${reel ? `<video id="rvV" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} autoplay muted playsinline loop></video>`
+  // nothing lies over the picture: the buttons sit under it, and a tap on the picture puts them away
+  el.innerHTML = `<div class="rv-media" id="rvM">${reel ? `<video id="rvV" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} autoplay muted playsinline loop></video>`
       : `<div class="rv-slides" id="rvS">${it.media.slides.map(u => `<img src="${u}" alt="">`).join('')}</div>`}</div>
-    <div class="rv-top"><button class="rv-ic" id="rvX" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-      <span class="rv-badge" id="rvBadge">Ready${len}</span>${reel && it.media.preview ? `<button class="rv-ic" id="rvSnd" aria-label="Turn sound on"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button>` : '<span class="rv-ic ghost"></span>'}</div>
     ${!reel && n > 1 ? `<div class="rv-dots">${it.media.slides.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
-    <div class="rv-bot"><div class="rv-pim">${PIM('done')}</div><h2>${esc(it.title || 'Ready')}</h2><p>${reel ? 'Reel' : it.post ? 'Post' : 'Carousel'} · caption ready${reel && (it.media.has_music || it.media.music_details) ? ' · add sound in Instagram (see Details)' : ''}</p>
-      <button class="btn primary wide" id="rvShare">${SHARE_IC}<span>${shareLabel(it)}</span></button>
-      <div class="rv-row">${it.plan ? `<button class="btn" id="rvEdit">${EDIT_IC}Edit</button>` : ''}<button class="btn" id="rvPlan">Schedule</button><button class="btn" id="rvMore">Details</button></div></div>`;
+    <div class="rv-bot"><div class="rv-row"><button class="rv-ic" id="rvX" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      ${it.plan ? '<button class="btn" id="rvEdit">Edit</button>' : ''}<button class="btn" id="rvPlan">Schedule</button><button class="btn" id="rvMore">Details</button>
+      ${reel && it.media.preview ? `<button class="rv-ic" id="rvSnd" aria-label="Turn sound on"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button>` : ''}</div>
+      <button class="btn primary wide" id="rvShare">${SHARE_IC}<span>${shareLabel(it)}</span></button></div>`;
+  el.classList.remove('bare');
   el.classList.remove('hidden'); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
   const close = () => { $('#rvV')?.pause(); el.classList.remove('on'); OPEN_RV = null; setTimeout(() => { if (!OPEN_RV) { el.classList.add('hidden'); el.innerHTML = ''; } }, 280); };
   const toSheet = async () => { close(); if (OPEN !== it.id || $('#sheet').classList.contains('hidden')) await openItem(it.id); };
+  $('#rvM').onclick = () => el.classList.toggle('bare');
   $('#rvX').onclick = close; $('#rvMore').onclick = toSheet;
   $('#rvShare').onclick = () => shareNow(it, it.caption_full || [it.caption, (it.hashtags || []).join(' ')].filter(Boolean).join('\n\n'));
   $('#rvPlan').onclick = async () => { await toSheet(); setTimeout(() => { if ($('#itMore')) $('#itMore').open = true; const w = $('#when'); if (w) { w.scrollIntoView({behavior: 'smooth', block: 'center'}); w.focus(); } }, 350); };
   if ($('#rvEdit')) $('#rvEdit').onclick = async () => { await toSheet(); reel ? openEditor(it) : openCarousel(it); };
   if ($('#rvSnd')) $('#rvSnd').onclick = () => { const v = $('#rvV'); v.muted = !v.muted; $('#rvSnd').classList.toggle('on', !v.muted); if (v.paused) v.play().catch(() => {}); };
-  const v = $('#rvV'); if (v) { v.onloadedmetadata = () => { $('#rvBadge').textContent = 'Ready · ' + mmss(v.duration); }; v.play().catch(() => {}); }
+  const v = $('#rvV'); if (v) v.play().catch(() => {});
   const sl = $('#rvS'); if (sl) sl.onscroll = () => { const i = Math.round(sl.scrollLeft / sl.clientWidth); $$('.rv-dots i').forEach((d, j) => d.classList.toggle('on', i === j)); };
   prepShare(it);
 }

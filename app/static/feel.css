@@ -112,35 +112,30 @@
 .mo-foot{color:var(--mute);font-size:13px;margin:10px 4px 0}
 
 /* ---------- reveal ---------- */
-.rv{position:fixed;inset:0;z-index:30;background:#000;opacity:0;transition:opacity var(--t-mid) var(--ease)}
+.rv{position:fixed;inset:0;z-index:30;background:#000;opacity:0;transition:opacity var(--t-mid) var(--ease);display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.rv.hidden{display:none}
 .rv.on{opacity:1}
-.rv-media{position:absolute;inset:0;transform:scale(.92);transition:transform var(--t-slow) var(--spring)}
+/* the whole picture, uncut, with nothing on top of it */
+.rv-media{flex:1;min-height:0;transform:scale(.92);transition:transform var(--t-slow) var(--spring)}
 .rv.on .rv-media{transform:none}
-.rv-media video{width:100%;height:100%;object-fit:cover;background:#000}
+.rv-media video{display:block;width:100%;height:100%;object-fit:contain;background:#000}
 .rv-slides{display:flex;height:100%;overflow-x:auto;scroll-snap-type:x mandatory;align-items:center}
-.rv-slides img{width:100%;flex:none;scroll-snap-align:center;aspect-ratio:3/4;object-fit:cover}
-.rv::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(0,0,0,.45) 0,transparent 20%,transparent 50%,rgba(0,0,0,.88) 100%)}
-.rv-top{position:absolute;z-index:2;top:calc(env(safe-area-inset-top) + 10px);left:14px;right:14px;display:flex;align-items:center;justify-content:space-between}
+.rv-slides img{width:100%;height:100%;flex:none;scroll-snap-align:center;object-fit:contain}
 .rv-ic{width:40px;height:40px;border-radius:50%;background:rgba(20,18,16,.55);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:grid;place-items:center;color:#fff}
-.rv-ic.ghost{background:none}
 .rv-ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .rv-ic path:first-child{fill:currentColor}
 .rv-ic .w{display:none}.rv-ic.on .w{display:block}.rv-ic.on .x{display:none}
 #rvX path{fill:none}
-.rv-badge{background:var(--lime);color:#141210;font-weight:700;font-size:13px;padding:7px 13px;border-radius:999px;font-variant-numeric:tabular-nums;transform:scale(.6);opacity:0;transition:all var(--t-slow) var(--spring) .15s}
-.rv.on .rv-badge{transform:none;opacity:1}
-.rv-dots{position:absolute;z-index:2;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 214px);display:flex;justify-content:center;gap:5px}
+.rv-dots{display:flex;justify-content:center;gap:5px;padding-top:10px}
 .rv-dots i{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.4);transition:background var(--t-fast)}.rv-dots i.on{background:#fff}
-.rv-bot{position:absolute;z-index:2;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 18px);transform:translateY(30px);opacity:0;transition:all var(--t-slow) var(--ease) .12s}
+.rv-bot{padding:10px 14px 8px;transform:translateY(30px);opacity:0;transition:transform var(--t-slow) var(--ease) .12s,opacity var(--t-slow) var(--ease) .12s}
 .rv.on .rv-bot{transform:none;opacity:1}
-.rv-bot h2{font:700 24px/1.1 var(--hf);letter-spacing:-.03em;color:#fff;margin:0}
-.rv-bot p{color:var(--soft);font-size:14px;margin:5px 0 14px}
-.rv-pim{position:absolute;right:0;bottom:calc(100% - 46px);--eyebg:#000;color:var(--text)}
-.rv-pim .pim{width:44px;height:44px}
-.rv-bot .btn.primary{display:flex;align-items:center;justify-content:center;gap:8px;height:52px}
+.rv.bare :is(.rv-bot,.rv-dots){display:none}
+.rv-bot .btn.primary{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;margin-top:8px}
 .rv-bot .btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.rv-row{display:flex;gap:8px;margin-top:8px}
-.rv-row .btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:rgba(244,239,231,.14);border-color:transparent;color:#fff;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:11px 8px;font-size:14px}
+.rv-row{display:flex;gap:8px;align-items:center}
+.rv-row .rv-ic{flex:none;background:rgba(244,239,231,.14)}
+.rv-row .btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:rgba(244,239,231,.14);border-color:transparent;color:#fff;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:0 6px;height:40px;min-height:0;font-size:14px}
 
 /* ---------- Library: a scan line while Pim looks at a clip ---------- */
 .pgrid button.scan::before{content:'';position:absolute;left:0;right:0;height:40%;top:-40%;background:linear-gradient(180deg,transparent,rgba(242,84,45,.38),transparent);animation:scanLine 1.8s var(--ease) infinite}
@@ -149,7 +144,7 @@
 @media (prefers-reduced-motion:reduce){
   .tab:not(.hidden),.sheet:not(.hidden),.fgrid.enter .ft,.mo-card,.mo-t,.nav button.on svg,.nav button.on::before{animation:none!important}
   .pgrid button.scan::before,.tpl button.on .tim.own{animation:none}
-  .rv-media,.rv-bot,.rv-badge{transition:opacity var(--t-mid)!important;transform:none!important}
+  .rv-media,.rv-bot{transition:opacity var(--t-mid)!important;transform:none!important}
   :where(.btn,.card,.ft,.mic,.tpl button):active{transform:none!important}
 }
 /* swipe back (swipeback.js): the screen you drag casts a shadow on the one underneath */
