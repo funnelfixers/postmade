@@ -54,6 +54,7 @@ function stopMedia() {
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopMedia(); });
 addEventListener('pagehide', stopMedia);
 function tab(name) {
+  if (name === 'make' && window.poshOn?.()) name = 'posh';   // with Cue, everything starts at the chat; the classic form is only there when Cue is off
   if (name !== 'knowledge' && !$('#tab-knowledge').classList.contains('hidden') &&
       (KB_CAPTURE?.state().recording || KB_CAPTURE?.state().busy || KB_SAVING)) {
     toast('Finish recording or saving first.'); return;
@@ -158,6 +159,7 @@ function mkState() {
   const snds = m === 'make' && (isOwnVoice(segVal('mkFx')) || soundFits({mode: m, urls: urls ? [urls] : [], effect: segVal('mkFx'), format: segVal('mkFmt')}));
   $('#mkSound').classList.toggle('hidden', !snds);
   $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Original audio', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'No music · change' : soundAuto(segVal('mkFx')) ? 'Cue picks a fitting sound · change' : 'Choose a viral Instagram sound';
+  window.poshComposer?.();   // Home shows parts of this form for a talking video or a voice-over
   $('#mkGo').disabled = isOwnVoice(segVal('mkFx')) ? !MK_REC || REC?.state === 'recording' : usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 
@@ -359,21 +361,24 @@ $('#mkVid').onclick = async () => {
     mkState();
   }, MK_VID?.clip_id, {multi: false, video: true, title: 'Choose your talking video'});
 };
-$('#mkFootage').onclick = async () => {
-  const button = $('#mkFootage'); button.disabled = true;
+async function chooseFootage(now, cb) {
   try {
     LIB = await api('/api/library');
     const current = LIB.filter(c => c.kind === 'video' && USABLE.includes(c.status) && c.url);
     const valid = new Set(current.map(c => c.id));
-    const chosen = MK_FOOTAGE.filter(id => valid.has(id));
-    if (chosen.length !== MK_FOOTAGE.length) toast('Some selected videos are no longer available. Update your selection.');
-    pickClip(ids => {
-      MK_FOOTAGE = ids;
-      if (ids.length) $('#mkFmt button[data-v="reel"]').click();
-      mkState(); partnerState(); saveDraft();
-    }, null, {video: true, selectMany: true, selected: chosen, clips: current, title: 'Select footage', max: MAX_FOOTAGE});
+    const chosen = now.filter(id => valid.has(id));
+    if (chosen.length !== now.length) toast('Some selected videos are no longer available. Update your selection.');
+    pickClip(cb, null, {video: true, selectMany: true, selected: chosen, clips: current, title: 'Select footage', max: MAX_FOOTAGE});
   } catch (e) { toast(e.message); }
-  finally { button.disabled = false; }
+}
+$('#mkFootage').onclick = async () => {
+  const button = $('#mkFootage'); button.disabled = true;
+  await chooseFootage(MK_FOOTAGE, ids => {
+    MK_FOOTAGE = ids;
+    if (ids.length) $('#mkFmt button[data-v="reel"]').click();
+    mkState(); partnerState(); saveDraft();
+  });
+  button.disabled = false;
 };
 $('#mkFootageClear').onclick = () => { MK_FOOTAGE = []; mkState(); partnerState(); saveDraft(); };
 $('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
@@ -1594,8 +1599,12 @@ function openInspo(code) {
 $('#inBack').onclick = () => $('#inSheet').classList.add('hidden');
 function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
-  if (window.poshOn?.() && (mode === 'cue' || p.kind === 'reel'))   // everything starts at Cue. Only a carousel to copy slide by slide needs the options screen
+  if (window.poshOn?.() && (mode === 'cue' || p.kind === 'reel'))   // everything starts at Cue
     return poshAsk(mode === 'cue' ? `Make my own version of this ${p.kind === 'carousel' ? 'carousel' : p.kind === 'reel' ? 'reel' : 'post'}: ${p.url}` : `Recreate this reel https://www.instagram.com/reel/${p.code}/`);
+  if (window.poshOn?.()) {   // a carousel to copy slide by slide needs nothing from him: make it right away
+    $('#mkErr').textContent = '';
+    return startMake({text: '', urls: [p.url], mode, format: 'auto', effect: '', pillar: ''}).then(() => { if ($('#mkErr').textContent) toast($('#mkErr').textContent); });
+  }
   tab('make');
   $(`#mkMode button[data-v=${mode}]`).click();
   if (mode === 'make') $(`#mkFmt button[data-v=${p.kind === 'reel' || p.kind === 'carousel' ? p.kind : 'auto'}]`).click();   // a photo post stays a post
@@ -1772,6 +1781,11 @@ function vrScriptState(){
 $('#vrScriptText').oninput=vrScriptState;
 function vrToHome(voiceover){
   const script=$('#vrScriptText').value.trim(),a=VR_ANALYSIS?.script;if(!script||script.length>1000||!a)return;
+  if (window.poshOn?.()) {
+    if (!voiceover) return poshAsk('Make an original reel from this script:\n'+script+((a.shots||[]).length ? '\n\nIdeas for the shots: '+a.shots.join('; ') : ''));
+    if (poshStart(script, 'voice', 'ai')) toast('Script ready. Choose your voice and optional music.');
+    return;
+  }
   if ($('#mkText').value.trim()||$('#mkUrls').value.trim()) {if(!confirm('Replace your current Home draft with this script?'))return;}
   if ($('#recBtn').matches('.on,.busy'))return toast('Finish your Home recording first.');
   tab('make');$('#mkMode button[data-v=make]').click();$('#mkFx button[data-v=""]').click();$('#mkUrls').value='';showUrls(false);resetPartner();MK_SOUND=undefined;
@@ -1924,6 +1938,7 @@ function renderKnowledge() {
   $$('#kbList [data-make]').forEach(b=>b.onclick=()=>{
     const note = KB.find(n=>n.id===b.dataset.make && n.use_for_content); if (!note) return;
     if (KB_CAPTURE?.state().recording || KB_CAPTURE?.state().busy || KB_SAVING) return toast('Finish your recording first.');
+    if (window.poshOn?.()) { if (poshStart(note.text)) toast('Note added to Home'); return; }
     if (($('#mkText').value.trim() || $('#mkUrls').value.trim()) && !confirm('Replace your current Home draft with this note?')) return;
     $('#mkMode button[data-v=make]').click(); $('#mkFx button[data-v=""]').click(); $('#mkFmt button[data-v=auto]').click();
     $('#mkUrls').value=''; showUrls(false); resetPartner(); setDraftPillar('');

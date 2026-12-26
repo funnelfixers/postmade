@@ -18,12 +18,19 @@ function cueMessageState(message) {
 }
 /* what he may choose before Create. Nothing chosen means Cue decides, so no choice is ever a required step */
 const PICK_FMT = [['', 'Cue decides'], ['reel', 'Reel'], ['carousel', 'Slides']];
-const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinematic-bold', 'Cinematic Bold', 'reel'], ['cinematic-film', 'Cinematic Film', 'reel'], ['textpost', 'Text post', 'carousel']];
+const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinematic-bold', 'Cinematic Bold', 'reel'], ['cinematic-film', 'Cinematic Film', 'reel'],
+  ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
+/* styles where his own video, voice or words are the post: no proposal from Cue in between, Create makes it right away */
+const DIRECT = {
+  talkinghead: {say: 'Optional: what should I know or cut?', show: 'Optional: what to cut or show, like: show notion.com/pricing when I mention the price.'},
+  voice: {say: 'Optional: your script, to read while you record', ai: 'The exact words the voice should read…'},
+  textpost: {say: 'Your text, exactly as it should appear…', hint: 'Your own words, unchanged, as a post on your photo.'},
+  btb: {say: 'What happened this week?', hint: 'A magazine carousel of your week. Your newest photos and videos come first.'}};
 const MAX_POSTS = 5;   // same as posh_ai.MAX_CARDS
 const PICK_IC = {
   n: '<rect x="4" y="8" width="11" height="13" rx="2.5"/><path d="M9 4h8a3 3 0 013 3v10"/>',
   fmt: '<rect x="7" y="3" width="10" height="18" rx="2.5"/>', fx: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16v4M17 18h4"/>',
-  snd: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', more: '<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'};
+  snd: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', foot: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9l5 3-5 3z"/>'};
 const P_STATE = {queued: 'Queued', working: 'Writing…', rendering: 'Editing…', ready: 'Ready', error: 'Something went wrong'};
 
 function poshOn() { return !!STATUS.posh; }
@@ -36,8 +43,9 @@ function poshInit() {
   document.body.classList.add('posh-on');
   const home = $('.nav button[data-tab="make"]');
   home.dataset.tab = 'posh';
-  $('#backPosh').classList.remove('hidden'); $('#backPosh').onclick = poshFromOptions;
-  $('#tab-make .top h1').textContent = 'Options'; $('#tab-make .home-sub').textContent = 'Choose the format, footage, sound and style yourself.';
+  $('#poshSetHint').before(...['mkVid', 'mkTalkWrap', 'urlWrap', 'pfHint', 'mkRecWrap', 'mkVoiceWrap', 'mkBg', 'mkIgW'].map(id => $('#' + id)));   // the same controls as the classic form, shown per style
+  seg('poshVoice', () => poshSetup());
+  $('#vrUse').textContent = 'Make a voice-over reel'; $('#vrConcept').textContent = 'Work it out with Cue';
   const t = $('#poshText');
   t.value = localStorage.poshDraft || '';
   t.oninput = () => { grow(t); try { localStorage.poshDraft = t.value; } catch (e) {} poshComposer(); };
@@ -46,9 +54,9 @@ function poshInit() {
   $('#poshSend').onclick = () => poshSend();
   $('#poshNew').onclick = () => { poshReset(); tab('posh'); };
   poshNav();
-  $('#poshCreateGo').onclick = () => poshSend(undefined, true);
+  $('#poshCreateGo').onclick = () => DIRECT[POSH.pick.fx] ? poshDirect() : poshSend(undefined, true);
   document.addEventListener('click', e => { if (!e.target.closest('#poshMenu,#poshPicks')) poshMenu(); });
-  poshPicks();
+  poshPicks(); poshSetup();
   $$('#tab-knowledge [data-tab="make"]').forEach(b => b.onclick = () => tab('posh'));
   POSH.rec = recorder($('#poshMic'), t, $('#recHintPosh'), {key: 'posh', persistText: false,
     onState: s => { $('#recHintPosh').classList.toggle('hidden', !(s.recording || s.busy || s.pending)); poshComposer(); }});
@@ -61,9 +69,42 @@ function poshInit() {
 function poshPicks() {
   const k = POSH.pick, fx = PICK_FX.find(x => x[0] === (k.fx || '')), song = k.snd ? k.snd.song || 'Original audio' : 'snd' in k ? 'No music' : '';
   const b = (id, label, on) => `<button type="button" data-pick="${id}" class="${on ? 'on' : ''}" aria-haspopup="menu"><svg viewBox="0 0 24 24">${PICK_IC[id]}</svg><span>${esc(label)}</span></button>`;
-  $('#poshPicks').innerHTML = b('fmt', k.fmt === 'reel' ? 'Reel' : k.fmt ? 'Slides' : 'Format', k.fmt) + b('fx', k.fx ? fx[1] : 'Style', k.fx)
-    + b('n', k.n > 1 ? k.n + ' posts' : '1 post', k.n > 1) + (k.fmt === 'carousel' ? '' : b('snd', song || 'Sound', 'snd' in k)) + b('more', 'More', false);
-  $$('#poshPicks button').forEach(x => x.onclick = () => x.dataset.pick === 'more' ? (poshMenu(), poshOptions()) : poshMenu(x.dataset.pick));
+  const d = DIRECT[k.fx], video = k.fmt !== 'carousel' && (!d || k.fx === 'voice'), foot = (k.foot || []).length;
+  $('#poshPicks').innerHTML = (d ? '' : b('fmt', k.fmt === 'reel' ? 'Reel' : k.fmt ? 'Slides' : 'Format', k.fmt)) + b('fx', k.fx ? fx[1] : 'Style', k.fx)
+    + (video ? b('foot', foot ? foot + (foot === 1 ? ' clip' : ' clips') : 'Footage', foot) + b('snd', song || 'Sound', 'snd' in k) : '') + (d ? '' : b('n', k.n > 1 ? k.n + ' posts' : '1 post', k.n > 1));
+  $$('#poshPicks button').forEach(x => x.onclick = () => poshMenu(x.dataset.pick));
+}
+/* what the chosen style needs from him, above the choices. It drives the classic form, which knows how to record, check and send */
+const poshAI = () => POSH.pick.fx === 'voice' && segVal('poshVoice') === 'ai';
+function poshSetup() {
+  const fx = POSH.pick.fx, d = DIRECT[fx], ai = poshAI();
+  $('#poshVoice').classList.toggle('hidden', fx !== 'voice'); $('#poshSetErr').textContent = '';
+  $('#poshSetHint').textContent = d?.hint || ''; $('#poshSetHint').classList.toggle('hidden', !d?.hint);
+  if (fx !== 'talkinghead') { $('#mkUrls').value = ''; $('#pfHint').textContent = ''; }
+  $('#mkMode button[data-v=make]').click();
+  $(`#mkFx button[data-v="${!d ? '' : ai ? 'cinematic-film' : fx === 'voice' ? 'ownvoice' : fx}"]`).click();
+  $(`#mkSource button[data-v=${ai ? 'voiceover' : 'library'}]`).click();
+  if (fx === 'textpost' && POSH.ig) { $('#mkIg').value = POSH.ig; $('#mkIgW').classList.add('hidden'); }   // asked once, then it is in Brand
+  poshComposer();
+}
+/* why Create has to wait for this style, or '' */
+function poshMissing(text) {
+  const fx = POSH.pick.fx;
+  if (fx === 'talkinghead') return !MK_VID || talkReel() && !igLinks().length;
+  if (fx === 'voice' && !poshAI()) return !MK_REC || REC?.state === 'recording';
+  return !text || poshAI() && text.length > 1000;
+}
+async function poshDirect() {
+  const k = POSH.pick, t = $('#poshText');
+  if (POSH.busy || poshMissing(t.value.trim())) return;
+  POSH.busy = true; poshMenu(); poshComposer(); haptic('light');
+  $('#mkText').value = t.value.trim(); setDraftPillar('');
+  MK_FOOTAGE = k.fx === 'voice' ? k.foot || [] : []; MK_SOUND = 'snd' in k ? k.snd : undefined;
+  $$('#mkCreative select, #mkCreative input').forEach(x => { if (x.type === 'checkbox') x.checked = x.defaultChecked; else x.selectedIndex = Math.max(0, [...x.options].findIndex(o => o.defaultSelected)); });   // never an old setting he cannot see here
+  try { await $('#mkGo').onclick(); } finally { POSH.busy = false; }
+  const err = $('#mkErr').textContent;
+  if (!err) { t.value = ''; grow(t); localStorage.removeItem('poshDraft'); POSH.pick = {}; poshPicks(); poshSetup(); }
+  $('#poshSetErr').textContent = err; poshComposer();
 }
 function poshMenu(id) {
   const m = $('#poshMenu'), k = POSH.pick;
@@ -72,17 +113,19 @@ function poshMenu(id) {
   m.dataset.id = id; m.classList.toggle('styles', id === 'fx');
   m.innerHTML = id === 'n' ? Array.from({length: MAX_POSTS}, (_, i) => row(i + 1, i ? `${i + 1} posts` : '1 post', i === MAX_POSTS - 1 ? 'Each its own angle, made at the same time' : '', (k.n || 1) === i + 1)).join('')
     : id === 'fmt' ? PICK_FMT.map(([v, t]) => row(v, t, '', (k.fmt || '') === v)).join('')
-    : id === 'fx' ? PICK_FX.map(([v, t]) => `<button type="button" role="menuitemradio" aria-checked="${(k.fx || '') === v}" class="${(k.fx || '') === v ? 'on' : ''}" data-v="${v}"><i class="tim" data-fx="${v}"></i>${esc(t)}</button>`).join('')
-    : row('auto', 'Cue decides', 'A trending sound that fits', !('snd' in k)) + row('lib', k.snd ? k.snd.song || 'Original audio' : 'Sound library', k.snd ? 'Tap to change' : 'Trending, rising and your favorites', !!k.snd) + row('none', 'No music', '', k.snd === null);
+    : id === 'fx' ? PICK_FX.map(([v, t]) => `<button type="button" role="menuitemradio" aria-checked="${(k.fx || '') === v}" class="${(k.fx || '') === v ? 'on' : ''}" data-v="${v}"><i class="tim" data-fx="${v === 'voice' ? 'ownvoice' : v}"></i>${esc(t)}</button>`).join('')
+    : id === 'foot' ? row('auto', 'Cue decides', 'The clips that fit best', !k.foot) + row('lib', k.foot ? `${k.foot.length} selected` : 'Choose clips', k.foot ? 'Only these are used. Tap to change' : 'From your library', !!k.foot)
+    : (k.fx === 'voice' ? '' : row('auto', 'Cue decides', 'A trending sound that fits', !('snd' in k))) + row('lib', k.snd ? k.snd.song || 'Original audio' : 'Sound library', k.snd ? 'Tap to change' : 'Trending, rising and your favorites', !!k.snd) + row('none', 'No music', '', k.snd === null || k.fx === 'voice' && !k.snd);
   m.classList.remove('hidden'); if (id === 'fx') tplThumbs('#poshMenu .tim');
   m.querySelectorAll('button').forEach(b => b.onclick = () => {
     const v = b.dataset.v; haptic('light');
     if (id === 'n') k.n = Number(v);
-    if (id === 'fmt') { k.fmt = v; if (v !== 'reel') delete k.snd; if (v && PICK_FX.find(x => x[0] === (k.fx || ''))[2] !== v) k.fx = ''; }
-    if (id === 'fx') { k.fx = v; const f = PICK_FX.find(x => x[0] === v)[2]; if (f) k.fmt = f; if (f === 'carousel') delete k.snd; }
+    if (id === 'fmt') { k.fmt = v; if (v !== 'reel') { delete k.snd; delete k.foot; } if (v && PICK_FX.find(x => x[0] === (k.fx || ''))[2] !== v) k.fx = ''; }
+    if (id === 'fx') { k.fx = v; const f = PICK_FX.find(x => x[0] === v)[2]; if (f) k.fmt = f; if (f === 'carousel') { delete k.snd; delete k.foot; } if (v === 'voice' && k.snd === null) delete k.snd; poshSetup(); }
+    if (id === 'foot') { if (v === 'auto') delete k.foot; else chooseFootage(k.foot || [], ids => { if (ids.length) { k.foot = ids; k.fmt = 'reel'; } else delete k.foot; poshPicks(); }); }
     if (id === 'snd') {
       if (v === 'auto') delete k.snd; else if (v === 'none') { k.snd = null; k.fmt = 'reel'; }
-      else openSounds({text: $('#poshText').value.trim(), effect: k.fx || '', source: 'library'}, false, s => { k.snd = s; k.fmt = 'reel'; poshPicks(); }, {go: 'Use this sound', none: 'Use no music'});
+      else openSounds({text: $('#poshText').value.trim(), effect: k.fx || '', source: k.fx === 'voice' ? 'voiceover' : 'library'}, false, s => { k.snd = s; k.fmt = 'reel'; poshPicks(); }, {go: 'Use this sound', none: 'Use no music'});
     }
     poshMenu(); poshPicks();
   });
@@ -169,33 +212,35 @@ function poshOpen(id) {
   POSH.id = id; localStorage.poshThread = id; POSH.err = null; tab('posh'); return poshLoad();
 }
 
-/* the one door to every setting: what he already typed goes along, and comes back with him */
-function poshOptions() {
-  const said = $('#poshText').value.trim(), f = POSH.pick.fmt;
-  tab('make');
-  if (said) { $('#mkText').value = said; $('#mkText').dispatchEvent(new Event('input', {bubbles: true})); grow($('#mkText')); }
-  if (f) $(`#mkFmt button[data-v=${f}]`).click();
-  if (POSH.pick.fx) $(`#mkFx button[data-v="${POSH.pick.fx}"]`).click();
-  if ('snd' in POSH.pick) { MK_SOUND = POSH.pick.snd; mkState(); }
-}
-function poshFromOptions() {
-  const said = $('#mkText').value.trim();
-  tab('posh');
-  if (said && !(POSH.t?.messages || []).length) { const t = $('#poshText'); t.value = said; t.dispatchEvent(new Event('input', {bubbles: true})); }
-}
 /* another screen starts something here (Discover): always in a conversation of its own */
 function poshAsk(text) {
   if (POSH.busy) return toast('Cue is still answering.');
   poshReset(); tab('posh'); return poshSend(text);
 }
 
+/* ... or puts something ready on Home for him to choose with (a note, a script) */
+function poshStart(text, fx = '', voice = 'mine') {
+  if (POSH.busy) { toast('Cue is still answering.'); return false; }
+  const t = $('#poshText');
+  if (t.value.trim() && !confirm('Replace what you were typing on Home?')) return false;
+  poshReset(); POSH.pick = fx ? {fx, fmt: PICK_FX.find(x => x[0] === fx)[2]} : {};
+  $$('#poshVoice button').forEach(b => b.classList.toggle('on', b.dataset.v === voice));
+  t.value = text; tab('posh'); poshPicks(); poshSetup(); t.dispatchEvent(new Event('input', {bubbles: true}));
+  return true;
+}
+
 function poshComposer() {
+  if (!POSH.ready) return;
   const s = POSH.rec?.state() || {};
   $('#poshSend').disabled = POSH.busy || POSH.t?.reference_processing || !$('#poshText').value.trim() || s.recording || s.busy || !!(POSH.t && POSH.t.pending && !POSH.err);
   const start = !(POSH.t?.messages || []).length; $('#poshCreateGo').classList.toggle('hidden', !start); $('#poshPicks').classList.toggle('hidden', !start);
-  $('#poshCreateGo').disabled = $('#poshSend').disabled;
+  const d = start && DIRECT[POSH.pick.fx], said = $('#poshText').value.trim();
+  $('#poshSetup').classList.toggle('hidden', !d); $('#tab-posh').classList.toggle('posh-setting', !!d);
+  $('#poshText').placeholder = d ? poshAI() ? d.ai : d.show && segVal('mkTalk') !== 'clean' ? d.show : d.say : start ? 'Tell Cue what happened…' : 'Reply to Cue…';
+  $('#poshCreateGo').disabled = d ? POSH.busy || s.recording || s.busy || !!poshMissing(said) : $('#poshSend').disabled;
+  if (d && poshAI()) $('#poshSetErr').textContent = said.length > 1000 ? `${said.length} characters. The voice reads at most 1,000.` : '';
   $('#poshSend').classList.toggle('hidden', start || !$('#poshText').value.trim() && !POSH.busy);
-  $('#poshMic').classList.toggle('hidden', !start && (POSH.busy || !!$('#poshText').value.trim() && !s.recording));
+  $('#poshMic').classList.toggle('hidden', d && POSH.pick.fx === 'voice' && !poshAI() || !start && (POSH.busy || !!$('#poshText').value.trim() && !s.recording));
 }
 
 function poshReset(focus) {
@@ -208,7 +253,7 @@ function poshReset(focus) {
 const POSH_KNOWS = ['story', 'offer', 'positioning', 'concept', 'audience', 'values', 'tone', 'style', 'pillars', 'voice', 'examples'];
 async function poshKnows() {
   const b = await api('/api/brand').catch(() => null);
-  if (b) { POSH.name = String(b.name || '').trim().split(/\s+/)[0]; POSH.pct = Math.round(POSH_KNOWS.filter(k => String(b[k] || '').trim()).length / POSH_KNOWS.length * 100); }
+  if (b) { POSH.ig = b.ig_handle || ''; POSH.name = String(b.name || '').trim().split(/\s+/)[0]; POSH.pct = Math.round(POSH_KNOWS.filter(k => String(b[k] || '').trim()).length / POSH_KNOWS.length * 100); }
   $('#navKnows').textContent = POSH.pct == null ? '' : POSH.pct + '%';
   poshHome();
 }
@@ -259,7 +304,7 @@ async function poshSend(text, make) {
   else if (make && pick.fmt) text += pick.fmt === 'reel' ? '\n(Make it a reel.)' : '\n(Make it a carousel.)';
   if (make) text += '\n(Create it now.)';
   POSH.busy = true; POSH.err = null; haptic('light');
-  const turn = {turn_id: turnId(), text};
+  const turn = {turn_id: turnId(), text, ...(make && pick.foot?.length ? {footage_ids: pick.foot} : {})};
   POSH.lastTurn = turn;
   t.value = ''; grow(t); localStorage.removeItem('poshDraft');
   try {
@@ -282,7 +327,7 @@ async function poshRetry() {
   const last = POSH.t?.messages?.at(-1);
   if (!last || last.role !== 'user' || POSH.busy) return;
   POSH.busy = true; POSH.err = null; poshRender(true);
-  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined}); }
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined, footage_ids: last.footage_ids}); }
   catch (e) { POSH.err = e.message; }
   finally { POSH.busy = false; poshRender(true); poshSchedule(); poshMakeNow(); }
 }
@@ -458,7 +503,6 @@ function poshRender(scroll) {
   const log = $('#poshLog'), msgs = POSH.t?.messages || [];
   const lastPosh = [...msgs].reverse().find(m => m.role === 'assistant' && (m.cards || []).length);   // older open proposals fold away
   $('#tab-posh').classList.toggle('posh-home', !msgs.length);
-  $('#poshText').placeholder = msgs.length ? 'Reply to Cue…' : 'Tell Cue what happened…';
   grow($('#poshText')); $('#poshNew').classList.toggle('hidden', !msgs.length);
   if (!msgs.length) {
     poshHome();

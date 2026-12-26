@@ -1542,8 +1542,11 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
 
 @app.post('/api/posh/threads/{tid}/turns')
 async def posh_turn(tid: str, req: Request):
-    """{turn_id, text, selection?}: store his message, answer it. A retry with the same turn_id never answers twice."""
+    """{turn_id, text, selection?, footage_ids?}: store his message, answer it. A retry with the same turn_id never answers twice.
+    footage_ids: the clips he picked himself; the reel Cue proposes uses only those."""
     _posh_on(); _posh_thread(tid); b = await req.json()
+    try: own = [c['id'] for c in footage.validate(b.get('footage_ids'), lambda c: db.get('library', c))]
+    except ValueError as e: raise HTTPException(422, str(e))
     lock = _posh_locks.setdefault(tid, asyncio.Lock())
     if lock.locked(): raise HTTPException(409, 'Cue is still answering')
     active = _posh_reference_active.get(tid)
@@ -1555,13 +1558,14 @@ async def posh_turn(tid: str, req: Request):
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
     async with lock:
         try:
-            user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'))
+            user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'), footage_ids=own)
         except ValueError as e: raise HTTPException(422, str(e))
         t = _posh_thread(tid)
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
         if not done:
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make (?:it a|\d)|Create it now)', user['text'])[0][:60])
             r = posh_remake.answer(t['messages'])
+            if own and r and (r.get('urls') or r.get('reference_url')): r['text'] += ' ' + posh_remake.NO_PICK
             made = []
             if r is None or r.get('reference_url'):
                 target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid))
@@ -1718,7 +1722,7 @@ def _posh_make_card(t, cid, b):
     auto = fmt == 'reel' and 'sound' not in b and p.get('music') is not False
     ride = (p.get('trend') or {}).get('sound')
     fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
-    if not ((fmt == 'reel' and (cinematic or fx == 'silhouette')) or (fmt == 'carousel' and fx == 'textpost')): fx, cinematic = None, False   # a style only fits its own format
+    if not (fmt == 'reel' and (cinematic or fx == 'silhouette')): fx, cinematic = None, False   # a style only fits its own format; a Text post is his own words and goes straight to /api/items
     iid = db.new_id()
     db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
                           'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),

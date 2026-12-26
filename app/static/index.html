@@ -20,7 +20,7 @@
 </style>
 <link rel="stylesheet" href="/static/editor.css?v=30">
 <link rel="stylesheet" href="/static/feel.css?v=4">
-<link rel="stylesheet" href="/static/posh.css?v=8">
+<link rel="stylesheet" href="/static/posh.css?v=9">
 <link rel="stylesheet" href="/static/look.css?v=8">
 </head>
 <body>
@@ -39,7 +39,6 @@
   <!-- MAAK -->
   <section id="tab-make" class="tab">
     <p id="stageNote" class="hidden hint"></p>
-    <button id="backPosh" class="posh-back hidden" type="button">‹ Ask Cue</button>
     <header class="top"><h1>What do you want to create?</h1><p class="home-sub">Turn a rough idea into your next post.</p></header>
     <div class="home-layout">
     <div class="home-create">
@@ -67,7 +66,7 @@
     <label class="field hidden" id="mkIgW"><span>Your Instagram username · for your profile photo and @handle</span><input id="mkIg" placeholder="@yourname" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
     <button id="mkBg" class="bgpick hidden" type="button"><i id="mkBgTh"></i><span id="mkBgLbl">Choose background photo</span></button>
     <div id="mkSourceWrap" class="hidden"><p class="lbl2">Visuals and voice</p><div class="chips" id="mkSource"><button data-v="library" class="on">Automatically from library</button><button data-v="speech">Talking video</button><button data-v="voiceover">AI-voice-over</button></div></div>
-    <div id="mkVoiceWrap" class="hidden"><label class="field"><span>Cinematic AI voice</span><select id="mkNarrationVoice"><option value="cedar">Cedar — wise narrator</option><option value="ash">Ash — calm narrator</option><option value="my-voice" disabled>My voice — ElevenLabs (not connected)</option></select></label><button id="mkVoicePreview" class="btn small ghost" type="button">Preview voice</button><audio id="mkVoiceAudio" controls preload="none" class="hidden"></audio><p id="mkVoiceErr" class="err" aria-live="polite"></p><p class="hint">Choose an AI voice or your connected ElevenLabs voice. Your text stays in its original language. The download includes the voice-over; add music in Instagram.</p></div>
+    <div id="mkVoiceWrap" class="hidden"><label class="field"><span>Cinematic AI voice</span><select id="mkNarrationVoice"><option value="cedar">Cedar — wise narrator</option><option value="ash">Ash — calm narrator</option><option value="my-voice" disabled>My voice — ElevenLabs (not connected)</option></select></label><button id="mkVoicePreview" class="btn small ghost" type="button">Preview voice</button><audio id="mkVoiceAudio" controls preload="none" class="hidden"></audio><p id="mkVoiceErr" class="err" aria-live="polite"></p><p class="hint">The voice reads your text exactly as you wrote it.</p></div>
     <div id="mkRecWrap" class="mk-talk mk-rec hidden"><p class="lbl2">Your voice</p>
       <button id="mkRec" class="btn wide" type="button">Record my voice</button>
       <p class="hint" id="mkRecHint" role="status">Make a mistake? Say the sentence again. I cut out pauses and earlier takes.</p>
@@ -339,6 +338,7 @@
       <p id="recHintPosh" class="hint posh-rechint hidden"></p>
       <div class="posh-composer">
         <textarea id="poshText" class="auto" rows="1" aria-label="Message Cue" placeholder="Tell Cue what happened…"></textarea>
+        <div class="posh-setup hidden" id="poshSetup"><div class="seg hidden" id="poshVoice" role="group" aria-label="Whose voice"><button data-v="mine" class="on" type="button">My voice</button><button data-v="ai" type="button">AI voice</button></div><p class="hint hidden" id="poshSetHint"></p><p class="err" id="poshSetErr" aria-live="polite"></p></div>
         <div class="posh-picks" id="poshPicks" role="group" aria-label="Your choices"></div>
         <button id="poshMic" class="posh-mic" type="button" aria-label="Speak to Cue"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
         <button id="poshCreateGo" class="posh-make" type="button" disabled>Create</button>
@@ -434,13 +434,13 @@
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
 <script src="/static/feel.js?v=1"></script>
-<script src="/static/swipeback.js?v=3"></script>
+<script src="/static/swipeback.js?v=4"></script>
 <script src="/static/capture.js?v=6"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=94"></script>
+<script src="/static/app.js?v=95"></script>
 <script src="/static/editor.js?v=41"></script>
 <script src="/static/editor-extra.js?v=2"></script>
-<script src="/static/posh.js?v=15"></script>
+<script src="/static/posh.js?v=17"></script>
 <script src="/static/daily.js?v=4"></script>
 </body>
 </html>
