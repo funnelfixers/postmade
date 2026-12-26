@@ -1,9 +1,10 @@
 """A text dragged in the editor sits at its own x/y in the post; an untouched one renders as before."""
+import asyncio
 import unittest
 from unittest import mock
 import numpy as np
 from app import jobs, main
-from app.engine import render
+from app.engine import render, textpost
 
 LONG = 'Nobody talks about the quiet mornings where you *build* it anyway.'
 
@@ -46,6 +47,27 @@ class TextPlaces(unittest.TestCase):
         p = jobs.keep_places(old, {'slides': [{'lines': ['new'], 'x': .7, 'y': .4, 'layers': []}]})['slides'][0]
         self.assertEqual((p['x'], p['y'], p['layers']), (.7, .4, []))
         self.assertNotIn('x', jobs.keep_places(old, {'slides': [{}, {}]})['slides'][0])
+
+    def test_card_size(self):
+        self.assertEqual([textpost.card_scale(v) for v in (None, .1, 9, .8, float('nan'))], [1, .45, 1.3, .8, 1])
+        lines = [LONG]; full = textpost.card({'handle': '@r'}, lines, 1080); half = textpost.card({'handle': '@r'}, lines, 1080, .5)
+        self.assertEqual(full.width, 769)
+        self.assertAlmostEqual(half.width / full.width, .5, 2); self.assertAlmostEqual(half.height / full.height, .5, 2)   # same line breaks
+        self.assertLessEqual(textpost.card({}, [LONG] * 20, 1080, 1.3, 1296).height, 1296)
+
+    def test_ai_edit_keeps_card_size(self):
+        self.assertEqual(jobs.keep_places({'slides': [{'cs': .6}]}, {'slides': [{}]})['slides'][0]['cs'], .6)
+
+    def test_card_place_and_size_are_saved(self):
+        class Req:
+            async def json(self): return {'slides': [{'clip_id': 'p', 'lines': ['a'], 'x': .2, 'y': .8, 'cs': 9}]}
+        saved = {}
+        item = {'id': 'i', 'kind': 'carousel', 'plan': {'template': 'textpost', 'slides': []}}
+        with mock.patch.object(main.db, 'get', side_effect=lambda c, i: item if c == 'items' else {'id': 'p', 'status': 'ready', 'dur': 0}), \
+             mock.patch.object(main.db, 'update', side_effect=lambda c, i, **k: saved.update(k) or item), \
+             mock.patch.object(main.voice, 'learn'), mock.patch.object(main, '_item_view'):
+            asyncio.run(main.edit_slides('i', Req()))
+        s = saved['plan']['slides'][0]; self.assertEqual((s['x'], s['y'], s['cs']), (.2, .8, 1.3))
 
     def test_position_is_validated(self):
         self.assertEqual([main._share(v) for v in (None, 'x', float('nan'), -1, 2, '.25')], [None, None, None, 0, 1, .25])

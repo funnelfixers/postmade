@@ -851,6 +851,7 @@ def keep_places(old, p):
                 if n.get('y') is None: n['y'] = o.get('y')
                 for k in ('tt', 'w'):   # a collage text dragged off its tile
                     if k in o: n.setdefault(k, o[k])
+            if o.get('cs') is not None: n.setdefault('cs', o['cs'])   # Tekstpost: size of the card
             if o.get('layers') and 'layers' not in n: n['layers'] = o['layers']
             if o.get('role') and 'role' not in n: n['role'] = o['role']   # heading or body, picked in the editor
     return p
@@ -937,7 +938,7 @@ def engine_plan(it):
     if p.get('template') == 'textpost':   # one photo with his words, profile picture and @handle
         s = (p.get('slides') or [{}])[0]; c = _clip(s.get('clip_id'))
         if not c: raise RuntimeError('The background photo is no longer in your library')
-        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y', 'adj') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
+        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y', 'cs', 'adj') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
         out = {'template': 'textpost', 'slides': [sl], **{k: p.get(k) for k in ('name', 'handle', 'avatar')}}
         prof = instagram.own_profile(brand().get('ig_handle') or '')   # his Instagram name from Merk wins, also for posts made before he filled it in (cached)
         if prof.get('handle'): out.update(handle='@' + prof['handle'], name=prof.get('name') or out.get('name'), avatar=prof.get('avatar') or out.get('avatar'))

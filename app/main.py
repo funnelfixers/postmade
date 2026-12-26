@@ -1153,6 +1153,11 @@ async def edit_slides(iid: str, req: Request):
         if adj: sl['adj'] = adj
         if _share(s.get('x')) is not None: sl['x'] = _share(s['x'])   # where the text (Tekstpost: the card) sits across, its centre
         if s.get('size'): sl['size'] = s['size']
+        try:   # Tekstpost: size of the card (1 = 71% of the width)
+            if s.get('cs') is not None:
+                from .engine import textpost
+                sl['cs'] = round(textpost.card_scale(s['cs']), 3)
+        except (TypeError, ValueError): pass
         if s.get('role') in render.ROLES: sl['role'] = s['role']
         if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
         if _layers(s): sl['layers'] = _layers(s)
