@@ -52,6 +52,11 @@ class Making(Base):
         p = reel()['plan']; p['shots'] = [shot('c6', 0, 6)]
         _, b, _ = self.items(self.start(plan=p)); self.assertEqual((b['plan']['shots'][0]['clip_id'], b['plan']['blocks'][0]['lines']), ('c6', ['Two *b*.']))
 
+    def test_filming_order_stays(self):
+        _, b, c = self.items(self.start(request={'text': 'x', 'chrono': True, 'footage_ids': ['c1', 'c2', 'c3']}))
+        for x in (b, c): self.assertEqual(x['plan']['shots'], reel()['plan']['shots'])
+        self.assertEqual(b['plan']['blocks'][0]['lines'], ['Two *b*.'])
+
     def test_lines_are_written_when_there_are_none(self):
         r = {'hooks': [{'formula': 3, 'lines': ['Nobody says *this*.']}, {'formula': 20, 'lines': ['You can *stop*.']}, {'formula': 1, 'lines': ['It cost me $900.']}]}
         with patch.object(ai, 'claude_json', return_value=r): t = self.start(hooks=None)
@@ -61,7 +66,7 @@ class Making(Base):
 
     def test_what_cannot_be_tested(self):
         self.assertIsNone(op.why_not(reel()))
-        for bad in (reel(kind='carousel'), reel(test={'id': 'x', 'n': 1}), *[reel(plan={**reel()['plan'], **x}) for x in ({'template': 'talkinghead'}, {'narration': {'voice': 'x'}}, {'caption_style': 'cinematic-film'}, {'blocks': []})]):
+        for bad in (reel(kind='carousel'), reel(test={'id': 'x', 'n': 1}), *[reel(plan={**reel()['plan'], **x}) for x in ({'template': 'talkinghead'}, {'narration': {'voice': 'x'}}, {'caption_style': 'cinematic-film'}, {'template': 'daylife'}, {'blocks': []})]):
             self.assertTrue(op.why_not(bad))
 
     def test_a_version_may_tell_the_same_story(self):

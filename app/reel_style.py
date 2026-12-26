@@ -26,6 +26,7 @@ def normalize(value=None):
 
 def apply(plan, options=None):
     """Apply after planning and again after copy polishing, without changing selected clips or timing."""
+    if plan.get('template') == 'daylife': return plan   # its own type and layout (daylife.py)
     style = normalize(options)
     plan['reel_style'] = style
     bold = plan.get('caption_style') == 'cinematic-bold'

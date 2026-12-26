@@ -22,6 +22,7 @@ def why_not(it):
     p = it.get('plan') or {}
     if it.get('kind') != 'reel' or not p.get('shots') or not any(flat(b.get('lines')) for b in (p.get('blocks') or [])[:1]): return 'Only a reel that opens with text can get other openings.'
     if p.get('template') == 'talkinghead' or p.get('narration'): return 'In this reel your voice is the opening, so the words cannot be swapped.'
+    if p.get('template') == 'daylife': return 'A day in my life always opens with its title, so there is no opening to swap.'
     if p.get('caption_style') in render.CAPTION_STYLES: return 'In this style the text is one running sentence, so the opening cannot be swapped.'
     if it.get('test'): return 'This reel already has its openings.'
     return None
@@ -81,6 +82,7 @@ def _fresh(shots, i, taken, lib):
 def _new_shots(it, plan, taken, lib):
     """Other footage under the opening line. Returns the clip the reel now opens on, or None when there is nothing else to show."""
     shots = plan['shots'] = sorted(plan['shots'], key=lambda s: float(s['t0']))
+    if (it.get('request') or {}).get('chrono'): return None   # he asked for filming order: only the words change
     his = it.get('edited') or (it.get('request') or {}).get('footage_ids')   # clips he picked stay the clips of the reel
     first = None
     for i, s in enumerate(shots):

@@ -1,5 +1,5 @@
 """Discover niche and chart sound metadata, retaining recent evidence and a bounded daily scan budget."""
-import hashlib, math, os, re, statistics, subprocess, tempfile, threading, time, traceback
+import difflib, hashlib, math, os, re, statistics, subprocess, tempfile, threading, time, traceback, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 import httpx
 from . import config, db, inspo, instagram, media
@@ -437,11 +437,38 @@ def _line(i, s):
     if s['accounts']: bits.append(f'used by {len(s["accounts"])} accounts in his niche ({s["uses"]} reels' + (f', best {s["lift"]:.1f}x normal views)' if s['lift'] > 1 else ')'))
     return f'{i}. "{s["song"] or "original audio"}" by {s["artist"] or "?"}' + (' [original audio]' if s['original'] else '') + ': ' + '; '.join(bits)
 
-def suggest(brand, text, n=SUGGEST):
+def _asked(which):
+    """Only the sounds he asked for: what is trending on Instagram now ('trending', the ones in My sounds first) or My sounds ('mine')."""
+    known = catalog(); own = mine(known)
+    if which == 'mine': return [s for s in own if not instagram_only(s)]
+    ids = {s['id'] for s in own}
+    hot = [s for s in known if s.get('trend') and not instagram_only(s)]
+    hot = [s for s in hot if _trend_best(s)['trending']] or [s for s in hot if (_trend_best(s)['per_day'] or 0) > 0]
+    return sorted(hot, key=lambda s: s['id'] not in ids)
+
+def _plain(x):
+    x = unicodedata.normalize('NFKD', str(x or '')).encode('ascii', 'ignore').decode().lower()
+    x = re.sub(r'[(\[].*?[)\]]|\b(?:feat|ft)\b.*', ' ', x)
+    return ' '.join(w for w in re.findall(r'[a-z0-9]+', x) if w not in ('by', 'van', 'door', 'from', 'the', 'de'))
+
+def named(name):
+    """The sound in his library he means by this (spoken, so perhaps misheard) name: a song, a song with its artist, or an artist. None when nothing is close."""
+    q = _plain(name)
+    if not q: return None
+    known = catalog(); rows = known + mine(known) + [d['sound'] for d in db.all('sound_favs') if d.get('sound')]
+    def score(s):
+        song, artist = '' if _ORIGINAL.match(s.get('song') or '') else _plain(s.get('song')), _plain(s.get('artist'))
+        like = lambda x: difflib.SequenceMatcher(None, q, x).ratio() if x else 0
+        both = song and artist and f' {song} ' in f' {q} ' and set(artist.split()) & set(q.split())
+        return max(like(song), like(f'{song} {artist}'), like(f'{artist} {song}'), 0.95 if both else 0, 0.9 * like(artist))
+    best = max((s for s in rows if not instagram_only(s)), key=score, default=None)
+    return best if best and score(best) >= 0.8 else None
+
+def suggest(brand, text, n=SUGGEST, which=None):
     """The n sounds that fit this idea best, out of what trends on Instagram and in his niche now. Claude picks (mood,
     energy, fit with his brand); without Claude the best-ranked ones. Starts fetching their audio so he can listen."""
     maybe_trending()
-    cands = candidates()
+    cands = _asked(which) if which else candidates()
     requested = seasonal_request(text)
     if not requested: cands = [s for s in cands if not is_seasonal(s)]
     if not cands: return []
@@ -452,7 +479,7 @@ def suggest(brand, text, n=SUGGEST):
             pool = []   # both kinds in the pool: Instagram's country list would otherwise crowd out his niche (and the other way round)
             for x in cands[:30]:
                 if x not in pool: pool.append(x)
-            pool = sorted(pool, key=lambda c: -c['score'])[:30]
+            if not which: pool = sorted(pool, key=lambda c: -c['score'])[:30]
             r = ai.claude_json('You pick music for Instagram reels. You know songs, their mood and energy, and what trends on Instagram.', [
                 planner.brand_text(brand), f'The reel he is about to make (his own words):\n{text[:2000]}',
                 'Sounds evidenced by actual reels in his niche:\n' + '\n'.join(_line(i, s) for i, s in enumerate(pool)) + '\n\n'
@@ -778,14 +805,16 @@ def chosen(sound):
     if not isinstance(sound, dict) or not sound.get('id'): return None
     return {k: str(sound.get(k) or '')[:200] for k in ('id', 'song', 'artist', 'link', 'from', 'code')} | {'original': bool(sound.get('original'))}
 
-def auto(brand, text, prefer=None, claim=None, log=print):
+def auto(brand, text, prefer=None, claim=None, log=print, pool=None):
     """Cue picks the music itself: the first fitting sound whose audio is really there, as (sound for the item, audio path), or
     (None, None). prefer: the sound of the trend this reel rides on, tried first. claim(id): False when another reel being made now
-    has that sound; it is then only used when nothing else fits. He swaps it on the finished reel with one tap."""
+    has that sound; it is then only used when nothing else fits. pool: 'trending' or 'mine' when he asked
+    for one of those; the usual choice only when none of them can be used. He swaps it on the finished reel with one tap."""
     picks = []
-    s = find(prefer) if prefer else None
+    s = find(prefer) if prefer and not pool else None
     if s and not instagram_only(s) and (not is_seasonal(s) or seasonal_request(text)): picks.append(view(s, 'The sound of the trend this reel follows'))
-    try: picks += [p for p in suggest(brand, text, n=4) if all(p['id'] != x['id'] for x in picks)]
+    try:
+        picks += [p for p in (suggest(brand, text, n=4, which=pool) if pool else []) or suggest(brand, text, n=4) if all(p['id'] != x['id'] for x in picks)]
     except inspo.InspoError as e: log(f'auto sound: {e}')
     picks = [p for p in picks[:4] if not p.get('metadata_only')]; taken = []
     for last_resort in (False, True):
