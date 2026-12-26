@@ -7,7 +7,7 @@ const ED_SIZE = {small: 36, medium: 42, large: 64, xl: 88, xxl: 116};   // same 
 const ED_SIZE_L = {small: 'Small', medium: 'Medium', large: 'Large', xl: 'Extra large', xxl: 'Huge'};
 const SIZE_NEXT = {small: 'medium', medium: 'large', large: 'xl', xl: 'xxl', xxl: 'small'};
 const STRIP_FPS = 2;                                   // main.STRIP_FPS
-const ED = {it: null, lib: {}, shots: [], blocks: [], size: 'medium', sel: null, T: 0, dur: 0, PX: 64, playing: false, hist: [], fut: [], dirty: false};
+const ED = {it: null, lib: {}, shots: [], blocks: [], size: 'medium', extras: [], sel: null, T: 0, dur: 0, PX: 64, playing: false, hist: [], fut: [], dirty: false};
 const n1 = x => (+x).toFixed(1).replace(',', '.');
 const plain = s => String(s || '').replace(/\*/g, '');
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -18,6 +18,7 @@ const IC = {
   dup: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0014.5 4h-9A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16H8"/>',
   del: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', center: '<path d="M4 12h16M12 4v4M12 16v4"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  rows: '<path d="M4 6h9M8 12h12M4 18h7"/><path d="M18 15v6M15.500 18.500L18 21l2.500-2.500"/>',
   addt: '<path d="M4 6V4.5h11V6M9.5 4.5v13M7 17.5h5"/><path d="M18 13v8M14 17h8"/>',
   fish: '<circle cx="12" cy="12" r="8.5"/><path d="M8 9.5c2.5-1.3 5.5-1.3 8 0M8 14.5c2.5 1.3 5.5 1.3 8 0M9.5 8c-.9 2.6-.9 5.4 0 8M14.5 8c.9 2.6.9 5.4 0 8"/>',
   moment: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2M4.5 4.5l-2 2M19.5 4.5l2 2"/>',
@@ -80,8 +81,8 @@ function applyLook(v, k) {
     bg.classList.toggle('on', fit === 'fit'); bg.style.backgroundImage = fit === 'fit' && c?.thumb ? `url('${c.thumb}')` : '';
   }
 }
-const snap = () => JSON.stringify({shots: ED.shots, blocks: ED.blocks, size: ED.size});
-function restore(h) { const o = JSON.parse(h); ED.shots = o.shots; ED.blocks = o.blocks; ED.size = o.size; }
+const snap = () => JSON.stringify({shots: ED.shots, blocks: ED.blocks, extras: ED.extras, size: ED.size});
+function restore(h) { const o = JSON.parse(h); ED.shots = o.shots; ED.blocks = o.blocks; ED.extras = o.extras || []; ED.size = o.size; liftLayers(); }
 function edPush() { ED.hist.push(snap()); if (ED.hist.length > 80) ED.hist.shift(); ED.fut = []; ED.dirty = true; undoState(); draftSoon(); }
 function edUndo() { const h = ED.hist.pop(); if (!h) return; ED.fut.push(snap()); restore(h); afterHistory(); }
 function edRedo() { const h = ED.fut.pop(); if (!h) return; ED.hist.push(snap()); restore(h); afterHistory(); }
@@ -95,7 +96,7 @@ function undoState() {
 }
 function fitBlocks(oldDur) {   // keep text inside the reel when its length changes; a block that ran to the end keeps doing so
   edLayout();
-  ED.blocks.forEach(b => { if (b.t1 >= oldDur - 0.05) b.t1 = ED.dur; b.t1 = Math.min(b.t1, ED.dur); b.t0 = Math.min(b.t0, Math.max(0, b.t1 - 0.3)); });
+  [...ED.blocks, ...ED.extras].forEach(b => { if (b.t1 >= oldDur - 0.05) b.t1 = ED.dur; b.t1 = Math.min(b.t1, ED.dur); b.t0 = Math.min(b.t0, Math.max(0, b.t1 - 0.3)); });
 }
 
 /* ---------- open / close / save ---------- */
@@ -117,6 +118,7 @@ async function openEditor(it) {
   $('#edFrame').classList.toggle('cinematic-film', p.caption_style === 'cinematic-film');
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
+  ED.extras = (p.texts || []).map(t => ({...t, lines: [...(t.lines || [])], t1: Math.min(+t.t1, dur), t0: Math.max(0, Math.min(+t.t0, dur - 0.3))})); liftLayers();
   const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
   $('#edMusicName').textContent = it.sound ? soundName(it.sound) : it.ref?.music ? soundName(it.ref.music) : it.ref?.kind === 'reel' && it.media?.audio ? 'Example sound' : 'Sound';
   ED.loading = false; draftRestore(ED); undoState(); redraw(); edSeek(0); warmCopies(); loadWave(it);
@@ -161,7 +163,8 @@ const timelineOut = render => ({timing_v: 2, render, text_size: ED.size,
   shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                               fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj, tr: s.tr})),
   blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, role: b.role,
-                                col: b.col, bg: b.bg, anim: b.anim, layers: layersOut(b.layers)}))});
+                                col: b.col, bg: b.bg, anim: b.anim})),
+  texts: ED.extras.map(t => ({...layersOut([t])[0], t0: +t.t0.toFixed(3), t1: +t.t1.toFixed(3), ls: rowSc(t)}))});
 async function saveEditor() {
   if (ED.loading || ED.saving || !ED.dirty) return;
   const bad = ED.shots.findIndex(s => !clipOf(s));
@@ -207,7 +210,7 @@ const fontPlain = t => window.FONT_SUBST ? [...t].map(c => window.FONT_SUBST[c] 
 /* heading or body, per row (render.head_rows): the choice made here (role), else the large rows of a text in different sizes,
    else the opening text of the post. Only matters once headings have their own font (Brand > Font). */
 const HEAD_RATIO = 1.25;
-const isFirst = b => ED.blocks.includes(b) && !$('#editor').classList.contains('hidden') ? b === ED.blocks[0] && ED.it?.plan?.template !== 'talkinghead' : b === CS.slides[0];
+const isFirst = b => ED.blocks.includes(b) && !$('#editor').classList.contains('hidden') ? b === ED.blocks[0] && !ED.extras.some(t => t.t0 < b.t0 - 0.001) && ED.it?.plan?.template !== 'talkinghead' : b === CS.slides[0];
 function headRows(b, first) {
   const n = b.lines.filter(l => l.trim()).length, ls = rowSc(b), lo = ls ? Math.min(...ls) : 1;
   if (b.role) return Array(n).fill(b.role === 'heading');
@@ -226,7 +229,28 @@ const rowsHtml = (b, first) => { const ls = rowSc(b), hd = headRows(b, first); r
 const layerCopy = ls => (ls || []).map(t => ({...t, lines: [...(t.lines || [])]}));
 const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null, role: t.role || null, col: t.col || null, bg: t.bg || null, anim: t.anim || null}));
 /* fisheye is a look for ONE text on the image (Raoul, 2026-12-14): only on the main text, and only while there are no extra texts */
-const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim()));
+const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim())) && !(ED.blocks.includes(x) && ED.extras.some(t => t.t0 < x.t1 && t.t1 > x.t0));
+/* reel: texts on their own rows under the main text (plan.texts). Each is a layer with its own t0 and t1, so any number can be on
+   screen together. Older posts kept them inside a block, for as long as that block: liftLayers gives those their own bar. */
+const MAX_EXTRAS = 40;   // main.edit_timeline keeps as many
+function liftLayers() { ED.blocks.forEach(b => { (b.layers || []).forEach(t => ED.extras.push({...t, t0: b.t0, t1: b.t1})); b.layers = []; }); }
+function rowsOf() {   // the row of every extra text: the first one where it does not touch another
+  const rows = [];
+  return ED.extras.map(t => { let r = rows.findIndex(o => o.every(x => x.t1 <= t.t0 + 0.001 || x.t0 >= t.t1 - 0.001)); if (r < 0) r = rows.push([]) - 1; rows[r].push(t); return r; });
+}
+function freeY(t0, t1) {   // a height where no other text of that moment stands
+  const ys = [...ED.blocks, ...ED.extras].filter(b => b.t0 < t1 && b.t1 > t0).map(b => b.y ?? 0.5), d = y => Math.min(1, ...ys.map(v => Math.abs(v - y)));
+  const order = [0.5, 0.67, 0.33, 0.8, 0.2, 0.6, 0.4]; return order.find(y => d(y) >= 0.12) ?? order.reduce((a, y) => d(y) > d(a) + 0.001 ? y : a);
+}
+function addExtra(o) {   // after edPush
+  ED.extras.push(o); ED.sel = {type: 'layer', i: ED.extras.length - 1}; redraw(); if (ED.T < o.t0 || ED.T >= o.t1) edSeek(o.t0 + 0.01);
+}
+const extraFull = () => ED.extras.length >= MAX_EXTRAS && (toast('That is the maximum number of extra texts.'), true);
+function toOwnRow(i, t0) {   // a text of the main row gets its own row, so others can run at the same time
+  const b = ED.blocks[i], hd = headRows(b, isFirst(b)); ED.blocks.splice(i, 1);
+  const o = {...b, x: b.x ?? 0.5, y: b.y ?? 0.5, w: ED_W, role: b.role || (hasHeadFont() && !rowSc(b) && hd[0] ? 'heading' : null), t0, t1: t0 + b.t1 - b.t0};
+  delete o.layers; delete o.reveal; delete o.fx; addExtra(o);
+}
 /* the words as HTML; with an effect (fisheye) the server's exact render of them lies on top of the invisible words (render.text_png) */
 function textInner(b, size, sc, w, first) {
   const soft = !!window.TYPOGRAPHY;
@@ -371,14 +395,13 @@ function drawText(T = ED.T, force) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
   const bold = ED.it?.plan?.caption_style === 'cinematic-bold';
   // only rebuild when what is on screen changes: rebuilding the text (shadow, balanced lines, serif) on every frame made playback stutter
-  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.x, b.y, b.size, b.ls, b.fx, b.role, b.col, b.bg, b.anim, b.layers, bold ? boldCount(b,T) : null] : 0)]);
+  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.x, b.y, b.size, b.ls, b.fx, b.role, b.col, b.bg, b.anim, bold ? boldCount(b,T) : null] : 0), ED.extras.map(t => T >= t.t0 && T < t.t1 ? t : 0)]);
   if (!force && key === ED.textKey) return; ED.textKey = key;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
     if (!(T >= b.t0 && T < b.t1)) return '';
     const sz = b.size || (bold ? 96 : ED_SIZE[ED.size]);
-    const main = !bold && b.x != null ? layerHtml({...b, w: ED_W}, `data-b="${i}"`, sc, sz, isSel('block', i), isFirst(b)) : `<div class="ed-blk ${bold ? 'cb-main' : ''} ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" data-fx="${b.x ?? ''}" data-fy="${b.y ?? 0.5}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${bold ? boldHtml(b, boldCount(b,T), sz * sc) : textInner(b, sz, sc, ED_W, isFirst(b))}</div>`;
-    return main + (b.layers || []).map((t, j) => layerHtml(t, `data-b="${i}" data-l="${j}"`, sc, ED_SIZE[ED.size], ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j)).join('');
-  }).join('');
+    return !bold && b.x != null ? layerHtml({...b, w: ED_W}, `data-b="${i}"`, sc, sz, isSel('block', i), isFirst(b)) : `<div class="ed-blk ${bold ? 'cb-main' : ''} ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" data-fx="${b.x ?? ''}" data-fy="${b.y ?? 0.5}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${bold ? boldHtml(b, boldCount(b,T), sz * sc) : textInner(b, sz, sc, ED_W, isFirst(b))}</div>`;
+  }).join('') + ED.extras.map((t, i) => T >= t.t0 && T < t.t1 ? layerHtml(t, `data-l="${i}"`, sc, ED_SIZE[ED.size], isSel('layer', i)) : '').join('');
   freeClamp($('#edText'));
   $('#edText').querySelectorAll('.cb-main').forEach(el => { if (el.dataset.fx !== '') placeBold(el, {x: +el.dataset.fx, y: +el.dataset.fy}); });
 }
@@ -457,9 +480,13 @@ function drawTimeline() {
       ${sel ? '<span class="h l" data-h="l"></span><span class="h r" data-h="r"></span>' : ''}</div>`;
   }).join('') + ED.shots.map((s, i) => i ? `<button class="ed-cut ${s.tr ? 'on' : ''}" data-c="${i}" aria-label="Transition before clip ${i + 1}">${svg(s.tr ? IC.trans : IC.cut)}</button>` : '').join('')
     + `<button class="ed-plus" id="edPlus" aria-label="Add clip">${svg(IC.plus)}</button>`;
-  $('#edBlocks').innerHTML = ED.blocks.map((b, i) => `<div class="ed-bar ${isSel('block', i) || (ED.sel?.type === 'layer' && ED.sel.i === i) ? 'sel' : ''}" data-b="${i}"><span>${esc(plain(b.lines.find(l => l.trim()) || ''))}${b.layers?.length ? ` <b>+${b.layers.length}</b>` : ''}</span>
-      ${isSel('block', i) ? '<span class="h l" data-h="l"></span><span class="h r" data-h="r"></span>' : ''}</div>`).join('') || `<button class="ed-addt" id="edAddT">${svg(IC.plus)} Add text</button>`;
+  const rows = rowsOf(), bar = (type, b, i, row) => `<div class="ed-bar ${isSel(type, i) ? 'sel' : ''}" data-k="${type}" data-i="${i}" style="--row:${row}"><span>${esc(plain(b.lines.find(l => l.trim()) || ''))}</span>
+      ${isSel(type, i) ? '<span class="h l" data-h="l"></span><span class="h r" data-h="r"></span>' : ''}</div>`;
+  $('#edBlocks').style.setProperty('--rows', 1 + Math.max(0, ...rows.map(r => r + 1)));
+  $('#edBlocks').innerHTML = ED.blocks.map((b, i) => bar('block', b, i, 0)).join('') + ED.extras.map((t, i) => bar('layer', t, i, rows[i] + 1)).join('') || `<button class="ed-addt" id="edAddT">${svg(IC.plus)} Add text</button>`;
   posTimeline(); bindTimeline();
+  const on = $('#edBlocks .ed-bar.sel'), tl = $('#edTl'); if (!on) return;   // with many rows: the chosen text in view
+  const r = on.getBoundingClientRect(), q = tl.getBoundingClientRect(); if (r.bottom > q.bottom - 6) tl.scrollTop += r.bottom - q.bottom + 6; else if (r.top < q.top) tl.scrollTop -= q.top - r.top + 6;
 }
 function posTimeline() {   // positions only, so elements (and a running drag) survive
   const P = ED.PX, w = ED.dur * P;
@@ -479,7 +506,7 @@ function posTimeline() {   // positions only, so elements (and a running drag) s
   });
   drawWave();
   $('#edPlus').style.left = w + 10 + 'px';
-  $$('#edBlocks .ed-bar').forEach(el => { const b = ED.blocks[+el.dataset.b]; el.style.left = b.t0 * P + 'px'; el.style.width = Math.max(0.2, b.t1 - b.t0) * P + 'px'; });
+  $$('#edBlocks .ed-bar').forEach(el => { const b = barText(el.dataset.k, +el.dataset.i); if (!b) return; el.style.left = b.t0 * P + 'px'; el.style.width = Math.max(0.2, b.t1 - b.t0) * P + 'px'; });
   $('#edShots').style.width = $('#edBlocks').style.width = $('#edRuler').style.width = w + 70 + 'px';
   const step = P >= 90 ? 0.5 : P >= 40 ? 1 : 2; let r = '';
   for (let t = 0; t <= ED.dur + 0.001; t += step) r += `<span style="left:${t * P}px">${Number.isInteger(t) ? t + 's' : '·'}</span>`;
@@ -495,27 +522,27 @@ function bindTimeline() {
     el.addEventListener('pointerdown', e => { if (!e.target.closest('.h')) holdToMove(e, i, el); });
   });
   $$('#edBlocks .ed-bar').forEach(el => {
-    const i = +el.dataset.b;
-    el.addEventListener('click', e => { if (ED.justDragged || e.target.closest('.h')) return; e.stopPropagation(); if (!isSel('block', i)) { select('block', i); showAt(ED.blocks[i].t0 + 0.01); } });
-    if (isSel('block', i)) el.addEventListener('pointerdown', e => { if (!e.target.closest('.h')) dragBlock(e, i); });
+    const k = el.dataset.k, i = +el.dataset.i;
+    el.addEventListener('click', e => { if (ED.justDragged || e.target.closest('.h')) return; e.stopPropagation(); if (!isSel(k, i)) { select(k, i); showAt(barText(k, i).t0 + 0.01); } });
+    if (isSel(k, i)) el.addEventListener('pointerdown', e => { if (!e.target.closest('.h')) dragBar(e, k, i, el); });
   });
   $$('#edShots .h').forEach(h => h.addEventListener('pointerdown', e => trimShot(e, ED.sel.i, h.dataset.h)));
-  $$('#edBlocks .h').forEach(h => h.addEventListener('pointerdown', e => trimBlock(e, ED.sel.i, h.dataset.h)));
+  $$('#edBlocks .h').forEach(h => h.addEventListener('pointerdown', e => trimBar(e, ED.sel.type, ED.sel.i, h.dataset.h)));
 }
 function afterDrag() { ED.justDragged = true; setTimeout(() => ED.justDragged = false, 60); }
 
-/* drag helper: calls move(dxSeconds) while dragging and end(moved) after */
-function drag(e, move, end) {
+/* drag helper: calls move(dxSeconds, dyPixels) while dragging and end(moved) after. free: up and down counts as dragging too */
+function drag(e, move, end, free) {
   e.preventDefault(); e.stopPropagation(); edPause();
-  const x0 = e.clientX; let moved = false;
-  const mv = ev => { if (!moved && Math.abs(ev.clientX - x0) < 3) return; if (!moved) { moved = true; edPush(); } move((ev.clientX - x0) / ED.PX); };
+  const x0 = e.clientX, y0 = e.clientY; let moved = false;
+  const mv = ev => { const dy = ev.clientY - y0; if (!moved && Math.abs(ev.clientX - x0) < 3 && !(free && Math.abs(dy) > 8)) return; if (!moved) { moved = true; edPush(); } move((ev.clientX - x0) / ED.PX, dy); };
   const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     if (moved) afterDrag(); end && end(moved); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
 function trimShot(e, i, side) {
   const s = ED.shots[i], c = clipOf(s), still = c?.kind === 'photo', a = avgSpeed(s), cd = still ? 30.04 : (c?.dur || 60), st0 = s.start, len0 = s.len, t0 = s.t0, old = ED.dur, el = e.target.closest('.ed-shot');
-  const pts = [ED.T, ...ED.blocks.flatMap(b => [b.t0, b.t1])].filter(t => t > t0 + 0.05), fit = l => snapTo(t0 + l, pts) - t0;   // the cut after this clip clicks onto a beat, a text or the playhead
+  const pts = [ED.T, ...[...ED.blocks, ...ED.extras].flatMap(b => [b.t0, b.t1])].filter(t => t > t0 + 0.05), fit = l => snapTo(t0 + l, pts) - t0;   // the cut after this clip clicks onto a beat, a text or the playhead
   drag(e, d => {
     if (side === 'r') {
       s.len = clamp(fit(len0 + d), minShot(), Math.max(minShot(), (cd - s.start) / a - 0.04));
@@ -528,16 +555,18 @@ function trimShot(e, i, side) {
     el.querySelector('i').textContent = n1(s.len);
   }, moved => { if (!moved) return; fitBlocks(old); drawTimeline(); edSeek(Math.min(ED.T, ED.dur - 0.01)); });
 }
-/* text blocks share one track: they never overlap and snap like magnets to each other, to cuts and to the playhead */
+/* the main texts share one row: they never overlap there. Extra texts (ED.extras) lie on rows below it and may run at the same time.
+   All of them snap like magnets to each other, to cuts and to the playhead. */
+const barText = (k, i) => (k === 'layer' ? ED.extras : ED.blocks)[i];
 function freeGaps(skip) {
   const o = ED.blocks.filter((b, k) => k !== skip).sort((a, b) => a.t0 - b.t0), g = []; let t = 0;
   for (const b of o) { if (b.t0 > t + 0.001) g.push([t, b.t0]); t = Math.max(t, b.t1); }
   if (ED.dur > t + 0.001) g.push([t, ED.dur]);
   return g;
 }
-function snapPts(skip) {
+function snapPts(own) {
   const p = [0, ED.dur, ED.T, ...ED.shots.map(s => s.t0)];
-  ED.blocks.forEach((b, k) => { if (k !== skip) p.push(b.t0, b.t1); });
+  [...ED.blocks, ...ED.extras].forEach(b => { if (b !== own) p.push(b.t0, b.t1); });
   return p;
 }
 function snapTo(t, pts) {
@@ -550,33 +579,36 @@ function gapOf(i) {   // the free stretch a block sits in (other blocks left and
   const b = ED.blocks[i], m = (b.t0 + b.t1) / 2;
   return freeGaps(i).find(([g0, g1]) => g0 - 0.001 <= m && m <= g1 + 0.001) || [b.t0, b.t1];
 }
-function trimBlock(e, i, side) {
-  const b = ED.blocks[i], a0 = b.t0, a1 = b.t1, [g0, g1] = gapOf(i), pts = snapPts(i);
+function trimBar(e, k, i, side) {
+  const b = barText(k, i), a0 = b.t0, a1 = b.t1, [g0, g1] = k === 'layer' ? [0, ED.dur] : gapOf(i), pts = snapPts(b);
   drag(e, d => {
     if (side === 'l') { b.t0 = clamp(snapTo(a0 + d, pts), g0, b.t1 - 0.2); showAt(b.t0 + 0.01); }
     else { b.t1 = clamp(snapTo(a1 + d, pts), b.t0 + 0.2, g1); showAt(b.t1 - 0.05); }
     posTimeline();
-  }, () => edSeek(ED.T, true));
+  }, () => { if (k === 'layer') drawTimeline(); edSeek(ED.T, true); });   // an extra text may need another row now
 }
-function dragBlock(e, i) {
-  const b = ED.blocks[i], a0 = b.t0, len = b.t1 - b.t0, gaps = freeGaps(i).filter(([g0, g1]) => g1 - g0 >= len - 0.001), pts = snapPts(i);
-  drag(e, d => {
+function dragBar(e, k, i, el) {   // along the row; a main text pulled down gets its own row
+  const b = barText(k, i), a0 = b.t0, len = b.t1 - b.t0, whole = [[0, ED.dur]], main = k === 'block', pts = snapPts(b); let down = false;
+  const gaps = main ? freeGaps(i).filter(([g0, g1]) => g1 - g0 >= len - 0.001) : whole;
+  drag(e, (d, dy) => {
+    const was = down; down = main && dy > 18 && !isBold() && !b.fx && ED.extras.length < MAX_EXTRAS; if (down !== was) haptic('light');
+    el.style.transform = down ? `translateY(${Math.min(dy, 40)}px)` : '';
     let t = a0 + d;
     const s0 = snapTo(t, pts), s1 = snapTo(t + len, pts) - len;   // snap the start or the end, whichever is closer
     const d0 = s0 !== t ? Math.abs(s0 - t) : 1e9, d1 = s1 !== t ? Math.abs(s1 - t) : 1e9;
     if (d0 < 1e9 || d1 < 1e9) t = d0 <= d1 ? s0 : s1;
     let best = null, bd = 1e9;   // then into the nearest free stretch it fits, pressed against its neighbour
-    for (const [g0, g1] of gaps) { const c = clamp(t, g0, g1 - len), dd = Math.abs(c - t); if (dd < bd) { bd = dd; best = c; } }
+    for (const [g0, g1] of down ? whole : gaps) { const c = clamp(t, g0, g1 - len), dd = Math.abs(c - t); if (dd < bd) { bd = dd; best = c; } }
     if (best == null) return;
     b.t0 = best; b.t1 = best + len; posTimeline(); showAt(b.t0 + 0.01);
-  }, () => { ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(b)}; drawTimeline(); edSeek(ED.T, true); });
+  }, () => {
+    if (down) toOwnRow(i, b.t0);
+    else if (main) { ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(b)}; }
+    drawTimeline(); edSeek(ED.T, true);
+  }, main);
 }
-function placeText(T, want = 2) {   // a free spot for new text at the playhead; text already there makes room
-  const at = ED.blocks.find(b => T >= b.t0 && T < b.t1);
-  if (at && T - at.t0 >= 0.3) {
-    const end = at.t1; at.t1 = T; const nx = Math.min(ED.dur, ...ED.blocks.filter(x => x !== at && x.t0 >= end - 0.001).map(x => x.t0));
-    return [T, Math.min(nx, Math.max(T + want, end))];
-  }
+function placeText(T, want = 2) {   // a free spot on the main row for new text at the playhead; null: it gets a row of its own
+  if (ED.blocks.some(b => T >= b.t0 && T < b.t1)) return null;
   const gaps = freeGaps(-1).filter(([g0, g1]) => g1 - g0 >= 0.3);
   const g = gaps.find(([g0, g1]) => T >= g0 && T < g1 - 0.3) || gaps.find(([g0]) => g0 >= T) || gaps[gaps.length - 1];
   if (!g) return null;
@@ -617,22 +649,22 @@ $('#edTl').addEventListener('click', e => { if (!ED.justDragged && !e.target.clo
 })();
 
 /* ---------- selection + toolbar ---------- */
-function select(type, i, j) { ED.sel = type ? (type === 'layer' ? {type, i, j} : {type, i}) : null; closePanel(); drawTimeline(); drawTools(); drawText(); }
+function select(type, i) { ED.sel = type ? {type, i} : null; closePanel(); drawTimeline(); drawTools(); drawText(); }
 const TOOLS = {
   none: [['add', 'Clip', IC.plus], ['text', 'Text', IC.text], ['sound', 'Sound', IC.sound], ['splitat', 'Split', IC.split], ['beats', 'Beat snap', IC.beat], ['size', 'Text size', IC.size]],
   shot: [['split', 'Split', IC.split], ['speed', 'Speed', IC.speed], ['trans', 'Transition', IC.trans], ['motion', 'Motion', IC.motion], ['adjust', 'Adjust', IC.adjust], ['frame', 'Crop', IC.frame], ['moment', 'Moment', IC.moment], ['replace', 'Replace', IC.swap], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]],
-  block: [['edit', 'Edit', IC.edit], ['style', 'Style', IC.style], ['anim', 'Animate', IC.anim], ['bsmall', 'Smaller', IC.size], ['bbig', 'Larger', IC.size], ['addl', 'Text +', IC.addt], ['fx', 'Fisheye', IC.fish], ['center', 'Center', IC.center], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]],
-  layer: [['edit', 'Edit', IC.edit], ['style', 'Style', IC.style], ['anim', 'Animate', IC.anim], ['center', 'Center', IC.center], ['del', 'Delete', IC.del]]
+  block: [['edit', 'Edit', IC.edit], ['style', 'Style', IC.style], ['anim', 'Animate', IC.anim], ['bsmall', 'Smaller', IC.size], ['bbig', 'Larger', IC.size], ['addl', 'Text +', IC.addt], ['own', 'Own row', IC.rows], ['fx', 'Fisheye', IC.fish], ['center', 'Center', IC.center], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]],
+  layer: [['edit', 'Edit', IC.edit], ['style', 'Style', IC.style], ['anim', 'Animate', IC.anim], ['center', 'Center', IC.center], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]]
 };
 const isBold = () => ED.it?.plan?.caption_style === 'cinematic-bold';   // that preset has its own colours and entrance: only its size can change
-const selLayer = () => ED.sel?.type === 'layer' ? ED.blocks[ED.sel.i]?.layers?.[ED.sel.j] : null;
+const selLayer = () => ED.sel?.type === 'layer' ? ED.extras[ED.sel.i] : null;
 function drawTools() {
   const kind = ED.sel?.type || 'none';
   $('#edContext').textContent = kind === 'shot' ? `Clip ${ED.sel.i + 1} · ${n1(ED.shots[ED.sel.i]?.len || 0)} s` : kind === 'block' ? `Text ${ED.sel.i + 1}` : kind === 'layer' ? 'Extra text' : 'Tap a clip or text in the timeline to edit';
   const fxOn = (selLayer() || (kind === 'block' && ED.blocks[ED.sel.i]) || {}).fx;
   const blk = kind === 'block' ? ED.blocks[ED.sel.i] : null;
   const txt = blk || selLayer(), rl = txt && !ED.it?.plan?.caption_style && $('#edFrame').dataset.reelFont === 'brand' ? roleTool(txt, blk && isFirst(blk)) : [];
-  const items = TOOLS[kind].flatMap(t => t[0] === 'edit' ? [t, ...rl] : [t]).filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => (k !== 'speed' && k !== 'motion') || clipOf(ED.shots[ED.sel.i])?.kind !== 'photo').filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).filter(([k]) => k === 'bsmall' || k === 'bbig' ? isBold() : k === 'style' || k === 'anim' ? !(blk && isBold()) : k === 'trans' ? ED.shots.length > 1 : k === 'beats' ? !!ED.wave?.beats.length : true)
+  const items = TOOLS[kind].flatMap(t => t[0] === 'edit' ? [t, ...rl] : [t]).filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => (k !== 'speed' && k !== 'motion') || clipOf(ED.shots[ED.sel.i])?.kind !== 'photo').filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).filter(([k]) => k === 'own' ? !isBold() && !blk?.fx : k === 'bsmall' || k === 'bbig' ? isBold() : k === 'style' || k === 'anim' ? !(blk && isBold()) : k === 'trans' ? ED.shots.length > 1 : k === 'beats' ? !!ED.wave?.beats.length : true)
     .map(([k, l, ic]) => `<button data-tool="${k}" class="${(k === 'fx' && fxOn) || (k === 'beats' && beatsOn()) || (k === 'anim' && txt?.anim) || (k === 'trans' && ED.shots[ED.sel.i]?.tr) || (k === 'motion' && Array.isArray(ED.shots[ED.sel.i]?.zoom)) ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
   $('#edTools').innerHTML = (ED.sel ? `<button class="bk" data-tool="back" aria-label="Back">${svg(IC.back)}</button>` : '') + items;
   $$('#edTools [data-tool]').forEach(b => b.onclick = () => tool(b.dataset.tool));
@@ -643,13 +675,15 @@ function tool(k) {
   if (k === 'back') return select(null);
   const L = selLayer();
   if (k === 'style' && (L || b)) return edStyle(L || b);
-  if (k === 'anim' && (L || b)) return animPanel(L || b, b || ED.blocks[i]);
+  if (k === 'anim' && (L || b)) return animPanel(L || b);
   if (L) {   // an extra text
-    if (k === 'edit') return openLayerEd(i, sel.j);
+    if (k === 'edit') return openLayerEd(i);
+    if (k === 'dup' && extraFull()) return;
     edPush();
     if (k === 'role') flipRole(L);
     if (k === 'center') { L.x = 0.5; L.y = 0.5; }
-    if (k === 'del') { ED.blocks[i].layers.splice(sel.j, 1); ED.sel = null; return redraw(); }
+    if (k === 'dup') return addExtra({...L, lines: [...L.lines], y: freeY(L.t0, L.t1)});
+    if (k === 'del') { ED.extras.splice(i, 1); ED.sel = null; return redraw(); }
     drawTools(); return drawText(ED.T, true);
   }
   if (k === 'add') return addClip();
@@ -659,7 +693,7 @@ function tool(k) {
   if (k === 'splitat') { edPause(); ED.sel = {type: 'shot', i: shotAt(ED.T)}; ED.didSplit = false; tool('split'); if (!ED.didSplit) { ED.sel = null; redraw(); } return; }
   if (k === 'size') {   // blocks with their own size (remakes, a headline) scale along, so the button always changes what you see
     edPush(); const was = ED.size; ED.size = SIZE_NEXT[was] || 'medium';
-    ED.blocks.forEach(b => { if (b.size) b.size = Math.round(b.size * ED_SIZE[ED.size] / ED_SIZE[was]); (b.layers || []).forEach(t => { if (t.size) t.size = Math.round(t.size * ED_SIZE[ED.size] / ED_SIZE[was]); }); });
+    [...ED.blocks, ...ED.extras].forEach(b => { if (b.size) b.size = Math.round(b.size * ED_SIZE[ED.size] / ED_SIZE[was]); });
     drawTools(); return drawText(); }
   if (b && (k === 'bsmall' || k === 'bbig')) {   // size of this one block (remakes: every block its own size)
     edPush(); b.size = Math.max(16, Math.min(200, Math.round((b.size || ED_SIZE[ED.size]) * (k === 'bbig' ? 1.15 : 1 / 1.15)))); return drawText(); }
@@ -696,12 +730,16 @@ function tool(k) {
     if (k === 'center') { edPush(); b.x = null; b.y = 0.5; return drawText(); }
     if (k === 'fx') { if (!fishOk(b)) return toast('Fisheye works with one text layer. Remove extra text layers first.'); edPush(); b.fx = b.fx ? null : 'fish'; drawTools(); return drawText(ED.T, true); }
     if (k === 'addl') return b.fx ? toast('Fisheye supports one text layer. Turn it off to add more text.') : askText('', lines => {   // one more text at the same moment, free to drag anywhere
-      if (!lines.length) return;
-      edPush(); b.layers = b.layers || []; b.layers.push({lines, x: 0.5, y: (b.y ?? 0.5) > 0.4 ? 0.3 : 0.7});
-      ED.sel = {type: 'layer', i, j: b.layers.length - 1}; redraw(); if (ED.T < b.t0 || ED.T >= b.t1) edSeek(b.t0 + 0.01);
+      if (!lines.length || extraFull()) return;
+      edPush(); addExtra({lines, x: 0.5, y: freeY(b.t0, b.t1), t0: b.t0, t1: b.t1});
     });
+    if (k === 'own') { if (extraFull()) return; edPush(); toOwnRow(i, b.t0); return toast('Drag it to any moment. Other texts can run at the same time.'); }
     if (k === 'dup') {
       const len = b.t1 - b.t0, g = freeGaps(-1).find(([g0, g1]) => g0 >= b.t1 - 0.001 && g1 - g0 >= 0.3) || freeGaps(-1).find(([g0, g1]) => g1 - g0 >= 0.3);
+      if (!g && !b.fx && !isBold()) {   // the main row is full: the copy goes under it
+        if (extraFull()) return;
+        edPush(); return addExtra({...layersOut([{...b, w: ED_W, x: b.x ?? 0.5}])[0], ls: rowSc(b), y: freeY(b.t0, b.t1), t0: b.t0, t1: b.t1});
+      }
       if (!g) return toast('No room for another text layer. Shorten another one.');
       edPush(); const nb = {...b, lines: [...b.lines], layers: layerCopy(b.layers), t0: g[0], t1: Math.min(g[1], g[0] + len)};
       ED.blocks.push(nb); ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(nb)}; redraw(); return edSeek(nb.t0 + 0.01);
@@ -870,17 +908,17 @@ $('#edText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
   if (pinchJoin(e)) return;   // second finger: resize the text the first finger holds
   e.preventDefault(); e.stopPropagation(); edPause();
-  const i = +el.dataset.b, b = ED.blocks[i], j = el.dataset.l != null ? +el.dataset.l : null, L = j != null ? b.layers[j] : null, o = L || b;
+  const L = el.dataset.l != null ? ED.extras[+el.dataset.l] : null, i = +(L ? el.dataset.l : el.dataset.b), b = L ? null : ED.blocks[i], o = L || b;
   const sc = () => $('#edFrame').clientWidth / 1080;
   textPinch(e, () => o.size || ED_SIZE[ED.size], v => { o.size = v; ED.dirty = true; el.style.fontSize = v * sc() + 'px'; if (el.classList.contains('free')) clampEl(el); },
     edPush, () => { afterDrag(); drawText(ED.T, true); });
   // select without rebuilding the text (see liveFree)
-  const was = L ? ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j : isSel('block', i);
-  if (!was) { ED.sel = L ? {type: 'layer', i, j} : {type: 'block', i}; closePanel(); drawTimeline(); drawTools(); selIn($('#edText'), el); ED.textKey = null; }
+  const was = isSel(L ? 'layer' : 'block', i);
+  if (!was) { ED.sel = {type: L ? 'layer' : 'block', i}; closePanel(); drawTimeline(); drawTools(); selIn($('#edText'), el); ED.textKey = null; }
   if (L) {   // an extra text: drag anywhere, magnets at the centre; tap it again to type
     return freeDrag(e, $('#edFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, {xs: [0.5], ys: [0.5]}, edPush,
       p => { L.x = p.x; L.y = p.y; liveFree(el, L); keepClamped(el, L); },
-      moved => { if (moved) { afterDrag(); drawText(ED.T, true); } else if (was) openLayerEd(i, j); else drawText(ED.T, true); });
+      moved => { if (moved) { afterDrag(); drawText(ED.T, true); } else if (was) openLayerEd(i); else drawText(ED.T, true); });
   }
   // the block's own text: anywhere on the video too, same magnets
   const cb = el.classList.contains('cb-main');
@@ -899,17 +937,23 @@ $('#edTxOk').onclick = () => {
   $('#edTextEd').classList.add('hidden'); $('#edTx').blur();
   const cb = TXCB; TXCB = null; cb && cb(lines);
 };
-function openLayerEd(i, j) {
-  edPause(); const L = ED.blocks[i].layers[j];
-  askText(L.lines.join('\n'), lines => { edPush(); if (!lines.length) { ED.blocks[i].layers.splice(j, 1); ED.sel = null; } else L.lines = lines; redraw(); });
+function openLayerEd(i) {
+  edPause(); const L = ED.extras[i];
+  askText(L.lines.join('\n'), lines => { edPush(); if (!lines.length) { ED.extras.splice(i, 1); ED.sel = null; } else L.lines = lines; redraw(); });
 }
 function openTextEd(i) {
   edPause(); const b = i == null ? null : ED.blocks[i];
   askText(b ? b.lines.join('\n') : '', lines => {
     if (i == null) {
       if (!lines.length) return;
-      edPush(); const pl = placeText(ED.T);
-      if (!pl) { ED.hist.pop(); undoState(); return toast('No more room for text. Shorten another layer.'); }
+      const pl = placeText(ED.T), at = ED.blocks.find(x => ED.T >= x.t0 && ED.T < x.t1);
+      if (!pl) {   // there is text at this moment already: the new one goes on a row under it
+        if (at?.fx) return toast('Fisheye supports one text layer. Turn it off to add more text.');
+        if (extraFull()) return;
+        const t0 = Math.max(0, Math.min(at && ED.T - at.t0 < 0.3 ? at.t0 : ED.T, ED.dur - 0.5)), t1 = at && at.t1 - t0 >= 0.8 ? at.t1 : Math.min(ED.dur, t0 + 2);
+        edPush(); return addExtra({lines, x: 0.5, y: freeY(t0, t1), t0, t1});
+      }
+      edPush();
       const nb = {t0: pl[0], t1: pl[1], lines, y: 0.5, size: null};
       ED.blocks.push(nb); ED.blocks.sort((x, y) => x.t0 - y.t0); ED.sel = {type: 'block', i: ED.blocks.indexOf(nb)}; redraw(); return edSeek(nb.t0 + 0.01);
     }
