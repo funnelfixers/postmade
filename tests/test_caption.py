@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 from fastapi.testclient import TestClient
-from app import ai, caption, config, db, jobs, main, memory, planner, story, viral, voice
+from app import ai, caption, config, db, jobs, main, memory, planner, story, told as ledger, viral, voice
 
 SCREEN = '2027 is the year you go all in.'
 TOLD = 'Gisteren om 4 uur klapte ik mijn laptop dicht omdat mijn dochter vroeg of ik nu eindelijk klaar was.'
@@ -86,6 +86,53 @@ class Write(unittest.TestCase):
             i = db.put('knowledge', db.new_id(), {'text': text, 'topic': '', 'date': '2026-12-01', 'kind': 'day', 'use_for_content': use})['id']
             self.addCleanup(db.delete, 'knowledge', i)
         s = caption.sources({}); self.assertIn('bakery', s); self.assertNotIn('hospital', s)
+
+class AlreadyTold(unittest.TestCase):
+    """MY STORY is the same for every post, so each post has to pick another part of it (Raoul 2026-12-26: always the same story)."""
+    STORY = 'I put all my money into two flower shops and made nothing. Then I set my ego aside and got a job as a bus driver.'
+    OLD = 'I put all my money into two flower shops, and I made nothing from either of them. I could afford that then.'
+    def setUp(self):
+        self.old = db.new_id(); self.addCleanup(db.delete, 'items', self.old)
+        db.put('items', self.old, {'kind': 'reel', 'status': 'ready', 'title': 'Brands', 'plan': plan(), 'caption': self.OLD, 'created': 9e9,
+                                   'cap_story': {'core': 'He lost his money on two shops.', 'evidence': 'all my money into two flower shops', 'form': 'mistake'}})
+    def go(self, *answers, request='', told=''):
+        p = plan()
+        with patch.object(ai, 'claude_json', side_effect=list(answers)) as m: s = caption.write({'story': self.STORY}, 'reel', p, request, told=told)
+        return p, s, m
+
+    def test_an_old_story_becomes_two_plain_lines_and_a_question(self):
+        again = ans('Two flower shops took every cent I had. Nothing came back, so I had to learn to count.', 'all my money into two flower shops', form='mistake')
+        short = ans('I start in January, not when it feels right.', '', form='plain')
+        p, s, m = self.go(again, again, short)
+        self.assertEqual((p['caption'], s['core'], s['form'], m.call_count), (short['caption'], '', 'plain', 3))
+        self.assertIn('repeats an earlier post', m.call_args_list[1][0][1][-2])
+        self.assertIn('He lost his money on two shops.', '\n'.join(map(str, m.call_args[0][1])))
+        self.assertIn('Take another one', '\n'.join(map(str, m.call_args[0][1])))
+
+    def test_another_part_of_his_story_is_fine(self):
+        a = ans('I set my ego aside and took a job as a bus driver. It paid the bills while I worked out what was next.', 'I set my ego aside and got a job', form='decision')
+        p, s, m = self.go(a, a)
+        self.assertEqual((p['caption'], s['evidence'], s['form'], m.call_count), (a['caption'], a['evidence'], 'decision', 2))
+
+    def test_what_he_tells_for_this_post_may_come_back(self):
+        t = 'I put all my money into two flower shops and my father told me to stop.'
+        a = ans('My father told me to stop when I put all my money into two flower shops.', 'all my money into two flower shops', form='moment')
+        p, _, m = self.go(a, a, told=t); self.assertEqual((p['caption'], m.call_count), (a['caption'], 2))
+
+    def test_the_brief_cue_wrote_is_not_his_word(self):
+        req = 'He finally found freedom in the build.\nWhat this is really about for me: freedom at last\n\nSOURCE: what I told Cue in our chat. Use only what fits the post above.\n- ik ben klaar met wachten'
+        self.assertEqual(ledger.own(req), '- ik ben klaar met wachten')
+        a = ans(ev='really about for me: freedom at last'); p, s, _ = self.go(a, a, request=req)
+        self.assertEqual((p['caption'], s), ('draft', None))
+
+    def test_same_sentences_or_opening(self):
+        self.assertTrue(ledger.repeats(self.OLD, '')); self.assertTrue(ledger.repeats('I put all my savings somewhere else.', ''))
+        self.assertFalse(ledger.repeats('Tuesday was a mess.', '')); self.assertFalse(ledger.repeats(self.OLD, '', skip=self.old))
+
+    def test_writers_of_new_posts_know_it_and_remakes_do_not(self):
+        self.assertIn('He lost his money', planner.writer({}, new=True)); self.assertNotIn('ALREADY TOLD', planner.writer({}))
+        with patch.object(ai, 'claude_json', return_value={}) as m: planner.concept({}, 'idea')
+        self.assertIn('ALREADY TOLD', m.call_args[0][0])
 
 class Endpoint(unittest.TestCase):
     def setUp(self):

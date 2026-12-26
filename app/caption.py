@@ -3,18 +3,21 @@ and the reason behind it; sometimes one moment that happened. It is written last
 The writer has to quote the words of his that the story rests on, and the quote is looked up here. When his why is nowhere to be found it
 writes one or two plain lines, never a made-up story, and asks him (answered under the caption, see main.caption_story)."""
 import json, re
-from . import ai, config, copycheck, db, knowledge, memory, story, voice
+from . import ai, config, copycheck, db, knowledge, memory, story, told as ledger, voice
 
 GUIDE = """You write the caption under one Instagram post by Raoul. The on-screen text is finished; you only write the caption.
 
-1. FIND WHAT THIS POST IS ABOUT FOR HIM. Start from the on-screen text: what does it claim, and what is his own version of that? Then search his
-words (WHAT HE TOLD ABOUT THIS POST, REQUEST, MY STORY, WHAT HE ULTIMATELY WANTS TO OFFER, VALUES, FACTS, MEMORY, PERSONAL KNOWLEDGE BANK) for the core:
-- the choice he made (or keeps making), and what he chose it over;
-- why: what it has to give him and the people around him;
-- what is at stake, what it costs, or who or what stood in the way;
-- a moment that happened, if he gave one and it carries the point. It is welcome, not required, and it does not have to be from today.
-WHAT HE TOLD ABOUT THIS POST always wins. A core needs at least a choice or an event AND something of the why or the stakes. A bare status
+1. FIND WHAT THIS POST IS ABOUT FOR HIM. Start from the on-screen text: what does it claim, and what is his own version of that? Look in this order and
+stop at the first that really fits:
+a. WHAT HE TOLD ABOUT THIS POST and REQUEST. This always wins.
+b. PERSONAL KNOWLEDGE BANK, MEMORY, FACTS, VALUES: a moment, habit or thought of his that belongs to exactly this on-screen text.
+c. MY STORY: ONE scene or turn from it that this on-screen text is about and that is not in ALREADY TOLD. Go into that one scene and leave the rest of his
+   road out. MY STORY is background: his whole road, his being a dad who builds again, his goal and "peace of mind" are not a subject, and they are not an ending either.
+d. None of these fits, or it was told already? Then there is no core for this post: step 3. That is a normal outcome, not a failure.
+A core is something specific plus what it did or why it matters: an event, a choice, a mistake, a way of working, an opinion with its origin. A bare status
 ("building a business", "training after the school run") is not a core, and an unrelated anecdote is not either.
+Then pick the FORM that this material asks for; do not press everything into "I chose this, because":
+""" + '\n'.join(f'- {k}: {v}' for k, v in ledger.FORMS.items()) + """
 
 2. TELL IT THE WAY HE TALKS. You are his translator and editor, not a copywriter. Start from his own sentences in his own order, put them in
 natural spoken English and take out the stumbling. HOW HE TALKS shows his voice: how direct he is, how he strings a thought together, which
@@ -26,7 +29,8 @@ words he picks. If he said it in one plain running sentence, write one plain run
 - Keep the small words that carry the story ("again", "nobody") and keep his conviction. Never soften it with "still figuring it out" or a joke he
   did not make. This outranks a light tone.
 - Big words he uses (freedom, peace of mind, ideal life): say in everyday words what he told they are for. Never swap in a picture he did not give.
-- 40 to 120 words. Stop when he has said it. A question only if it grows out of this exact story; no ask is fine.
+- Keep the order in which things happened; do not jump back and forth in time.
+- Length follows what he told: a short thought is 20 to 60 words, one scene 40 to 120, a long story that he told himself up to 250. Stop when he has said it. A question only if it grows out of this exact story; no ask is fine.
 
 3. NO CORE? Then do not fake one, and do not dress up a habit as a story. Write one or two plain sentences that add something true to
 the on-screen text and stop: no question, no lesson. Leave "evidence" empty.
@@ -60,7 +64,7 @@ TELLS = """- Fragments and one-line paragraphs for drama ("By choice.", "Every s
 
 RETURN = ('Return {"angle": the angle you chose in a few words, "beats": [{"link": "start|but|so|because|then", "beat": what is told, in a few words}] (the build-up, decided '
           'before the caption; [] without a core), "core": what the post is about for him in one plain English sentence (the choice and the why, or the moment), or "", "evidence": the words '
-          'of his it rests on, copied exactly in the original language (one unbroken piece of 4-25 words), or "", "caption": "...", '
+          'of his it rests on, copied exactly in the original language (one unbroken piece of 4-25 words), or "", "form": "' + '|'.join(ledger.FORMS) + '", "caption": "...", '
           '"hashtags": ["#..", max 3, never inside the caption], "question": one short English question, always filled in, for the part of the core he '
           'has not told yet, the why behind the choice in THIS post, or what stood against it (on the specificity ladder: the one lived detail that would lift this caption most; name the subject of the on-screen text; do not ask what happened today)}')
 
@@ -130,28 +134,40 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
     from .planner import brand_text
     screen = '\n'.join(' '.join(t).replace('*', '') for t in voice.texts_of(kind, plan))
     told = (told or '').strip()[:MAX_TOLD]
-    source = sources(brand, request, told) + '\n' + note; own = voice.own_words(brand, request + '\n' + told)
+    mine = ledger.own(request); fresh = '\n'.join([told, mine]); source = sources(brand, mine, told) + '\n' + note; own = voice.own_words(brand, request + '\n' + told)
     sysp = '\n\n'.join(x for x in [GUIDE, story.HOUSE, story.skill('storytelling'), voice.voice_text(brand), brand_text(brand, knowledge_query=f'{told} {request} {screen}'),
         'LANGUAGE: write the caption in the BRAND LANGUAGE, also when his words are Dutch: translate what people said naturally. '
         'Max 3 hashtags, prefer his own. No em dashes, no hype, no guru tone, no lists of three for rhythm.\n' + copycheck.avoid_text()] if x)
     parts = [f'ON-SCREEN TEXT (final):\n{screen or "-"}', f'REQUEST (his words, may be Dutch):\n{request or "-"}',
              f'WHAT HE TOLD ABOUT THIS POST:\n{told or "-"}', 'FOOTAGE (what the viewer sees):\n' + ('\n'.join('- ' + d for d in _footage(plan)) or '-'),
              'HOW HE TALKS (his own words about other posts, transcribed, mostly Dutch: learn the voice, use none of the facts):\n' + (spoken(item_id) or '-'),
+             ledger.text(item_id) or 'ALREADY TOLD: -',
              'HIS LAST CAPTIONS (do not reuse their opening, details, phrasing or ending):\n' + ('\n---\n'.join(_recent(item_id)) or '-')]
     if note: parts.append('FOR THIS FORMAT: ' + note)
+    used = ledger.recent_forms(item_id)
+    if used: parts.append('FORMS OF HIS LAST CAPTIONS: ' + ', '.join(used) + '. Take another one, unless what he told about this post can only be told that way.')
+    check = lambda r: _check(r, screen, source, own) + ledger.repeats(r['caption'], r['evidence'], fresh, item_id)
     parts.append(ai.CACHE)   # the second look reads all of this again
     try:
         r = ai.claude_json(sysp, parts + [RETURN], max_tokens=2500, model=config.WRITER_MODEL)
-        bad = _check(r, screen, source, own)
+        bad = check(r)
         try:   # always a second look at the finished text: what still sounds written by a machine is easier to hear than to avoid
             r2 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'Now be his strictest reader. Put the draft next to what he said himself and read it out loud. '
                 'Where would a friend say "you did not write this"? Could ten other creators have posted it? Then find the line only he would write and lead with it. '
                 'Go through the skill below as the final pass (full pass, this is a caption), and look for:\n' + TELLS + '\n\n' + story.skill('anti-ai-writing') + '\n' + ('\nAlso wrong, fix these for sure:\n' + '\n'.join('- ' + b for b in bad) if bad else '')
                 + '\nRewrite those places in the plain words he would use, closer to what he said. Do not replace a slick line with another slick line: usually it can just go. '
                 'Add no facts. Leave what already sounds like him.', RETURN], max_tokens=2500, model=config.WRITER_MODEL)
-            bad2 = _check(r2, screen, source, own)
+            bad2 = check(r2)
             if not _made_up(bad2): r, bad = r2, bad2
         except Exception as e: print('caption: no second look,', str(e)[:200], flush=True)
+        if _again(bad):   # still an old story: rather two plain lines and a question for him than the same post twice
+            try:
+                r3 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'This tells a story his followers already read. There is no new material for this post, so follow step 3: '
+                    'one or two plain sentences about the on-screen text, nothing from his road or goals, "evidence" and "core" empty, form "plain". Ask in "question" for the one thing from his life that belongs to this text.', RETURN],
+                    max_tokens=2500, model=config.WRITER_MODEL)
+                bad3 = check(r3)
+                if not _made_up(bad3) and not _again(bad3) and not r3['evidence']: r, bad = r3, bad3
+            except Exception as e: print('caption: repeat not replaced,', str(e)[:200], flush=True)
         if bad: print('caption: left, ' + '; '.join(bad)[:300], flush=True)
         if _made_up(bad): raise ai.AIError('I could not write this without making things up. Tell me a bit more about the why.')
     except Exception as e:
@@ -160,7 +176,12 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
         return None
     plan['caption'] = r['caption']
     if isinstance(r.get('hashtags'), list) and r['hashtags']: plan['hashtags'] = [str(h) for h in r['hashtags']][:3]
-    return {'core': str(r.get('core') or '').strip()[:240] if r['evidence'] else '', 'question': str(r.get('question') or '').strip()[:240]}
+    form = r.get('form') if r.get('form') in ledger.FORMS else ''
+    print(f'caption: form={form or "?"} words={len(r["caption"].split())} from={"this post" if r["evidence"] and proven(r["evidence"], fresh) else "his notes" if r["evidence"] else "nothing"}', flush=True)
+    return {'core': str(r.get('core') or '').strip()[:240] if r['evidence'] else '', 'question': str(r.get('question') or '').strip()[:240],
+            'evidence': r['evidence'][:240], 'form': form}
+
+def _again(bad): return any(b.startswith('repeats an earlier post') for b in bad)
 
 def _made_up(bad): return any(b.startswith(('"evidence"', 'numbers', 'the caption is empty')) for b in bad)   # never shown
 

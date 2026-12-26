@@ -241,5 +241,5 @@ def prompt_context(thread_id, brand):
     from . import planner
     history = recent_messages(thread_id)
     query = next((m['text'] for m in reversed(history) if m['role'] == 'user'), '')
-    return {'brand_context': planner.writer(brand, query=query),
+    return {'brand_context': planner.writer(brand, query=query, new=True),
             'messages': history, 'selection': selected_context(thread_id)}
