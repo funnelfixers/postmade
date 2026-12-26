@@ -25,13 +25,24 @@ function toast(t, undo, label) {
   if (undo) { const b = document.createElement('button'); b.textContent = label || 'Undo'; b.onclick = () => { el.classList.remove('on', 'act'); undo(); }; el.append(b); }
   el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on', 'act'), undo ? 4500 : 2600);
 }
+/* An error carries the server's status (0: no answer at all). Reading is tried again when the server cannot be reached, which happens
+   for some seconds at every update of the app; sending something is never repeated by itself. */
+function apiError(message, status) { return Object.assign(new Error(message), {api: true, status}); }
+const OFFLINE = 'Postmade cannot be reached right now. Try again in a moment.';
 async function api(path, opt = {}) {
-  const r = await fetch(path, {credentials: 'same-origin', ...opt, headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type': 'application/json', ...(opt.headers || {})} : opt.headers});
-  if (r.status === 401) { showLogin(); throw new Error('login'); }
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
-  return j;
+  const tries = !opt.method || opt.method === 'GET' ? 2 : 0;
+  for (let t = 0; ; t++) {
+    let r = null;
+    try { r = await fetch(path, {credentials: 'same-origin', ...opt, headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type': 'application/json', ...(opt.headers || {})} : opt.headers}); } catch (e) {}
+    if (r?.status === 401) { showLogin(); throw apiError('login', 401); }
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (r?.ok) return j;
+    const said = j.detail || j.error, away = !r || !said && [502, 503, 504].includes(r.status);   // our own errors always say why
+    if (away && t < tries) { await wait(1500 * (t + 1)); continue; }
+    throw apiError(away ? OFFLINE : said || r.statusText || 'Something went wrong. Try again.', r?.status || 0);
+  }
 }
+addEventListener('unhandledrejection', e => { if (e.reason?.api && e.reason.message !== 'login') toast(e.reason.message); });   // a button without its own message never fails silently
 const post = (p, b) => api(p, {method: 'POST', body: JSON.stringify(b || {})});
 const put = (p, b) => api(p, {method: 'PUT', body: JSON.stringify(b)});
 function fmtTime(ts) { return new Date(ts * 1000).toLocaleString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}); }
@@ -706,7 +717,7 @@ async function loadItems() {
     }
     SEEN_BUSY = now;
     renderList(); renderPlan(); tplThumbs(); schedulePoll(); window.poshHome?.();
-  } catch (e) {}
+  } catch (e) { if (e.message !== 'login') schedulePoll(); }   // one missed answer must not stop following a post that is being made
 }
 function schedulePoll() {
   clearTimeout(poll);
@@ -856,7 +867,15 @@ async function openItem(id, from) {
 }
 async function refreshOpen(force) {
   if (!OPEN) return;
-  const it = await api('/api/items/' + OPEN);
+  const id = OPEN; let it;
+  try { it = await api('/api/items/' + id); }
+  catch (e) {
+    if (OPEN !== id || e.message === 'login') return;
+    if (force) toast(e.message);
+    if (e.status !== 404) { clearTimeout(poll); poll = setTimeout(() => { loadItems(); refreshOpen(); }, 5000); }
+    return;
+  }
+  if (OPEN !== id) return;   // he opened another post meanwhile
   const was = $('#sheet').dataset.sig, sig = it.status + it.version + (it.prog ? ':' + (it.prog.n || 0) : '');
   $('#sTitle').textContent = it.title || 'Item';
   $('#sStatus').className = 'pill ' + (BUSY.includes(it.status) ? 'busy' : it.status === 'error' ? 'error' : 'hidden'); $('#sStatus').textContent = it.status === 'error' ? 'Failed' : ST[it.status] || it.status;
@@ -1069,7 +1088,7 @@ async function writeCaption(it, body) {
   };
   let seen; const back = new Promise(ok => { seen = async () => { if (document.hidden) return; try { const now = await look(); if (now) ok(now); } catch {} }; });
   document.addEventListener('visibilitychange', seen);
-  try { return await Promise.race([post(`/api/items/${it.id}/story`, body).catch(e => { if (e instanceof TypeError) return wait(); throw e; }), back]); }
+  try { return await Promise.race([post(`/api/items/${it.id}/story`, body).catch(e => { if (e.api && !e.status) return wait(); throw e; }), back]); }
   finally { document.removeEventListener('visibilitychange', seen); }
 }
 function publishView(it) {
@@ -2151,7 +2170,7 @@ addEventListener('popstate', () => { if (!$('#tab-brand').classList.contains('hi
 async function voiceEdits() {
   const v = await api('/api/brand/voice').catch(() => ({edits: 0}));
   $('#voiceEdits').innerHTML = v.edits ? `${v.edits} correction${v.edits === 1 ? '' : 's'} learned from you · <button class="linkbtn" id="voiceForget" type="button">forget</button>` : 'Edit text in a post and I will learn from your changes.';
-  const f = $('#voiceForget'); if (f) f.onclick = async () => { if (!confirm('Geleerde correcties vergeten?')) return; await api('/api/brand/edits', {method: 'DELETE'}); voiceEdits(); };
+  const f = $('#voiceForget'); if (f) f.onclick = async () => { if (!confirm('Forget the corrections Postmade learned from you?')) return; await api('/api/brand/edits', {method: 'DELETE'}); voiceEdits(); };
 }
 function setBrandField(key, val) { const t = $(`[data-b="${key}"]`); t.value = val; grow(t); brandDirty(true); }
 async function saveBrand() { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); BRAND.ig_handle = $('#igHandle').value.trim(); await put('/api/brand', BRAND); brandDirty(false); loadStrategy(); }
@@ -2362,7 +2381,7 @@ async function loadStatus() {
   $('#keyWarn').classList.toggle('hidden', !!all);
 }
 async function boot() {
-  try { await loadStatus(); } catch (e) { return; }
+  try { await loadStatus(); } catch (e) { if (e.message !== 'login') { toast(e.message); setTimeout(boot, 3000); } return; }
   if (!STATUS.authed) return showLogin();
   $('#app').classList.remove('hidden');
   restoreDraft();
