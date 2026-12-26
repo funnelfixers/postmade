@@ -29,12 +29,10 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(listing['sounds']),82)
         by_id = {x['id']:x for x in listing['sounds']}
         self.assertTrue(by_id['902']['original'])
-        self.assertTrue(by_id['902']['metadata_only'])
-        self.assertTrue(by_id['1']['metadata_only'])
-        self.assertFalse(by_id['901']['metadata_only'])
+        self.assertFalse(any(x['metadata_only'] for x in listing['sounds']))   # a known reel uses each of them: all can go under his reel
         with patch.object(sounds,'fetch_bg') as fetch:
-            self.assertFalse(sounds.request_preview('902'))
-            fetch.assert_not_called()
+            self.assertTrue(sounds.request_preview('902'))
+            fetch.assert_called_once()
 
     def test_chart_dedup_growth_and_archive(self):
         self.docs['settings',sounds.NICHE_SCAN]={'items':[self.post(901,100000)]}
@@ -46,7 +44,6 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(result['sounds']),3)
         self.assertEqual([s['id'] for s in result['trending']],['902','901'])
         self.assertEqual([s['id'] for s in result['rising']],['902','901'])
-        self.assertTrue(sounds.find('902')['metadata_only'])
         self.assertTrue(sounds.set_favorite('902',True))
         self.assertEqual(sounds.library()['favorites'][0]['id'],'902')
         self.assertIsNone(next(s for s in result['sounds'] if s['id']=='903')['trend'])
@@ -66,11 +63,27 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(chart.call_count,1)
             self.assertEqual(sounds.DAILY_SCAN_BUDGET,0.20)
 
-    def test_metadata_only_sound_never_downloaded(self):
-        item={'id':'901','song':'External','metadata_only':True,'code':'X'}
-        with patch.object(sounds,'fetch') as fetch:
-            self.assertIsNone(sounds.audio_for(sounds.chosen(item)))
-            fetch.assert_not_called()
+    def test_sound_without_a_reel_is_instagram_only(self):
+        self.docs['trend','US']={'at':self.now,'items':[{'id':'904','song':'No reels','trending':True,'posts':[]}]}
+        self.assertTrue(sounds.library()['trending'][0]['metadata_only'])
+        with patch.object(sounds.instagram,'fetch') as fetch, patch.object(sounds,'fetch_bg') as bg:
+            self.assertFalse(sounds.request_preview('904'))
+            self.assertIsNone(sounds.audio_for(sounds.chosen({'id':'904','song':'No reels'})))
+            fetch.assert_not_called(); bg.assert_not_called()
+
+    def test_chart_sound_gets_its_audio_from_a_top_reel(self):
+        top = [(0,'TOP1','https://www.instagram.com/reel/TOP1/','maker',None,None)]
+        self.docs['trend','US']={'at':self.now,'items':[{'id':'905','song':'Nut Cracker (Remix)','trending':True,'posts':top}]}
+        self.assertFalse(sounds.library()['trending'][0]['metadata_only'])
+        with patch.object(sounds,'fetch',return_value='/a.m4a') as fetch:
+            old_item = dict(sounds.chosen({'id':'905','song':'Nut Cracker (Remix)'}), metadata_only=True)   # stored before every sound could be used
+            self.assertEqual(sounds.audio_for(old_item),'/a.m4a')
+        self.assertEqual(fetch.call_args[0][0]['posts'],top)
+
+    def test_chart_reels_back_up_a_niche_sound(self):
+        self.docs['settings',sounds.NICHE_SCAN]={'items':[self.post(901,100000)]}
+        self.docs['trend','US']={'at':self.now,'items':[{'id':'901','song':'Track 901','posts':[(0,'TOP1','u','m',None,None),(0,'901','u','m',None,None)]}]}
+        self.assertEqual([p[1] for p in sounds.find('901')['posts']],['901','TOP1'])
 
 
 if __name__ == '__main__':

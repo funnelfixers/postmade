@@ -4,7 +4,7 @@ The page is opened by Apify's screenshot service, never by this server: an addre
 on our own network, and nothing but that address leaves. Claude then looks at the picture of the whole page: is this what he
 asked for, and which part shows it? A login wall, an error page or the wrong page is left out and he is told why.
 Pages behind a login cannot be taken: for those he uploads his own screenshot (a photo in his library)."""
-import hashlib, io, os
+import hashlib, io, os, threading
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 import httpx
@@ -99,8 +99,9 @@ def take(urls, what):
             os.makedirs(DIR, exist_ok=True); b = io.BytesIO(); im.save(b, 'JPEG', quality=93); data = b.getvalue()
             name = hashlib.sha1(data).hexdigest()[:20] + '.jpg'; path = os.path.join(DIR, name)
             if not os.path.exists(path):
-                with open(path + '.tmp', 'wb') as f: f.write(data)
-                os.replace(path + '.tmp', path)
+                tmp = f'{path}.{threading.get_ident()}.tmp'   # two reels made at once may want the same page
+                with open(tmp, 'wb') as f: f.write(data)
+                os.replace(tmp, path)
             return {'file': name, 'w': im.width, 'h': im.height, 'label': label(url)}
         except ScreenError as e: err = e
         except Exception as e: print(f'screenshot {url}: {type(e).__name__} {str(e)[:160]}'.replace(config.APIFY_TOKEN or '\0', '***'), flush=True); err = ScreenError('the page did not open')

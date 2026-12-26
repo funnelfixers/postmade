@@ -19,7 +19,9 @@ function cueMessageState(message) {
 /* what he may choose before Create. Nothing chosen means Cue decides, so no choice is ever a required step */
 const PICK_FMT = [['', 'Cue decides'], ['reel', 'Reel'], ['carousel', 'Slides']];
 const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinematic-bold', 'Cinematic Bold', 'reel'], ['cinematic-film', 'Cinematic Film', 'reel'], ['textpost', 'Text post', 'carousel']];
+const MAX_POSTS = 5;   // same as posh_ai.MAX_CARDS
 const PICK_IC = {
+  n: '<rect x="4" y="8" width="11" height="13" rx="2.5"/><path d="M9 4h8a3 3 0 013 3v10"/>',
   fmt: '<rect x="7" y="3" width="10" height="18" rx="2.5"/>', fx: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16v4M17 18h4"/>',
   snd: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', more: '<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>'};
 const P_STATE = {queued: 'Queued', working: 'Writing…', rendering: 'Editing…', ready: 'Ready', error: 'Something went wrong'};
@@ -47,7 +49,6 @@ function poshInit() {
   $('#poshCreateGo').onclick = () => poshSend(undefined, true);
   document.addEventListener('click', e => { if (!e.target.closest('#poshMenu,#poshPicks')) poshMenu(); });
   poshPicks();
-  $('#poshHist').onclick = poshHistory;
   $$('#tab-knowledge [data-tab="make"]').forEach(b => b.onclick = () => tab('posh'));
   POSH.rec = recorder($('#poshMic'), t, $('#recHintPosh'), {key: 'posh', persistText: false,
     onState: s => { $('#recHintPosh').classList.toggle('hidden', !(s.recording || s.busy || s.pending)); poshComposer(); }});
@@ -61,7 +62,7 @@ function poshPicks() {
   const k = POSH.pick, fx = PICK_FX.find(x => x[0] === (k.fx || '')), song = k.snd ? k.snd.song || 'Original audio' : 'snd' in k ? 'No music' : '';
   const b = (id, label, on) => `<button type="button" data-pick="${id}" class="${on ? 'on' : ''}" aria-haspopup="menu"><svg viewBox="0 0 24 24">${PICK_IC[id]}</svg><span>${esc(label)}</span></button>`;
   $('#poshPicks').innerHTML = b('fmt', k.fmt === 'reel' ? 'Reel' : k.fmt ? 'Slides' : 'Format', k.fmt) + b('fx', k.fx ? fx[1] : 'Style', k.fx)
-    + (k.fmt === 'carousel' ? '' : b('snd', song || 'Sound', 'snd' in k)) + b('more', 'More', false);
+    + b('n', k.n > 1 ? k.n + ' posts' : '1 post', k.n > 1) + (k.fmt === 'carousel' ? '' : b('snd', song || 'Sound', 'snd' in k)) + b('more', 'More', false);
   $$('#poshPicks button').forEach(x => x.onclick = () => x.dataset.pick === 'more' ? (poshMenu(), poshOptions()) : poshMenu(x.dataset.pick));
 }
 function poshMenu(id) {
@@ -69,12 +70,14 @@ function poshMenu(id) {
   if (!id || m.dataset.id === id) { m.classList.add('hidden'); m.dataset.id = ''; return; }
   const row = (v, t, s, on) => `<button type="button" role="menuitemradio" aria-checked="${!!on}" class="${on ? 'on' : ''}" data-v="${v}">${esc(t)}${s ? `<small>${esc(s)}</small>` : ''}</button>`;
   m.dataset.id = id; m.classList.toggle('styles', id === 'fx');
-  m.innerHTML = id === 'fmt' ? PICK_FMT.map(([v, t]) => row(v, t, '', (k.fmt || '') === v)).join('')
+  m.innerHTML = id === 'n' ? Array.from({length: MAX_POSTS}, (_, i) => row(i + 1, i ? `${i + 1} posts` : '1 post', i === MAX_POSTS - 1 ? 'Each its own angle, made at the same time' : '', (k.n || 1) === i + 1)).join('')
+    : id === 'fmt' ? PICK_FMT.map(([v, t]) => row(v, t, '', (k.fmt || '') === v)).join('')
     : id === 'fx' ? PICK_FX.map(([v, t]) => `<button type="button" role="menuitemradio" aria-checked="${(k.fx || '') === v}" class="${(k.fx || '') === v ? 'on' : ''}" data-v="${v}"><i class="tim" data-fx="${v}"></i>${esc(t)}</button>`).join('')
     : row('auto', 'Cue decides', 'A trending sound that fits', !('snd' in k)) + row('lib', k.snd ? k.snd.song || 'Original audio' : 'Sound library', k.snd ? 'Tap to change' : 'Trending, rising and your favorites', !!k.snd) + row('none', 'No music', '', k.snd === null);
   m.classList.remove('hidden'); if (id === 'fx') tplThumbs('#poshMenu .tim');
   m.querySelectorAll('button').forEach(b => b.onclick = () => {
     const v = b.dataset.v; haptic('light');
+    if (id === 'n') k.n = Number(v);
     if (id === 'fmt') { k.fmt = v; if (v !== 'reel') delete k.snd; if (v && PICK_FX.find(x => x[0] === (k.fx || ''))[2] !== v) k.fx = ''; }
     if (id === 'fx') { k.fx = v; const f = PICK_FX.find(x => x[0] === v)[2]; if (f) k.fmt = f; if (f === 'carousel') delete k.snd; }
     if (id === 'snd') {
@@ -89,16 +92,77 @@ function poshNav() {
   const open = on => { document.body.classList.toggle('nav-on', on); $('#navOpen').setAttribute('aria-expanded', String(on)); if (on) poshChats(); };
   $('#navOpen').onclick = () => { haptic('light'); open(!document.body.classList.contains('nav-on')); };
   $('#navShade').onclick = () => open(false);
-  $('#nav').addEventListener('click', e => { if (e.target.closest('button')) open(false); });
+  $('#nav').addEventListener('click', e => { if (e.target.closest('button') && !e.target.closest('.nc-more,.nc-menu,#chatFind')) open(false); });
+  $('#chatQ').oninput = e => { CHAT.q = e.target.value.trim(); clearTimeout(CHAT.wait); CHAT.wait = setTimeout(poshChats, 200); };
+  $('#chatFind').onclick = () => { const f = $('#chatQ'), on = f.classList.toggle('hidden'); $('#chatFind').setAttribute('aria-expanded', String(!on)); if (!on) return f.focus(); f.value = ''; if (CHAT.q) { CHAT.q = ''; poshChats(); } };
   document.addEventListener('keydown', e => { if (e.key === 'Escape') open(false); });
   poshChats();
 }
+/* the chats, named after their post. Holding one (or its dots, or a right click) gives pin, rename and delete */
+const CHAT = {list: [], q: '', wait: null, seq: 0};
 async function poshChats() {
-  let list; try { list = await api('/api/posh/threads'); } catch (e) { return; }
-  list = list.filter(x => x.message_count).slice(0, 12);
-  $('.nav-chats').classList.toggle('hidden', !list.length);
-  $('#navChats').innerHTML = list.map(x => `<button type="button" data-chat="${esc(x.id)}" class="${x.id === POSH.id ? 'cur' : ''}">${esc(x.title)}</button>`).join('');
-  $$('#navChats button').forEach(b => b.onclick = () => poshOpen(b.dataset.chat));
+  if ($('#navChats .nc-edit')) return;   // he is typing a name
+  const n = ++CHAT.seq; let list;
+  try { list = await api('/api/posh/threads' + (CHAT.q ? '?q=' + encodeURIComponent(CHAT.q) : '')); } catch (e) { return; }
+  if (n !== CHAT.seq) return;   // an older answer than what he typed since
+  CHAT.list = list; poshChatList();
+}
+function chatGroup(x) {
+  if (x.pinned) return 'Pinned';
+  const day = new Date(); day.setHours(0, 0, 0, 0); const d = (day - new Date(x.updated * 1000)) / 86400000;
+  return d <= 0 ? 'Today' : d <= 6 ? 'This week' : 'Earlier';
+}
+function poshChatList() {
+  const box = $('#navChats'), L = [...CHAT.list].sort((a, b) => b.pinned - a.pinned);
+  $('.nav-chats').classList.toggle('hidden', !L.length && !CHAT.q);
+  const row = x => `<div class="nc${x.id === POSH.id ? ' cur' : ''}" data-chat="${esc(x.id)}"><button type="button" class="nc-open"><i${x.thumb ? ` style="background-image:url('${esc(x.thumb)}')"` : ''} class="${x.busy ? 'busy' : ''}">${x.thumb ? '' : '<svg viewBox="0 0 24 24"><path d="M5 5h14a1.5 1.5 0 011.5 1.5v9a1.5 1.5 0 01-1.5 1.5h-7l-4.5 3.5V17H5a1.5 1.5 0 01-1.5-1.5v-9A1.5 1.5 0 015 5z"/></svg>'}</i><span>${esc(x.title)}</span></button><button type="button" class="nc-more" aria-label="Pin, rename or delete ${esc(x.title)}" aria-haspopup="menu"><svg viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/></svg></button></div>`;
+  let last = ''; const top = box.scrollTop;
+  box.innerHTML = L.map(x => { const g = chatGroup(x), h = g !== last ? `<h4>${g}</h4>` : ''; last = g; return h + row(x); }).join('') || '<p class="nc-none">No chats found.</p>';
+  box.scrollTop = top;
+  box.querySelectorAll('.nc').forEach(el => {
+    const x = L.find(c => c.id === el.dataset.chat), open = el.querySelector('.nc-open'); let timer, at, held = false;
+    const stop = () => clearTimeout(timer);
+    open.addEventListener('pointerdown', e => { held = false; at = [e.clientX, e.clientY]; stop(); if (e.pointerType !== 'mouse') timer = setTimeout(() => { held = true; haptic('medium'); chatMenu(el, x); }, 450); });
+    open.addEventListener('pointermove', e => { if (at && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 10) stop(); });
+    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) open.addEventListener(t, stop);
+    el.addEventListener('contextmenu', e => { e.preventDefault(); if (!held) { stop(); held = true; chatMenu(el, x); } });
+    open.onclick = e => { if (held && e.detail) { held = false; e.stopPropagation(); return; } poshOpen(x.id); };
+    el.querySelector('.nc-more').onclick = e => { e.stopPropagation(); chatMenu(el, x); };
+  });
+}
+function chatMenu(el, x) {
+  const was = el.nextElementSibling?.matches('.nc-menu'); $$('#navChats .nc-menu').forEach(m => m.remove()); if (was) return;
+  const m = document.createElement('div'); m.className = 'nc-menu'; m.setAttribute('role', 'menu');
+  m.innerHTML = `<button type="button" role="menuitem" data-a="pin">${x.pinned ? 'Unpin' : 'Pin'}</button><button type="button" role="menuitem" data-a="name">Rename</button><button type="button" role="menuitem" data-a="del">Delete</button>`;
+  el.after(m); m.scrollIntoView({block: 'nearest'});
+  m.onclick = async e => {
+    e.stopPropagation(); const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.a === 'name') { m.remove(); return chatRename(el, x); }
+    if (b.dataset.a === 'del' && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Delete chat?'; b.classList.add('bad'); return; }
+    b.disabled = true;
+    try {
+      if (b.dataset.a === 'pin') await put('/api/posh/threads/' + x.id, {pinned: !x.pinned});
+      else {
+        await api('/api/posh/threads/' + x.id, {method: 'DELETE'});
+        if (x.id === POSH.id) { POSH.id = null; POSH.t = null; localStorage.removeItem('poshThread'); poshRender(); }
+        toast('Chat deleted. Its posts stay in Studio.');
+      }
+      poshChats();
+    } catch (err) { toast(err.message); b.disabled = false; }
+  };
+}
+function chatRename(el, x) {
+  const f = document.createElement('form'); f.className = 'nc-edit';
+  f.innerHTML = `<input maxlength="80" aria-label="Chat name" enterkeyhint="done" value="${esc(x.title)}">`;
+  el.replaceWith(f); const i = f.firstChild; i.focus(); i.select();
+  let done = false;
+  const end = async save => {
+    if (done) return; done = true; const v = i.value.trim();
+    if (save && v !== x.title) try { await put('/api/posh/threads/' + x.id, {name: v}); x.title = v || x.title; } catch (e) { toast(e.message); }   // empty: the post's own name again
+    f.remove(); poshChatList(); poshChats();
+  };
+  f.onsubmit = e => { e.preventDefault(); end(true); }; i.onblur = () => end(true);
+  i.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); end(false); } };
 }
 function poshOpen(id) {
   if (POSH.busy) return toast('Cue is still answering.');
@@ -191,7 +255,8 @@ async function poshSend(text, make) {
   if (POSH.t?.reference_processing) return toast('Cue is analyzing the Instagram post…');
   if (POSH.t?.pending) return toast('Retry or cancel the last message first.');
   const pick = {...POSH.pick}; poshMenu();
-  if (make && pick.fmt) text += pick.fmt === 'reel' ? '\n(Make it a reel.)' : '\n(Make it a carousel.)';
+  if (make && pick.n > 1) text += `\n(Make ${pick.n} different posts${pick.fmt ? pick.fmt === 'reel' ? ', all reels' : ', all carousels' : ''}.)`;
+  else if (make && pick.fmt) text += pick.fmt === 'reel' ? '\n(Make it a reel.)' : '\n(Make it a carousel.)';
   if (make) text += '\n(Create it now.)';
   POSH.busy = true; POSH.err = null; haptic('light');
   const turn = {turn_id: turnId(), text};
@@ -235,8 +300,28 @@ async function poshCancel() {
 const poshWish = () => { try { return JSON.parse(localStorage['poshMake:' + POSH.id] || 'null'); } catch (e) { return null; } };
 function poshMakeNow() {
   const m = POSH.t?.messages || [], last = m.at(-1), c = last?.cards || [];
-  if (POSH.busy || !poshWish() || m.length !== 2 || last.role !== 'assistant' || c.length !== 1 || c[0].status !== 'proposed') return;
+  if (POSH.busy || !poshWish() || m.length !== 2 || last.role !== 'assistant') return;
+  if (poshWish().n > 1 && poshOpenCards(last).length > 1) return $('#poshLog').querySelector('[data-create-all]')?.click();
+  if (c.length !== 1 || c[0].status !== 'proposed') return;
   $('#poshLog').querySelector(`[data-create="${c[0].id}"]:not(:disabled)`)?.click();
+}
+
+/* the proposals of one answer that can be made right now (a missing shot keeps a proposal open) */
+const poshOpenCards = m => (m?.cards || []).filter(c => c.type === 'post' && c.status === 'proposed' && !(c.coverage || []).some(s => !s.ready));
+/* several proposals in one answer: one button for all of them, then how far they are */
+function poshBatch(m, old) {
+  const all = (m.cards || []).filter(c => c.type === 'post'), open = old ? [] : poshOpenCards(m), made = all.map(c => c.item).filter(Boolean);
+  if (all.length < 2) return '';
+  const ready = made.filter(i => i.status === 'ready').length, bad = made.filter(i => i.status === 'error').length;
+  return (open.length > 1 ? `<button class="btn primary posh-go" data-create-all type="button">Make all ${open.length}</button>` : '')
+    + (made.length > 1 ? `<p class="pc-auto posh-count" role="status">${ready} of ${made.length} ready${bad ? ` · ${bad} failed` : ''}${made.some(i => BUSY.includes(i.status)) ? ' · you can leave, they keep going' : ''}</p>` : '');
+}
+async function poshCreateAll(btn) {
+  const wish = poshWish() || {}, cards = poshOpenCards([...POSH.t.messages].reverse().find(m => (m.cards || []).length)).map(c => c.id), label = btn.textContent;
+  $$('#poshLog [data-create]').concat(btn).forEach(b => b.disabled = true); btn.textContent = 'Starting…'; haptic('medium');
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/create-all`, {cards, ...(wish.fx ? {effect: wish.fx} : {}), ...('snd' in wish ? {sound: wish.snd} : {})}); localStorage.removeItem('poshMake:' + POSH.id); pim('done'); loadItems(); }
+  catch (e) { toast(e.message); btn.textContent = label; }
+  poshRender(); poshSchedule();
 }
 
 /* one tap: Cue picks the clips and the sound. He swaps the sound on the finished reel */
@@ -379,13 +464,14 @@ function poshRender(scroll) {
     poshHome();
   } else {
     log.innerHTML = msgs.map(m => m.role === 'user'
-      ? `<div class="pm-me">${esc(m.text.replace(/\n\((Make it a (reel|carousel)|Create it now)\.\)/g, '')).replace(/\n/g, '<br>')}</div>`
-      : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${cueAvatar(cueMessageState(m))}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}</div></div>`).join('')
+      ? `<div class="pm-me">${esc(m.text.replace(/\n\((Make it a (reel|carousel)|Make \d different posts(, all (reels|carousels))?|Create it now)\.\)/g, '')).replace(/\n/g, '<br>')}</div>`
+      : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${cueAvatar(cueMessageState(m))}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}${poshBatch(m, m !== lastPosh)}</div></div>`).join('')
       + (POSH.busy || POSH.t?.reference_processing ? `<div class="pm-posh"><span class="pm-av">${cueAvatar('scan')}</span><div>${POSH.t?.reference_processing ? '<p>Analyzing the Instagram post…</p>' : ''}<p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
       + (!POSH.busy && POSH.t?.pending && !POSH.t?.reference_processing ? `<div class="pm-err"><p class="cue-error-line">${cueAvatar('error')}<span>${esc(POSH.err || 'Cue did not answer this one.')}</span></p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
       + (POSH.t?.usage?.estimated_model_usd ? `<p class="pm-cost">This conversation ≈ $${POSH.t.usage.estimated_model_usd.toFixed(2)} in AI</p>` : '');
   }
   log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshCreate(b.dataset.create, b));
+  log.querySelectorAll('[data-create-all]').forEach(b => b.onclick = () => poshCreateAll(b));
   log.querySelectorAll('[data-project-save]').forEach(b => b.onclick = () => poshSaveProject(b));
   log.querySelectorAll('[data-knowledge]').forEach(b => b.onclick = () => tab('knowledge'));
   log.querySelectorAll('[data-shot-card]').forEach(b => b.onclick = () => poshShotPicker(b.dataset.shotCard, Number(b.dataset.shotIndex)));
@@ -400,25 +486,6 @@ function poshRender(scroll) {
   log.querySelector('[data-cancel]')?.addEventListener('click', poshCancel);
   poshComposer();
   if (scroll || msgs.length) requestAnimationFrame(() => scrollTo({top: document.body.scrollHeight, behavior: scroll ? 'smooth' : 'auto'}));
-}
-
-async function poshHistory() {
-  const sh = $('#poshSheet');
-  sh.innerHTML = `<header class="sheet-top"><button class="back" aria-label="Back" data-close>←</button><h2>Conversations</h2></header><div class="sheet-body"><p class="hint">Loading…</p></div>`;
-  sh.classList.remove('hidden');
-  sh.querySelector('[data-close]').onclick = () => sh.classList.add('hidden');
-  let list = [];
-  try { list = await api('/api/posh/threads'); } catch (e) { sh.querySelector('.sheet-body').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-  const body = sh.querySelector('.sheet-body');
-  body.innerHTML = list.length ? `<div class="posh-threads">${list.map(x => `<div class="pt-row${x.id === POSH.id ? ' cur' : ''}"><button data-open-thread="${esc(x.id)}" type="button"><b>${esc(x.title)}</b><small>${fmtTime(x.updated)} · ${x.message_count} messages</small></button><button class="pt-del" data-del="${esc(x.id)}" type="button" aria-label="Delete conversation">Delete</button></div>`).join('')}</div>
-    <p class="hint">Deleting a conversation removes the chat only. Posts you made from it stay in Studio.</p>` : '<p class="hint">No conversations yet.</p>';
-  body.querySelectorAll('[data-open-thread]').forEach(b => b.onclick = () => { sh.classList.add('hidden'); poshOpen(b.dataset.openThread); });
-  body.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
-    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Sure?'; b.classList.add('sure'); return; }
-    try { await api('/api/posh/threads/' + b.dataset.del, {method: 'DELETE'}); } catch (e) { return toast(e.message); }
-    if (b.dataset.del === POSH.id) { POSH.id = null; POSH.t = null; localStorage.removeItem('poshThread'); poshRender(); }
-    b.closest('.pt-row').remove(); toast('Conversation deleted'); poshChats();
-  });
 }
 
 /* boot() in app.js loads /api/status first; start Cue as soon as it is known */

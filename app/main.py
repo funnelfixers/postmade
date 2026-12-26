@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends
+from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -614,7 +614,7 @@ def legacy_music_export(iid: str, version: int):
 
 
 def _item_view(it):
-    it = dict(it); it.pop('pending', None); o = it.get('outputs') or {}
+    it = dict(it); it.pop('pending', None); it.pop('picked', None); o = it.get('outputs') or {}
     it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'ai_voice': bool(o.get('ai_voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
     if it.get('kind') == 'reel' and o.get('video'):
@@ -1154,6 +1154,11 @@ async def edit_slides(iid: str, req: Request):
         if adj: sl['adj'] = adj
         if _share(s.get('x')) is not None: sl['x'] = _share(s['x'])   # where the text (Tekstpost: the card) sits across, its centre
         if s.get('size'): sl['size'] = s['size']
+        try:   # Tekstpost: size of the card (1 = 71% of the width)
+            if s.get('cs') is not None:
+                from .engine import textpost
+                sl['cs'] = round(textpost.card_scale(s['cs']), 3)
+        except (TypeError, ValueError): pass
         if s.get('role') in render.ROLES: sl['role'] = s['role']
         if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
         if _layers(s): sl['layers'] = _layers(s)
@@ -1421,8 +1426,21 @@ def _posh_view(t):
             'usage': studio.costs('posh:' + t['id'])}
 
 @app.get('/api/posh/threads')
-def posh_threads():
-    _posh_on(); return JSONResponse(posh.list_threads()[:50], headers=NO_STORE)
+def posh_threads(q: str = ''):
+    """The menu's chats, each named after its post. {q}: words from the name or the conversation."""
+    _posh_on()
+    def thumb(it):
+        o = (it or {}).get('outputs') or {}
+        return f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else media_url((o.get('slides') or [None])[0])
+    return JSONResponse([{**c, 'item': None, 'thumb': thumb(c['item']), 'kind': (c['item'] or {}).get('kind'), 'busy': (c['item'] or {}).get('status') in ('queued', 'working', 'rendering')}
+                         for c in chats.listing(q[:200])], headers=NO_STORE)
+
+@app.put('/api/posh/threads/{tid}')
+async def posh_change(tid: str, req: Request):
+    _posh_on(); _posh_thread(tid)
+    try: chats.change(tid, await req.json())
+    except ValueError as e: raise HTTPException(422, str(e))
+    return {'ok': True}
 
 @app.post('/api/posh/threads', status_code=201)
 async def posh_new(req: Request):
@@ -1437,7 +1455,7 @@ def posh_get(tid: str):
 
 @app.delete('/api/posh/threads/{tid}')
 def posh_delete(tid: str):
-    _posh_on(); _posh_thread(tid); posh.delete_thread(tid); return {'ok': True}
+    _posh_on(); _posh_thread(tid); posh.delete_thread(tid); chats.forget(tid); return {'ok': True}
 
 def _posh_answer(tid):
     studio.local.item = 'posh:' + tid   # per-conversation model spend, shown in the chat
@@ -1480,7 +1498,7 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
         finally:
             studio.local.item = None
         try:
-            posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'), new_item=r.get('item'))
+            posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'), new_items=[r['item']] if r.get('item') else None)
             if r.get('item'): jobs.enqueue('create', r['item']['id'])
         except (ValueError, KeyError):
             # The thread was deleted or the turn no longer belongs to it.
@@ -1508,9 +1526,9 @@ async def posh_turn(tid: str, req: Request):
         t = _posh_thread(tid)
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
         if not done:
-            if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make it a|Create it now)', user['text'])[0][:60])
+            if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make (?:it a|\d)|Create it now)', user['text'])[0][:60])
             r = posh_remake.answer(t['messages'])
-            item = None
+            made = []
             if r is None or r.get('reference_url'):
                 target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid))
                 if target and target.get('url'):
@@ -1526,12 +1544,11 @@ async def posh_turn(tid: str, req: Request):
                 else:
                     try: r = await asyncio.to_thread(_posh_answer, tid)
                     except ai.AIError as e: raise HTTPException(502, str(e))
-            elif r.get('url'):
-                card, item = posh_remake.draft(tid, r['url'], r.get('request') or '')
-                r['cards'] = [card]
-            posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_item=item)
-            if item:
-                jobs.enqueue('create', item['id'])
+            elif r.get('urls'):   # one remake per link, all started together
+                drafts = [posh_remake.draft(tid, u, r.get('request') or '') for u in r['urls']]
+                r['cards'], made = [c for c, _ in drafts], [i for _, i in drafts]
+            posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_items=made)
+            for item in made: jobs.enqueue('create', item['id'])
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
 @app.post('/api/posh/threads/{tid}/turns/{turn_id}/cancel')
@@ -1609,51 +1626,77 @@ async def posh_attach_shot(tid: str, cid: str, req: Request):
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
 
+async def _posh_choices(req):
+    try: b = await req.json()
+    except ValueError: b = {}
+    return b if isinstance(b, dict) else {}
+
 @app.post('/api/posh/threads/{tid}/cards/{cid}/create')
 async def posh_create(tid: str, cid: str, req: Request):
     """He tapped Make it: one normal post through the usual create job. Tapping twice makes it once.
     {effect?}: the style he chose at the start. {sound?}: his own pick, or null for no music. Without it Cue picks a fitting sound itself while making the reel."""
-    _posh_on(); t = _posh_thread(tid)
-    try: b = await req.json()
-    except ValueError: b = {}
-    if not isinstance(b, dict): b = {}
+    _posh_on(); _posh_thread(tid)
+    return await _posh_make(tid, [cid], await _posh_choices(req))
+
+@app.post('/api/posh/threads/{tid}/create-all')
+async def posh_create_all(tid: str, req: Request):
+    """He tapped Make all: {cards: [ids], effect?, sound?}. Every proposal that can be made now is made; one that still needs a shot from him stays open."""
+    _posh_on(); _posh_thread(tid); b = await _posh_choices(req)
+    ids = b.get('cards')
+    if not isinstance(ids, list) or not 0 < len(ids) <= posh_ai.MAX_CARDS or any(not isinstance(i, str) for i in ids): raise HTTPException(422, 'Choose the proposals to make')
+    return await _posh_make(tid, list(dict.fromkeys(ids)), b, some=True)
+
+async def _posh_make(tid, ids, b, some=False):
+    """some: fine when only a part of the proposals can be made; an error only when none can."""
     async with _posh_locks.setdefault('create:' + tid, asyncio.Lock()):
-        try: card = posh.find_card(tid, cid)
-        except KeyError: raise HTTPException(404, 'Proposal not found')
-        if card.get('type') != 'post': raise HTTPException(400, 'This proposal does not make a post')
-        if card.get('item_id'): return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
-        p = card['payload']; fmt = p['format']
-        if card.get('knowledge_token') is not None and card['knowledge_token'] != knowledge.fingerprint():
-            raise HTTPException(409, 'Your content notes changed. Ask Cue for a fresh proposal.')
-        coverage = posh_ai.coverage(card)
-        if any(not s['ready'] for s in coverage):
-            raise HTTPException(409, 'Attach a ready video for each required shot first.')
-        clip_ids = list(dict.fromkeys([s['clip_id'] for s in coverage] + (p.get('footage_ids') or [])))
-        try: selected = footage.validate(clip_ids or None, lambda c: db.get('library', c)) if fmt == 'reel' else []
-        except ValueError: raise HTTPException(409, 'One of the proposed clips is no longer available. Ask Cue for other clips.')
-        source_turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
-        said = []
-        for m in posh.content_messages(tid):
-            if m['role'] == 'user': said.append(posh_ai.CREATE_NOW.sub('', m['text']))
-            if m['turn_id'] == source_turn and m['role'] == 'assistant': break
-        snd = sounds.chosen(b.get('sound')) if fmt == 'reel' else None
-        auto = fmt == 'reel' and 'sound' not in b and p.get('music') is not False
-        ride = (p.get('trend') or {}).get('sound')
-        fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
-        if not ((fmt == 'reel' and (cinematic or fx == 'silhouette')) or (fmt == 'carousel' and fx == 'textpost')): fx, cinematic = None, False   # a style only fits its own format
-        iid = db.new_id()
-        db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
-                              'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
-                                          'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
-                                          **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
-                                          **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
-                                          **({'locked_text': p['locked_text']} if p.get('locked_text') else {}),
-                                          **({'sound_auto': True, **({'trend_sound': ride} if ride else {})} if auto else {}),
-                                          **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
-        posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
-        jobs.enqueue('create', iid)
-        memory.suggest_later('\n'.join(said[-8:]))
+        t = _posh_thread(tid); said, failed, done = [], None, 0
+        for cid in ids:
+            try: said = _posh_make_card(t, cid, b) or said; done += 1
+            except HTTPException as e:
+                if not some: raise
+                failed = failed or e
+        if failed and not done: raise failed
+        if said: memory.suggest_later('\n'.join(said[-8:]))   # once, also for five posts from one story
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+
+def _posh_make_card(t, cid, b):
+    """Queue the post of one card. Returns what he told in the chat for it, or None when it was made before."""
+    tid = t['id']
+    try: card = posh.find_card(tid, cid)
+    except KeyError: raise HTTPException(404, 'Proposal not found')
+    if card.get('type') != 'post': raise HTTPException(400, 'This proposal does not make a post')
+    if card.get('item_id'): return None
+    p = card['payload']; fmt = p['format']
+    if card.get('knowledge_token') is not None and card['knowledge_token'] != knowledge.fingerprint():
+        raise HTTPException(409, 'Your content notes changed. Ask Cue for a fresh proposal.')
+    coverage = posh_ai.coverage(card)
+    if any(not s['ready'] for s in coverage):
+        raise HTTPException(409, 'Attach a ready video for each required shot first.')
+    clip_ids = list(dict.fromkeys([s['clip_id'] for s in coverage] + (p.get('footage_ids') or [])))
+    try: selected = footage.validate(clip_ids or None, lambda c: db.get('library', c)) if fmt == 'reel' else []
+    except ValueError: raise HTTPException(409, 'One of the proposed clips is no longer available. Ask Cue for other clips.')
+    source_turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
+    said = []
+    for m in posh.content_messages(tid):
+        if m['role'] == 'user': said.append(posh_ai.CREATE_NOW.sub('', m['text']))
+        if m['turn_id'] == source_turn and m['role'] == 'assistant': break
+    snd = sounds.chosen(b.get('sound')) if fmt == 'reel' else None
+    auto = fmt == 'reel' and 'sound' not in b and p.get('music') is not False
+    ride = (p.get('trend') or {}).get('sound')
+    fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
+    if not ((fmt == 'reel' and (cinematic or fx == 'silhouette')) or (fmt == 'carousel' and fx == 'textpost')): fx, cinematic = None, False   # a style only fits its own format
+    iid = db.new_id()
+    db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
+                          'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
+                                      'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
+                                      **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
+                                      **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
+                                      **({'locked_text': p['locked_text']} if p.get('locked_text') else {}),
+                                      **({'sound_auto': True, **({'trend_sound': ride} if ride else {})} if auto else {}),
+                                      **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
+    posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
+    jobs.enqueue('create', iid)
+    return said
 
 # ---------- daily editorial routine ----------
 @app.get('/api/daily')

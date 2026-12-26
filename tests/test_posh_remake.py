@@ -122,10 +122,14 @@ class Remake(unittest.TestCase):
             for i, text in enumerate(['Wat vind je van ' + REEL, 'Maak deze niet na ' + REEL,
                                   'Hoe maak ik deze na? ' + REEL, 'Maak deze na https://fakeinstagram.com/reel/foo',
                                   'Maak deze na https://instagram.com/reels/audio/123/',
-                                  'Maak deze na https://instagram.com/creator/', f'Maak deze na {REEL} {SHARE}',
+                                  'Maak deze na https://instagram.com/creator/', f'Wat vind je van {REEL} {SHARE}',
                                   'Maak deze na https://example.com/?url=' + REEL]):
                 self.assertFalse(self.send(text, str(i))['cards'])
         self.queue.assert_not_called()
+
+    def test_two_links_make_two_reels(self):
+        self.assertEqual(len(self.send(f'Maak deze na {REEL} https://www.instagram.com/reel/Other1/')['cards']), 2)
+        self.assertEqual(self.queue.call_count, 2)
 
     def test_no_stale_link_or_model_supplied_url(self):
         with patch.object(main.posh_reference, 'analyze', return_value={'summary':'A visual example'}), patch.object(main.posh_ai, 'reply', return_value={'text':'Analysis only','cards':[]}):
@@ -142,7 +146,8 @@ class Remake(unittest.TestCase):
                                ('Maak deze na ' + SHARE + '?igsh=zz', SHARE),
                                ('https://instagram.com/user.name/reel/ABC/ maak deze na',
                                 'https://www.instagram.com/user.name/reel/ABC/')]:
-            self.assertEqual(posh_remake.answer([{'text': text}])['reference_url' if expected == SHARE else 'url'], expected)
+            r = posh_remake.answer([{'text': text}])
+            self.assertEqual(r['reference_url'] if expected == SHARE else r['urls'], expected if expected == SHARE else [expected])
 
     @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
     def test_video_only_reference_is_analyzed_once(self):

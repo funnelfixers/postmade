@@ -1,9 +1,43 @@
-"""Background worker: one job at a time (rendering is CPU heavy)."""
-import copy, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy
+"""Background workers. Several posts are made at the same time: the slow part is waiting for the AI, which costs the server
+nothing. Rendering takes turns (see RENDER): one render already peaks at 6.6 of the server's 8 GB (measured 2026-12-19)."""
+import contextlib, copy, heapq, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
+from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext
+from contextlib import nullcontext
 from .engine import render
 
-Q = queue.Queue()
+Q = queue.Queue()    # new posts
+EQ = queue.Queue()   # changes to a finished post: these never wait behind a batch of new ones
+MAKERS = 5           # posts being written at the same time
+EDITORS = 2
+
+class Turns:
+    """One heavy render at a time. Who waits goes in order of priority (0 first), then first come, first served."""
+    def __init__(self): self.cond, self.waiting, self.busy, self.n = threading.Condition(), [], False, 0
+
+    @contextlib.contextmanager
+    def __call__(self, priority, waits=None):
+        """waits: called once when it is not this one's turn yet."""
+        with self.cond:
+            self.n += 1; me = (priority, self.n); heapq.heappush(self.waiting, me)
+            wait = self.busy or self.waiting[0] != me
+        if wait and waits: waits()
+        with self.cond:
+            self.cond.wait_for(lambda: not self.busy and self.waiting[0] == me)
+            heapq.heappop(self.waiting); self.busy = True
+        try: yield
+        finally:
+            with self.cond: self.busy = False; self.cond.notify_all()
+
+RENDER = Turns()               # 0 = his change to a finished post, 1 = finishing a new post, 2 = footage rendered ahead
+_PICKING = threading.Lock()    # see create: choosing clips from the whole library
+_sound_lock = threading.Lock()
+_sound_of = {}                 # post being made -> the sound Cue picked for it
+
+def _claim_sound(item_id, sid):
+    """False when another post being made right now already has this sound."""
+    with _sound_lock:
+        if any(s == sid for i, s in _sound_of.items() if i != item_id): return False
+        _sound_of[item_id] = sid; return True
 USABLE = ('analysing', 'ready')   # a clip can be used once its file is converted; the AI description may still be coming
 # house look: small text like the reference feed (~2% of the frame height); 'large' is for a cover headline
 SIZES = {'reel': {'small': 36, 'medium': 42, 'large': 64, 'xl': 88, 'xxl': 116}, 'carousel': {'small': 30, 'medium': 34, 'large': 52, 'xl': 72, 'xxl': 96}}
@@ -81,7 +115,7 @@ def auto_fit(c, W=1080, H=1920):
 def enqueue(kind, id, **kw):
     if kind != 'ingest':
         db.update('items', id, status='queued', error=None, pending={'kind':kind, 'args':kw})
-    (IQ if kind == 'ingest' else Q).put((kind, id, kw))
+    (IQ if kind == 'ingest' else Q if kind == 'create' else EQ).put((kind, id, kw))
 
 # ---------- library ----------
 def ingest(lib_id, **_):
@@ -527,7 +561,7 @@ def create(item_id, **_):
             from . import knowledge
             if req['knowledge_token'] != knowledge.fingerprint():
                 raise ValueError('Content notes changed. Ask Posh for a fresh proposal.')
-        db.update('items', item_id, status='working', prog=None)   # a new making-of: no clips from an earlier run
+        db.update('items', item_id, status='working', prog=None, picked=None)   # a new making-of: no clips from an earlier run
         if not req.get('session') and not it.get('memo') and req.get('text'):   # lasting facts from his idea become suggestions in Merk > Geheugen (once per item)
             db.update('items', item_id, memo=True); memory.suggest_later(req.get('text'), item_id)
         b = brand()
@@ -562,7 +596,7 @@ def create(item_id, **_):
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and req.get('posh') and rk != 'reel':
             raise instagram.IGError('No reel video found. Send a public Instagram reel link.')
-        if exact and ref and not ref.get('visual_only') and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
+        if exact and ref and not ref.get('visual_only') and ((ref.get('analysis') or {}).get('v', 1) < 3 or 0 < (ref['analysis'].get('text_local') or 0) < screentext.VERSION):   # analysed before text size/position (v2) or per-row sizes (v3) were measured
             try: log(item_id, 'Measuring reference text'); ref = refs.reanalyse(ref.get('url') or req['urls'][0])
             except Exception: traceback.print_exc()
         if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
@@ -586,7 +620,7 @@ def create(item_id, **_):
         if req.get('sound_auto') and not req.get('sound') and kind == 'reel' and not ref:
             try:
                 log(item_id, 'Picking a sound that fits')
-                pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), log=lambda m: print(m, flush=True))
+                pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), claim=lambda sid: _claim_sound(item_id, sid), log=lambda m: print(m, flush=True))
                 if pick:
                     req = {**req, 'sound': pick}; db.update('items', item_id, request=req, sound=pick)
                     log(item_id, f'Sound: {pick.get("song") or "original audio"}')
@@ -600,54 +634,62 @@ def create(item_id, **_):
                 else: log(item_id, 'Sound not found: reel has no music timing (choose the sound in Instagram)')
             except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
         log(item_id, f'Creating plan ({kind})')
-        p = planner.plan(b, kind, plan_text, ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
-        locked = req.get('locked_text')
-        if locked and kind == 'reel' and len(p.get('blocks') or []) != len(locked):
-            p = planner.plan(b, kind, plan_text + f'\nReturn exactly {len(locked)} text blocks in the approved order.', ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, footage_ids=req.get('footage_ids'), reel_options=req.get('reel_style'))
-        wanted_slides = req.get('carousel_slide_count') if kind == 'carousel' else None
-        if wanted_slides and len(p.get('slides') or []) != wanted_slides:
-            log(item_id, f'Correcting carousel slide count to {wanted_slides}')
-            p = planner.plan(b, kind, plan_text + f'\nReturn exactly {wanted_slides} slides, in the approved outline order.', ref, exact=exact, post=post, footage_ids=req.get('footage_ids'))
-            if len(p.get('slides') or []) != wanted_slides:
-                raise ai.AIError(f'Carousel plan did not contain all {wanted_slides} approved slides. Please retry.')
-        if narr: narration.fit_plan(p, narr, cinematic)
-        if narr and narr['voice'] == ownvoice.VOICE: ownvoice.snap(p, narr)
-        if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
-        if req.get('sound'):
-            nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
-            p['sound'] = nm + (f' · {ar}' if ar else '')
-        if post: p['slides'] = (p.get('slides') or [])[:1]
-        if not selected: _prog(item_id, p)
-        if exact and ref and kind == 'reel':
-            try: _ref_blocks(p, ref)
-            except Exception: traceback.print_exc()
-        if exact and kind == 'reel' and any('…' == str(l).strip() for b_ in p.get('blocks') or [] for l in b_.get('lines') or []): raise ai.AIError(planner.TEXT_UNREADABLE)
-        if exact and ref: _ref_text_form(p, kind, ref)
-        if exact and ref and kind == 'reel':
-            try: _ref_timing(p, ref)
-            except Exception: traceback.print_exc()
-        elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
-            try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
-            except Exception: traceback.print_exc()
-        elif kind == 'reel' and snd and not narr:
-            if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])   # never longer than the sound
-            try: _beat_timing(p, snd); log(item_id, f'Cuts aligned to the beat ({sinfo.get("bpm") or "?"} BPM)')
-            except Exception: traceback.print_exc()
-        if kind == 'reel':
-            if selected:
-                footage.constrain(p, selected, _start_for)
-                p['start_v'] = START_V
-                log(item_id, f'Using {len(selected)} manually selected videos')
-                _prog(item_id, p)
-            else:
-                try: _whole_plan(p, ref, exact)
+        # Posts that choose from the whole library do so one after the other: each sees what the one before it took, so five posts
+        # made together do not all open on the same clip. A post with its own clips does not wait.
+        if not selected and _PICKING.locked(): log(item_id, 'Waiting for your other post to pick its clips')
+        with nullcontext() if selected else _PICKING:
+            p = planner.plan(b, kind, plan_text, ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
+            locked = req.get('locked_text')
+            if locked and kind == 'reel' and len(p.get('blocks') or []) != len(locked):
+                p = planner.plan(b, kind, plan_text + f'\nReturn exactly {len(locked)} text blocks in the approved order.', ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, footage_ids=req.get('footage_ids'), reel_options=req.get('reel_style'))
+            wanted_slides = req.get('carousel_slide_count') if kind == 'carousel' else None
+            if wanted_slides and len(p.get('slides') or []) != wanted_slides:
+                log(item_id, f'Correcting carousel slide count to {wanted_slides}')
+                p = planner.plan(b, kind, plan_text + f'\nReturn exactly {wanted_slides} slides, in the approved outline order.', ref, exact=exact, post=post, footage_ids=req.get('footage_ids'))
+                if len(p.get('slides') or []) != wanted_slides:
+                    raise ai.AIError(f'Carousel plan did not contain all {wanted_slides} approved slides. Please retry.')
+            if narr: narration.fit_plan(p, narr, cinematic)
+            if narr and narr['voice'] == ownvoice.VOICE: ownvoice.snap(p, narr)
+            if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
+            if req.get('sound'):
+                nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
+                p['sound'] = nm + (f' · {ar}' if ar else '')
+            if post: p['slides'] = (p.get('slides') or [])[:1]
+            if not selected: _prog(item_id, p)
+            if exact and ref and kind == 'reel':
+                try: _ref_blocks(p, ref)
                 except Exception: traceback.print_exc()
-                try: _fresh_clips(p)
+            if exact and kind == 'reel' and any('…' == str(l).strip() for b_ in p.get('blocks') or [] for l in b_.get('lines') or []): raise ai.AIError(planner.TEXT_UNREADABLE)
+            if exact and ref: _ref_text_form(p, kind, ref)
+            if exact and ref and kind == 'reel':
+                try: _ref_timing(p, ref)
                 except Exception: traceback.print_exc()
-                if not exact:
-                    try: _rotate_reel_clips(p)
+            elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
+                try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
+                except Exception: traceback.print_exc()
+            elif kind == 'reel' and snd and not narr:
+                if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])   # never longer than the sound
+                try: _beat_timing(p, snd); log(item_id, f'Cuts aligned to the beat ({sinfo.get("bpm") or "?"} BPM)')
+                except Exception: traceback.print_exc()
+            if kind == 'reel':
+                if selected:
+                    footage.constrain(p, selected, _start_for)
+                    p['start_v'] = START_V
+                    log(item_id, f'Using {len(selected)} manually selected videos')
+                    _prog(item_id, p)
+                else:
+                    try: _whole_plan(p, ref, exact)
                     except Exception: traceback.print_exc()
-            if req.get('effect') == 'silhouette': _pick_matte(item_id, p, req.get('footage_ids'))
+                    try: _fresh_clips(p)
+                    except Exception: traceback.print_exc()
+                    if not exact:
+                        try: _rotate_reel_clips(p)
+                        except Exception: traceback.print_exc()
+            db.update('items', item_id, picked={'shots': [{k: s.get(k) for k in ('clip_id', 't0', 'start')} for s in p.get('shots') or []],
+                                               'slides': [{'clip_id': s.get('clip_id'), 'grid': [{'clip_id': g.get('clip_id')} for g in s.get('grid') or [] if isinstance(g, dict)]} for s in p.get('slides') or []]})
+        if kind == 'reel':
+            if req.get('effect') == 'silhouette':
+                with RENDER(1): _pick_matte(item_id, p, req.get('footage_ids'))   # the person cut-out runs one at a time
             if not exact: reel_style.apply(p, req.get('reel_style'))
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
@@ -809,6 +851,7 @@ def keep_places(old, p):
                 if n.get('y') is None: n['y'] = o.get('y')
                 for k in ('tt', 'w'):   # a collage text dragged off its tile
                     if k in o: n.setdefault(k, o[k])
+            if o.get('cs') is not None: n.setdefault('cs', o['cs'])   # Tekstpost: size of the card
             if o.get('layers') and 'layers' not in n: n['layers'] = o['layers']
             if o.get('role') and 'role' not in n: n['role'] = o['role']   # heading or body, picked in the editor
     return p
@@ -900,7 +943,7 @@ def engine_plan(it):
     if p.get('template') == 'textpost':   # one photo with his words, profile picture and @handle
         s = (p.get('slides') or [{}])[0]; c = _clip(s.get('clip_id'))
         if not c: raise RuntimeError('The background photo is no longer in your library')
-        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y', 'adj') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
+        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y', 'cs', 'adj') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
         out = {'template': 'textpost', 'slides': [sl], **{k: p.get(k) for k in ('name', 'handle', 'avatar')}}
         prof = instagram.own_profile(brand().get('ig_handle') or '')   # his Instagram name from Merk wins, also for posts made before he filled it in (cached)
         if prof.get('handle'): out.update(handle='@' + prof['handle'], name=prof.get('name') or out.get('name'), avatar=prof.get('avatar') or out.get('avatar'))
@@ -945,8 +988,9 @@ def ensure_base(item_id, ep):
 
 def _base_quiet(item_id, ep):
     try:
-        f = threading.Thread(target=render.warm_faces, args=(ep,), daemon=True); f.start()
-        ensure_base(item_id, ep); f.join()
+        with RENDER(2):
+            f = threading.Thread(target=render.warm_faces, args=(ep,), daemon=True); f.start()
+            ensure_base(item_id, ep); f.join()
     except Exception: traceback.print_exc()   # do_render tries again and reports the error
 
 def _beat_backfill(item_id, it):
@@ -1123,7 +1167,14 @@ def checked_base(it, ep, version, relook):
     return ep, base, check
 
 
-def do_render(item_id, relook=False, beat_prefix=None, **_):
+def do_render(item_id, **kw):
+    """One render at a time. A change to a finished post goes before the new posts that are waiting."""
+    first = not (db.get('items', item_id) or {}).get('version')
+    with RENDER(1 if first else 0, waits=lambda: log(item_id, 'Waiting for your other post to finish rendering')):
+        _do_render(item_id, **kw)
+
+
+def _do_render(item_id, relook=False, beat_prefix=None, **_):
     """relook: only bring the post into the current house look; its plan (clips, cuts, texts) stays exactly as it is."""
     it = db.get('items', item_id)
     try:
@@ -1346,7 +1397,6 @@ def resound(item_id, **_):
 HANDLERS = {'ingest': ingest, 'create': create, 'render': do_render, 'revise': do_revise, 'resound': resound}
 
 def worker(q=Q):
-    from contextlib import nullcontext
     while True:
         kind, id, kw = q.get()
         lock = storage.item_lock(id) if kind != 'ingest' else nullcontext()
@@ -1370,6 +1420,7 @@ def worker(q=Q):
                 db.update('items', id, status='error', error='Processing interrupted. Try again.')
         finally:
             studio.local.item = None
+            _sound_of.pop(id, None)
             q.task_done()
 
 def start():
@@ -1400,7 +1451,7 @@ def start():
                     enqueue('render', it['id'], beat_prefix=prefix)
                     print('Queued legacy cut repair ' + it['id'], flush=True)
         except Exception: traceback.print_exc()
-    threading.Thread(target=worker, daemon=True).start()
+    for q in [Q] * MAKERS + [EQ] * EDITORS: threading.Thread(target=worker, args=(q,), daemon=True).start()
     threading.Thread(target=worker, args=(IQ,), daemon=True).start()
     threading.Thread(target=grade_backlog, daemon=True).start()
     maintenance.start()
