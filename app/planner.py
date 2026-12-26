@@ -100,13 +100,18 @@ def _duplicate(c, kept):
         if oh is not None and bin(h ^ oh).count('1') <= (6 if c.get('kind') == 'photo' else 12): return True
     return False
 
+def used_plan(it):
+    """The clips of a post: its plan, or what it has picked so far while it is still being written."""
+    return it.get('picked') if it.get('status') == 'working' and it.get('picked') else it.get('plan')
+
 def recent_use(n=8):
     """How often each clip appears in his last n made posts, so new posts do not all open on the same footage."""
     cnt = {}
-    made = [i for i in db.all('items') if i.get('plan') and i.get('kind') in ('reel', 'carousel')][:n]
+    made = [i for i in db.all('items') if used_plan(i) and i.get('kind') in ('reel', 'carousel')][:n]
     for it in made:
-        ids = {x.get('clip_id') for x in (it['plan'].get('shots') or []) + (it['plan'].get('slides') or [])}
-        ids |= {g.get('clip_id') for x in it['plan'].get('slides') or [] for g in (x.get('grid') or [])}
+        plan = used_plan(it)
+        ids = {x.get('clip_id') for x in (plan.get('shots') or []) + (plan.get('slides') or [])}
+        ids |= {g.get('clip_id') for x in plan.get('slides') or [] for g in (x.get('grid') or [])}
         for i in ids - {None}: cnt[i] = cnt.get(i, 0) + 1
     return cnt
 
@@ -119,9 +124,9 @@ def reel_history(items, aliases=None):
                                      'recent_openings': 0, 'last_reel_rank': 999999, 'recent_starts': []})
     reel_rank = 0
     for it in items:
-        if it.get('status') not in ('ready', 'rendering') or not it.get('plan'): continue
+        plan = used_plan(it)
+        if not plan or it.get('status') not in ('ready', 'rendering') and plan is not it.get('picked'): continue
         if it.get('kind') not in ('reel', 'carousel'): continue
-        plan = it['plan']
         shots = sorted(plan.get('shots') or [], key=lambda s: float(s.get('t0') or 0))
         slides = plan.get('slides') or []
         ids = {x.get('clip_id') for x in shots + slides}
@@ -231,12 +236,12 @@ def analyze_reference(ref, folder):
             except ai.AIBlocked: res = {'summary': '', 'hook': '', 'text_blocks': [], 'shots': []}
             try: read = screentext.read(v, res.get('text_blocks'))
             except Exception as e: print(f'on-screen text not read: {type(e).__name__}: {str(e)[:200]}', flush=True); read = []
-            if read: res['text_blocks'] = read; res['text_local'] = True
+            if read: res['text_blocks'] = read; res['text_local'] = screentext.VERSION
             else:
                 for x in res.get('text_blocks') or []:
                     if isinstance(x, dict): x.pop('lines', None)
                 res['text_withheld'] = True
-            print(f'on-screen text read from the picture: {len(read)} blocks', flush=True)
+            print(f'on-screen text read from the picture: {len(read)} blocks: ' + ' | '.join(' / '.join(b['lines']) for b in read), flush=True)
         res['duration'] = round(d, 3); res['cuts'] = cuts; res['cuts_v'] = media.CUTS_V; res['fps'] = round(media.video_fps(v), 3)
     else:
         parts = [f'{"Single image post" if ref["kind"] == "photo" else "Carousel"} with {len(ref["slides"])} slides. Original caption: {ref.get("caption", "")[:600]}']

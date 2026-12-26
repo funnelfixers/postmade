@@ -92,6 +92,14 @@ class Reading(unittest.TestCase):
         self.assertEqual([b['lines'] for b in out], [['IF YOU'], ['IF YOU', "DON'T FAIL"]])
         self.assertEqual((out[0]['t0'], out[0]['t1'], out[1]['t0']), (0, .4, .4))
 
+    def test_a_rough_guess_of_the_place_never_costs_words(self):
+        rs = [row('My own words', .25), row('here', .3), row('AL', .56, .52, .03)]
+        rs[2].update(x0=.49, x1=.53)
+        frames = [(i / 5, rs) for i in range(5)]
+        for form in (None, [], [{'t0': 0, 't1': 1, 'y': .7, 'rows': 2}], [{'t0': 5, 't1': 6, 'y': .25, 'rows': 2}]):
+            self.assertEqual(screentext.blocks(frames, form)[0]['lines'], ['My own words', 'here'])
+        self.assertEqual(screentext.blocks(frames, [{'t0': 0, 't1': 1, 'y': .55, 'rows': 1}])[0]['lines'], ['My own words', 'here', 'AL'])
+
     def test_names_and_normal_words_stay_whole(self):
         for w in ('Postmade', 'together', 'SOMETHING', 'without', "I'll"): self.assertEqual(screentext._spaces(w), w)
         self.assertEqual(screentext.tidy(['Tll say it', 'Tll say it', 'll say it']), "I'll say it")
