@@ -87,6 +87,31 @@ class Write(unittest.TestCase):
             self.addCleanup(db.delete, 'knowledge', i)
         s = caption.sources({}); self.assertIn('bakery', s); self.assertNotIn('hospital', s)
 
+class Content(unittest.TestCase):
+    """The caption goes into this reel or carousel (Raoul 2026-12-26)."""
+    def setUp(self):
+        self.ids = []
+        for d in ('He trains in a garage gym.', 'He writes in a notebook.'):
+            i = db.new_id(); self.ids.append(i); self.addCleanup(db.delete, 'library', i); db.put('library', i, {'desc': d})
+        a, b = self.ids
+        self.reel = {'shots': [{'clip_id': a, 't0': 0, 't1': 2}, {'clip_id': b, 't0': 2, 't1': 4}], 'blocks': [{'t0': 0, 't1': 2, 'lines': ['Train *first.*']}, {'t0': 2, 't1': 4, 'lines': ['Write it down.']}]}
+
+    def test_words_and_view_per_part(self):
+        self.assertEqual(caption.content('reel', self.reel), ['"Train first." | in view: He trains in a garage gym.', '"Write it down." | in view: He writes in a notebook.'])
+        a, b = self.ids
+        c = caption.content('carousel', {'slides': [{'clip_id': a, 'lines': ['My rules']}, {'grid': [{'clip_id': a, 'lines': ['Some wait.']}, {'clip_id': b, 'lines': ['Some write.']}], 'lines': []}]})
+        self.assertEqual(c[1], '"Some wait. / Some write." | in view: He trains in a garage gym.; He writes in a notebook.')
+        self.assertEqual(len(caption.content('reel', {**self.reel, 'blocks': []})), 2)
+        self.assertEqual(caption.content('concept', {'hook': 'A', 'texts': ['B']}), ['A', 'B'])
+
+    def test_a_caption_beside_the_post_goes_back(self):
+        off = ans('Tomorrow the rain should stop.', '', about=[1]); on = ans('I write everything in one notebook.', '', about=[2])
+        with patch.object(ai, 'claude_json', side_effect=[off, on]) as m:
+            p = {**self.reel, 'caption': 'draft', 'narration': {'text': 'Paper does not ping.'}}; caption.write({}, 'reel', p)
+        self.assertEqual(p['caption'], on['caption']); self.assertIn('does not go into what this post', m.call_args[0][1][-2])
+        sent = '\n'.join(map(str, m.call_args[0][1])); self.assertIn('2. "Write it down."', sent); self.assertIn('3. SPOKEN in the reel: Paper does not ping.', sent)
+        self.assertTrue(caption.off_topic({'caption': 'I write.', 'about': [9]}, ['Write'])); self.assertFalse(caption.off_topic({'caption': 'x', 'about': None}, []))
+
 class AlreadyTold(unittest.TestCase):
     """MY STORY is the same for every post, so each post has to pick another part of it (Raoul 2026-12-26: always the same story)."""
     STORY = 'I put all my money into two flower shops and made nothing. Then I set my ego aside and got a job as a bus driver.'

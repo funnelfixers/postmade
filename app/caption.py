@@ -7,6 +7,14 @@ from . import ai, config, copycheck, db, knowledge, memory, story, told as ledge
 
 GUIDE = """You write the caption under one Instagram post by Raoul. The on-screen text is finished; you only write the caption.
 
+THE CAPTION BELONGS TO THIS REEL OR CAROUSEL. THE POST lists what the viewer reads, hears and sees, part by part. First understand the whole: what does it say from
+the first part to the last, and what is its point? The caption picks that up and goes on from there:
+- Take the part or two that matter most to him and go into those: what is behind it, how he does it, where it comes from. With a list or steps, name the
+  one or two concrete things, do not walk through all of them and do not write about the list in general.
+- What is in view may be named when it carries the caption (the desk, the beach, the training). Seeing it is no proof of when or why it happened.
+- Use the subject's own words, so that somebody who reads only the caption knows what the post was about. A caption that would fit under another post of his is wrong.
+- Do not recite the post: the viewer has just seen it.
+
 1. FIND WHAT THIS POST IS ABOUT FOR HIM. Start from the on-screen text: what does it claim, and what is his own version of that? Look in this order and
 stop at the first that really fits:
 a. WHAT HE TOLD ABOUT THIS POST and REQUEST. This always wins.
@@ -32,11 +40,11 @@ words he picks. If he said it in one plain running sentence, write one plain run
 - Keep the order in which things happened; do not jump back and forth in time.
 - Length follows what he told: a short thought is 20 to 60 words, one scene 40 to 120, a long story that he told himself up to 250. Stop when he has said it. A question only if it grows out of this exact story; no ask is fine.
 
-3. NO CORE? Then do not fake one, and do not dress up a habit as a story. Write one or two plain sentences that add something true to
-the on-screen text and stop: no question, no lesson. Leave "evidence" empty.
+3. NO CORE? Then do not fake one, and do not dress up a habit as a story. Write one or two plain sentences that pick up something concrete
+from THE POST, add something true to it and stop: no question, no lesson. Leave "evidence" empty.
 
 TRUTH: every event, person, place, time, number, quote, reason and feeling comes from his words. Do not fill gaps: no invented past failures,
-weather, coffee, dialogue, clock times or picture of what his ideal life looks like. Less material gives a shorter caption. FOOTAGE only tells you
+weather, coffee, dialogue, clock times or picture of what his ideal life looks like. Less material gives a shorter caption. What is in view only tells you
 what the viewer sees, it is not proof that something happened. Old notes happened then, not today.
 
 Compare (somebody else's life; learn the difference, use none of the content):
@@ -63,7 +71,7 @@ TELLS = """- Fragments and one-line paragraphs for drama ("By choice.", "Every s
 - A question at the end that would fit under any post."""
 
 RETURN = ('Return {"angle": the angle you chose in a few words, "beats": [{"link": "start|but|so|because|then", "beat": what is told, in a few words}] (the build-up, decided '
-          'before the caption; [] without a core), "core": what the post is about for him in one plain English sentence (the choice and the why, or the moment), or "", "evidence": the words '
+          'before the caption; [] without a core), "about": [numbers of the parts of THE POST that the caption goes into, 1-3], "core": what the post is about for him in one plain English sentence (the choice and the why, or the moment), or "", "evidence": the words '
           'of his it rests on, copied exactly in the original language (one unbroken piece of 4-25 words), or "", "form": "' + '|'.join(ledger.FORMS) + '", "caption": "...", '
           '"hashtags": ["#..", max 3, never inside the caption], "question": one short English question, always filled in, for the part of the core he '
           'has not told yet, the why behind the choice in THIS post, or what stood against it (on the specificity ladder: the one lived detail that would lift this caption most; name the subject of the on-screen text; do not ask what happened today)}')
@@ -121,12 +129,43 @@ def _recent(skip=None, n=8):
     rows.sort(key=lambda i: i.get('created') or 0, reverse=True)
     return [i['caption'].strip()[:400] for i in rows[:n]]
 
-def _footage(plan):
+def _seen(xs):
+    """What the clips of these shots, slides or tiles show, each once."""
     ids = []
-    for x in (plan.get('shots') or []) + (plan.get('slides') or []):
+    for x in xs:
         for c in [x.get('clip_id')] + [g.get('clip_id') for g in (x.get('grid') or []) if isinstance(g, dict)]:
             if c and c not in ids: ids.append(c)
-    return [d for d in ((db.get('library', c) or {}).get('desc') for c in ids[:10]) if d]
+    return [d for d in ((db.get('library', c) or {}).get('desc') for c in ids[:6]) if d]
+
+def _words(lines): return ' '.join(str(l) for l in lines or []).replace('*', '').strip()
+
+def content(kind, plan):
+    """The post as the viewer gets it, one entry per slide or text block: the words with what is in view at that moment."""
+    out = []; shots = [s for s in plan.get('shots') or [] if isinstance(s, dict)]
+    if kind == 'concept': return [t for t in (_words(t) for t in voice.texts_of(kind, plan)) if t]
+    if kind == 'reel':
+        for b in plan.get('blocks') or []:
+            a, z = float(b.get('t0') or 0), float(b.get('t1') or 0)
+            out.append((_words(b.get('lines')), _seen([s for s in shots if float(s.get('t0') or 0) < z and float(s.get('t1') or 0) > a])))
+        if not any(w for w, _ in out): out = [('', _seen([s])) for s in shots]
+    else:
+        for s in plan.get('slides') or []:
+            out.append((' / '.join(w for w in [_words(s.get('lines')), *[_words(g.get('lines')) for g in s.get('grid') or [] if isinstance(g, dict)]] if w), _seen([s])))
+    rows = []; last = None
+    for w, seen in out:
+        if not w and not seen: continue
+        rows.append((f'"{w}"' if w else 'no text') + (f' | in view: {"; ".join(d[:160] for d in seen[:3])}' if seen and seen != last else '')); last = seen
+    return rows[:40]
+
+_COMMON = set('this that with from have what when your just like they them then than into about their there more only over even some been were will would could because after before every still again nobody'.split())
+def _stems(t): return {w[:5] for w in _flat(t).split() if len(w) > 3 and w not in _COMMON}
+
+def off_topic(r, post):
+    """The caption does not go into this post: it names no part of it, or shares no word with anything in it. A hint for the second look."""
+    if not post: return []
+    n = [x for x in r.get('about') or [] if isinstance(x, int) and 1 <= x <= len(post)] if isinstance(r.get('about'), list) else []
+    if n and _stems('\n'.join(post)) & _stems(r['caption']): return []
+    return ['it does not go into what this post says or shows. Pick the part of THE POST that matters most to him and write about that']
 
 def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=False):
     """Puts caption and hashtags in plan and returns {'core', 'question'} for the item. When the answer cannot be used the draft
@@ -138,22 +177,24 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
     sysp = '\n\n'.join(x for x in [GUIDE, story.HOUSE, story.skill('storytelling'), voice.voice_text(brand), brand_text(brand, knowledge_query=f'{told} {request} {screen}'),
         'LANGUAGE: write the caption in the BRAND LANGUAGE, also when his words are Dutch: translate what people said naturally. '
         'Max 3 hashtags, prefer his own. No em dashes, no hype, no guru tone, no lists of three for rhythm.\n' + copycheck.avoid_text()] if x)
-    parts = [f'ON-SCREEN TEXT (final):\n{screen or "-"}', f'REQUEST (his words, may be Dutch):\n{request or "-"}',
-             f'WHAT HE TOLD ABOUT THIS POST:\n{told or "-"}', 'FOOTAGE (what the viewer sees):\n' + ('\n'.join('- ' + d for d in _footage(plan)) or '-'),
+    post = content(kind, plan); heard = str((plan.get('narration') or {}).get('text') or '')[:4000]
+    if heard: post.append('SPOKEN in the reel: ' + heard)
+    parts = ['THE POST (final, in order):\n' + ('\n'.join(f'{n}. {x}' for n, x in enumerate(post, 1)) or '-'), f'REQUEST (his words, may be Dutch):\n{request or "-"}',
+             f'WHAT HE TOLD ABOUT THIS POST:\n{told or "-"}',
              'HOW HE TALKS (his own words about other posts, transcribed, mostly Dutch: learn the voice, use none of the facts):\n' + (spoken(item_id) or '-'),
              ledger.text(item_id) or 'ALREADY TOLD: -',
              'HIS LAST CAPTIONS (do not reuse their opening, details, phrasing or ending):\n' + ('\n---\n'.join(_recent(item_id)) or '-')]
     if note: parts.append('FOR THIS FORMAT: ' + note)
     used = ledger.recent_forms(item_id)
     if used: parts.append('FORMS OF HIS LAST CAPTIONS: ' + ', '.join(used) + '. Take another one, unless what he told about this post can only be told that way.')
-    check = lambda r: _check(r, screen, source, own) + ledger.repeats(r['caption'], r['evidence'], fresh, item_id)
+    check = lambda r: _check(r, screen + '\n' + heard, source, own) + ledger.repeats(r['caption'], r['evidence'], fresh, item_id) + off_topic(r, post)
     parts.append(ai.CACHE)   # the second look reads all of this again
     try:
         r = ai.claude_json(sysp, parts + [RETURN], max_tokens=2500, model=config.WRITER_MODEL)
         bad = check(r)
         try:   # always a second look at the finished text: what still sounds written by a machine is easier to hear than to avoid
             r2 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'Now be his strictest reader. Put the draft next to what he said himself and read it out loud. '
-                'Where would a friend say "you did not write this"? Could ten other creators have posted it? Then find the line only he would write and lead with it. '
+                'Where would a friend say "you did not write this"? Could ten other creators have posted it? Could it stand under another post of his? Then find the line only he would write and lead with it. '
                 'Go through the skill below as the final pass (full pass, this is a caption), and look for:\n' + TELLS + '\n\n' + story.skill('anti-ai-writing') + '\n' + ('\nAlso wrong, fix these for sure:\n' + '\n'.join('- ' + b for b in bad) if bad else '')
                 + '\nRewrite those places in the plain words he would use, closer to what he said. Do not replace a slick line with another slick line: usually it can just go. '
                 'Add no facts. Leave what already sounds like him.', RETURN], max_tokens=2500, model=config.WRITER_MODEL)
@@ -163,7 +204,7 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
         if _again(bad):   # still an old story: rather two plain lines and a question for him than the same post twice
             try:
                 r3 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'This tells a story his followers already read. There is no new material for this post, so follow step 3: '
-                    'one or two plain sentences about the on-screen text, nothing from his road or goals, "evidence" and "core" empty, form "plain". Ask in "question" for the one thing from his life that belongs to this text.', RETURN],
+                    'one or two plain sentences about something concrete in THE POST, nothing from his road or goals, "evidence" and "core" empty, form "plain". Ask in "question" for the one thing from his life that belongs to this text.', RETURN],
                     max_tokens=2500, model=config.WRITER_MODEL)
                 bad3 = check(r3)
                 if not _made_up(bad3) and not _again(bad3) and not r3['evidence']: r, bad = r3, bad3
