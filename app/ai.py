@@ -24,8 +24,8 @@ def _post(body, retry=True):
             r = httpx.post('https://api.anthropic.com/v1/messages', timeout=600,
                            headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
                            json=body)
-        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as e:
-            why = f'Claude API unreachable ({type(e).__name__})'; again = True
+        except httpx.TransportError as e:   # also a connection that drops halfway; an answer that took the full ten minutes is not asked again
+            why = f'Claude API unreachable ({type(e).__name__})'; again = not isinstance(e, httpx.ReadTimeout)
         else:
             if r.status_code == 200: return r.json()
             why = f'Claude API {r.status_code}: {r.text[:400]}'; again = r.status_code in RETRY_STATUS
@@ -124,16 +124,24 @@ def transcribe_params():
             data['prompt'] = TRANSCRIBE_PROMPT_NL
     return data
 
+def _whisper(path, filename, data, timeout):
+    """One transcription. A busy or briefly unreachable service is tried again, so he does not have to record twice."""
+    with open(path, 'rb') as f: audio = f.read()
+    for wait in (2, 6, None):
+        try:
+            r = httpx.post('https://api.openai.com/v1/audio/transcriptions', timeout=timeout, headers={'Authorization': f'Bearer {config.OPENAI_API_KEY}'},
+                           files={'file': (filename, audio)}, data=data)
+        except httpx.TransportError as e: why = f'Whisper unreachable ({type(e).__name__})'; again = not isinstance(e, httpx.ReadTimeout)
+        else:
+            if r.status_code == 200: return r.json()
+            why = f'Whisper {r.status_code}: {r.text[:300]}'; again = r.status_code in RETRY_STATUS and 'insufficient_quota' not in r.text
+        if not again or wait is None: raise AIError(why)
+        print(f'{why}; trying again in {wait}s', flush=True); time.sleep(wait)
+
 def transcribe(path, filename='voice.webm'):
     if not config.OPENAI_API_KEY:
         raise AIError('OPENAI_API_KEY missing from Railway Variables (required for recording)')
-    with open(path, 'rb') as f:
-        r = httpx.post('https://api.openai.com/v1/audio/transcriptions', timeout=300,
-                       headers={'Authorization': f'Bearer {config.OPENAI_API_KEY}'},
-                       files={'file': (filename, f)}, data=transcribe_params())
-    if r.status_code != 200:
-        raise AIError(f'Whisper {r.status_code}: {r.text[:300]}')
-    return r.json().get('text', '')
+    return _whisper(path, filename, transcribe_params(), 300).get('text', '')
 
 def transcribe_words(path, filename='voice.m4a', hint=''):
     """Whisper with a timestamp per word (talking-head captions and cuts): {'text', 'words': [{'w', 's', 'e'}], 'lang'}.
@@ -144,13 +152,7 @@ def transcribe_words(path, filename='voice.m4a', hint=''):
     data.pop('language', None); data.pop('prompt', None)   # he may talk English in a video: let Whisper hear which language it is
     data['timestamp_granularities[]'] = ['word', 'segment']
     if hint: data['prompt'] = hint + '.'   # names Whisper otherwise mishears ('van der Mooilen'); no language words, so it still hears which language
-    with open(path, 'rb') as f:
-        r = httpx.post('https://api.openai.com/v1/audio/transcriptions', timeout=600,
-                       headers={'Authorization': f'Bearer {config.OPENAI_API_KEY}'},
-                       files={'file': (filename, f)}, data=data)
-    if r.status_code != 200:
-        raise AIError(f'Whisper {r.status_code}: {r.text[:300]}')
-    j = r.json()
+    j = _whisper(path, filename, data, 600)
     studio.meter('whisper-1', {'minutes':float(j.get('duration') or 0)/60})
     words = [{'w': (x.get('word') or '').strip(), 's': float(x['start']), 'e': float(x['end'])} for x in j.get('words') or [] if (x.get('word') or '').strip()]
     return {'text': j.get('text', ''), 'words': words, 'lang': j.get('language', ''), 'segments': [{'s': float(x['start']), 'e': float(x['end']), 't': x.get('text', '').strip()} for x in j.get('segments') or []]}

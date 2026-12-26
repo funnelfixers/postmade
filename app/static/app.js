@@ -25,13 +25,24 @@ function toast(t, undo, label) {
   if (undo) { const b = document.createElement('button'); b.textContent = label || 'Undo'; b.onclick = () => { el.classList.remove('on', 'act'); undo(); }; el.append(b); }
   el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on', 'act'), undo ? 4500 : 2600);
 }
+/* An error carries the server's status (0: no answer at all). Reading is tried again when the server cannot be reached, which happens
+   for some seconds at every update of the app; sending something is never repeated by itself. */
+function apiError(message, status) { return Object.assign(new Error(message), {api: true, status}); }
+const OFFLINE = 'Postmade cannot be reached right now. Try again in a moment.';
 async function api(path, opt = {}) {
-  const r = await fetch(path, {credentials: 'same-origin', ...opt, headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type': 'application/json', ...(opt.headers || {})} : opt.headers});
-  if (r.status === 401) { showLogin(); throw new Error('login'); }
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
-  return j;
+  const tries = !opt.method || opt.method === 'GET' ? 2 : 0;
+  for (let t = 0; ; t++) {
+    let r = null;
+    try { r = await fetch(path, {credentials: 'same-origin', ...opt, headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type': 'application/json', ...(opt.headers || {})} : opt.headers}); } catch (e) {}
+    if (r?.status === 401) { showLogin(); throw apiError('login', 401); }
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (r?.ok) return j;
+    const said = j.detail || j.error, away = !r || !said && [502, 503, 504].includes(r.status);   // our own errors always say why
+    if (away && t < tries) { await wait(1500 * (t + 1)); continue; }
+    throw apiError(away ? OFFLINE : said || r.statusText || 'Something went wrong. Try again.', r?.status || 0);
+  }
 }
+addEventListener('unhandledrejection', e => { if (e.reason?.api && e.reason.message !== 'login') toast(e.reason.message); });   // a button without its own message never fails silently
 const post = (p, b) => api(p, {method: 'POST', body: JSON.stringify(b || {})});
 const put = (p, b) => api(p, {method: 'PUT', body: JSON.stringify(b)});
 function fmtTime(ts) { return new Date(ts * 1000).toLocaleString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}); }
@@ -475,11 +486,11 @@ function sndStop() { if (SND_AU) { SND_AU.pause(); SND_AU = null; } $$('#sndBody
 function closeSounds() { sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll); $('#sndSheet').classList.add('hidden'); }
 $('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effect: segVal('mkFx'), source: makeSource(segVal('mkFx'))}, true);
 function sndActive(session) { return session === SND && !$('#sndSheet').classList.contains('hidden'); }
-function allSounds() { return [...SND.chart, ...(SND.niche || []), ...(SND.trending || []), ...(SND.rising || []), ...SND.favorites, ...SND.list]; }
+function allSounds() { return [...(SND.mine || []), ...SND.chart, ...(SND.niche || []), ...(SND.trending || []), ...(SND.rising || []), ...SND.favorites, ...SND.list]; }
 function sndPick(s) { SND.selected = s; haptic('light'); }
 async function openSounds(body, selectOnly = false, onPick = null, labels = null) {   // labels: {go, none} button texts   // onPick: someone else (Ask Cue) makes the post with the picked sound
   sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll);
-  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], trending:[], rising:[], favorites:[], tab:'chart', selected: selectOnly ? MK_SOUND || null : null,
+  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], trending:[], rising:[], favorites:[], mine:[], tab:'mine', selected: selectOnly ? MK_SOUND || null : null,
     pending:new Set(), tried:0, genres:[], moods:[], genre:'', mood:'', bpm:'', query:'', sort:'rank', includeSeasonal:false,
     loading:true, chartLoading:true, chartTries:0};
   const session = SND;
@@ -498,9 +509,11 @@ async function loadChart(session) {
   try {
     const r = await api('/api/sounds/library');
     if (!sndActive(session)) return;
-    SND.chart = r.sounds || []; SND.niche = r.niche || []; SND.trending = r.trending || []; SND.rising = r.rising || []; SND.favorites = r.favorites || []; SND.genres = r.genres || []; SND.moods = r.moods || [];
+    SND.chart = r.sounds || []; SND.mine = r.mine || [];
+    if (SND.tab === 'mine' && !SND.mine.length) SND.tab = 'chart';   // nothing remade and nobody followed yet
+    SND.niche = r.niche || []; SND.trending = r.trending || []; SND.rising = r.rising || []; SND.favorites = r.favorites || []; SND.genres = r.genres || []; SND.moods = r.moods || [];
     SND.sources = r.sources || []; SND.updated = r.updated; SND.trendUpdated = r.trend_updated; SND.nicheUpdated = r.niche_updated; SND.nextScan = r.next_scan; SND.nextSource = r.next_source; SND.chartLoading = !!r.scanning; SND.chartError = r.scan_error ? 'The latest scan could not finish. Last successful results are still available.' : '';
-    if (!SND.selected && SND.tab === 'chart') SND.selected = filteredSounds().find(s=>!s.metadata_only) || null;
+    if (!SND.selected && ['mine','chart'].includes(SND.tab)) SND.selected = filteredSounds().find(s=>!s.metadata_only) || null;
     if (!SND_AU && !$('#sndQuery')?.matches(':focus')) renderSounds();
     if ((r.scanning || !SND.updated) && SND.chartTries++ < 48)
       SND.chartPoll = setTimeout(() => loadChart(session), 15000);
@@ -508,9 +521,9 @@ async function loadChart(session) {
 }
 function fmtAge(d) { return d < 1 ? 'today' : d < 2 ? 'yesterday' : Math.round(d) + ' days ago'; }
 function filteredSounds() {
-  let L = SND.tab === 'trending' ? (SND.trending || []) : SND.tab === 'rising' ? (SND.rising || []) : SND.tab === 'fav' ? SND.favorites : SND.tab === 'suggest' ? [...SND.list,...(SND.niche || []).filter(s=>!SND.list.some(x=>x.id===s.id))] : SND.chart;
+  let L = SND.tab === 'mine' ? (SND.mine || []) : SND.tab === 'trending' ? (SND.trending || []) : SND.tab === 'rising' ? (SND.rising || []) : SND.tab === 'fav' ? SND.favorites : SND.tab === 'suggest' ? [...SND.list,...(SND.niche || []).filter(s=>!SND.list.some(x=>x.id===s.id))] : SND.chart;
   const q = SND.query.trim().toLowerCase();
-  L = L.filter(s => (SND.tab==='fav' || SND.includeSeasonal || !s.seasonal) && (!q || [s.song,s.artist,s.from].join(' ').toLowerCase().includes(q))
+  L = L.filter(s => (SND.tab==='fav' || (SND.tab==='mine' && s.mine==='reel') || SND.includeSeasonal || !s.seasonal) && (!q || [s.song,s.artist,s.from].join(' ').toLowerCase().includes(q))
     && (!SND.genre || s.genre === SND.genre) && (!SND.mood || s.mood === SND.mood)
     && (!SND.bpm || (SND.bpm === 'unknown' ? !s.bpm : s.bpm && (SND.bpm === 'slow' ? s.bpm < 90 : SND.bpm === 'mid' ? s.bpm >= 90 && s.bpm <= 120 : s.bpm > 120))));
   if (SND.sort === 'growth') L.sort((a,b) => (b.trend?.per_day || 0)-(a.trend?.per_day || 0) || (b.n_accounts || 0)-(a.n_accounts || 0));
@@ -523,7 +536,7 @@ function sndLink(s) { if (!s?.link) return ''; try { const u=new URL(s.link); re
 function sndOptions(items, val, placeholder) { return '<option value="">'+placeholder+'</option>'+items.map(x=>'<option value="'+esc(x)+'"'+(x===val?' selected':'')+'>'+esc(x)+'</option>').join(''); }
 function renderSounds() {
   const L = filteredSounds();
-  const tabs = [['chart','All'],['trending','Trending'],['rising','Rising'],['suggest','For you'],['fav','Favorites']];
+  const tabs = [['mine','My sounds'],['chart','All'],['trending','Trending'],['rising','Rising'],['suggest','For you'],['fav','Favorites']];
   let h = '<div class="sndtabs">'+tabs.map(([v,label])=>'<button data-tab="'+v+'" class="'+(v===SND.tab?'on':'')+'">'+label+'</button>').join('')+'</div>';
   h += '<div class="sndfilters"><input id="sndQuery" placeholder="Search song, artist or creator" value="'+esc(SND.query)+'" aria-label="Search sound">'+
     '<div class="sndfiltergrid"><select id="sndGenre" aria-label="Genre">'+sndOptions(SND.genres,SND.genre,'All genres')+'</select><select id="sndMood" aria-label="Mood">'+sndOptions(SND.moods,SND.mood,'All moods')+'</select>'+
@@ -531,7 +544,8 @@ function renderSounds() {
     '<select id="sndSort" aria-label="Sort by">'+[['rank','Recommended'],['recent','Most recent'],['growth','Fastest growth'],['popular','Most popular']].map(([v,t])=>'<option value="'+v+'"'+(SND.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
   if(SND.tab==='chart') h += '<label class="sndseason"><input type="checkbox" id="sndSeasonal" '+(SND.includeSeasonal?'checked':'')+'> Include seasonal sounds</label>';
   const updated = ['trending','rising'].includes(SND.tab) ? SND.trendUpdated : SND.tab==='suggest' ? SND.nicheUpdated : SND.updated;
-  h += '<p class="hint sndmeta">'+L.length+' sounds · '+(updated?'Updated '+sndDate(updated):'Awaiting first scan')+(SND.chartLoading?' · Updating…':'')+'</p>';
+  h += '<p class="hint sndmeta">'+L.length+' sounds'+(SND.tab==='mine'?'':' · '+(updated?'Updated '+sndDate(updated):'Awaiting first scan'))+(SND.chartLoading?' · Updating…':'')+'</p>';
+  if(SND.tab==='mine') h += '<p class="hint">From the reels you recreated and the accounts you follow in Discover. Fills itself.</p>';
   if(SND.tab==='trending') h += '<p class="hint">Recent US chart sounds, ranked by the source chart.</p>';
   if(SND.tab==='rising') h += '<p class="hint">Ranked by observed growth in reels per day, not guesses.</p>';
   if(SND.tab==='suggest') h += '<p class="hint">Matched to your idea and creators in your niche.</p>';
@@ -542,10 +556,10 @@ function renderSounds() {
     const title = s.song || (s.original?'Original audio':'Sound');
     return '<div class="sndc '+(SND.selected?.id===s.id?'on':'')+'" data-i="'+i+'">'+
       '<button class="sndp" data-i="'+i+'" aria-label="'+(external?'Open in Instagram':'Listen')+'" '+(s.thumb?'style="background-image:url('+esc(s.thumb)+')"':'')+'>'+(external?'<b>↗</b>':p?'<i class="spin"></i>':soundIcon)+'</button>'+
-      '<div class="sm"><b>'+esc(title)+'</b><span>'+esc(s.artist||'')+'</span>'+
+      '<div class="sm"><b>'+esc(title)+'</b><span>'+esc(s.artist||'')+'</span>'+(s.mine==='reel'?'<span class="kv">From a reel you recreated</span>':'')+
       ((s.genre||s.mood||s.bpm)?'<span class="kv">'+[s.genre,s.mood,s.bpm?s.bpm+' BPM':null].filter(Boolean).map(esc).join(' · ')+'</span>':'')+
       (s.trend?'<span class="kv tr">'+kfmt(s.trend.reels)+' reels'+(s.trend.per_day>0?' · +'+kfmt(s.trend.per_day)+'/day':'')+(s.trend.growth7!=null?' · '+(s.trend.growth7>=0?'+':'')+kfmt(s.trend.growth7)+'/7d':'')+'</span>':'')+
-      (s.n_accounts?'<span class="kv">'+(s.viral_reels?'Viral · '+s.viral_reels+' recent viral reels':(s.evidence_tier==='discovered'?'Discovered':'Niche selection')+' · '+(s.age_d!=null?fmtAge(s.age_d):'') )+' · '+s.n_accounts+' creators</span>':'')+
+      (s.n_accounts&&!s.mine?'<span class="kv">'+(s.viral_reels?'Viral · '+s.viral_reels+' recent viral reels':(s.evidence_tier==='discovered'?'Discovered':'Niche selection')+' · '+(s.age_d!=null?fmtAge(s.age_d):'') )+' · '+s.n_accounts+' creators</span>':'')+
       (s.source_views&&s.from&&s.code?'<span class="kv tr"><a class="sndSource" href="https://www.instagram.com/reel/'+encodeURIComponent(s.code)+'/" target="_blank" rel="noopener noreferrer">@'+esc(s.from)+' · '+kfmt(s.source_views)+' views ↗</a></span>':'')+
       (external?'<span class="kv">Only in Instagram'+(link?' · <a class="sndSource" href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">Open sound ↗</a>':'')+'</span>':'')+
       (s.why?'<span class="why">'+esc(s.why)+'</span>':'')+
@@ -706,7 +720,7 @@ async function loadItems() {
     }
     SEEN_BUSY = now;
     renderList(); renderPlan(); tplThumbs(); schedulePoll(); window.poshHome?.();
-  } catch (e) {}
+  } catch (e) { if (e.message !== 'login') schedulePoll(); }   // one missed answer must not stop following a post that is being made
 }
 function schedulePoll() {
   clearTimeout(poll);
@@ -856,7 +870,15 @@ async function openItem(id, from) {
 }
 async function refreshOpen(force) {
   if (!OPEN) return;
-  const it = await api('/api/items/' + OPEN);
+  const id = OPEN; let it;
+  try { it = await api('/api/items/' + id); }
+  catch (e) {
+    if (OPEN !== id || e.message === 'login') return;
+    if (force) toast(e.message);
+    if (e.status !== 404) { clearTimeout(poll); poll = setTimeout(() => { loadItems(); refreshOpen(); }, 5000); }
+    return;
+  }
+  if (OPEN !== id) return;   // he opened another post meanwhile
   const was = $('#sheet').dataset.sig, sig = it.status + it.version + (it.prog ? ':' + (it.prog.n || 0) : '');
   $('#sTitle').textContent = it.title || 'Item';
   $('#sStatus').className = 'pill ' + (BUSY.includes(it.status) ? 'busy' : it.status === 'error' ? 'error' : 'hidden'); $('#sStatus').textContent = it.status === 'error' ? 'Failed' : ST[it.status] || it.status;
@@ -1131,7 +1153,7 @@ async function writeCaption(it, body) {
   };
   let seen; const back = new Promise(ok => { seen = async () => { if (document.hidden) return; try { const now = await look(); if (now) ok(now); } catch {} }; });
   document.addEventListener('visibilitychange', seen);
-  try { return await Promise.race([post(`/api/items/${it.id}/story`, body).catch(e => { if (e instanceof TypeError) return wait(); throw e; }), back]); }
+  try { return await Promise.race([post(`/api/items/${it.id}/story`, body).catch(e => { if (e.api && !e.status) return wait(); throw e; }), back]); }
   finally { document.removeEventListener('visibilitychange', seen); }
 }
 function publishView(it) {
@@ -2229,7 +2251,7 @@ addEventListener('popstate', () => { if (!$('#tab-brand').classList.contains('hi
 async function voiceEdits() {
   const v = await api('/api/brand/voice').catch(() => ({edits: 0}));
   $('#voiceEdits').innerHTML = v.edits ? `${v.edits} correction${v.edits === 1 ? '' : 's'} learned from you · <button class="linkbtn" id="voiceForget" type="button">forget</button>` : 'Edit text in a post and I will learn from your changes.';
-  const f = $('#voiceForget'); if (f) f.onclick = async () => { if (!confirm('Geleerde correcties vergeten?')) return; await api('/api/brand/edits', {method: 'DELETE'}); voiceEdits(); };
+  const f = $('#voiceForget'); if (f) f.onclick = async () => { if (!confirm('Forget the corrections Postmade learned from you?')) return; await api('/api/brand/edits', {method: 'DELETE'}); voiceEdits(); };
 }
 function setBrandField(key, val) { const t = $(`[data-b="${key}"]`); t.value = val; grow(t); brandDirty(true); }
 async function saveBrand() { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); BRAND.ig_handle = $('#igHandle').value.trim(); await put('/api/brand', BRAND); brandDirty(false); loadStrategy(); }
@@ -2440,7 +2462,7 @@ async function loadStatus() {
   $('#keyWarn').classList.toggle('hidden', !!all);
 }
 async function boot() {
-  try { await loadStatus(); } catch (e) { return; }
+  try { await loadStatus(); } catch (e) { if (e.message !== 'login') { toast(e.message); setTimeout(boot, 3000); } return; }
   if (!STATUS.authed) return showLogin();
   $('#app').classList.remove('hidden');
   restoreDraft();

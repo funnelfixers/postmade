@@ -97,6 +97,19 @@ class Api(unittest.TestCase):
         self.assertEqual(msgs[1]['cards'][0]['clips'][0]['id'], 'clipA')
         self.assertEqual(b.json()['title'], 'De queue hing vast')
 
+    def test_chat_says_when_cue_is_still_answering(self):
+        """The phone lost the connection while Cue was writing: the chat waits for the answer instead of offering a retry."""
+        import asyncio
+        posh.append_message(self.tid, 'x1', 'user', 'Hoi')
+        get = lambda: self.c.get(f'/api/posh/threads/{self.tid}').json()
+        self.assertFalse(get()['answering'])
+        lock = self.main._posh_locks.setdefault(self.tid, asyncio.Lock()); asyncio.run(lock.acquire())
+        try:
+            self.assertTrue(get()['answering'])
+            posh.append_message(self.tid, 'x1', 'assistant', 'Hoi terug')
+            self.assertFalse(get()['answering'])
+        finally: lock.release()
+
     def test_failed_turn_stays_pending_then_retry_or_cancel(self):
         with patch.object(ai, 'claude_json', side_effect=ai.AIError('down')):
             r = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'Hoi'})
