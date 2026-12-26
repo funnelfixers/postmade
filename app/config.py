@@ -16,6 +16,7 @@ PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/') or (
 ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY', '')
 CLAUDE_MODEL = os.environ.get('CLAUDE_MODEL', 'claude-sonnet-5-5')
 WRITER_MODEL = os.environ.get('WRITER_MODEL', 'claude-opus-5-5')   # the voice pass: only the words, so the strongest writer is worth it
+WRITER_SPEED = os.environ.get('WRITER_SPEED', '').strip().lower()   # 'fast': see ai._send
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 ELEVENLABS_API_KEY = os.environ.get('ELEVENLABS_API_KEY', '').strip()
 ELEVENLABS_VOICE_ID = os.environ.get('ELEVENLABS_VOICE_ID', '').strip()

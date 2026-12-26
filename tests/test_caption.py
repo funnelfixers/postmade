@@ -19,7 +19,7 @@ class Write(unittest.TestCase):
     def test_story_from_his_words(self):
         p, s, m = self.go(ans(), ans())
         self.assertEqual((p['caption'], s['core'], m.call_count), (GOOD, 'She asked if he was done.', 2))
-        self.assertIn(TOLD, '\n'.join(m.call_args[0][1]))
+        self.assertIn(TOLD, '\n'.join(map(str, m.call_args[0][1])))
 
     def test_made_up_story_is_never_shown(self):
         p, s, m = self.go(ans(ev='he lost his biggest client'), ans(ev='he lost his biggest client'))
@@ -53,7 +53,7 @@ class Write(unittest.TestCase):
     def test_original_skills_in_both_rounds(self):
         _, _, m = self.go(ans(), ans()); first, second = m.call_args_list
         self.assertIn('last dab', first[0][0]); self.assertIn('HOW TO USE THE WRITING SKILLS', first[0][0])
-        self.assertNotIn('byline', '\n'.join(first[0][1])); self.assertIn('Cover the byline', second[0][1][-2])
+        self.assertNotIn('byline', '\n'.join(map(str, first[0][1]))); self.assertIn('Cover the byline', second[0][1][-2])
         self.assertNotIn('description:', story.skill('anti-ai-writing'))
 
     def test_voice_card_from_how_he_talks(self):

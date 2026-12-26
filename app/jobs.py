@@ -554,6 +554,41 @@ def _caption(item_id, b, kind, p, request, note=''):
     log(item_id, 'Writing the caption')
     return caption.write(b, kind, p, request, item_id=item_id, note=note)
 
+class Words(threading.Thread):
+    """The caption, written while the picture renders: it needs the final on-screen words, and the picture does not need the caption.
+    Before, the render waited for two passes of the writer. how: {'source': his words, 'note', 'title'}, plain data that is kept with the
+    render job, so a restart writes the caption again instead of leaving the planner's draft."""
+    def __init__(self, item_id, how):
+        super().__init__(daemon=True); self.item_id, self.how, self.out = item_id, how, {}; self.start()
+
+    def run(self):
+        studio.local.item = self.item_id   # its tokens count for this post
+        try:
+            it = db.get('items', self.item_id); b = brand(); kind = it['kind']; p = copy.deepcopy(it['plan']); src = self.how.get('source') or ''
+            story = _caption(self.item_id, b, kind, p, src, note=self.how.get('note') or '')
+            voice.tidy(b, kind, p, src, words=False)
+            p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
+            voice.remember_draft(self.item_id, kind, p)
+            self.out = {'caption': p['caption'], 'hashtags': p['hashtags'], 'cap_story': story}
+        except Exception: traceback.print_exc()   # the planner's draft stays
+
+    def result(self):
+        self.join(); return self.out
+
+def _render_new(item_id, b, kind, p, source, note='', **fields):
+    """A new post whose on-screen words are final: render it, with the caption written at the same time."""
+    p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
+    write = {'source': source, 'note': note}
+    db.update('items', item_id, pending={'kind': 'render', 'args': {'write': write}}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')),
+              caption=p['caption'], hashtags=p['hashtags'], **fields)
+    do_render(item_id, write=write)
+
+def _tidy_words(b, kind, p, source):
+    """The filter for stock phrases on the on-screen text only: the caption is still to be written."""
+    draft = p.pop('caption', None)
+    voice.tidy(b, kind, p, source)
+    if draft is not None: p['caption'] = draft
+
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
@@ -704,16 +739,14 @@ def create(item_id, **_):
             raise ai.AIError(f'Carousel plan did not preserve all {wanted_slides} approved slides. Please retry.')
         if locked: reference_copy.apply(p, kind, locked)
         hooks = p.pop('hooks', None)
-        cap_story = _caption(item_id, b, kind, p, story_text, note='he tells this in the reel. The caption adds to it, it is not a transcript.' if req.get('effect') == 'ownvoice' else '')   # also for a remake: the words on screen may be someone else's, the caption is his
-        p = voice.tidy(b, kind, p, story_text, words=not exact and not narr and not locked)
+        if not exact and not narr and not locked: _tidy_words(b, kind, p, story_text)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if kind == 'reel' and not exact: reel_style.apply(p, req.get('reel_style'))
         if locked: reference_copy.apply(p, kind, locked)
         if pre: pre.join()
-        p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
-        voice.remember_draft(item_id, kind, p)
-        db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p.get('title') or it.get('title'), hooks=hooks, cap_story=cap_story, caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
-        do_render(item_id)
+        # the caption is written for a remake too: the words on screen may be someone else's, the caption is his
+        _render_new(item_id, b, kind, p, story_text, 'he tells this in the reel. The caption adds to it, it is not a transcript.' if req.get('effect') == 'ownvoice' else '',
+                    title=p.get('title') or it.get('title'), hooks=hooks)
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Error: ' + str(e)[:300]); traceback.print_exc()
 
@@ -746,12 +779,9 @@ def _create_btb(item_id, b, req):
     _prog(item_id, p)
     if voice.has_voice(b): log(item_id, 'Matching your voice')
     p = voice.polish(b, 'carousel', p, req.get('text', ''))
-    cap_story = _caption(item_id, b, 'carousel', p, req.get('text', ''), note=f'line 1 is exactly "Behind the build, week {w}." Then what this week was about for him, with the one moment that shows it, not a list of everything.')
-    p = voice.tidy(b, 'carousel', p, req.get('text', ''))
-    p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
-    voice.remember_draft(item_id, 'carousel', p)
-    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p.get('title') or f'Behind the build: week {w}', cap_story=cap_story, caption=p.get('caption', ''), hashtags=p.get('hashtags', []))
-    do_render(item_id)
+    _tidy_words(b, 'carousel', p, req.get('text', ''))
+    _render_new(item_id, b, 'carousel', p, req.get('text', ''), f'line 1 is exactly "Behind the build, week {w}." Then what this week was about for him, with the one moment that shows it, not a list of everything.',
+                title=p.get('title') or f'Behind the build: week {w}')
 
 def _create_textpost(item_id, b, req):
     """Tekstpost: his own words, as typed, on the photo he picked, with his Instagram profile picture, name and @handle.
@@ -771,11 +801,8 @@ def _create_textpost(item_id, b, req):
     p = {'template': 'textpost', 'kind': 'carousel', 'title': re.sub(r'\*', '', paras[0])[:60],
          'name': prof.get('name') or (b.get('name') or '').strip() or prof.get('handle', ''), 'handle': '@' + prof['handle'] if prof.get('handle') else '',
          'avatar': prof.get('avatar'), 'pillar': cap.get('pillar'), 'slides': [{'clip_id': c['id'], 't': t, 'lines': paras}]}
-    p['caption'], p['hashtags'] = split_tags(cap.get('caption'), cap.get('hashtags'))
-    cap_story = _caption(item_id, b, 'carousel', p, '\n'.join(paras), note='the on-screen text is his own; add to it, do not retell it.')
-    voice.tidy(b, 'carousel', p, '\n'.join(paras), words=False)
-    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p['title'], cap_story=cap_story, caption=p['caption'], hashtags=p['hashtags'])
-    do_render(item_id)
+    p['caption'], p['hashtags'] = cap.get('caption'), cap.get('hashtags')
+    _render_new(item_id, b, 'carousel', p, '\n'.join(paras), 'the on-screen text is his own; add to it, do not retell it.', title=p['title'])
 
 def _create_talkinghead(item_id, b, req):
     """Talking head: his own video where he talks, with his voice, cut tight, captions word for word, punch-ins and b-roll from his library."""
@@ -803,12 +830,8 @@ def _create_talkinghead(item_id, b, req):
                               images=bool(talk.get('images')), logos=bool(talk.get('logos')), sounds=bool(talk.get('sounds')))
     said = ' '.join(w['w'] for w in tr['words']) + '\n' + note
     db.update('items', item_id, said=said[:4000])   # how he talks: caption.spoken learns from it
-    cap_story = _caption(item_id, b, 'reel', p, said, note='he tells this in the video. The caption adds to it, it is not a transcript.')
-    voice.tidy(b, 'reel', p, said, words=False)   # the captions are what he said
-    p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
-    db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')), title=p['title'], cap_story=cap_story, caption=p['caption'], hashtags=p['hashtags'])
-    do_render(item_id)
+    _render_new(item_id, b, 'reel', p, said, 'he tells this in the video. The caption adds to it, it is not a transcript.', title=p['title'])   # the words on screen are what he said
 
 FX_V = 2   # silhouette v2: several people from the library take turns as the window, on the cuts (like the example)
 
@@ -974,10 +997,13 @@ def ensure_base(item_id, ep):
             os.makedirs(folder, exist_ok=True)
             render.render_base(ep, path)
             for f in os.listdir(folder):   # keep only the newest base per item (they are large)
-                if (f.startswith('base-') and f != os.path.basename(path)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:]) or \
-                        (f.startswith('shot-') and time.time() - os.path.getmtime(os.path.join(folder, f)) > render.SHOT_KEEP):
-                    try: os.remove(os.path.join(folder, f))
-                    except OSError: pass
+                old = lambda s: time.time() - os.path.getmtime(os.path.join(folder, f)) > s
+                try:
+                    # (a repair may go back to the base of the attempt before it)
+                    if (f.startswith('base-') and f != os.path.basename(path) and old(300)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:] and old(300)) or \
+                            (f.startswith('shot-') and old(render.SHOT_KEEP)):
+                        os.remove(os.path.join(folder, f))
+                except OSError: pass
     maintenance.touch(path)
     return path
 
@@ -1139,6 +1165,9 @@ def checked_base(it, ep, version, relook):
         if (ep.get('effect') or {}).get('kind') == 'silhouette':
             path = os.path.join(os.path.dirname(base), 'cut-' + os.path.basename(base)[5:])
         return base, diag.measure(path, it, ep, version)
+    # Only words changed since the version he already has: its still frames were tried and reported then. Trying again on every text
+    # edit took minutes and could swap clips under his hands.
+    known = bool(it.get('version') and it.get('check') and it.get('engine')) and render.base_key(ep) == render.base_key(it['engine'])
     for attempt in range(4):
         base, check = measured(ep)
         if check['ok']: break
@@ -1147,10 +1176,13 @@ def checked_base(it, ep, version, relook):
         # Custom timelines can deliberately split a continuous clip. Report
         # their measurements without moving the editor's chosen in-points.
         if not locked: break
-        if relook: break
+        if relook or (known and attempt == 0): break
+        # A clip he placed himself is never swapped, only another moment of it is tried. When that hardly helps, more tries do not
+        # either: an edit took 4.5 minutes going from 25 still frames to 22, 20, 21 and 20 (2026-12-26).
+        stuck = it.get('edited') and best is not None and not check['unseen'] and faults(check) > .7 * best[0]
         if best is None or faults(check) < best[0]:
             best = (faults(check), copy.deepcopy(plan['shots']), it.get('request'))
-        if attempt == 3 or not _repair_moments(it, ep, check, attempt+1, tried, used):
+        if stuck or attempt == 3 or not _repair_moments(it, ep, check, attempt+1, tried, used):
             if faults(check) > best[0]:   # an earlier attempt was better
                 plan['shots'], it['request'] = best[1], best[2]
                 ep = engine_plan(it); base, check = measured(ep)
@@ -1162,15 +1194,20 @@ def checked_base(it, ep, version, relook):
     return ep, base, check
 
 
-def do_render(item_id, **kw):
-    """One render at a time. A change to a finished post goes before the new posts that are waiting."""
+def do_render(item_id, write=None, **kw):
+    """One render at a time. A change to a finished post goes before the new posts that are waiting.
+    write: the caption is written meanwhile (see Words); the post is ready when both are, and the next post does not wait for the words."""
     first = not (db.get('items', item_id) or {}).get('version')
+    words = Words(item_id, write) if write else None
     with RENDER(1 if first else 0, waits=lambda: log(item_id, 'Waiting for your other post to finish rendering')):
-        _do_render(item_id, **kw)
+        publish = _do_render(item_id, **kw)
+    if not publish: return
+    publish(words.result() if words else {})
 
 
 def _do_render(item_id, relook=False, beat_prefix=None, **_):
-    """relook: only bring the post into the current house look; its plan (clips, cuts, texts) stays exactly as it is."""
+    """Returns what makes the finished version the current one (called with extra fields for the item), or None when it failed.
+    relook: only bring the post into the current house look; its plan (clips, cuts, texts) stays exactly as it is."""
     it = db.get('items', item_id)
     try:
         if relook: pass
@@ -1209,7 +1246,11 @@ def _do_render(item_id, relook=False, beat_prefix=None, **_):
         if it['kind'] == 'reel':
             key = render.base_key(ep); have = os.path.exists(os.path.join(config.OUT, item_id, f'base-{key}.mp4'))
             L(f'Applying text to visuals (v{v})' if have else f'Rendering reel (v{v})')
+            # where the faces are, for words that step aside for them: looked up while the shots render
+            faces = threading.Thread(target=_quiet, args=(render.warm_faces, ep), daemon=True); faces.start()
+            clock = time.monotonic()
             ep, base, check = checked_base(it, ep, v, relook)
+            shots_took = time.monotonic() - clock; faces.join()
             voice_snd = None
             if th:
                 from . import talkinghead
@@ -1279,37 +1320,58 @@ def _do_render(item_id, relook=False, beat_prefix=None, **_):
                 if x.get('tt') is not None and x.get('pi') is not None and x['pi'] < len(ps) and ps[x['pi']].get('grid') and ps[x['pi']].get('tt') is None:
                     ps[x['pi']]['tt'] = x['tt']; got = True
             if got: it = db.update('items', item_id, plan=it['plan'])
-        if it['kind'] == 'reel':   # same reel without text, for your own or Instagram's captions
-            try:
-                out['clean'] = render.render_reel({**ep, 'blocks': []}, os.path.join(folder, 'reel-zonder-tekst.mp4'), voice_snd, log=lambda m: None, base=base)
-            except Exception: traceback.print_exc()
+        if it['kind'] == 'reel':
+            out['clean_todo'] = True   # the same reel without text comes after this one is ready (see clean_later)
+            print(f'render {item_id} v{v}: shots {shots_took:.1f}s, text and sound {time.monotonic() - clock - shots_took:.1f}s', flush=True)
             # Generate the thumbnail while the original export is still on disk.
             try:
                 subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '0.5', '-i', out['video'], '-frames:v', '1',
                                 '-vf', 'scale=480:-2', '-q:v', '4', os.path.join(folder, 'thumb-480.jpg')], capture_output=True)
             except Exception: traceback.print_exc()
         if it['kind'] == 'reel':
-            for path in {out.get(k) for k in ('video', 'preview', 'clean')} - {None}:
+            for path in {out.get(k) for k in ('video', 'preview')} - {None}:
                 diag.verify_export(path, ep)
-        if storage.enabled():
-            # Only completed export artifacts, not the cached base or local thumbnails.
-            for root, _, files in os.walk(folder):
-                for name in files:
-                    if name.lower().endswith(('.mp4', '.zip', '.jpg', '.jpeg', '.png', '.m4a')) and not name.startswith('thumb-'):
-                        try: storage.archive_output(os.path.join(root, name))
-                        except Exception:
-                            traceback.print_exc(); L('Media archive incomplete; local export retained')
-        # Publish only after archiving to avoid racing downloads or user deletion.
+        # The exports go to the media bucket within five minutes (maintenance.migrate_exports): he does not wait for that.
         verified = dict(plan=it['plan'], check=check, timing_v=2) if it['kind'] == 'reel' else {}
         clips = (it.get('request') or {}).get('footage_ids')
         if verified and clips:   # a repair may have swapped one of Cue's clips
             verified['request'] = {**(db.get('items', item_id).get('request') or {}), 'footage_ids': clips, **({'footage_fixed': it['request']['footage_fixed']} if 'footage_fixed' in it['request'] else {})}
-        db.update('items', item_id, status='ready', pending=None, version=v, outputs=out, engine=ep, error=None, look=lk, **verified)
-        L('Ready')
+        def publish(words):
+            if words:
+                plan = {**it['plan'], 'caption': words['caption'], 'hashtags': words['hashtags']}
+                words = {**words, 'plan': plan}
+            db.update('items', item_id, status='ready', pending=None, version=v, outputs=out, engine=ep, error=None, look=lk, **{**verified, **words})
+            L('Ready')
         if it['kind'] == 'reel':
             print(f"Cut export ready item={item_id} v={v} frames={check['frames']} cuts={check['seen_cuts']}/{check['want_cuts']} hitches={check['hitches']} preview={bool(out.get('preview'))}", flush=True)
+        return publish
     except Exception as e:
         db.update('items', item_id, status='error', error=str(e)[:600]); log(item_id, 'Render error: ' + str(e)[:300]); traceback.print_exc()
+
+def _quiet(fn, *args):
+    try: fn(*args)
+    except Exception: traceback.print_exc()
+
+def clean_later(item_id):
+    threading.Thread(target=_quiet, args=(_clean, item_id), daemon=True).start()
+
+def _clean(item_id):
+    """The reel without text, for his own or Instagram's captions. It took 10 to 20 s of every render and is rarely used, so it is made
+    after the reel is ready, behind every render that waits. The item is only touched when this version is still the current one."""
+    with RENDER(3):
+        it = db.get('items', item_id) or {}; o = it.get('outputs') or {}; v = it.get('version'); ep = it.get('engine')
+        if it.get('status') != 'ready' or not o.get('clean_todo') or not ep: return
+        dst = os.path.join(config.OUT, item_id, f'v{v}', 'reel-zonder-tekst.mp4')
+        try:
+            with storage.output_local(o['video']) as reel:   # the finished reel's own sound: his voice, or silence
+                render.render_reel({**ep, 'blocks': []}, dst, reel if o.get('voice') else None, log=lambda m: None, base=ensure_base(item_id, ep))
+            diag.verify_export(dst, ep)
+        except Exception: traceback.print_exc(); dst = None   # no button then, as before
+    with storage.item_lock(item_id):   # not inside the turn: a waiting edit holds this lock
+        it = db.get('items', item_id) or {}
+        if it.get('version') == v and (it.get('outputs') or {}).get('clean_todo'):
+            db.update('items', item_id, outputs={**{k: x for k, x in it['outputs'].items() if k != 'clean_todo'}, **({'clean': dst} if dst else {})})
+        elif not it: shutil.rmtree(os.path.join(config.OUT, item_id), ignore_errors=True)   # deleted meanwhile
 
 def do_revise(item_id, feedback='', **_):
     it = db.get('items', item_id)
@@ -1409,6 +1471,7 @@ def worker(q=Q):
                         try: studio.prune(id, it['version'])
                         except Exception: traceback.print_exc()
                     print(f'job={kind} item={id} seconds={time.monotonic()-started:.2f}', flush=True)
+                    if it and it.get('status') == 'ready' and (it.get('outputs') or {}).get('clean_todo'): clean_later(id)
         except Exception:
             traceback.print_exc()
             if kind != 'ingest' and db.get('items', id):
@@ -1426,6 +1489,7 @@ def start():
         if it.get('status') in ('queued', 'working', 'rendering'):
             action, args = studio.resume(it)
             enqueue(action, it['id'], **args)
+        elif it.get('status') == 'ready' and (it.get('outputs') or {}).get('clean_todo'): clean_later(it['id'])
     # Repair only recent, unposted drafts affected by the old 200ms clamp.
     # Archive the prior plan, version and media pointers before the first try.
     for it in db.all('items'):

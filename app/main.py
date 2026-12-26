@@ -615,7 +615,7 @@ def legacy_music_export(iid: str, version: int):
 
 def _item_view(it):
     it = dict(it); it.pop('pending', None); it.pop('picked', None); o = it.get('outputs') or {}
-    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'ai_voice': bool(o.get('ai_voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
+    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'ai_voice': bool(o.get('ai_voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')), 'clean_soon': bool(o.get('clean_todo')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
     if it.get('kind') == 'reel' and o.get('video'):
         full = o.get('preview') or o['video']
