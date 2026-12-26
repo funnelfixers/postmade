@@ -51,7 +51,8 @@ def analyze(url, require_text=False):
         raise instagram.IGError('No usable visual analysis received.')
     blocks = []
     raw_blocks = a.get('text_blocks') or []
-    text_complete = len(raw_blocks) <= 24
+    withheld = bool(a.get('text_withheld'))   # a known quote or lyric: only the form of the text was read
+    text_complete = len(raw_blocks) <= 24 and not withheld
     for b in raw_blocks[:24]:
         if not isinstance(b, dict):
             text_complete = False
@@ -70,7 +71,9 @@ def analyze(url, require_text=False):
             'caption': str(ref.get('caption') or '')[:1800], 'summary': str(a.get('summary') or '')[:1600],
             'hook': str(a.get('hook') or '')[:500], 'duration': a.get('duration'),
             'cuts': (a.get('cuts') or [])[:100], 'pace': str(a.get('pace') or '')[:60],
-            'text_blocks': blocks, 'text_complete': text_complete, 'shots': shots, 'audio_analyzed': False}
+            'text_blocks': blocks, 'text_complete': text_complete,
+            **({'text_local': True} if a.get('text_local') else {}),
+            **({'text_note': 'The on-screen words could not be read. Say so plainly if he wants the text; never make up a replacement.'} if withheld else {}), 'shots': shots, 'audio_analyzed': False}
 
 
 def failure(error):
@@ -85,6 +88,8 @@ def failure(error):
             return 'Instagram geeft geen bruikbare openbare media terug voor deze link. Controleer of de post openbaar is en probeer de directe post- of reel-link.'
         if 'apify' in msg and ('token' in msg or 'key' in msg):
             return 'De Instagram-koppeling werkt nu niet: de Apify-sleutel moet worden gecontroleerd.'
+    if isinstance(error, ai.AIBlocked):
+        return 'De AI wil de tekst uit deze post niet overnemen, waarschijnlijk omdat het een bestaande quote of songtekst is. Opnieuw proberen helpt niet. Typ de tekst voor me over, dan gebruik ik die letterlijk.'
     if isinstance(error, ai.AIError):
         return 'De AI die de post moet bekijken gaf geen antwoord. De link zelf is in orde. Zeg “opnieuw” en ik probeer het nog een keer.'
     return 'Het ophalen of analyseren van deze Instagram-post is mislukt. Ik heb de inhoud niet kunnen verifiëren. Zeg “bekijk de post opnieuw” om het nog eens te proberen.'

@@ -104,8 +104,13 @@ class Remake(unittest.TestCase):
         for text in ('Maak na met dezelfde muziek', 'maak deze na met mijn beelden, zelfde geluid', 'Recreate this with my footage and the same sound',
                      'Maak deze reel na met mijn eigen video\'s en het originele geluid'):
             self.assertTrue(posh_remake.answer([{'text': REEL + ' ' + text}]), text)
-        for text in ('Maak na met mijn beelden maar andere tekst', 'Maak deze na zonder geluid'):
+        for text in ('Maak deze na zonder geluid', 'Maak een reel over wat ik na mijn werk doe', 'Maak dit na als carousel'):
             self.assertIsNone(posh_remake.answer([{'text': REEL + ' ' + text}]), text)
+
+    def test_wishes_go_along_to_the_maker(self):
+        wish = 'Maak deze na met mijn beelden maar dan over Postmade bouwen'
+        card = self.send(REEL + ' ' + wish)['cards'][0]
+        self.assertEqual(db.get('items', card['item_id'])['request']['text'], wish)
 
     def test_link_after_command(self):
         self.assertFalse(self.send('maak deze na')['cards'])
