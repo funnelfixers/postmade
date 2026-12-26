@@ -1,6 +1,6 @@
 """Background workers. Several posts are made at the same time: the slow part is waiting for the AI, which costs the server
 nothing. Rendering takes turns (see RENDER): one render already peaks at 6.6 of the server's 8 GB (measured 2026-12-19)."""
-import contextlib, copy, heapq, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
+import contextlib, copy, heapq, math, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
 from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext
 from contextlib import nullcontext
 from .engine import render
@@ -862,6 +862,20 @@ def layers_of(x):
     """Extra texts of a slide or reel block (editor 'Tekst +'): [{lines, x, y, size?, w?}], only the ones with words."""
     return [t for t in (x.get('layers') or []) if isinstance(t, dict) and any(l.strip() for l in t.get('lines') or [])]
 
+def text_span(t, dur):
+    """{'t0', 't1'} of a text on its own row, inside the reel. One that would start after the end (the reel got shorter) shows at the end."""
+    try: t0, t1 = float(t.get('t0', 0)), float(t.get('t1', dur))
+    except (TypeError, ValueError): return None
+    if not (math.isfinite(t0) and math.isfinite(t1)) or t1 - t0 < 0.1: return None
+    t0, t1 = max(0.0, t0), min(dur, t1)
+    if t1 - t0 < 0.1: t0, t1 = max(0.0, dur - 0.5), dur
+    return {'t0': round(t0, 3), 't1': round(t1, 3)}
+
+def texts_of(p, dur, size):
+    """Texts on their own rows in the editor's timeline (plan.texts): layers with their own begin and end, which may overlap."""
+    ts = p.get('texts') if isinstance(p.get('texts'), list) else []
+    return [{**t, 'size': t.get('size') or size, 'ls': row_scales(t), **at} for t in layers_of({'layers': ts}) for at in [text_span(t, dur)] if at]
+
 def keep_places(old, p):
     """AI edit: Claude's plan often leaves out where a text was dragged (x, y) and the extra texts. What it does not mention stays."""
     for key in ('blocks', 'slides'):
@@ -876,7 +890,13 @@ def keep_places(old, p):
                     if k in o: n.setdefault(k, o[k])
             if o.get('cs') is not None: n.setdefault('cs', o['cs'])   # Tekstpost: size of the card
             if o.get('layers') and 'layers' not in n: n['layers'] = o['layers']
-            if o.get('role') and 'role' not in n: n['role'] = o['role']   # heading or body, picked in the editor
+            for k in ('role', 'col', 'bg', 'anim'):   # heading or body, colour, background and entrance, picked in the editor
+                if o.get(k) and k not in n: n[k] = o[k]
+    if old.get('texts') and not isinstance(p.get('texts'), list): p['texts'] = old['texts']
+    a, b = old.get('shots') or [], p.get('shots') or []
+    if len(a) == len(b):
+        for o, n in zip(a, b):   # transition before a clip and its slow zoom
+            if isinstance(n, dict): n.update({k: o[k] for k in ('tr', 'zoom') if o.get(k) and k not in n})
     return p
 
 def engine_plan(it):
@@ -916,6 +936,7 @@ def engine_plan(it):
             if s.get('sync') and s.get('clip_id') == c['id']: e['sync'] = True; e['th'] = s.get('th') or [0.5, 0.4]
             if sp: e['speed'] = sp
             if s.get('zoom') and not e.get('still'): e['zoom'] = s['zoom']
+            if s.get('tr') and shots: e['tr'] = s['tr']
             if (p.get('reel_style') or {}).get('grade') == 'original': e['original_color'] = True
             for k in FRAMING:
                 if s.get(k) is not None: e[k] = s[k]
@@ -925,9 +946,10 @@ def engine_plan(it):
         if not shots: raise RuntimeError('No usable clips in the plan')
         shots[-1]['t1'] = dur
         blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': 0.5 if it.get('edited') and b.get('y') is None else b.get('y'), 'x': b.get('x'),
-                   'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx'), 'reveal': b.get('reveal')} for b in p.get('blocks', []) if b.get('lines')]
+                   'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx'), 'reveal': b.get('reveal'), **render.text_style(b)} for b in p.get('blocks', []) if b.get('lines')]
         # the hook is the heading; a talking head's first caption is just his first words
-        hook = min((x['t0'] for x in blocks), default=0) if p.get('template') != 'talkinghead' else None
+        texts = texts_of(p, dur, size)
+        hook = min((x['t0'] for x in blocks + texts), default=0) if p.get('template') != 'talkinghead' else None
         for x, b in zip(blocks, [b for b in p.get('blocks', []) if b.get('lines')]): x['head'] = render.head_rows({**x, 'role': b.get('role')}, x['t0'] == hook)
         fps = render.reel_fps(shots)
         # A reel cut on an example's cuts plays at the example's frame rate, so every cut lands on its own frame. At 24 fps the
@@ -937,7 +959,7 @@ def engine_plan(it):
             fps = timing.fps_for(ref)
         if it.get('edited') and (it.get('engine') or {}).get('fps') and not timing.reference_locked(it): fps = it['engine']['fps']
         if p.get('template') == 'talkinghead' and p.get('fps'): fps = int(p['fps'])   # the clip's own rate: every frame in step with his voice
-        out = {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps}
+        out = {'dur': dur, 'shots': shots, 'blocks': blocks, 'fps': fps, **({'texts': texts} if texts else {})}
         if p.get('caption_style') in render.CAPTION_STYLES: out['caption_style'] = p['caption_style']
         if p.get('reel_style'):
             out['reel_style'] = p['reel_style']
@@ -980,10 +1002,10 @@ def engine_plan(it):
             g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or []}
                  for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
-                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi, 'adj': s.get('adj'), 'head': render.head_rows({**s, 'ls': row_scales(s)}, pi == 0)})
+                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi, **render.text_style(s), 'adj': s.get('adj'), 'head': render.head_rows({**s, 'ls': row_scales(s)}, pi == 0)})
         else:
             c = _clip(s.get('clip_id'))
-            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'x': s.get('x'), 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'), 'head': render.head_rows({**s, 'ls': row_scales(s)}, pi == 0),
+            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'x': s.get('x'), 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'), **render.text_style(s), 'head': render.head_rows({**s, 'ls': row_scales(s)}, pi == 0),
                                  **{k: s[k] for k in FRAMING if s.get(k) is not None}})
     if not slides: raise RuntimeError('No usable photos in the plan')
     return {'slides': slides}
@@ -1364,7 +1386,7 @@ def _clean(item_id):
         dst = os.path.join(config.OUT, item_id, f'v{v}', 'reel-zonder-tekst.mp4')
         try:
             with storage.output_local(o['video']) as reel:   # the finished reel's own sound: his voice, or silence
-                render.render_reel({**ep, 'blocks': []}, dst, reel if o.get('voice') else None, log=lambda m: None, base=ensure_base(item_id, ep))
+                render.render_reel({**ep, 'blocks': [], 'texts': []}, dst, reel if o.get('voice') else None, log=lambda m: None, base=ensure_base(item_id, ep))
             diag.verify_export(dst, ep)
         except Exception: traceback.print_exc(); dst = None   # no button then, as before
     with storage.item_lock(item_id):   # not inside the turn: a waiting edit holds this lock

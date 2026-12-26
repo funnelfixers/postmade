@@ -98,11 +98,11 @@ def _ago(ts, now):
     return 'today' if d < 1 else 'yesterday' if d < 2 else f'{int(d)} days ago'
 
 
-def library(now=None):
+def library(now=None, only=None):
     """The ready videos, newest first, as the model sees them: short enough to send every turn."""
     now = now or time.time()
     used = planner.recent_use()
-    rows = [c for c in db.all('library') if c.get('kind') == 'video' and c.get('status') == 'ready' and c.get('file')]
+    rows = [c for c in db.all('library') if c.get('kind') == 'video' and c.get('status') == 'ready' and c.get('file') and (not only or c['id'] in only)]
     rows.sort(key=lambda c: c.get('created') or 0, reverse=True)
     out = []
     for c in rows[:LIB_ROWS]:
@@ -197,6 +197,12 @@ def _valid_clip(cid):
     return bool(c and c.get('kind') == 'video' and c.get('status') == 'ready' and c.get('file'))
 
 
+def _use_own(cards, own):
+    """He picked the clips: one reel uses all of them, several reels share them out, and nothing else comes in."""
+    reels = [c['payload'] for c in cards if c.get('type') == 'post' and c['payload']['format'] == 'reel']
+    for p in reels: p.update(footage_ids=p['footage_ids'] if len(reels) > 1 and p['footage_ids'] else list(own), shotlist=[])
+
+
 def _for_model(reference):
     if not reference.get('text_local'): return reference
     return dict(planner.without_words(reference), text_note='The app read the on-screen words itself and copies them exactly in a remake. Do not quote or guess them.')
@@ -208,9 +214,10 @@ def reply(brand, thread_id, reference=None, known=None):
     ctx = posh.prompt_context(thread_id, brand)
     items = db.all('items')
     today = db.get('settings', 'today') or {}
+    own = posh.chosen_footage(thread_id)
     parts = [
         f'NOW: {time.strftime("%A %d %B %Y, %H:%M")}',
-        'LIBRARY (his ready videos, newest first):\n' + json.dumps(library(), ensure_ascii=False),
+        'LIBRARY (' + ('ONLY the videos he picked for this post; build the post on what they show and ask for no other shots' if own else 'his ready videos, newest first') + '):\n' + json.dumps(library(only=own), ensure_ascii=False),
         'RECENT POSTS:\n' + json.dumps(recent_posts(items), ensure_ascii=False),
     ]
     if today.get('day') == time.strftime('%Y-%m-%d') and today.get('ideas'):
@@ -248,7 +255,8 @@ def reply(brand, thread_id, reference=None, known=None):
             raw_cards[0] = dict(raw_cards[0], format=fmt, hook=' '.join(locked[0]), brief='Keep the source wording exactly; use my own footage.', title=raw_cards[0].get('title') or 'Reference text')
             if fmt == 'carousel':
                 raw_cards[0]['slide_outline'] = ['\n'.join(lines) for lines in locked]
-    cards = clean_cards(raw_cards, brand, _valid_clip)
+    cards = clean_cards(raw_cards, brand, (lambda c: c in own and _valid_clip(c)) if own else _valid_clip)
+    if own: _use_own(cards, own)
     if copy_requested and cards:
         p = cards[0]['payload']
         p['locked_text'] = locked

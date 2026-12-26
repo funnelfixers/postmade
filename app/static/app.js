@@ -54,6 +54,7 @@ function stopMedia() {
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopMedia(); });
 addEventListener('pagehide', stopMedia);
 function tab(name) {
+  if (name === 'make' && window.poshOn?.()) name = 'posh';   // with Cue, everything starts at the chat; the classic form is only there when Cue is off
   if (name !== 'knowledge' && !$('#tab-knowledge').classList.contains('hidden') &&
       (KB_CAPTURE?.state().recording || KB_CAPTURE?.state().busy || KB_SAVING)) {
     toast('Finish recording or saving first.'); return;
@@ -157,6 +158,7 @@ function mkState() {
   const snds = m === 'make' && (isOwnVoice(segVal('mkFx')) || soundFits({mode: m, urls: urls ? [urls] : [], effect: segVal('mkFx'), format: segVal('mkFmt')}));
   $('#mkSound').classList.toggle('hidden', !snds);
   $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Original audio', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'No music · change' : soundAuto(segVal('mkFx')) ? 'Cue picks a fitting sound · change' : 'Choose a viral Instagram sound';
+  window.poshComposer?.();   // Home shows parts of this form for a talking video or a voice-over
   $('#mkGo').disabled = isOwnVoice(segVal('mkFx')) ? !MK_REC || REC?.state === 'recording' : usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 
@@ -357,21 +359,24 @@ $('#mkVid').onclick = async () => {
     mkState();
   }, MK_VID?.clip_id, {multi: false, video: true, title: 'Choose your talking video'});
 };
-$('#mkFootage').onclick = async () => {
-  const button = $('#mkFootage'); button.disabled = true;
+async function chooseFootage(now, cb) {
   try {
     LIB = await api('/api/library');
     const current = LIB.filter(c => c.kind === 'video' && USABLE.includes(c.status) && c.url);
     const valid = new Set(current.map(c => c.id));
-    const chosen = MK_FOOTAGE.filter(id => valid.has(id));
-    if (chosen.length !== MK_FOOTAGE.length) toast('Some selected videos are no longer available. Update your selection.');
-    pickClip(ids => {
-      MK_FOOTAGE = ids;
-      if (ids.length) $('#mkFmt button[data-v="reel"]').click();
-      mkState(); partnerState(); saveDraft();
-    }, null, {video: true, selectMany: true, selected: chosen, clips: current, title: 'Select footage', max: MAX_FOOTAGE});
+    const chosen = now.filter(id => valid.has(id));
+    if (chosen.length !== now.length) toast('Some selected videos are no longer available. Update your selection.');
+    pickClip(cb, null, {video: true, selectMany: true, selected: chosen, clips: current, title: 'Select footage', max: MAX_FOOTAGE});
   } catch (e) { toast(e.message); }
-  finally { button.disabled = false; }
+}
+$('#mkFootage').onclick = async () => {
+  const button = $('#mkFootage'); button.disabled = true;
+  await chooseFootage(MK_FOOTAGE, ids => {
+    MK_FOOTAGE = ids;
+    if (ids.length) $('#mkFmt button[data-v="reel"]').click();
+    mkState(); partnerState(); saveDraft();
+  });
+  button.disabled = false;
 };
 $('#mkFootageClear').onclick = () => { MK_FOOTAGE = []; mkState(); partnerState(); saveDraft(); };
 $('#mkAddUrl').onclick = () => { showUrls(true); $('#mkUrls').focus(); };
@@ -931,31 +936,32 @@ function makingOf(it) {
     <p class="mo-foot">You can close this screen. You will be notified when it's ready.</p></div>`;
 }
 
-/* reveal: when it is done it opens full screen and plays, with the share button under your thumb */
+/* reveal: when it is done it opens full screen and plays, with the buttons under the picture */
 let OPEN_RV = null;
 function reveal(it) {
   const el = $('#reveal'), reel = it.kind === 'reel';
   if (!it.media || !(reel ? it.media.video : it.media.slides?.length)) return;
   stopMedia(); OPEN_RV = it;
   const n = (it.media.slides || []).length;
-  const len = reel ? '' : ` · ${n} ${n === 1 ? 'slide' : 'slides'}`;
-  el.innerHTML = `<div class="rv-media">${reel ? `<video id="rvV" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} autoplay muted playsinline loop></video>`
+  // nothing lies over the picture: the buttons sit under it, and a tap on the picture puts them away
+  el.innerHTML = `<div class="rv-media" id="rvM">${reel ? `<video id="rvV" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} autoplay muted playsinline loop></video>`
       : `<div class="rv-slides" id="rvS">${it.media.slides.map(u => `<img src="${u}" alt="">`).join('')}</div>`}</div>
-    <div class="rv-top"><button class="rv-ic" id="rvX" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-      <span class="rv-badge" id="rvBadge">Ready${len}</span>${reel && it.media.preview ? `<button class="rv-ic" id="rvSnd" aria-label="Turn sound on"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button>` : '<span class="rv-ic ghost"></span>'}</div>
     ${!reel && n > 1 ? `<div class="rv-dots">${it.media.slides.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}
-    <div class="rv-bot"><div class="rv-pim">${PIM('done')}</div><h2>${esc(it.title || 'Ready')}</h2><p>${reel ? 'Reel' : it.post ? 'Post' : 'Carousel'} · caption ready${reel && (it.media.has_music || it.media.music_details) ? ' · add sound in Instagram (see Details)' : ''}</p>
-      <button class="btn primary wide" id="rvShare">${SHARE_IC}<span>${shareLabel(it)}</span></button>
-      <div class="rv-row">${it.plan ? `<button class="btn" id="rvEdit">${EDIT_IC}Edit</button>` : ''}<button class="btn" id="rvPlan">Schedule</button><button class="btn" id="rvMore">Details</button></div></div>`;
+    <div class="rv-bot"><div class="rv-row"><button class="rv-ic" id="rvX" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      ${it.plan ? '<button class="btn" id="rvEdit">Edit</button>' : ''}<button class="btn" id="rvPlan">Schedule</button><button class="btn" id="rvMore">Details</button>
+      ${reel && it.media.preview ? `<button class="rv-ic" id="rvSnd" aria-label="Turn sound on"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button>` : ''}</div>
+      <button class="btn primary wide" id="rvShare">${SHARE_IC}<span>${shareLabel(it)}</span></button></div>`;
+  el.classList.remove('bare');
   el.classList.remove('hidden'); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
   const close = () => { $('#rvV')?.pause(); el.classList.remove('on'); OPEN_RV = null; setTimeout(() => { if (!OPEN_RV) { el.classList.add('hidden'); el.innerHTML = ''; } }, 280); };
   const toSheet = async () => { close(); if (OPEN !== it.id || $('#sheet').classList.contains('hidden')) await openItem(it.id); };
+  $('#rvM').onclick = () => el.classList.toggle('bare');
   $('#rvX').onclick = close; $('#rvMore').onclick = toSheet;
   $('#rvShare').onclick = () => shareNow(it, it.caption_full || [it.caption, (it.hashtags || []).join(' ')].filter(Boolean).join('\n\n'));
   $('#rvPlan').onclick = async () => { await toSheet(); setTimeout(() => { if ($('#itMore')) $('#itMore').open = true; const w = $('#when'); if (w) { w.scrollIntoView({behavior: 'smooth', block: 'center'}); w.focus(); } }, 350); };
   if ($('#rvEdit')) $('#rvEdit').onclick = async () => { await toSheet(); reel ? openEditor(it) : openCarousel(it); };
   if ($('#rvSnd')) $('#rvSnd').onclick = () => { const v = $('#rvV'); v.muted = !v.muted; $('#rvSnd').classList.toggle('on', !v.muted); if (v.paused) v.play().catch(() => {}); };
-  const v = $('#rvV'); if (v) { v.onloadedmetadata = () => { $('#rvBadge').textContent = 'Ready · ' + mmss(v.duration); }; v.play().catch(() => {}); }
+  const v = $('#rvV'); if (v) v.play().catch(() => {});
   const sl = $('#rvS'); if (sl) sl.onscroll = () => { const i = Math.round(sl.scrollLeft / sl.clientWidth); $$('.rv-dots i').forEach((d, j) => d.classList.toggle('on', i === j)); };
   prepShare(it);
 }
@@ -1591,8 +1597,12 @@ function openInspo(code) {
 $('#inBack').onclick = () => $('#inSheet').classList.add('hidden');
 function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
-  if (window.poshOn?.() && (mode === 'cue' || p.kind === 'reel'))   // everything starts at Cue. Only a carousel to copy slide by slide needs the options screen
+  if (window.poshOn?.() && (mode === 'cue' || p.kind === 'reel'))   // everything starts at Cue
     return poshAsk(mode === 'cue' ? `Make my own version of this ${p.kind === 'carousel' ? 'carousel' : p.kind === 'reel' ? 'reel' : 'post'}: ${p.url}` : `Recreate this reel https://www.instagram.com/reel/${p.code}/`);
+  if (window.poshOn?.()) {   // a carousel to copy slide by slide needs nothing from him: make it right away
+    $('#mkErr').textContent = '';
+    return startMake({text: '', urls: [p.url], mode, format: 'auto', effect: '', pillar: ''}).then(() => { if ($('#mkErr').textContent) toast($('#mkErr').textContent); });
+  }
   tab('make');
   $(`#mkMode button[data-v=${mode}]`).click();
   if (mode === 'make') $(`#mkFmt button[data-v=${p.kind === 'reel' || p.kind === 'carousel' ? p.kind : 'auto'}]`).click();   // a photo post stays a post
@@ -1769,6 +1779,11 @@ function vrScriptState(){
 $('#vrScriptText').oninput=vrScriptState;
 function vrToHome(voiceover){
   const script=$('#vrScriptText').value.trim(),a=VR_ANALYSIS?.script;if(!script||script.length>1000||!a)return;
+  if (window.poshOn?.()) {
+    if (!voiceover) return poshAsk('Make an original reel from this script:\n'+script+((a.shots||[]).length ? '\n\nIdeas for the shots: '+a.shots.join('; ') : ''));
+    if (poshStart(script, 'voice', 'ai')) toast('Script ready. Choose your voice and optional music.');
+    return;
+  }
   if ($('#mkText').value.trim()||$('#mkUrls').value.trim()) {if(!confirm('Replace your current Home draft with this script?'))return;}
   if ($('#recBtn').matches('.on,.busy'))return toast('Finish your Home recording first.');
   tab('make');$('#mkMode button[data-v=make]').click();$('#mkFx button[data-v=""]').click();$('#mkUrls').value='';showUrls(false);resetPartner();MK_SOUND=undefined;
@@ -1921,6 +1936,7 @@ function renderKnowledge() {
   $$('#kbList [data-make]').forEach(b=>b.onclick=()=>{
     const note = KB.find(n=>n.id===b.dataset.make && n.use_for_content); if (!note) return;
     if (KB_CAPTURE?.state().recording || KB_CAPTURE?.state().busy || KB_SAVING) return toast('Finish your recording first.');
+    if (window.poshOn?.()) { if (poshStart(note.text)) toast('Note added to Home'); return; }
     if (($('#mkText').value.trim() || $('#mkUrls').value.trim()) && !confirm('Replace your current Home draft with this note?')) return;
     $('#mkMode button[data-v=make]').click(); $('#mkFx button[data-v=""]').click(); $('#mkFmt button[data-v=auto]').click();
     $('#mkUrls').value=''; showUrls(false); resetPartner(); setDraftPillar('');

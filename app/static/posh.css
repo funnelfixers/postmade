@@ -2,7 +2,6 @@
 #tab-posh{padding-bottom:170px}
 .posh-ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--soft);border:1px solid var(--line);background:var(--card)}
 .posh-ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
-.posh-back{color:var(--mute);font-size:15px;padding:12px 0 0}
 
 .posh-hello{display:flex;flex-direction:column;align-items:center;text-align:center;padding:14px 0 22px;gap:4px}
 .posh-hello .pim{width:44px;height:44px;color:var(--text);margin-bottom:10px}
@@ -114,6 +113,16 @@
 .posh-menu.styles{right:0;display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.posh-menu.styles.hidden{display:none}
 .posh-menu.styles button{padding:6px 6px 9px;font-size:13px;font-weight:500;text-align:center}
 .posh-menu.styles .tim{margin-bottom:6px}
+/* what a style needs from him before Create: his video, his voice, a background photo */
+.posh-setup{grid-column:1/-1;min-width:0;max-height:min(46dvh,400px);overflow-y:auto;padding:4px 6px 2px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.posh-setup.hidden{display:none}
+.posh-setup .bgpick,.posh-setup .mk-talk,.posh-setup .field,.posh-setup .seg,.posh-setup .hint,.posh-setup .err{margin:0}.posh-setup .err:empty,.posh-setup #pfHint:empty,.posh-setup .lbl2{display:none}
+.posh-setup #mkVoiceWrap:not(.hidden),.posh-setup .mk-talk:not(.hidden){display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.posh-setup .addlink{padding:9px 2px;min-height:40px}
+.posh-setup .bgpick{border:0;background:var(--card2)}.posh-setup .bgpick i{height:44px;background-color:var(--card)}
+.posh-setup .seg button,.posh-setup .btn{min-height:40px}.posh-setup .btn:not(.on){background:var(--card2);box-shadow:none}
+.posh-setup .bgpick i:not([style*=url]){display:none}.posh-setup .bgpick{min-height:52px;padding-left:14px}
+.posh-setup .mk-style-check{min-height:40px;align-items:center;margin:0;padding:0 2px}.posh-setup input[type=checkbox]{accent-color:var(--text)}
+.posh-setting .posh-hello{display:none}
+.posh-menu{max-height:calc(100dvh - 230px);overflow-y:auto}.posh-setting .posh-menu{bottom:104px}
 
 .dl{background:var(--card);box-shadow:var(--lift);border-radius:18px;padding:14px 16px;margin:4px 0 14px}
 .dl-top{display:flex;align-items:center;gap:10px}.dl-top b{font-weight:600;letter-spacing:-.015em}.dl-top span{flex:1;min-width:0;color:var(--mute);font-size:13px}
@@ -146,8 +155,6 @@
 .pc-trend{display:block;font-size:14px;line-height:1.4;color:var(--mute);text-decoration:none;background:var(--card2);border-radius:12px;padding:10px 12px}
 .pc-trend b{display:block;color:var(--text);font-weight:600}
 /* Options is part of Cue's route: Home already shows the ideas, Discover and Knowledge */
-.posh-on #tab-make .home-aside{display:none}
-.posh-on #tab-make .home-layout{display:block;max-width:640px}
 /* Cue writes across the full width, and stands only under the newest answer */
 .pm-posh{flex-direction:column-reverse;gap:8px;align-items:stretch}
 .pm-posh>div{flex:none}

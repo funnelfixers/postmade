@@ -1,5 +1,5 @@
 """Postmade Studio: Raoul's content app. FastAPI + one background worker."""
-import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
+import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -403,11 +403,12 @@ async def textfx(t: str):
         fx = o.get('fx') if o.get('fx') in render.FX else None
         ls = o.get('ls') if isinstance(o.get('ls'), list) and len(o['ls']) == len(lines) else None
         head = o.get('head') if isinstance(o.get('head'), list) else None
+        words = int(o['words']) if o.get('words') is not None else None
     except (ValueError, TypeError, AttributeError): raise HTTPException(400)
     if not lines: raise HTTPException(400)
     import io
     def make():
-        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style'), reel_font=o.get('reel_font'), typography=o.get('typography'), head=head).save(b, 'PNG', compress_level=1); return b.getvalue()
+        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style'), reel_font=o.get('reel_font'), typography=o.get('typography'), head=head, style=o, words=words).save(b, 'PNG', compress_level=1); return b.getvalue()
     return Response(await asyncio.to_thread(make), media_type='image/png', headers={'Cache-Control': 'private, max-age=600'})
 
 @app.get('/api/library/{lid}/look.jpg')
@@ -1053,7 +1054,9 @@ def _layers(x):
             L = {'lines': lines, 'x': round(max(0.0, min(1.0, float(t.get('x', 0.5)))), 4), 'y': round(max(0.0, min(1.0, float(t.get('y', 0.5)))), 4)}
             if t.get('size'): L['size'] = int(max(12, min(240, float(t['size']))))
             if t.get('role') in render.ROLES: L['role'] = t['role']   # heading or body font
+            if isinstance(t.get('ls'), list) and len(t['ls']) == len(lines): L['ls'] = t['ls']
             if t.get('w'): L['w'] = round(max(0.15, min(0.94, float(t['w']))), 4)
+            L.update(render.text_style(t))
         except (TypeError, ValueError): continue
         out.append(L)
     return out
@@ -1061,7 +1064,7 @@ def _layers(x):
 @app.put('/api/items/{iid}/timeline')
 async def edit_timeline(iid: str, req: Request):
     """Video editor save: {shots: [{clip_id, start, len, speed?, zoom?}] in play order,
-    blocks: [{t0, t1, lines[], x?, y?, size?}], text_size?, render: bool}. Shots run back to back."""
+    blocks: [{t0, t1, lines[], x?, y?, size?}], texts?: [{t0, t1, lines[], x, y, size?, w?}], text_size?, render: bool}. Shots run back to back."""
     b = await req.json(); it = db.get('items', iid)
     if not it or it.get('kind') != 'reel' or not it.get('plan'): raise HTTPException(404)
     if it.get('status') in ('queued', 'working', 'rendering'):
@@ -1077,7 +1080,13 @@ async def edit_timeline(iid: str, req: Request):
         sp = s.get('speed')
         if isinstance(sp, list) and len(sp) == 2: sh['speed'] = [max(0.25, min(4.0, float(v))) for v in sp]
         elif sp not in (None, 1, 1.0): sh['speed'] = max(0.25, min(4.0, float(sp)))
-        if s.get('zoom'): sh['zoom'] = s['zoom']
+        z = s.get('zoom')   # slow zoom over the clip: [start, end]
+        try:
+            if isinstance(z, list) and len(z) == 2: sh['zoom'] = [round(max(1.0, min(2.0, float(v))), 3) for v in z]
+            elif z: sh['zoom'] = round(max(1.0, min(2.0, float(z))), 3)
+        except (TypeError, ValueError): pass
+        tr = s.get('tr')   # transition on the cut before this clip
+        if shots and isinstance(tr, dict) and tr.get('k') in render.TRANSITIONS: sh['tr'] = {'k': tr['k'], 'd': round(render._f(tr.get('d'), .4, .1, 1.5), 2)}
         if s.get('fit') in ('fill', 'fit'): sh['fit'] = s['fit']
         for k, lo, hi in (('sc', 1, 4), ('px', 0, 1), ('py', 0, 1)):
             if s.get(k) is not None: sh[k] = round(max(lo, min(hi, float(s[k]))), 4)
@@ -1104,6 +1113,7 @@ async def edit_timeline(iid: str, req: Request):
         if isinstance(x.get('reveal'), list) and len(x['reveal']) <= 100 and all(isinstance(v, (int, float)) and 0 <= v < 1 for v in x['reveal']): bl['reveal'] = sorted(x['reveal'])
         if isinstance(x.get('ls'), list) and len(x['ls']) == len(lines): bl['ls'] = x['ls']   # words in different sizes (remake)
         if _layers(x): bl['layers'] = _layers(x)
+        bl.update(render.text_style(x))
         if x.get('fx') in render.FX: bl['fx'] = x['fx']   # more texts at the same moment, each where it was dragged
         blocks.append(bl)
     blocks.sort(key=lambda x: x['t0']); flat = []
@@ -1112,12 +1122,35 @@ async def edit_timeline(iid: str, req: Request):
         if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
     custom = bool(it.get('custom_timing') or timing.changed(it, shots))
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
+    if isinstance(b.get('texts'), list):   # texts on their own rows, with their own begin and end: these may overlap
+        p['texts'] = [{**x, **at} for t in b['texts'][:40] if isinstance(t, dict) for at in [jobs.text_span(t, dur)] for x in _layers({'layers': [t]}) if at]
     if th: p['th'] = th
     if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True, custom_timing=custom, timing_v=2))
     if b.get('render'):
         jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
+
+@functools.lru_cache(maxsize=64)
+def _sound_wave(path, mtime, music):
+    """Loudness (20 values a second, 0..1) of the sound under a reel, and its beats, for the editor's timeline."""
+    import numpy as np
+    from . import media
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-vn', '-ac', '1', '-ar', '8000', '-t', '180', '-f', 'f32le', '-'], capture_output=True)
+    x = np.abs(np.frombuffer(r.stdout, np.float32)); n = len(x) // 400
+    pk = x[:n * 400].reshape(n, 400).max(axis=1) if n else np.zeros(0)
+    pk = pk / max(float(pk.max(initial=0)), 1e-4)
+    bt, _, hits = media.beats(path) if music else ([], 0, [])
+    return {'rate': 20, 'peaks': [round(float(v), 2) for v in pk], 'beats': bt or hits}
+
+@app.get('/api/items/{iid}/wave')
+def item_wave(iid: str):
+    it = db.get('items', iid)
+    if not it or it.get('kind') != 'reel': raise HTTPException(404)
+    o = it.get('outputs') or {}; music = None if o.get('voice') else jobs.music_of(it)
+    path = music or o.get('preview')
+    if not path or not os.path.exists(path): return {'rate': 20, 'peaks': [], 'beats': []}
+    return _sound_wave(path, os.path.getmtime(path), bool(music))
 
 @app.put('/api/items/{iid}/sound')
 async def change_sound(iid: str, req: Request):
@@ -1161,6 +1194,7 @@ async def edit_slides(iid: str, req: Request):
         if s.get('role') in render.ROLES: sl['role'] = s['role']
         if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
         if _layers(s): sl['layers'] = _layers(s)
+        sl.update(render.text_style(s))
         if s.get('fx') in render.FX: sl['fx'] = s['fx']   # more texts on this slide, each where it was dragged
         for k in ('sc', 'px', 'py'):   # framing: zoom and which part of the photo shows
             try:
@@ -1507,8 +1541,11 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
 
 @app.post('/api/posh/threads/{tid}/turns')
 async def posh_turn(tid: str, req: Request):
-    """{turn_id, text, selection?}: store his message, answer it. A retry with the same turn_id never answers twice."""
+    """{turn_id, text, selection?, footage_ids?}: store his message, answer it. A retry with the same turn_id never answers twice.
+    footage_ids: the clips he picked himself; the reel Cue proposes uses only those."""
     _posh_on(); _posh_thread(tid); b = await req.json()
+    try: own = [c['id'] for c in footage.validate(b.get('footage_ids'), lambda c: db.get('library', c))]
+    except ValueError as e: raise HTTPException(422, str(e))
     lock = _posh_locks.setdefault(tid, asyncio.Lock())
     if lock.locked(): raise HTTPException(409, 'Cue is still answering')
     active = _posh_reference_active.get(tid)
@@ -1520,13 +1557,14 @@ async def posh_turn(tid: str, req: Request):
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
     async with lock:
         try:
-            user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'))
+            user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'), footage_ids=own)
         except ValueError as e: raise HTTPException(422, str(e))
         t = _posh_thread(tid)
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
         if not done:
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make (?:it a|\d)|Create it now)', user['text'])[0][:60])
             r = posh_remake.answer(t['messages'])
+            if own and r and (r.get('urls') or r.get('reference_url')): r['text'] += ' ' + posh_remake.NO_PICK
             made = []
             if r is None or r.get('reference_url'):
                 target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid))
@@ -1683,7 +1721,7 @@ def _posh_make_card(t, cid, b):
     auto = fmt == 'reel' and 'sound' not in b and p.get('music') is not False
     ride = (p.get('trend') or {}).get('sound')
     fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
-    if not ((fmt == 'reel' and (cinematic or fx == 'silhouette')) or (fmt == 'carousel' and fx == 'textpost')): fx, cinematic = None, False   # a style only fits its own format
+    if not (fmt == 'reel' and (cinematic or fx == 'silhouette')): fx, cinematic = None, False   # a style only fits its own format; a Text post is his own words and goes straight to /api/items
     iid = db.new_id()
     db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
                           'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
