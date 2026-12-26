@@ -2,7 +2,7 @@
 import json, os
 from . import ai, config, copycheck, db, knowledge, media, memory, results, voice, screentext
 from .engine import look
-from . import brand_dna, strategy, footage, reel_style, story, told
+from . import brand_dna, strategy, footage, reel_style, story, studio, told
 
 RULES = """WRITING RULES (strict):
 - Write every word of the post (on-screen text, caption, hashtags) in the BRAND LANGUAGE, also when the request, his notes or his example posts are in Dutch. Only another language if the request asks for it. Text that must stay word for word keeps its own language.
@@ -42,7 +42,7 @@ DARK_CINEMATIC = """DARK CINEMATIC FOOTAGE (active house look overrides older re
 def cinematic_selection():
     return DARK_CINEMATIC if look.ON and look.style_key() == 'dark' else ''
 
-def brand_text(b, knowledge_query=None):
+def brand_text(b, knowledge_query=None, tests=True):
     keys = ['concept', 'audience', 'values', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
     out = [f'BRAND LANGUAGE: {b.get("lang") or "English"}']
     if b.get('story'): out.append('MY STORY (in his own words; the source of truth for who he is and where he is now, over older notes):\n' + b['story'])
@@ -57,6 +57,10 @@ def brand_text(b, knowledge_query=None):
         if k: out.append(k)
     w = results.text_for_writer()
     if w: out.append(w)
+    if tests:
+        from . import openings
+        t = openings.text_for_writer()
+        if t: out.append(t)
     if b.get('private'): out.append('NEVER USE IN CONTENT (names, places, topics he keeps private; never mention them, not even indirectly):\n' + b['private'])
     return '\n\n'.join(out)
 
@@ -109,7 +113,7 @@ def used_plan(it):
 def recent_use(n=8):
     """How often each clip appears in his last n made posts, so new posts do not all open on the same footage."""
     cnt = {}
-    made = [i for i in db.all('items') if used_plan(i) and i.get('kind') in ('reel', 'carousel')][:n]
+    made = [i for i in db.all('items') if used_plan(i) and i.get('kind') in ('reel', 'carousel') and not studio.extra_version(i)][:n]
     for it in made:
         plan = used_plan(it)
         ids = {x.get('clip_id') for x in (plan.get('shots') or []) + (plan.get('slides') or [])}
@@ -128,7 +132,7 @@ def reel_history(items, aliases=None):
     for it in items:
         plan = used_plan(it)
         if not plan or it.get('status') not in ('ready', 'rendering') and plan is not it.get('picked'): continue
-        if it.get('kind') not in ('reel', 'carousel'): continue
+        if it.get('kind') not in ('reel', 'carousel') or studio.extra_version(it): continue
         shots = sorted(plan.get('shots') or [], key=lambda s: float(s.get('t0') or 0))
         slides = plan.get('slides') or []
         ids = {x.get('clip_id') for x in shots + slides}

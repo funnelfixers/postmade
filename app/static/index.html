@@ -21,7 +21,7 @@
 <link rel="stylesheet" href="/static/editor.css?v=30">
 <link rel="stylesheet" href="/static/feel.css?v=4">
 <link rel="stylesheet" href="/static/posh.css?v=9">
-<link rel="stylesheet" href="/static/look.css?v=10">
+<link rel="stylesheet" href="/static/look.css?v=11">
 <link rel="stylesheet" href="/static/prompter.css?v=2">
 </head>
 <body>
@@ -290,6 +290,11 @@
       <div id="resBody"></div>
       <div class="sgroup"><button class="srow sact" id="resGo" type="button">Fetch my results</button></div>
       <p class="sfoot" id="resFoot">I fetch your latest 30 posts and compare each one with your baseline. I use what works in your next ideas and posts. Each refresh uses one Apify run.</p>
+      <h3 class="shead">Instagram connection</h3>
+      <p class="sfoot" id="igState" role="status"></p>
+      <ol class="sfoot igsteps" id="igSteps"><li>Open <a href="https://developers.facebook.com/apps" target="_blank" rel="noopener">Meta for Developers</a>, create an app and choose managing content on Instagram.</li><li>Open API setup with Instagram login and add the permission instagram_business_manage_insights.</li><li>Tap Generate token next to your account, and paste it here.</li></ol>
+      <form class="sgroup" id="igForm"><div class="scell when"><input id="igToken" type="password" placeholder="Token" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Instagram token"><button class="btn small" id="igGo" type="submit">Connect</button></div></form>
+      <button class="btn small ghost hidden" id="igOff" type="button">Disconnect</button>
     </div>
     <div class="spage hidden" data-page="look">
       <div class="snav"><button class="sback" type="button" data-back><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Brand</button><h2>Brand look</h2></div>
@@ -467,7 +472,7 @@
 <script src="/static/swipeback.js?v=5"></script>
 <script src="/static/capture.js?v=7"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=107"></script>
+<script src="/static/app.js?v=108"></script>
 
 <script src="/static/editor.js?v=41"></script>
 <script src="/static/editor-extra.js?v=2"></script>

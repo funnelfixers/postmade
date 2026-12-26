@@ -120,8 +120,20 @@ def polish(brand, kind, plan, request='', hooks=None):
     if (r.get('caption') or '').strip(): plan['caption'] = r['caption'].strip()
     if isinstance(r.get('hashtags'), list) and r['hashtags']: plan['hashtags'] = r['hashtags'][:3]
     if r.get('why'): plan['voice_note'] = r['why']
-    if hooks: _apply_hooks(kind, plan, _hooks(r.get('hooks'), (request or '') + '\n' + brand_text(brand), own_words(brand, request), n), hooks)
+    if hooks: _apply_hooks(kind, plan, _hooks(r.get('hooks'), (request or '') + '\n' + brand_text(brand, tests=False), own_words(brand, request), n), hooks)
     return plan
+
+def more_hooks(brand, plan, request=''):
+    """Three other opening lines for a finished reel: [{'name', 'lines'}]. The rest of its words stay."""
+    from .planner import RULES, brand_text
+    from . import story, told
+    n = _hook_words('reel', plan); texts = texts_of('reel', plan)
+    r = ai.claude_json('You are Raoul\'s ghostwriter. The reel is finished; you only write other opening lines for it.\n\n' + voice_text(brand) + '\n\n' + brand_text(brand)
+                       + '\n\n' + RULES + '\n\n' + story.SCREEN + '\n\n' + copycheck.hooks_text() + told.openings(), [
+        f'REQUEST (what this post is about, may be Dutch):\n{request or "-"}', 'ON-SCREEN TEXT NOW (one entry per block, the first is the opening):\n' + json.dumps(texts, ensure_ascii=False),
+        HOOKS.format(first='reel', n=n) + 'None may say the same as the opening it has now. Return {"hooks": [{"formula": id, "lines": [lines]}]}'], max_tokens=1200, model=config.WRITER_MODEL)
+    source = '\n'.join([request or '', brand_text(brand, tests=False)] + [' '.join(t) for t in texts])
+    return _hooks(r.get('hooks'), source, own_words(brand, request), n)
 
 def _apply_hooks(kind, plan, options, mode):
     if not options: return

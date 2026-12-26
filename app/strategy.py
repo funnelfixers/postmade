@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 import time
-from . import brand_dna
+from . import brand_dna, studio
 
 DAY = 86400
 POSTED_DAYS = 30
@@ -59,7 +59,7 @@ def summary(brand, items, now=None):
     unclassified = {"posted": 0, "planned": 0}
     totals = {"posted": 0, "planned": 0}
     for item in items:
-        if item.get("kind") == "concept":
+        if item.get("kind") == "concept" or studio.extra_version(item):
             continue
         pub = item.get("publish") or {}
         status = pub.get("status")

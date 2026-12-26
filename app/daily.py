@@ -6,7 +6,7 @@ import time
 import traceback
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from . import ai, config, db, footage, jobs, knowledge, posh_ai, strategy
+from . import ai, config, db, footage, jobs, knowledge, posh_ai, strategy, studio
 
 COLL = 'daily_runs'
 SETTING = 'daily_settings'
@@ -105,7 +105,7 @@ def _plan(run):
                 'reason':'No unused approved update from the last 30 days.'}
     brand = jobs.brand()
     desired = strategy.next_pillars(strategy.summary(brand, db.all('items')))
-    recent = [i.get('title') for i in db.all('items') if i.get('title')][:15]
+    recent = [i.get('title') for i in db.all('items') if i.get('title') and not studio.extra_version(i)][:15]
     profile = {k:brand.get(k) for k in ('positioning','tone','audience','mix','style','lang','private','pillars') if brand.get(k)}
     source = {k:note.get(k) for k in ('date','kind','topic','text','stage')}
     source['text'] = str(source.get('text') or '')[:4000]

@@ -3,7 +3,7 @@ and the reason behind it; sometimes one moment that happened. It is written last
 The writer has to quote the words of his that the story rests on, and the quote is looked up here. When his why is nowhere to be found it
 writes one or two plain lines, never a made-up story, and asks him (answered under the caption, see main.caption_story)."""
 import json, re
-from . import ai, config, copycheck, db, knowledge, memory, story, told as ledger, voice
+from . import ai, config, copycheck, db, knowledge, memory, story, studio, told as ledger, voice
 
 GUIDE = """You write the caption under one Instagram post by Raoul. The on-screen text is finished; you only write the caption.
 
@@ -127,7 +127,7 @@ def spoken(skip=None, n=8, size=3500):
     from . import posh
     out = []   # (when, text)
     for i in db.all('items'):
-        if i['id'] == skip: continue
+        if i['id'] == skip or studio.extra_version(i): continue
         r = i.get('request') or {}
         ours = r.get('session') or r.get('posh') or r.get('source') in ('voiceover', 'recording') or i.get('from_concept')
         out += [(i.get('created') or 0, t) for t in [i.get('told') or '', i.get('said') or '', '' if ours else r.get('text') or '']]
@@ -137,7 +137,7 @@ def spoken(skip=None, n=8, size=3500):
     return '\n---\n'.join(texts[:n])[:size]
 
 def _recent(skip=None, n=8):
-    rows = [i for i in db.all('items') if i['id'] != skip and (i.get('caption') or '').strip()]
+    rows = [i for i in db.all('items') if i['id'] != skip and not studio.other_version(i, skip) and (i.get('caption') or '').strip()]
     rows.sort(key=lambda i: i.get('created') or 0, reverse=True)
     return [i['caption'].strip()[:400] for i in rows[:n]]
 

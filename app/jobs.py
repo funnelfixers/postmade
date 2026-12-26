@@ -113,9 +113,10 @@ def auto_fit(c, W=1080, H=1920):
     return render.auto_fit(w, h, W, H)
 
 def enqueue(kind, id, **kw):
+    # a render that still writes its caption is a new post (or another opening of one), not a change he waits for
     if kind != 'ingest':
         db.update('items', id, status='queued', error=None, pending={'kind':kind, 'args':kw})
-    (IQ if kind == 'ingest' else Q if kind == 'create' else EQ).put((kind, id, kw))
+    (IQ if kind == 'ingest' else Q if kind == 'create' or kw.get('write') else EQ).put((kind, id, kw))
 
 # ---------- library ----------
 def ingest(lib_id, **_):
