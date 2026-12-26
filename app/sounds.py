@@ -549,12 +549,47 @@ def catalog(now=None):
     # What demonstrably works first: hits in his niche, then the chart, then other niche finds and earlier chart songs.
     return sorted(by_id.values(), key=lambda s: 0 if s['proven'] else 1 if s['trend'] else 2 if s['accounts'] else 3)
 
+def mine(known=None):
+    """My sounds, filled by itself from what is stored already (no scan): the sound of every example reel he made a post from (also
+    original audio: he picked that reel himself), then the songs of the accounts he follows in Discover. Newest first, real songs before original audio."""
+    known = {str(s['id']): s for s in (catalog() if known is None else known)}
+    rows = {}
+    def add(mu, code, owner, ts, kind, dur=None, thumb=None, views=0):
+        song = str(mu.get('song') or '').strip(); artist = str(mu.get('artist') or '').strip()
+        original = not is_song({'song': song, 'original': mu.get('original')})
+        if not code or (original and kind != 'reel'): return
+        if original: song = song or 'Original audio'; artist = artist or (f'@{owner}' if owner else '')
+        sid = str(mu.get('id') or f'{song}|{artist}')
+        s = rows.get(sid)
+        if not s:
+            old = known.get(sid) or {}
+            s = rows[sid] = {**trend_candidate({'id': sid, 'song': song, 'artist': artist, 'original': original}), 'trend': old.get('trend') or {},
+                             'preview': old.get('preview'), 'song_dur': old.get('song_dur'), 'mine': kind, 'at': 0, 'accounts': set(), 'evidence': [], 'best_views': 0}
+        if s['mine'] == kind: s['at'] = max(s['at'], ts)   # when he used it says more than when someone else posted it
+        s['uses'] += 1; s['newest'] = max(s['newest'], ts)
+        if owner: s['accounts'].add(owner)
+        s['best_views'] = max(s['best_views'], views or 0); s['thumb'] = s['thumb'] or thumb
+        if all(p[1] != code for p in s['posts']):
+            s['posts'].append((0, code, f'https://www.instagram.com/reel/{code}/', owner, dur, None)); s['evidence'].append(views or 0)
+    for it in db.all('items'):
+        ref = it.get('ref') or {}; code = _code(ref.get('url'))
+        if it.get('kind') == 'reel' and ref.get('music') and code:
+            add(ref['music'], code, str(ref.get('owner') or '').lower(), it.get('created') or 0, 'reel', views=ref.get('plays'))
+    followed = {a['username'] for a in db.all('accounts')}
+    for p in sorted((p for p in db.all('inspo') if p.get('kind') == 'reel' and p.get('music') and p.get('account') in followed), key=lambda p: -(p.get('ts') or 0)):
+        thumb = p.get('thumb')
+        if thumb and not str(thumb).startswith('/media/'): thumb = '/media/' + os.path.relpath(thumb, config.DATA) if os.path.isfile(thumb) else None
+        add(p['music'], p.get('code'), str(p.get('owner') or p.get('account')).lower(), p.get('ts') or 0, 'account', p.get('dur'), thumb, p.get('views'))
+    for s in rows.values():
+        s['accounts'] = sorted(s['accounts']); s['source_views'] = s.pop('evidence')[0]
+    return sorted(rows.values(), key=lambda s: (s['mine'] != 'reel', s['original'], -s['at']))[:CATALOG_LIMIT]
+
 def library():
     maybe_trending()
     snapshot = db.get('settings', NICHE_SCAN) or {}
     state = discovery_state()
-    items = catalog()
-    classify_bg(items)
+    items = catalog(); own = mine(items)
+    classify_bg(items + [s for s in own if not s['original'] and all(s['id'] != x['id'] for x in items)])
     out = [view(s) | {'rank': i+1} for i,s in enumerate(items)]
     by_id = {x['id']:x for x in out}
     favorites = [by_id.get(d['sound']['id']) or view(dict(d['sound'], trend={})) for d in db.all('sound_favs') if d.get('sound')]
@@ -562,7 +597,7 @@ def library():
     rising = sorted([s for s in out if s.get('trend') and (s['trend'].get('per_day') or 0)>0], key=lambda s:-s['trend']['per_day'])
     chart_at = max(((db.get('trend',c) or {}).get('at') or 0 for c in countries()), default=0)
     niche_at = max(snapshot.get('at') or 0,snapshot.get('backfill_at') or 0)
-    return {'sounds':out,'niche':[s for s in out if s.get('n_accounts')],'trending':trending,'rising':rising,
+    return {'sounds':out,'mine':[view(s) | {'mine': s['mine']} for s in own],'niche':[s for s in out if s.get('n_accounts')],'trending':trending,'rising':rising,
             'viral_count':sum(s.get('evidence_tier') == 'viral' for s in out),'favorites':favorites,
             'updated':max(niche_at,chart_at,state.get('at') or 0) or None,'niche_updated':niche_at or None,'trend_updated':chart_at or None,
             'genres':GENRES,'moods':MOODS,'sources':NICHE_SOURCES,'last_batch':snapshot.get('last_batch', []),
@@ -600,6 +635,8 @@ def request_preview(sid):
 def find(sid):
     sid = str(sid)
     match = next((s for s in catalog() if str(s['id']) == sid), None)
+    if match: return match
+    match = next((s for s in mine([]) if str(s['id']) == sid), None)
     if match: return match
     fav = db.get('sound_favs', key(sid))
     if fav and fav.get('sound'): return fav['sound']

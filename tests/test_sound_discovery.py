@@ -65,6 +65,20 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(chart.call_count,1)
             self.assertEqual(sounds.DAILY_SCAN_BUDGET,0.20)
 
+    def test_my_sounds_from_recreated_reels_and_followed_accounts(self):
+        ref=lambda code,**mu:{'url':f'https://www.instagram.com/reel/{code}/','owner':'maker','music':mu}
+        self.docs['items','a']={'kind':'reel','created':self.now-50,'ref':ref('R1',id='71',song='Remade Song',artist='X')}
+        self.docs['items','b']={'kind':'reel','created':self.now,'ref':ref('R2',id='72',song='',artist='maker',original=True)}
+        self.docs['items','c']={'kind':'carousel','created':self.now,'ref':ref('R3',id='73',song='Slides',artist='X')}
+        self.docs['accounts','ann']={'username':'ann'}
+        def post(code,acc,mid,original=False,ts=100): return {'kind':'reel','code':code,'account':acc,'owner':acc,'ts':self.now-ts,'views':10,'music':{'id':mid,'song':'Original audio' if original else 'S'+mid,'artist':'A','original':original}}
+        for p in (post('P1','ann','81'),post('P2','ann','82',original=True),post('P3','stranger','83'),post('P4','ann','71',ts=1),post('P5','ann','84',ts=5)): self.docs['inspo',p['code']]=p
+        got=sounds.library()['mine']
+        self.assertEqual([(s['id'],s['mine']) for s in got],[('71','reel'),('72','reel'),('84','account'),('81','account')])
+        self.assertEqual(got[1]['song'],'Original audio')
+        self.assertFalse(any(s['metadata_only'] for s in got))
+        self.assertEqual([p[1] for p in sounds.find('72')['posts']],['R2'])   # can be played and used
+
     def test_old_chart_is_replaced_once(self):
         self.docs['settings',sounds.DISCOVERY_KEY]={'tried':self.now,'next_source':'niche'}
         self.docs['trend','US']={'at':self.now,'items':[]}
