@@ -20,7 +20,7 @@ WRITER_SPEED = os.environ.get('WRITER_SPEED', '').strip().lower()   # 'fast': se
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 ELEVENLABS_API_KEY = os.environ.get('ELEVENLABS_API_KEY', '').strip()
 ELEVENLABS_VOICE_ID = os.environ.get('ELEVENLABS_VOICE_ID', '').strip()
-ELEVENLABS_MODEL = os.environ.get('ELEVENLABS_MODEL', 'eleven_multilingual_v2').strip() or 'eleven_multilingual_v2'
+ELEVENLABS_MODEL = os.environ.get('ELEVENLABS_MODEL', '').strip() or 'eleven_v4'
 TRANSCRIBE_MODEL = os.environ.get('TRANSCRIBE_MODEL', 'whisper-1')
 # Spoken language for voice input. Whisper's auto-detect hears short Dutch clips as German, so pin it.
 TRANSCRIBE_LANGUAGE = os.environ.get('TRANSCRIBE_LANGUAGE', 'nl')

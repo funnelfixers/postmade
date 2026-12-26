@@ -272,7 +272,7 @@ function updateTalk(fx = segVal('mkFx')) {
 }
 seg('mkTalk', () => { updateTalk(); mkState(); });
 seg('mkSource', () => { updateCinematicSource(segVal('mkFx')); mkState(); });
-$('#mkNarrationVoice').addEventListener('change', () => { const player=$('#mkVoiceAudio'); player.pause(); player.removeAttribute('src'); player.classList.add('hidden'); $('#mkVoiceErr').textContent=''; });
+$('#mkNarrationVoice').addEventListener('change', () => { try { localStorage.aiVoice = $('#mkNarrationVoice').value; } catch (e) {} const player=$('#mkVoiceAudio'); player.pause(); player.removeAttribute('src'); player.classList.add('hidden'); $('#mkVoiceErr').textContent=''; });
 $('#mkVoicePreview').onclick = async () => {
   const b=$('#mkVoicePreview'), v=$('#mkNarrationVoice').value, player=$('#mkVoiceAudio');
   b.disabled=true; b.textContent='Loading voice…'; $('#mkVoiceErr').textContent='';
@@ -402,7 +402,7 @@ function prefetchRefs(now) {
 }
 $('#mkUrls').addEventListener('input', () => prefetchRefs());
 function saveDraft() {
-  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR,footage_ids:MK_FOOTAGE,reel_style:creativeStyle(),talk:segVal('mkTalk'),recording:MK_REC})); }
+  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),pillar:MK_PILLAR,footage_ids:MK_FOOTAGE,reel_style:creativeStyle(),talk:segVal('mkTalk'),recording:MK_REC})); }
   catch { toast('Draft could not be saved on this device.'); }
 }
 function restoreDraft(){
@@ -417,8 +417,6 @@ function restoreDraft(){
         if(choice) choice.click();
       }
       if (d.recording?.id) { MK_REC = d.recording; recPlayer(MK_REC.audio); recState('ready'); }
-      const voiceChoice = [...$('#mkNarrationVoice').options].find(o => o.value === d.narration_voice && !o.disabled);
-      if (voiceChoice) $('#mkNarrationVoice').value=voiceChoice.value;
       if(d.urls && segVal('mkFx')!=='talkinghead')showUrls(true);
       grow($('#mkText')); mkState();
       if (MK_FOOTAGE.length) api('/api/library').then(xs => { LIB=xs; footageState(); updateCreative(); }).catch(()=>{});
@@ -426,7 +424,6 @@ function restoreDraft(){
   } catch {}
   for(const id of ['mkText','mkUrls']) $('#'+id).addEventListener('input',saveDraft);
   for(const id of ['mkMode','mkFx','mkFmt','mkSource','mkTalk']) $('#'+id).addEventListener('click',saveDraft);
-  $('#mkNarrationVoice').addEventListener('change',saveDraft);
   recorder($('#recBtn'), $('#mkText'), $('#recHint'));
   mkState();
 }
@@ -2295,9 +2292,11 @@ async function loadStatus() {
   STATUS = await api('/api/status'); const k = STATUS.keys, all = k.claude && k.whisper && k.apify;
   const custom = $('#mkNarrationVoice option[value="my-voice"]');
   if (custom) {
+    const was = custom.disabled, sel = $('#mkNarrationVoice');
     custom.disabled = !STATUS.narration?.custom_ready;
-    custom.textContent = custom.disabled ? 'My voice — ElevenLabs (not connected)' : 'My voice — ElevenLabs';
-    if (custom.disabled && custom.selected) $('#mkNarrationVoice').value = 'cedar';
+    custom.textContent = custom.disabled ? 'My own voice (ElevenLabs not connected)' : 'My own voice';
+    if (custom.disabled && custom.selected) sel.value = 'cedar';
+    if (was && !custom.disabled) sel.value = [...sel.options].some(o => o.value === localStorage.aiVoice) ? localStorage.aiVoice : 'my-voice';   // once connected his own voice comes first, unless he picked another
   }
   $('#keyWarn').classList.toggle('hidden', !!all);
 }
