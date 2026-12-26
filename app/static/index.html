@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="/static/feel.css?v=4">
 <link rel="stylesheet" href="/static/posh.css?v=9">
 <link rel="stylesheet" href="/static/look.css?v=8">
-<link rel="stylesheet" href="/static/prompter.css?v=1">
+<link rel="stylesheet" href="/static/prompter.css?v=2">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -178,7 +178,7 @@
           <button type="button" id="vrBack" class="sback vr-back"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Search results</button>
           <div id="vrSource"></div>
           <div class="vr-block"><h2>Reel analysis</h2><p class="hint">Speech, hook, storyline, editing and sound. Only this reel is analyzed (max. 3 min.).</p>
-            <button id="vrAnalyze" type="button" class="btn primary wide">Analyze this reel</button><p id="vrAnalysisState" class="hint" role="status"></p><div id="vrAnalysis"></div>
+            <button id="vrSay" type="button" class="btn wide">Say it yourself, with this structure</button><button id="vrAnalyze" type="button" class="btn primary wide">Analyze this reel</button><p id="vrAnalysisState" class="hint" role="status"></p><div id="vrAnalysis"></div>
           </div>
           <div id="vrWriting" class="vr-block hidden"><h2>Create your version</h2><p class="hint">An original script based on the format, your Brand DNA and approved Knowledge Bank notes.</p>
             <label class="field"><span>Your own angle (optional)</span><textarea rows="3" maxlength="3000" id="vrAngle" placeholder="What have you experienced or learned about this?"></textarea></label>
@@ -441,9 +441,11 @@
   <header><button id="tpX" class="tp-ic" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2>Record yourself</h2><span id="tpTime" aria-live="off"></span></header>
   <p id="tpErr" class="err" role="alert"></p>
   <section id="tp-script" class="tp-step hidden">
-    <textarea id="tpScript" aria-label="Your script" placeholder="What do you want to talk about? Type your idea and let Cue write it, or paste your own script."></textarea>
-    <div class="tp-len"><p id="tpLen" class="hint"></p><button id="tpUndo" class="hidden" type="button">Undo</button></div>
-    <div id="tpChangeW" class="hidden"><p id="tpAsk"></p><input id="tpChange" maxlength="1000" aria-labelledby="tpAsk" placeholder="E.g. shorter, or start with my daughter" enterkeyhint="send"></div>
+    <div id="tpEx"></div>
+    <textarea id="tpScript" aria-label="Your script" placeholder="What do you want to talk about? Type or speak your idea and let Cue write it, or paste your own script."></textarea>
+    <div class="tp-len"><p id="tpLen" class="hint"></p><button id="tpUndo" class="hidden" type="button">Undo</button><button id="tpMic" class="tp-ic" type="button" aria-label="Speak instead of typing"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button></div>
+    <div id="tpHooks" class="hidden" role="radiogroup" aria-label="First sentence"></div>
+    <div id="tpChangeW" class="hidden"><p id="tpAsk"></p><div class="tp-say"><input id="tpChange" maxlength="1000" aria-labelledby="tpAsk" placeholder="E.g. shorter, or start with my daughter" enterkeyhint="send"><button id="tpMic2" class="tp-ic" type="button" aria-label="Speak your answer"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button></div><p id="tpSayHint" class="hint"></p></div>
     <div class="tp-two"><button id="tpWrite" class="btn" type="button">Let Cue write it</button><button id="tpToCam" class="btn primary" type="button">Open camera</button></div>
   </section>
   <section id="tp-cam" class="tp-step hidden">
@@ -464,11 +466,11 @@
 <script src="/static/swipeback.js?v=5"></script>
 <script src="/static/capture.js?v=7"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=98"></script>
+<script src="/static/app.js?v=99"></script>
 <script src="/static/editor.js?v=41"></script>
 <script src="/static/editor-extra.js?v=2"></script>
 <script src="/static/posh.js?v=19"></script>
-<script src="/static/prompter.js?v=2"></script>
+<script src="/static/prompter.js?v=3"></script>
 <script src="/static/daily.js?v=4"></script>
 </body>
 </html>

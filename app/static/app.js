@@ -1583,7 +1583,8 @@ function openInspo(code) {
       <p class="hint" style="margin-bottom:0">Add this sound in Instagram when you post.</p></div></div>` : ''}
     ${p.caption ? `<details class="more"><summary>Caption</summary><div class="box"><p style="white-space:pre-wrap">${esc(p.caption)}</p></div></details>` : ''}
     <div class="sec"><h3>Use as inspiration</h3><div class="useacts">${window.poshOn?.() ? `
-      <button class="btn primary" data-use="cue">Make my own version<span>Same format, your story. Cue asks what it needs.</span></button>
+      <button class="btn primary" data-use="cue">Make my own version<span>Same format, your story. Cue asks what it needs.</span></button>${p.kind === 'reel' ? `
+      <button class="btn" data-use="say">Say it yourself<span>Same structure, your story, on the teleprompter. For reels where someone talks.</span></button>` : ''}
       <button class="btn" data-use="remake">Recreate exactly<span>Same timing and text, with your footage</span></button>` : `
       <button class="btn primary" data-use="remake">Recreate exactly<span>Same timing and text. Specify your changes.</span></button>
       <button class="btn" data-use="make">Apply this format<span>Make your own original version for your Brand DNA</span></button>
@@ -1596,6 +1597,7 @@ function openInspo(code) {
 $('#inBack').onclick = () => $('#inSheet').classList.add('hidden');
 function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
+  if (mode === 'say') return tpFrom(p.url);
   if (window.poshOn?.() && (mode === 'cue' || p.kind === 'reel'))   // everything starts at Cue
     return poshAsk(mode === 'cue' ? `Make my own version of this ${p.kind === 'carousel' ? 'carousel' : p.kind === 'reel' ? 'reel' : 'post'}: ${p.url}` : `Recreate this reel https://www.instagram.com/reel/${p.code}/`);
   if (window.poshOn?.()) {   // a carousel to copy slide by slide needs nothing from him: make it right away
@@ -1703,6 +1705,7 @@ function vrBack() {
   clearTimeout(VR_APOLL);VR_VERSION++;VR_CURRENT=null;VR_ANALYSIS=null;$('#vrDetail').classList.add('hidden');$('#vrSearchPane').classList.remove('hidden');
 }
 $('#vrBack').onclick=vrBack;
+$('#vrSay').onclick=()=>{ if(VR_CURRENT) tpFrom(VR_CURRENT.url); };
 async function vrOpen(code) {
   const p=VR_SEARCH?.rows?.find(x=>x.code===code);if(!p)return;
   clearTimeout(VR_APOLL);const version=++VR_VERSION;VR_CURRENT=p;VR_ANALYSIS=null;VR_AKEY='';VR_SKEY='';
@@ -1715,6 +1718,7 @@ async function vrOpen(code) {
     <a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="${esc(p.url)}">View on Instagram</a></div></article>
     ${p.sound?.title?`<p class="hint">${NOTE_IC} ${esc(p.sound.title)} · ${esc(p.sound.artist)}</p>`:''}
     ${p.caption?`<details class="more"><summary>Original caption (reference)</summary><p class="vr-copy">${esc(p.caption)}</p></details>`:''}`;
+  $('#vrSay').classList.toggle('hidden',!window.poshOn?.());
   vrBindPictures($('#vrSource'));$('#vrAngle').value='';$('#vrAnalysis').innerHTML='';$('#vrScriptBox').classList.add('hidden');$('#vrWriting').classList.add('hidden');
   $('#vrAnalysisState').textContent='Loading…';$('#vrAnalyze').disabled=true;$('#vrAnalyze').classList.remove('hidden');
   scrollTo(0,0);
