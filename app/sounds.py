@@ -34,6 +34,10 @@ MIN_CHART_REELS = 1000 # "trending" with a handful of reels is noise
 TAGS_VERSION = 2
 SONG_ACTOR = 'https://api.apify.com/v2/acts/seemuapps~instagram-music-scraper/run-sync-get-dataset-items'
 SONG_BUDGET = 0.03     # one lookup of an official track, only when a song is played or used for the first time
+READY_MINE = 15        # this many sounds at the top of My sounds have their audio waiting, so play starts at once
+READY_CHART = 30       # the same for the library, only through the chart's own link (free)
+READY_PAID = 10        # new lookups per day for that (about $0.02 each, once per song)
+READY_KEEP = 14 * 86400 # free audio nobody used is dropped after this
 EXCERPT = 120          # seconds kept of an official track, from its first full-energy part
 GENRES = ('Cinematic', 'Ambient', 'Deep house', 'Hip-hop', 'Indie', 'Lo-fi', 'Electronic', 'Pop', 'Rock', 'Classical', 'Other')
 MOODS = ('Dark', 'Reflective', 'Calm', 'Energetic', 'Epic', 'Upbeat', 'Melancholic', 'Other')
@@ -290,7 +294,8 @@ def schedule_trending():
         while True:
             try: maybe_trending()
             except Exception: traceback.print_exc()
-            time.sleep(3600)
+            time.sleep(120); prefetch()   # after the scan, if there was one
+            time.sleep(3480)
     threading.Thread(target=run, daemon=True).start()
 
 # ---------- his niche: every fitting reel the hashtag search reads ----------
@@ -612,7 +617,7 @@ def mine(known=None):
     return sorted(rows.values(), key=lambda s: (s['mine'] != 'reel', s['original'], -s['at']))[:CATALOG_LIMIT]
 
 def library():
-    maybe_trending()
+    maybe_trending(); prefetch_bg()
     snapshot = db.get('settings', NICHE_SCAN) or {}
     state = discovery_state()
     items = catalog(); own = mine(items)
@@ -678,17 +683,44 @@ def fetch_bg(s):
     if m.get('error') and time.time() - (m.get('at') or 0) < 6 * 3600: return   # failed a moment ago: not again on every open
     _pool.submit(fetch, s)
 
-def prefetch(n=6):
-    """After the feed was refreshed: the audio of the top sounds, so the suggestions can be played right away."""
-    pass  # audio is fetched on demand only, not for unused recommendations
+def _used():
+    """Keys of the sounds his posts are cut on."""
+    return {key(s['id']) for it in db.all('items') for s in (it.get('sound'), (it.get('request') or {}).get('sound')) if isinstance(s, dict) and s.get('id')}
+
+_plock = threading.Lock()
+def prefetch():
+    """Audio waiting before he taps play: the top of My sounds and of the library. One at a time and next to _pool, so a sound he taps never waits for this."""
+    if not config.APIFY_TOKEN or not _plock.acquire(blocking=False): return
+    try:
+        items = catalog(); own = [s for s in mine(items) if s['mine'] == 'reel' or not is_seasonal(s)][:READY_MINE]
+        chart = [s for s in items if s.get('preview') and not is_seasonal(s)][:READY_CHART]
+        def failed(s):
+            m = db.get('sounds', key(s['id'])) or {}
+            return bool(m.get('error')) and time.time() - (m.get('at') or 0) < 86400
+        day = time.strftime('%Y-%m-%d', time.gmtime()); spent = db.get('settings', 'sound_ready') or {}
+        n = spent.get('n', 0) if spent.get('day') == day else 0
+        for s in own:
+            if ready(s['id']) or failed(s) or instagram_only(s) or fetch(s, free=True): continue
+            if n >= READY_PAID: continue
+            n += 1; db.put('settings', 'sound_ready', {'day': day, 'n': n}); fetch(s)
+        for s in chart:
+            if not ready(s['id']) and not failed(s): fetch(s, free=True)
+        keep = _used() | {key(s['id']) for s in own + chart} | {key(d['sound']['id']) for d in db.all('sound_favs') if d.get('sound')}
+        for m in db.all('sounds'):
+            sid = m.get('sid')
+            if sid and m.get('free') and key(sid) not in keep and time.time() - (m.get('at') or 0) > READY_KEEP:
+                if os.path.exists(path(sid)): os.remove(path(sid))
+                db.delete('sounds', key(sid))
+    except Exception: traceback.print_exc()
+    finally: _plock.release()
+
+def prefetch_bg():
+    threading.Thread(target=prefetch, daemon=True).start()
 
 def drop_reel_audio():
     """Audio cached before the official tracks were used was cut from someone's reel, often with talking over it. Forget it, so the
     next play gets the real song. What a post of his already uses stays: that reel is cut on exactly that audio."""
-    used = set()
-    for it in db.all('items'):
-        for s in (it.get('sound'), (it.get('request') or {}).get('sound')):
-            if isinstance(s, dict) and s.get('id'): used.add(key(s['id']))
+    used = _used()
     n = 0
     for m in db.all('sounds'):
         sid = m.get('sid')
@@ -715,17 +747,17 @@ def highlight(src):
     win = np.convolve(power, np.ones(20) / 20, 'valid')[:n - 45]   # enough song left after it
     return int(np.argmax(win >= 0.7 * win.max())) if win.max() > 0 else 0
 
-def _official(s, tmp):
+def _official(s, tmp, free=False):
     """(audio file, start in the song) from the official track, or None: the chart's link first (free, expires after days), else looked up.
     The start is None when the file may be a fragment instead of the whole song: then its place in the song is not known."""
-    for find_url in (lambda: (s.get('preview'), s.get('song_dur')), lambda: _lookup(s)):
+    for find_url in (lambda: (s.get('preview'), s.get('song_dur')), lambda: None if free else _lookup(s)):
         try:
             url, full = find_url() or (None, None)
             if not url: continue
             src = instagram.download(url, os.path.join(tmp, 'song.mp4'))
             if not media.has_audio(src): continue
             start = highlight(src); out = os.path.join(tmp, 'song.m4a')
-            r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(start), '-t', str(EXCERPT), '-i', src, '-vn', '-c:a', 'aac', '-b:a', '192k', out], capture_output=True)
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(start), '-t', str(EXCERPT), '-i', src, '-vn', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out], capture_output=True)
             known = start if full and abs(media.duration(src) - full) <= 3 else None
             if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 2000: return out, known
         except Exception as e: print(f'sound {s["id"]}: official track not loaded ({type(e).__name__}: {str(e)[:120]})', flush=True)
@@ -739,16 +771,18 @@ def _keep(s, src, log, **meta):
     log(f'sound {s["id"]} ({s.get("song")}) ' + (f'official track, start {meta["start"]}' if meta.get('official') else f'from @{meta.get("owner")}/{meta.get("code")}'))
     return path(s['id'])
 
-def fetch(s, log=print):
+def fetch(s, log=print, free=False):
     """The sound's audio: the official track, else what a reel that uses it plays. Returns the path or None. Tries the next reel when
-    one has no sound track."""
+    one has no sound track. free: only the chart's own link, nothing that costs money."""
+    if free and not s.get('preview'): return None
     if instagram_only(s): return None
     k = key(s['id']); lock = _locks.setdefault(k, threading.Lock())
     with lock:
         if ready(s['id']): return ready(s['id'])
         with tempfile.TemporaryDirectory(dir=DIR, prefix='.') as tmp:
-            got = _official(s, tmp)
-            if got: return _keep(s, got[0], log, official=True, start=got[1])
+            got = _official(s, tmp, free)
+            if got: return _keep(s, got[0], log, official=True, start=got[1], **({'free': True} if free else {}))
+        if free: return None
         err = None
         for _, code, url, owner, _dur, _th in (s.get('posts') or [])[:3]:
             try:
