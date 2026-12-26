@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, openings
+from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, openings, prompter
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -720,7 +720,7 @@ async def new_items(req: Request):
         db.put('items', iid, {'title': (text[:60] or ('My voice' if own else 'Nieuw')), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
-                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if speech else {}),
+                                          **({'clip': {'clip_id': str(b['clip']['clip_id']), **({'script': b['clip']['script'].strip()[:4000]} if isinstance(b['clip'].get('script'), str) and b['clip']['script'].strip() else {})}} if speech else {}),
                                           **({'talk': talk} if talk else {}),
                                           **({'source': 'speech' if speech else 'voiceover' if vo else 'library'} if cinematic else {}),
                                           **({'source': 'recording', 'recording': b['recording']} if own else {}),
@@ -803,6 +803,14 @@ def _partner_text(b):
 async def partner_ask(req: Request):
     t = _partner_text(await req.json())
     try: return await asyncio.to_thread(partner.ask, jobs.brand(), t)
+    except ai.AIError as e: raise HTTPException(502, str(e))
+
+@app.post('/api/partner/script')
+async def partner_script(req: Request):
+    """{text: his idea, script?: what is on the prompter now, change?: what to change}: the words he reads aloud."""
+    b = await req.json(); t, cur, change = (str(b.get(k) or '').strip()[:n] for k, n in (('text', 12000), ('script', 4000), ('change', 1000)))
+    if not t and not cur: raise HTTPException(400, 'Tell Cue what you want to talk about first')
+    try: return await asyncio.to_thread(prompter.script, jobs.brand(), t, cur, change)
     except ai.AIError as e: raise HTTPException(502, str(e))
 
 @app.post('/api/partner/ideas')

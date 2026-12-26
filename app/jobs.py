@@ -1,7 +1,7 @@
 """Background workers. Several posts are made at the same time: the slow part is waiting for the AI, which costs the server
 nothing. Rendering takes turns (see RENDER): one render already peaks at 6.6 of the server's 8 GB (measured 2026-12-19)."""
 import contextlib, copy, heapq, math, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext
+from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext, prompter
 from contextlib import nullcontext
 from .engine import render
 
@@ -132,6 +132,8 @@ def ingest(lib_id, **_):
             upload = c['upload']
             is_photo = os.path.splitext(upload)[1].lower() in media.IMG_EXT
             original = c.get('original')
+            if not original and prompter.is_take(c.get('name')) and os.path.isfile(upload):
+                upload = prompter.tidy(upload); db.update('library', lib_id, upload=upload)
             if not original:
                 original = storage.archive_original(lib_id, upload, {} if is_photo else media.video_info(upload))
                 db.update('library', lib_id, original=original)
@@ -805,11 +807,21 @@ def _create_textpost(item_id, b, req):
     p['caption'], p['hashtags'] = cap.get('caption'), cap.get('hashtags')
     _render_new(item_id, b, 'carousel', p, '\n'.join(paras), 'the on-screen text is his own; add to it, do not retell it.', title=p['title'])
 
+CLIP_WAIT = 600   # seconds a talking-head reel waits for its own video
+
 def _create_talkinghead(item_id, b, req):
     """Talking head: his own video where he talks, with his voice, cut tight, captions word for word, punch-ins and b-roll from his library."""
     from . import talkinghead, talkstyle
     db.update('items', item_id, kind='reel')
-    c = _clip((req.get('clip') or {}).get('clip_id'))
+    cid = (req.get('clip') or {}).get('clip_id')
+    if (db.get('library', cid) or {}).get('status') in ('queued', 'working'):   # just recorded or uploaded: still being converted
+        log(item_id, 'Waiting for your video')
+        end = time.time() + CLIP_WAIT
+        while time.time() < end and (db.get('library', cid) or {}).get('status') in ('queued', 'working'): time.sleep(1)
+        now = db.get('library', cid) or {}
+        if now.get('status') in ('queued', 'working'): raise ai.AIError('Your video is still being processed. Try again in a few minutes.')
+        if now.get('status') == 'error': raise ai.AIError('Your video could not be processed. Record or upload it again.')
+    c = _clip(cid)
     if not c: raise ai.AIError('The selected video is no longer in your library')
     if c.get('kind') == 'photo': raise ai.AIError('Choose a video, not a photo')
     if not (c.get('audio') and os.path.exists(c['audio'])):
@@ -828,7 +840,8 @@ def _create_talkinghead(item_id, b, req):
         log(item_id, f'Style of @{style["owner"]}: {style["summary"]}')
         # not stored as item['ref']: that would time the reel on the example's cuts and music, and his voice leads here
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'), style=style,
-                              images=bool(talk.get('images')), logos=bool(talk.get('logos')), sounds=bool(talk.get('sounds')))
+                              images=bool(talk.get('images')), logos=bool(talk.get('logos')), sounds=bool(talk.get('sounds')),
+                              script=(req.get('clip') or {}).get('script') or '')
     said = ' '.join(w['w'] for w in tr['words']) + '\n' + note
     db.update('items', item_id, said=said[:4000])   # how he talks: caption.spoken learns from it
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
