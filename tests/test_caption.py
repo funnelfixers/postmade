@@ -22,9 +22,20 @@ class Write(unittest.TestCase):
         self.assertIn(TOLD, '\n'.join(map(str, m.call_args[0][1])))
 
     def test_made_up_story_is_never_shown(self):
-        p, s, m = self.go(ans(ev='he lost his biggest client'), ans(ev='he lost his biggest client'))
-        self.assertEqual((p['caption'], s, m.call_count), ('draft', None, 2))
-        with self.assertRaises(ai.AIError): self.go(ans(cap=GOOD + ' It cost me $900.'), ans(cap=GOOD + ' It cost me $900.'), strict=True)
+        p, s, m = self.go(*[ans(ev='he lost his biggest client')] * 3)
+        self.assertEqual((p['caption'], s, m.call_count), ('draft', None, 3))
+        with self.assertRaises(ai.AIError): self.go(*[ans(cap=GOOD + ' It cost me $900.')] * 3, strict=True)
+
+    def test_a_wrong_quote_gets_another_try(self):
+        wrong = ans(ev='he lost his biggest client')
+        p, s, m = self.go(wrong, wrong, ans(), strict=True)
+        self.assertEqual((p['caption'], m.call_count), (GOOD, 3)); self.assertIn('letter for letter', m.call_args[0][1][-2])
+
+    def test_a_joined_quote_is_cut_to_what_he_said(self):
+        joined = 'klapte ik mijn laptop dicht ... of ik nu eindelijk klaar was'
+        p, s, m = self.go(ans(ev=joined), ans(ev=joined))
+        self.assertEqual((p['caption'], s['evidence'], m.call_count), (GOOD, 'of ik nu eindelijk klaar was', 2))
+        self.assertEqual(caption.anchor('ik was klaar en moe', TOLD), 'ik was klaar en moe')
 
     def test_no_why_asks_him(self):
         p, s, _ = self.go(*[ans('I started before the year did.', '')] * 2, told='')
@@ -179,6 +190,7 @@ class Endpoint(unittest.TestCase):
         with patch.object(ai, 'claude_json', return_value=ans()) as m: r = self.post(TOLD)
         it = db.get('items', self.id)
         self.assertEqual((r.status_code, it['caption'], it['ai_draft']['caption'], it['told'], it['plan']), (200, GOOD, GOOD, TOLD, plan())); self.q.assert_not_called()
+        self.assertEqual(r.json()['cap_at'], it['cap_at'])   # how the app finds a caption whose answer never arrived
 
     def test_again_needs_no_words(self):
         with patch.object(ai, 'claude_json', return_value=ans('I go all in now.', '')) as m: r = self.c.post(f'/api/items/{self.id}/story', json={'again': True})

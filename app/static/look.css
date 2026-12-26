@@ -212,14 +212,15 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
 .hook b{display:block;font-weight:600;letter-spacing:-.01em}.hook small{display:block;margin-top:3px;font-size:13px;color:var(--mute)}
 .hook.on{background:var(--acc);color:var(--on)}.hook.on small{color:inherit;opacity:.7}.hook:disabled{opacity:.6}
 .capcheck{padding:12px 4px 0}.capcheck:empty{display:none}
-.cc-feed{margin:0;white-space:pre-line;overflow-wrap:anywhere;font-size:14px;color:var(--ink)}.cc-feed span{color:var(--mute)}
-.capcheck ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.capcheck ul{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:13px;color:var(--mute)}
 .capcheck li::before{content:'✓';display:inline-block;width:18px;color:var(--good)}.capcheck li.no{color:var(--ink)}.capcheck li.no::before{content:'!';font-weight:700;color:var(--warm)}
 
 /* Home: editing style of a talking video */
 .mk-talk{margin:14px 0 4px}.mk-talk .hint{margin:8px 2px 4px}.talk-x .mk-style-check{margin:0;padding:8px 0}
 
 /* the moment behind a caption */
-.cap-story{margin-top:12px}.cap-story p{margin:0}.cap-story .q{font-size:16px;font-weight:600;line-height:1.35}.cap-story .hint{margin-top:4px}
-.cap-story{margin-top:18px}.cap-story .story-rec{width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:8px}.story-rec svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}.story-rec.on{background:var(--live);color:#fff;border-color:var(--live)}.cap-story details .btn{margin-top:8px}#capUndo{margin-top:8px}.cap-story .err:empty{display:none}.cap-story .err{color:var(--red)}
+.copyrow.three{grid-template-columns:repeat(3,1fr)}.copyrow.three .btn{display:flex;align-items:center;justify-content:center;gap:7px;padding:11px 6px}
+.story-rec svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}.story-rec.on{background:var(--live);color:#fff;border-color:var(--live)}
+.cap-sec [hidden]{display:none}.cap-sec .cap-q{margin:16px 0 0;font-size:17px;font-weight:600;line-height:1.35}.cap-sec .hint{margin:8px 0 0}.cap-sec .hint:empty{display:none}.cap-sec .err{color:var(--red)}.cap-sec #storyGo{margin-top:10px}
+.cap-undo{display:block;margin:6px auto 0;padding:12px 14px;background:none;border:0;color:var(--mute);font:inherit;font-size:14px}
 .mk-rec audio{width:100%;margin:8px 0}.mk-rec #mkRec{min-height:48px}.mk-rec #mkRec.on{background:var(--live);color:#fff}.mk-rec label.addlink{cursor:pointer}

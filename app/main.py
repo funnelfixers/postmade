@@ -912,7 +912,7 @@ async def caption_story(iid: str, req: Request):
     now = db.get('items', iid)
     if not now: raise HTTPException(404)
     if now.get('status') in ('queued', 'working'): raise HTTPException(409, 'Wait until the post is ready.')
-    upd = {'caption': cap, 'hashtags': tags, 'cap_story': s, 'told': told}
+    upd = {'caption': cap, 'hashtags': tags, 'cap_story': s, 'told': told, 'cap_at': time.time()}
     if now.get('ai_draft'): upd['ai_draft'] = {**now['ai_draft'], 'caption': cap}   # only his own typing after this counts as a correction
     db.update('items', iid, **upd)
     if t: memory.suggest_later(t, iid)

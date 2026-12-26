@@ -92,6 +92,15 @@ def proven(evidence, source):
     e = _flat(evidence)
     return len(e.split()) >= 3 and f' {e} ' in f' {_flat(source)} '
 
+def anchor(evidence, source):
+    """A quote joined from two places or with a word changed: the longest piece of it that he did say, word for word. Nothing usable: as it was, so it is refused."""
+    if not evidence or proven(evidence, source): return evidence
+    e = _flat(evidence).split(); src = f' {_flat(source)} '
+    for n in range(len(e) - 1, max(4, (len(e) - 1) // 2), -1):   # at least five words and half of it
+        for i in range(len(e) - n + 1):
+            if f' {" ".join(e[i:i + n])} ' in src: return ' '.join(e[i:i + n])
+    return evidence
+
 def sentences(text): return [s for s in re.split(r'(?<=[.!?])\s+|\n+', (text or '').strip()) if re.search(r'\w', s)]
 
 def problems(caption, evidence, screen, source, own=''):
@@ -183,7 +192,8 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
     mine_known = bool(told or (brand.get('story') or '').strip())   # he told enough to join a piece of his life to any post
     post = content(kind, plan); heard = str((plan.get('narration') or {}).get('text') or '')[:4000]
     if heard: post.append('SPOKEN in the reel: ' + heard)
-    parts = ['THE POST (final, in order):\n' + ('\n'.join(f'{n}. {x}' for n, x in enumerate(post, 1)) or '-'), f'REQUEST (his words, may be Dutch):\n{request or "-"}',
+    parts = ['THE POST (final, in order):\n' + ('\n'.join(f'{n}. {x}' for n, x in enumerate(post, 1)) or '-'), f'REQUEST (his words, may be Dutch):\n{mine or "-"}',
+             *([f'BRIEF (written by the app, not his words: never quote it):\n{request}'] if request.strip() and request.strip() != mine.strip() else []),
              f'WHAT HE TOLD ABOUT THIS POST:\n{told or "-"}',
              'HOW HE TALKS (his own words about other posts, transcribed, mostly Dutch: learn the voice, use none of the facts):\n' + (spoken(item_id) or '-'),
              ledger.text(item_id) or 'ALREADY TOLD: -',
@@ -206,15 +216,17 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
             bad2 = check(r2)
             if not _made_up(bad2): r, bad = r2, bad2
         except Exception as e: print('caption: no second look,', str(e)[:200], flush=True)
-        if _again(bad):   # still a story his followers read a few posts ago: one more try with another part of it
+        if _made_up(bad) or _again(bad):   # not his words, or a story his followers read a few posts ago: one more try
             try:
-                r3 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'This tells a story his followers already read. Write a new caption: keep the point of THE POST, and join it with '
-                    'ANOTHER part of his life, one that is not in ALREADY TOLD. Also wrong:\n' + '\n'.join('- ' + b for b in bad) + '\nOnly when no other part honestly fits: step 3.', RETURN], max_tokens=2500, model=config.WRITER_MODEL)
+                r3 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', ('This draft claims things he never said. Write a new caption from what he did say. Copy "evidence" letter for letter '
+                    'from one place in WHAT HE TOLD, REQUEST, MY STORY, FACTS or MEMORY, 5 to 12 words in a row, untranslated and without "...".' if _made_up(bad) else
+                    'This tells a story his followers already read. Write a new caption: keep the point of THE POST, and join it with ANOTHER part of his life, one that is not in ALREADY TOLD.')
+                    + ' Also wrong:\n' + '\n'.join('- ' + b for b in bad) + '\nOnly when no other part honestly fits: step 3.', RETURN], max_tokens=2500, model=config.WRITER_MODEL)
                 bad3 = check(r3)
-                if not _made_up(bad3) and not _again(bad3): r, bad = r3, bad3
-            except Exception as e: print('caption: repeat not replaced,', str(e)[:200], flush=True)
+                if not _made_up(bad3) and (_made_up(bad) or not _again(bad3)): r, bad = r3, bad3
+            except Exception as e: print('caption: third try failed,', str(e)[:200], flush=True)
         if bad: print('caption: left, ' + '; '.join(bad)[:300], flush=True)
-        if _made_up(bad): raise ai.AIError('I could not write this without making things up. Tell me a bit more about the why.')
+        if _made_up(bad): raise ai.AIError('That version was not good enough, so I kept your caption. Tap Rewrite again, or tap Speak and tell me more.')
     except Exception as e:
         print('caption not written:', str(e)[:300], flush=True)
         if strict: raise e if isinstance(e, ai.AIError) else ai.AIError('The caption could not be written. Try again.')
@@ -234,6 +246,6 @@ def _made_up(bad): return any(b.startswith(('"evidence"', 'numbers', 'the captio
 
 def _check(r, screen, source, own):
     """Normalises the answer in place and lists what is wrong with it."""
-    r['caption'] = copycheck.clean(str(r.get('caption') or '')).strip(); r['evidence'] = str(r.get('evidence') or '').strip()
+    r['caption'] = copycheck.clean(str(r.get('caption') or '')).strip(); r['evidence'] = anchor(str(r.get('evidence') or '').strip(), source)
     return problems(r['caption'], r['evidence'], screen, source, own) + (
         ['the beats only follow each other with "then": find what is against it or what leads to what, or cut beats'] if r['evidence'] and story.loose(r.get('beats')) else [])
