@@ -796,6 +796,23 @@ def moving_start(shot, count, last, avoid=(), full=False):
     return choice
 
 
+def held_frames(clip, starts, n):
+    """For each start: how many of the n frames on screen would stand still, measured on the stored clip the way diag.measure does on
+    the finished reel. Repeated frames are left out first, as the render does (_keep, then the spare frames of _moving_frames)."""
+    d = motion(clip); at = np.concatenate([np.cumsum(d), [0]]); same = d < .1
+    # exact copies are left out too (_keep_master), but only a few in a row: more is a picture that really stands still
+    edge = np.flatnonzero(np.diff(np.concatenate([[0], same.astype(int), [0]])))
+    for i, j in zip(edge[::2], edge[1::2]):
+        if j - i > 3: same[i:j] = False
+    new = np.flatnonzero(~(_dups(d) | same)); spare = _reserve({}, n); out = []
+    for t in starts:
+        idx = new[np.searchsorted(new, int(round(t * SRC_FPS))):][:n + spare]
+        seg = np.diff(at[idx], prepend=0); seg[:1] = 255
+        held = int((_dups(seg, 1.) | (seg < .12)).sum())
+        out.append(max(0, n - (len(idx) - held)))
+    return out
+
+
 def steady(clip, t, ln):
     """How well the stretch of a clip from t (ln seconds on screen) plays: the share of its stored frames that are new pictures.
     About 0.8 for a 24 fps clip stored at 30, 1.0 for 30 fps and for a tripod shot, under 0.6 where the phone dropped frames in

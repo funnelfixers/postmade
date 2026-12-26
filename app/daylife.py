@@ -117,9 +117,13 @@ def grid(sound, end):
 def _room(c): return max(0.0, (float(c.get('dur') or 0) - .2) / 1.3)   # see jobs._start_for: a 24 fps clip uses more than its screen time
 
 
-def _steps(groups, step, most):
-    """How many beats every clip stays: labels readable, clips not longer than they are, the whole near TARGET and never over `most`."""
-    cap = lambda c: max(1, min(MAX_STEPS, int(_room(c) / step + .001)))
+def _steps(groups, step, most, moving=None):
+    """How many beats every clip stays: labels readable, clips not longer than they are, the whole near TARGET and never over `most`.
+    moving(clip, step): how many beats this clip has without standing still. A label over a single clip gets two beats anyway."""
+    def limit(c, alone):
+        return max(1, min(MAX_STEPS, int(_room(c) / step + .001), max(moving(c, step), 1 + alone) if moving else MAX_STEPS))
+    caps = {c['id']: limit(c, bool(g['name']) and len(g['clips']) == 1) for g in groups for c in g['clips']}
+    cap = lambda c: caps[c['id']]
     size = lambda: sum(map(sum, n))
     for read in (READ, .8, 0):
         n = [[1] * len(g['clips']) for g in groups]
@@ -138,7 +142,7 @@ def _steps(groups, step, most):
     return n
 
 
-def build(groups, as_a, sound, choose_start):
+def build(groups, as_a, sound, choose_start, moving=None):
     """The edit plan of the reel, for groups from moments()."""
     end = min(LONGEST, float((sound or {}).get('dur') or LONGEST)); step, pts = grid(sound, end)
     first = next((i for i, t in enumerate(pts) if t >= INTRO), None)
@@ -148,7 +152,7 @@ def build(groups, as_a, sound, choose_start):
         g = max(groups, key=lambda g: len(g['clips'])); g['clips'].pop()
         groups = [g for g in groups if g['clips']]
         if sum(len(g['clips']) for g in groups) < MIN_CLIPS: raise ai.AIError('This sound is too short for a day in my life. Choose a longer one.')
-    counts = _steps(groups, step, room); intro = pts[first]
+    counts = _steps(groups, step, room, moving); intro = pts[first]
     shots, blocks, shown, k = [], [], {}, first
     for g, ns in zip(groups, counts):
         t = pts[k]
@@ -170,7 +174,7 @@ def build(groups, as_a, sound, choose_start):
     under = ([as_a] if as_a else []) + ([f'{times[0]} - {times[-1]}'] if len(times) > 1 else [])
     title = {'t0': 0.0, 't1': intro, 'lines': TITLE + under, 'size': 72, 'y': .5, 'ls': [3.68] * 3 + ([.62, .5] if len(under) == 2 else [.62] * len(under))}
     return {'template': 'daylife', 'kind': 'reel', 'title': 'Day in my life', 'dur': pts[k], 'shots': flash + shots, 'blocks': [title] + blocks,
-            'day': {'intro': intro, 'step': round(step, 4)}, 'reel_style': {**reel_style.DEFAULTS, 'font': 'daylife'}}
+            'day': {'intro': intro, 'step': round(step, 4), 'grid': pts}, 'reel_style': {**reel_style.DEFAULTS, 'font': 'daylife'}}
 
 
 def retime(p, sound):
@@ -184,6 +188,11 @@ def retime(p, sound):
     room = len(pts) - 1 - first
     while sum(n) > room and max(n) > 1: n[n.index(max(n))] -= 1
     if sum(n) > room: return False
+    _lay(p, head, body, n, pts, first, step); return True
+
+
+def _lay(p, head, body, n, pts, first, step):
+    """Every shot on this grid, n beats per shot after the opening; the words move along."""
     was, now, k = [0.0], [0.0], first
     for i, s in enumerate(head):
         t1 = pts[first] if i + 1 == len(head) else min(float(s['t1']), pts[first] - .05 * (len(head) - 1 - i))
@@ -194,8 +203,21 @@ def retime(p, sound):
         i = next((i for i in range(1, len(was)) if t <= was[i] + .001), len(was) - 1); a, b = was[i - 1], was[i]
         return round(now[i - 1] + (now[i] - now[i - 1]) * min(1.0, max(0.0, (t - a) / max(.001, b - a))), 3)
     for b in (p.get('blocks') or []) + (p.get('texts') or []): b['t0'], b['t1'] = move(float(b['t0'])), move(float(b['t1']))
-    p.update(shots=shots, dur=now[-1], day={'intro': pts[first], 'step': round(step, 4)})
-    return True
+    p.update(shots=head + body, dur=now[-1], day={'intro': pts[first], 'step': round(step, 4), 'grid': pts})
+
+
+def shorten(p, which):
+    """One beat less for these shots (indexes), where that leaves enough: a label over a single clip keeps two. Returns the shots it did."""
+    day = p.get('day') or {}; pts = day.get('grid') or []; shots = p['shots']; at = {round(t, 3): i for i, t in enumerate(pts)}
+    head = [s for s in shots if float(s['t1']) <= float(day.get('intro') or 0) + .002]; body = shots[len(head):]
+    ends = [at.get(round(float(t), 3)) for t in [s['t0'] for s in body] + [p['dur']]]
+    if not head or not body or None in ends: return []   # edited: no longer on this grid
+    alone = {(b['t0'], b['t1']) for b in p.get('blocks') or []}
+    n = [b - a for a, b in zip(ends, ends[1:])]
+    done = [i for i, s in enumerate(body) if i + len(head) in which and n[i] > 1 + ((s['t0'], s['t1']) in alone)]
+    for i in done: n[i] -= 1
+    if done: _lay(p, head, body, n, pts, ends[0], float(day['step']))
+    return [i + len(head) for i in done]
 
 
 def revised(old, new):

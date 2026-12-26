@@ -3,7 +3,7 @@ import os, shutil, tempfile, threading, unittest
 from unittest.mock import patch
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp())
 import httpx
-from app import ai, caption, config, db, jobs, studio, voice
+from app import ai, caption, config, db, jobs, maintenance, studio, voice
 from app.engine import render
 
 
@@ -46,12 +46,18 @@ class WithoutTextLaterTest(unittest.TestCase):
         db.put('items', 'later', {'status': 'ready', 'version': 1, 'engine': {'blocks': [1]}, 'outputs': {'video': self.reel, 'clean_todo': True}}); self.addCleanup(db.delete, 'items', 'later')
 
     def clean(self, during=lambda: None):
-        with patch.object(jobs, 'ensure_base', return_value='b'), patch.object(jobs.diag, 'verify_export'), patch.object(render, 'render_reel', side_effect=lambda *a, **k: during()) as r: jobs._clean('later')
+        def make(plan, out, *a, **k): open(out, 'w').write('x'); during()
+        with patch.object(jobs, 'ensure_base', return_value='b'), patch.object(jobs.diag, 'verify_export'), patch.object(render, 'render_reel', side_effect=make) as r: jobs._clean('later')
         return r, db.get('items', 'later')['outputs']
 
     def test_made_after_the_reel_is_ready(self):
         r, o = self.clean()
         self.assertEqual(r.call_args.args[0]['blocks'], []); self.assertTrue(o['clean'].endswith('v1/reel-zonder-tekst.mp4')); self.assertNotIn('clean_todo', o)
+
+    def test_the_bucket_never_takes_a_half_written_file(self):
+        seen = lambda: [f.name for f in maintenance.export_candidates(db.get('items', 'later'))]; during = []
+        self.clean(lambda: during.extend(seen()))   # 2026-12-26: it was moved while ffmpeg still wrote it
+        self.assertEqual(during, []); self.assertEqual(seen(), ['reel-zonder-tekst.mp4'])
 
     def test_an_edit_in_the_meantime_wins(self):
         _, o = self.clean(lambda: db.update('items', 'later', version=2, outputs={'video': 'v2', 'clean_todo': True}))
