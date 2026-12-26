@@ -676,7 +676,7 @@ function reelPublishSound(it) {
   const ig = instagramLink(m?.instagram_url), example = instagramLink(m?.source_url);
   return `<div class="sec"><h3>Instagram sound</h3><div class="box sndbox"><p><b>${esc(name)}</b></p>
     <div class="row">${m?.song || m?.artist ? '<button class="btn small" id="itCopySnd">Copy name</button>' : ''}${ig ? `<a class="btn small ghost" href="${esc(ig)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}${example ? `<a class="btn small ghost" href="${esc(example)}" target="_blank" rel="noopener">Open source reel</a>` : ''}</div>
-    <p class="hint">${hasMusic ? 'Add this sound in Instagram and match its starting beat to the preview. ' : 'Music was not available in the render. Add it in Instagram. '}${m?.excerpt_start_seconds === 0 ? 'Postmade uses the excerpt from 0:00. ' : ''}The offset in the full Instagram track is not known; listen to the preview to align it.${it.media.voice ? ' Keep your original voice and add music at low volume.' : ''}</p>
+    <p class="hint">${m?.track_start_seconds != null ? `Add this sound in Instagram and let it start at ${Math.floor(m.track_start_seconds / 60)}:${String(Math.round(m.track_start_seconds % 60)).padStart(2, '0')}: then it matches your cuts.` : `${hasMusic ? 'Add this sound in Instagram and match its starting beat to the preview. ' : 'Music was not available in the render. Add it in Instagram. '}${m?.excerpt_start_seconds === 0 ? 'Postmade uses the excerpt from 0:00. ' : ''}The offset in the full Instagram track is not known; listen to the preview to align it.`}${it.media.voice ? ' Keep your original voice and add music at low volume.' : ''}</p>
     </div></div>`;
 }
 function reelExportsView(it) {

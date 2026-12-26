@@ -1331,7 +1331,7 @@ def _do_render(item_id, relook=False, beat_prefix=None, **_):
                 actual_ref = ref or it.get('ref') or {}
                 cache = (db.get('sounds', sounds.key(selected['id'])) or {}) if from_selected else {}
                 out['music'] = reel_exports.music_details(selected if from_selected else None,
-                    None if from_selected else actual_ref, cache.get('code'), rendered=True)
+                    None if from_selected else actual_ref, cache.get('code'), rendered=True, track_start=cache.get('start'))
                 try:
                     audio_path = os.path.join(folder, 'music.m4a')
                     if reel_exports.music_only(used_music, silent, audio_path): out['music_file'] = audio_path

@@ -22,22 +22,23 @@ class DiscoveryTests(unittest.TestCase):
                 'views':views,'music':{'id':str(i),'song':'Original audio' if original else 'Track '+str(i),
                                       'artist':'Artist','original':original}}
 
-    def test_expanded_catalog_preserves_recommendations_and_original_audio(self):
+    def test_expanded_catalog_lists_songs_only(self):
         self.docs['settings',sounds.NICHE_SCAN] = {'items':[self.post(i) for i in range(1,81)]+[self.post(901,100000),self.post(902,100000,True)]}
         self.assertEqual([x['id'] for x in sounds.candidates()], ['901'])
         listing = sounds.library()
-        self.assertEqual(len(listing['sounds']),82)
+        self.assertEqual(len(listing['sounds']),81)
         by_id = {x['id']:x for x in listing['sounds']}
-        self.assertTrue(by_id['902']['original'])
+        self.assertNotIn('902', by_id)   # original audio is someone talking, not music
+        self.assertEqual(listing['sounds'][0]['id'], '901')
         self.assertFalse(any(x['metadata_only'] for x in listing['sounds']))   # a known reel uses each of them: all can go under his reel
         with patch.object(sounds,'fetch_bg') as fetch:
-            self.assertTrue(sounds.request_preview('902'))
+            self.assertTrue(sounds.request_preview('901'))
             fetch.assert_called_once()
 
     def test_chart_dedup_growth_and_archive(self):
         self.docs['settings',sounds.NICHE_SCAN]={'items':[self.post(901,100000)]}
-        chart = [{'id':'901','song':'Track 901','artist':'Artist','trending':True,'reels':50,'per_day':2,'pos':2},
-                 {'id':'902','song':'Track 902','artist':'Artist','trending':True,'reels':20,'per_day':5,'pos':1}]
+        chart = [{'id':'901','song':'Track 901','artist':'Artist','trending':True,'reels':50000,'per_day':2,'pos':2},
+                 {'id':'902','song':'Track 902','artist':'Artist','trending':True,'reels':20000,'per_day':5,'pos':1}]
         self.docs['trend','US']={'at':self.now,'items':chart}
         self.docs['settings',sounds.CHART_ARCHIVE_KEY]={'items':[{'id':'903','song':'Archived','seen':self.now-86400}]}
         result=sounds.library()
@@ -50,6 +51,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_scheduler_respects_legacy_attempt_and_failure(self):
         self.docs['settings',sounds.NICHE_SCAN]={'tried':self.now}
+        self.docs['trend','US']={'at':self.now,'v':sounds.CHART_VERSION,'items':[]}
         with patch.object(sounds.config,'APIFY_TOKEN','test'), patch.object(sounds,'_sync_chart',side_effect=RuntimeError('test')) as chart:
             sounds.refresh_trending()
             chart.assert_not_called()
@@ -62,6 +64,33 @@ class DiscoveryTests(unittest.TestCase):
             sounds.refresh_trending(force=True)
             self.assertEqual(chart.call_count,1)
             self.assertEqual(sounds.DAILY_SCAN_BUDGET,0.20)
+
+    def test_old_chart_is_replaced_once(self):
+        self.docs['settings',sounds.DISCOVERY_KEY]={'tried':self.now,'next_source':'niche'}
+        self.docs['trend','US']={'at':self.now,'items':[]}
+        with patch.object(sounds.config,'APIFY_TOKEN','test'), patch.object(sounds,'_sync_chart',side_effect=RuntimeError('test')) as chart:
+            sounds.refresh_trending(); sounds.refresh_trending()
+            self.assertEqual(chart.call_count,1)   # also when it fails: never a second extra bill
+
+    def test_december_music_is_seasonal(self):
+        for i,(name,artist) in enumerate([('December Lights','Peaceful Reveries'),('Nut Cracker (Remix)','Chase The Great'),('Chistmas Special','Hrushi'),
+                     ('Suite from the Polar Express','Alan Silvestri'),('Dance of the Sugar Plum Fairy','Orchestra'),('Deck the Halls','Classic Christmas Music')]):
+            self.assertTrue(sounds.is_seasonal({'id':str(i),'song':name,'artist':artist}),name)
+        self.assertFalse(sounds.is_seasonal({'id':'50','song':'Sweater Weather','artist':'The Neighbourhood'}))
+        holiday={'id':'51','song':'Holiday','artist':'Confidence Man'}
+        self.docs['sound_tags','51']={'seasonal':False,'v':sounds.TAGS_VERSION}
+        self.assertFalse(sounds.is_seasonal(holiday))   # judged by Claude: an ordinary song
+
+    def test_every_sound_is_judged_not_just_fifty(self):
+        items=[{'id':str(i),'song':f'S{i}','artist':'A'} for i in range(120)]
+        with patch('app.ai.claude_json',return_value={'tags':[{'i':i,'genre':'Pop','mood':'Calm','seasonal':i==0} for i in range(50)]}) as ai:
+            sounds.classify(items)
+        self.assertEqual(ai.call_count,3); self.assertFalse(sounds._untagged(items))
+
+    def test_noise_and_original_audio_stay_out_of_the_chart(self):
+        self.docs['trend','US']={'at':self.now,'items':[{'id':'1','song':'Original audio','artist':'MESHKI','trending':True,'reels':90000},
+            {'id':'2','song':'Kitty','artist':'Cat','trending':True,'reels':112},{'id':'3','song':'Aura Farming','artist':'M','trending':True,'reels':575597}]}
+        self.assertEqual([s['id'] for s in sounds.library()['trending']],['3'])
 
     def test_sound_without_a_reel_is_instagram_only(self):
         self.docs['trend','US']={'at':self.now,'items':[{'id':'904','song':'No reels','trending':True,'posts':[]}]}
