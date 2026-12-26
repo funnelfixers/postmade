@@ -99,7 +99,8 @@ def typography_settings():
     if cached is not None: return cached
     # normal = body text. A heading follows it (font and spacing) until it gets its own font.
     out = {'normal_font': selected_font_id(), 'heading_font': 'inherit', 'heading_letter_spacing': None, 'highlight_font': 'inherit',
-           'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'line_height': 1.0, 'letter_spacing': None}   # None: the font's own default (see track)
+           'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'normal_glow': False, 'highlight_glow': False,
+           'line_height': 1.0, 'letter_spacing': None}   # None: the font's own default (see track)
     try:
         with open(os.path.join(CUSTOM, 'typography.json')) as fh: out.update(json.load(fh))
     except (OSError, ValueError): pass
@@ -119,6 +120,10 @@ def validate_typography(value):
             if not isinstance(value[key], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value[key]):
                 raise ValueError('Use a six-digit hex color, such as #FFF0B3')
             out[key] = value[key].upper()
+    for key in ('normal_glow', 'highlight_glow'):
+        if key in value:
+            if not isinstance(value[key], bool): raise ValueError('Glow is on or off')
+            out[key] = value[key]
     if 'line_height' in value:
         v = value['line_height']
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.8 <= v <= 1.5:
@@ -302,7 +307,8 @@ def layout(lines, size, maxw, lh=1.28, ls=None, head=None):
     ls: optional scale per line (a remake whose rows have different sizes, e.g. a small 'he is' above a big 'DISCIPLINED.').
     head: per line whether it is a heading (head_rows), for the heading font; None = all body."""
     rows = []
-    if lh == 1.28: lh = typography_settings()['line_height']
+    cfg = typography_settings()
+    if lh == 1.28: lh = cfg['line_height']
     lines = [curly(ln) for ln in lines]
     for i, ln in enumerate(lines):
         sz = int(round(size * (ls[i] if ls and i < len(ls) else 1)))
@@ -315,6 +321,7 @@ def layout(lines, size, maxw, lh=1.28, ls=None, head=None):
         x = -(sum(ws) + sum(gaps)) / 2; dy = cy + LH / 2; cy += LH; width = max(width, sum(ws) + sum(gaps))
         for (t, col, role), w, gap in zip(sg, ws, gaps):
             items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'head': hd, 'dx': x + w / 2, 'dy': dy}); x += w + gap
+            if cfg['highlight_glow' if role else 'normal_glow']: items[-1]['glow'] = True
     return items, width, tot
 
 FISH = 0.5   # fisheye strength: the middle of the text comes out 1/(1-FISH) = 2x bigger, the edges stay put (editor preview uses the same code)
@@ -402,6 +409,22 @@ def word_count(items):
     while len(first_words(items, n)) < len(items) or any('upto' in x for x in first_words(items, n)): n += 1
     return n
 
+def _rgb(c): return np.array([int(c[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
+
+def glow_tint(col):
+    """The deeper tint of a text colour that its glow has: soft yellow glows gold, lime glows green, white stays white."""
+    c = _rgb(col); top = max(float(c.max()), 1.0); return (c / top) ** 4.7 * top * .84
+
+def glow_layers(M, size):
+    """(ink, halo) of glowing letters, both HxW 0-1. M: their mask, 0-1. Ink: the letters with a slightly soft edge, like light
+    on film. Halo: a tight glow against the letters plus a faint wide one. All of it grows with the letters."""
+    H, W = M.shape; blur = lambda m, s: cv2.GaussianBlur(m, (0, 0), s)
+    ink = blur(np.clip((blur(M, max(.7, size * .0115)) - .5) * 2.2 + .5, 0, 1), max(.5, size * .0065))
+    tight = np.clip(blur(M, max(1.6, size * .03)) * 1.25, 0, 1) * .85
+    small = cv2.resize(M, (max(1, W // 4), max(1, H // 4)), interpolation=cv2.INTER_AREA)   # wide blur at a quarter size: same look, much faster
+    wide = cv2.resize(blur(small, max(1.5, size * .13 / 4)), (W, H), interpolation=cv2.INTER_LINEAR) * .32
+    return ink, 1 - (1 - tight) * (1 - wide)
+
 def draw_text(a, items, anchor, fx=None):
     """a: float32 HxWx3 (0-255). Draws items (white/lime) with a soft shadow. fx='fish': the words through a fisheye lens."""
     H, W = a.shape[:2]; cx, cy = anchor
@@ -412,29 +435,36 @@ def draw_text(a, items, anchor, fx=None):
         if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
         M = np.asarray(m, np.float32)[..., None] / 255
         a = a * (1 - M) + np.array([int(bg[i:i + 2], 16) for i in (1, 3, 5)], np.float32) * M
-    for col in sorted({it['color'] for it in items}):
-        m = Image.new('L', (W, H), 0)
-        for it in items:
-            if it['color'] != col: continue
+    def mask(its):
+        m = Image.new('L', (W, H), 0); d = ImageDraw.Draw(m)
+        for it in its:
             txt = it['text']; role = it.get('highlight', False)
             with heading(it.get('head')): f, fs = _fonts_for(txt, it['size'], role); adv = _adv(fs, txt, track(role) * it['size'])
             asc, desc = f.getmetrics(); x = cx + it['dx'] - sum(adv) / 2; y = cy + it['dy'] - (asc + desc) / 2
-            d = ImageDraw.Draw(m)
             for ch, fc, ad in list(zip(txt, fs, adv))[:it.get('upto')]: d.text((x, y + asc), ch, font=fc, fill=255, anchor='ls'); x += ad   # shared baseline
-        if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
-        M = np.asarray(m, np.float32)[..., None] / 255
+        return m if fm is None else Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
+    # one group per colour; glowing letters also per size, because the glow grows with them. No glow on a text with its own background
+    lit = lambda it: it['size'] if it.get('glow') and not bg else 0
+    late = []   # with a glow around, all letters go on last, so the glow of one word never lies over the letters next to it
+    for col, size in sorted({(it['color'], lit(it)) for it in items}):
+        m = mask([it for it in items if (it['color'], lit(it)) == (col, size)])
+        M = np.asarray(m, np.float32)[..., None] / 255; C = _rgb(col)
         # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)
-        Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
-                     + np.asarray(m.filter(ImageFilter.GaussianBlur(3)), np.float32)[..., None] / 255 * 0.35, 0, 0.75)
-        ink = col
-        C = np.array([int(ink[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
-        # glow in the accent's own colour, like the LED digits of a date stamp
-        # (accent only: a glow on white words washed them out on a light background)
-        if not bg: a = a * (1 - Sh)
-        if col == ACCENT and ACCENT_GLOW:
-            G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)
-            a = a * (1 - G) + C * G
-        a = a * (1 - M) + C * M
+        if not bg:
+            Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
+                         + np.asarray(m.filter(ImageFilter.GaussianBlur(3)), np.float32)[..., None] / 255 * 0.35, 0, 0.75)
+            a = a * (1 - Sh)
+        if size:
+            ink, halo = glow_layers(M[..., 0], size); G = halo[..., None]
+            a = a * (1 - G) + glow_tint(col) * G; late.append((ink[..., None], C))
+        elif any(lit(it) for it in items): late.append((M, C))
+        else:
+            # glow in the accent's own colour, like the LED digits of a date stamp
+            if col == ACCENT and ACCENT_GLOW:
+                G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)
+                a = a * (1 - G) + C * G
+            a = a * (1 - M) + C * M
+    for M, C in late: a = a * (1 - M) + C * M
     return a
 
 def free_text(lines, size, W, H, x, y, w=None, ls=None, fx=None, head=None):
