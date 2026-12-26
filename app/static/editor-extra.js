@@ -80,7 +80,7 @@ const ANIMS = [['', 'None'], ['fade', 'Fade'], ['up', 'Slide up'], ['pop', 'Pop'
 const ANIM_S = {fade: 0.35, up: 0.4, pop: 0.3}, WORD_S = 0.16;
 function animText(T = ED.T) {
   $$('#edText .an[data-a]:not([data-a=""])').forEach(el => {
-    const b = ED.blocks[+el.closest('.ed-blk').dataset.b], a = el.dataset.a; if (!b) return;
+    const d = el.closest('.ed-blk').dataset, b = d.l != null ? ED.extras[+d.l] : ED.blocks[+d.b], a = el.dataset.a; if (!b) return;
     let tf = '', op = '';
     if (a === 'words') {
       const im = [...el.querySelectorAll('img[data-w]')], n = im.length, step = Math.min(WORD_S, (b.t1 - b.t0) * 0.6 / Math.max(1, n));
@@ -102,10 +102,10 @@ function warmText() {   // every text of the reel in the browser's cache before 
   if (!window.TYPOGRAPHY || isBold()) return;
   if (WARM.size > 400) WARM.clear();
   const add = u => { if (WARM.has(u)) return; const i = new Image(); i.src = u; WARM.set(u, i); };
-  ED.blocks.forEach(b => [[b, b.size || ED_SIZE[ED.size], ED_W, isFirst(b)], ...(b.layers || []).map(t => [t, t.size || ED_SIZE[ED.size], t.w || 0.8, undefined])].forEach(([t, sz, w, first]) => {
+  [...ED.blocks.map(b => [b, b.size || ED_SIZE[ED.size], ED_W, isFirst(b)]), ...ED.extras.map(t => [t, t.size || ED_SIZE[ED.size], t.w || 0.8, undefined])].forEach(([t, sz, w, first]) => {
     if (!t.lines.some(l => l.trim())) return;
     add(textUrl(t, sz, w, first, null)); if (t.anim === 'words') for (let n = 1; n < wordsOf(t); n++) add(textUrl(t, sz, w, first, n));
-  }));
+  });
   return Promise.race([Promise.all([...WARM.values()].map(i => i.decode().catch(() => {}))), new Promise(r => setTimeout(r, 2500))]);   // for who wants to wait until they are there
 }
 
@@ -142,13 +142,13 @@ function motionPanel(i) {
   };
   draw(); p.classList.remove('hidden');
 }
-function animPanel(o, b) {
+function animPanel(o) {
   if (!openPanel('anim')) return;
-  const p = $('#edPanel'), show = async () => { drawText(ED.T, true); const a = o.anim; await warmText(); if (o.anim === a && ED.panel === 'anim') playSpan(b.t0, Math.min(b.t1 - 0.03, b.t0 + (o.anim === 'words' ? 0.6 + WORD_S * wordsOf(o) : 1.1))); };
+  const p = $('#edPanel'), show = async () => { drawText(ED.T, true); const a = o.anim; await warmText(); if (o.anim === a && ED.panel === 'anim') playSpan(o.t0, Math.min(o.t1 - 0.03, o.t0 + (o.anim === 'words' ? 0.6 + WORD_S * wordsOf(o) : 1.1))); };
   const draw = () => {
     p.innerHTML = chips(ANIMS, o.anim || '', 'a') + '<div class="chips"><button type="button" id="edAnAll">Use on all texts</button></div>';
     p.querySelectorAll('[data-a]').forEach(x => x.onclick = () => { edPush(); o.anim = x.dataset.a || null; drawTools(); draw(); show(); });
-    $('#edAnAll').onclick = () => { edPush(); ED.blocks.forEach(x => [x, ...(x.layers || [])].forEach(t => t.anim = o.anim || null)); drawText(ED.T, true); toast('Used on all texts'); };
+    $('#edAnAll').onclick = () => { edPush(); [...ED.blocks, ...ED.extras].forEach(t => t.anim = o.anim || null); drawText(ED.T, true); toast('Used on all texts'); };
   };
   draw(); p.classList.remove('hidden');
 }
@@ -181,8 +181,8 @@ function stylePanel(p, o, opt) {
 }
 function edStyle(o) {
   if (!openPanel('style')) return;
-  const b = ED.blocks[ED.sel.i]; edPause(); if (ED.T < b.t0 || ED.T >= b.t1) edSeek(b.t0 + 0.01);
-  stylePanel($('#edPanel'), o, {size: () => ED_SIZE[ED.size], push: edPush, draw: () => drawText(ED.T, true), el: () => $('#edText .ed-blk.sel .an'), all: () => ED.blocks.flatMap(x => [x, ...(x.layers || [])])});
+  edPause(); if (ED.T < o.t0 || ED.T >= o.t1) edSeek(o.t0 + 0.01);
+  stylePanel($('#edPanel'), o, {size: () => ED_SIZE[ED.size], push: edPush, draw: () => drawText(ED.T, true), el: () => $('#edText .ed-blk.sel .an'), all: () => [...ED.blocks, ...ED.extras]});
 }
 function cStyle(o) {
   const p = $('#cPanel'); if (p.dataset.mode === 'style' && !p.classList.contains('hidden')) return p.classList.add('hidden');

@@ -1055,6 +1055,7 @@ def _layers(x):
             L = {'lines': lines, 'x': round(max(0.0, min(1.0, float(t.get('x', 0.5)))), 4), 'y': round(max(0.0, min(1.0, float(t.get('y', 0.5)))), 4)}
             if t.get('size'): L['size'] = int(max(12, min(240, float(t['size']))))
             if t.get('role') in render.ROLES: L['role'] = t['role']   # heading or body font
+            if isinstance(t.get('ls'), list) and len(t['ls']) == len(lines): L['ls'] = t['ls']
             if t.get('w'): L['w'] = round(max(0.15, min(0.94, float(t['w']))), 4)
             L.update(render.text_style(t))
         except (TypeError, ValueError): continue
@@ -1064,7 +1065,7 @@ def _layers(x):
 @app.put('/api/items/{iid}/timeline')
 async def edit_timeline(iid: str, req: Request):
     """Video editor save: {shots: [{clip_id, start, len, speed?, zoom?}] in play order,
-    blocks: [{t0, t1, lines[], x?, y?, size?}], text_size?, render: bool}. Shots run back to back."""
+    blocks: [{t0, t1, lines[], x?, y?, size?}], texts?: [{t0, t1, lines[], x, y, size?, w?}], text_size?, render: bool}. Shots run back to back."""
     b = await req.json(); it = db.get('items', iid)
     if not it or it.get('kind') != 'reel' or not it.get('plan'): raise HTTPException(404)
     if it.get('status') in ('queued', 'working', 'rendering'):
@@ -1122,6 +1123,8 @@ async def edit_timeline(iid: str, req: Request):
         if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
     custom = bool(it.get('custom_timing') or timing.changed(it, shots))
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
+    if isinstance(b.get('texts'), list):   # texts on their own rows, with their own begin and end: these may overlap
+        p['texts'] = [{**x, **at} for t in b['texts'][:40] if isinstance(t, dict) for at in [jobs.text_span(t, dur)] for x in _layers({'layers': [t]}) if at]
     if th: p['th'] = th
     if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True, custom_timing=custom, timing_v=2))
