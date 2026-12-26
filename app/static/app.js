@@ -904,7 +904,7 @@ function renderItem(it) {
   if (has) {
     h += publishState(it);
     h += `<div class="actions sharerow"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button>${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}</div>
-    <p class="subtle">Choose Instagram, then ${reel ? 'Reel' : 'Post'}. Your caption is copied, so you can paste it${it.media?.music_details || it.sound ? ', and add the sound there' : ''}.</p>`;
+    <p class="subtle">Choose Instagram, then ${reel ? 'Reel' : 'Post'}. Your caption is copied${it.media?.music_details || it.sound ? '; add the sound there' : ''}.</p>`;
   }
   if (has && reel) h += openingsView(it);
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
@@ -1111,24 +1111,36 @@ function talkView(it) {
     <label class="mk-style-check"><input type="checkbox" data-talk="sounds" ${th.sounds ? 'checked' : ''}> Sound effects</label></div>
     <p class="subtle">The reel renders again when you change this.</p></div>`;
 }
+/* silent when the caption is fine; one line when something would go wrong on Instagram */
 function capCheckView(cap, tags) {
-  const c = captionCheck(cap, tags); if (!c.text) return '';
-  return `<p class="cc-feed">${esc(c.visible)}${c.cut ? '<span>… more</span>' : ''}</p>
-  <ul>${c.checks.map(x => `<li class="${x.ok ? 'ok' : 'no'}">${esc(x.text)}</li>`).join('')}</ul>`;
+  const c = captionCheck(cap, tags), bad = c.text ? c.checks.filter(x => !x.ok && !x.text.startsWith('First line')) : [];
+  return bad.length ? `<ul>${bad.map(x => `<li class="no">${esc(x.text)}</li>`).join('')}</ul>` : '';
 }
-/* the caption needs his why. Without it Postmade asks here; with it the page shows what the caption was built on, so a wrong reading stands out */
-function storyView(it) {
-  const s = it.cap_story || {}, form = `<div class="fb"><textarea id="story" class="auto" rows="2" placeholder="Tell it like you would tell a friend. Dutch is fine." aria-label="What this post is about"></textarea><button class="mic sm" id="storyRec" type="button" aria-label="Record your story">${MIC}</button></div>
-    <button class="btn small" id="storyGo" type="button" disabled>Write my caption</button><p class="hint err" id="storyErr" role="alert"></p>`;
-  if (s.core) return `<div class="cap-story"><p class="hint">Built on: ${esc(s.core)}</p><details class="more"><summary>Make it stronger</summary>${s.question ? `<p class="q">${esc(s.question)}</p>` : ''}${form}</details></div>`;
-  return `<div class="box cap-story"><p class="q">${esc(s.question || 'What is this post really about for you? The choice, and why.')}</p><p class="hint">${s.question ? 'I have nothing new from you for this one yet, so I kept the caption short. ' : ''}Tell me and I will write the caption around it.</p>${form}</div>`;
-}
+/* the caption and three buttons: copy, write it again, or say something and have it written around that. The question shows only while he talks */
+const AGAIN_IC = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 6M20 5v6h-6"/></svg>', CAP_PREV = {};
 function captionView(it) {
-  return `<div class="sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
+  const s = it.cap_story || {};
+  return `<div class="sec cap-sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
   <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (up to 5)"></div>
   <div class="capcheck" id="capCheck" aria-live="polite">${capCheckView(it.caption, it.hashtags)}</div>
-  <div class="actions copyrow"><button class="btn" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button></div>
-  ${it.plan ? storyView(it) : ''}</div>`;
+  <div class="actions copyrow${it.plan ? ' three' : ''}"><button class="btn" id="copyCap" type="button">${COPY_IC}<span>Copy</span></button>${it.plan ? `<button class="btn" id="capAgain" type="button">${AGAIN_IC}<span>Rewrite</span></button><button class="btn story-rec" id="storyRec" type="button">${MIC}<span>Speak</span></button>` : ''}</div>
+  ${it.plan ? `<textarea id="story" hidden></textarea><p class="cap-q" id="storyQ" hidden>${esc(s.question || 'What is this post really about for you?')}</p>
+  <p class="hint" id="storyHint" aria-live="polite"></p><p class="hint err" id="storyErr" role="alert"></p>
+  <button class="btn small" id="storyGo" type="button" hidden>Use my last recording</button>
+  ${s.no_story ? '<p class="hint">Your story is still empty. Add it in Brand &amp; settings, Brand DNA, My story, so I can use it here.</p>' : ''}` : ''}
+  ${CAP_PREV[it.id] ? '<button class="cap-undo" id="capUndo" type="button">Undo rewrite</button>' : ''}</div>`;
+}
+/* Writing takes most of a minute. When he leaves the app meanwhile the iPhone drops the answer, but the caption is written all the same: look it up. */
+async function writeCaption(it, body) {
+  const look = async () => { const now = await api('/api/items/' + it.id); return (now.cap_at || 0) !== (it.cap_at || 0) ? now : null; };
+  const wait = async () => {
+    for (let n = 0; n < 25; n++) { try { const now = await look(); if (now) return now; } catch {} await new Promise(r => setTimeout(r, 3000)); }
+    throw new Error('The connection dropped. Your caption is unchanged. Tap Rewrite to try again.');
+  };
+  let seen; const back = new Promise(ok => { seen = async () => { if (document.hidden) return; try { const now = await look(); if (now) ok(now); } catch {} }; });
+  document.addEventListener('visibilitychange', seen);
+  try { return await Promise.race([post(`/api/items/${it.id}/story`, body).catch(e => { if (e instanceof TypeError) return wait(); throw e; }), back]); }
+  finally { document.removeEventListener('visibilitychange', seen); }
 }
 function publishView(it) {
   const p = it.publish;
@@ -1185,16 +1197,30 @@ function bindItem(it) {
   on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); try {localStorage.removeItem('feedback:'+it.id);}catch{} toast('Processing feedback…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('input', () => { $('#capCheck').innerHTML = capCheckView($('#cap').value, tags()); }));
   if ($('#storyRec')) {
-    const box = $('#story'), go = $('#storyGo'), key = 'story:' + it.id;
-    recorder($('#storyRec'), box);
-    try { box.value = localStorage.getItem(key) || ''; } catch {}
-    const state = () => { go.disabled = !box.value.trim(); }; state();
-    box.addEventListener('input', () => { state(); try { localStorage.setItem(key, box.value); } catch {} });
-    go.onclick = async () => {
-      go.disabled = true; go.textContent = 'Writing…'; $('#storyErr').textContent = '';
-      try { await post(`/api/items/${it.id}/story`, {text: box.value}); try { localStorage.removeItem(key); } catch {} toast('Caption written'); if (go.isConnected) refreshOpen(true); }
-      catch (e) { $('#storyErr').textContent = e.message; go.textContent = 'Write my caption'; state(); }
+    const box = $('#story'), go = $('#storyGo'), again = $('#capAgain'), rec = $('#storyRec'), hint = $('#storyHint'), err = $('#storyErr'), key = 'story:' + it.id; let writing = false;
+    const label = (b, t) => b.querySelector('span').textContent = t;
+    const write = async (body, b, idle) => {
+      if (writing) return;
+      writing = true; again.disabled = rec.disabled = true; go.hidden = true; label(b, 'Writing…'); hint.textContent = err.textContent = '';
+      const prev = {cap: $('#cap').value, tags: $('#tags').value};
+      try {
+        const now = await writeCaption(it, body); CAP_PREV[it.id] = prev;
+        if (body.text) try { localStorage.removeItem(key); } catch {}
+        toast('Caption written'); if (b.isConnected && OPEN === it.id) renderItem(now);
+      } catch (e) { err.textContent = e.message; go.hidden = !box.value.trim(); }
+      finally { writing = false; label(b, idle); again.disabled = rec.disabled = false; }
     };
+    recorder(rec, box, hint, {key, persistText: false, onState: x => {
+      $('#storyQ').hidden = !x.recording;
+      if (!writing) { label(rec, x.recording ? 'Stop' : x.busy ? 'Wait…' : 'Speak'); again.disabled = !!(x.recording || x.busy); }
+    }});
+    try { box.value = localStorage.getItem(key) || ''; } catch {}
+    go.hidden = !box.value.trim();   // said before, but the caption was never written
+    box.addEventListener('input', () => { try { localStorage.setItem(key, box.value); } catch {} });
+    box.addEventListener('spoken', () => setTimeout(() => write({text: box.value}, rec, 'Speak')));   // after the recorder let go of its button
+    go.onclick = () => write({text: box.value}, rec, 'Speak');
+    again.onclick = () => write({again: true}, again, 'Rewrite');
+    on('#capUndo', async () => { const p = CAP_PREV[it.id]; $('#cap').value = p.cap; $('#tags').value = p.tags; try { await saveCap(); delete CAP_PREV[it.id]; refreshOpen(true); } catch (e) { toast(e.message); } });
   }
   $$('[data-talk]').forEach(b => b.onchange = async () => {
     $$('[data-talk]').forEach(x => x.disabled = true);

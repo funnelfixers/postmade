@@ -49,8 +49,8 @@ def rows(skip=None, n=N):
 def text(skip=None):
     r = rows(skip)
     return ('ALREADY TOLD (his last posts, newest first; his followers have read these):\n' + '\n'.join(r) +
-            '\nThis post tells something else: another moment, another part of his life or another point, with another opening and another build-up. MY STORY is who '
-            'he is, not the subject: never sum up his road or his goals again unless this post is about exactly that. What he tells for THIS post always '
+            '\nThis post tells something else: another moment, another part of his life or another point, with another opening and another build-up. Use ONE part '
+            'of MY STORY that is not in this list; never sum up his whole road or his goals again unless this post is about exactly that. What he tells for THIS post always '
             'comes first, also when it touches something above: then take the part that is new.') if r else ''
 
 def openings(skip=None):
@@ -61,12 +61,14 @@ def recent_forms(skip=None, n=2):
     """The shapes of his last captions, newest first."""
     return [p['form'] for p in posts(skip) if p['form'] and p['form'] != 'plain'][:n]
 
+STORY_BACK = 5   # a part of his story may come back after this many posts: he has one life, not twelve
+
 def repeats(caption, evidence, fresh='', skip=None):
     """Where this caption tells an earlier post again. fresh: what he said for this very post; that may always be told."""
     out = []; old = posts(skip); new = _flat(fresh); ev = _flat(evidence)
     if ev and f' {" ".join(ev)} ' not in f' {" ".join(new)} ':
         n = min(4, len(ev))
-        if any(_runs(ev, n) & _runs(_flat(p['evidence']), n) for p in old): out.append('repeats an earlier post: it rests on the same words of his. Pick another part, or follow step 3')
+        if any(_runs(ev, n) & _runs(_flat(p['evidence']), n) for p in old[:STORY_BACK]): out.append('repeats an earlier post: it rests on the same words of his. Pick another part of his story')
     c = _flat(caption); mine = _runs(c, 5) - _runs(new, 5)
     for p in old:
         w = _flat(p['caption'])
