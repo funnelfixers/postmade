@@ -2226,6 +2226,7 @@ async function loadFont() {
   if (cfg) {
     TY = {...cfg, heading_font: cfg.heading_font || 'inherit', heading_letter_spacing: cfg.heading_letter_spacing ?? null};
     $('#tyNormalColor').value = cfg.normal_color; $('#tyHighlightColor').value = cfg.highlight_color; $('#tyLineHeight').value = cfg.line_height;
+    $('#tyNormalGlow').checked = !!cfg.normal_glow; $('#tyHighlightGlow').checked = !!cfg.highlight_glow;
     $('#tyStatus').textContent = ''; closeFontPick(); typographyPreview();
   }
 }
@@ -2257,7 +2258,8 @@ function typographyLabels() {
 }
 let tyTimer;
 function typographyPreview() {
-  Object.assign(TY, {normal_color: $('#tyNormalColor').value, highlight_color: $('#tyHighlightColor').value, line_height: +$('#tyLineHeight').value});
+  Object.assign(TY, {normal_color: $('#tyNormalColor').value, highlight_color: $('#tyHighlightColor').value, line_height: +$('#tyLineHeight').value,
+    normal_glow: $('#tyNormalGlow').checked, highlight_glow: $('#tyHighlightGlow').checked});
   typographyLabels();
   const q = encodeURIComponent(JSON.stringify({lines: ['Building my *own way.*', 'One post a day, even on the *busy* ones.'], size: 46, ls: [2, 1], head: [true, false], w: .85, typography: TY}));
   $('#tyPreview').src = '/api/textfx.png?v=roles-2&t=' + q;
@@ -2281,7 +2283,7 @@ function openFontPick(key, btn) {
 }
 TY_ROWS.forEach(([key, id]) => { $('#' + id).onclick = e => openFontPick(key, e.currentTarget); });
 TY_SPACE.forEach(([key, id]) => $('#' + id).addEventListener('input', e => { TY[key] = +e.target.value / 100; tyChanged(); }));
-for (const id of ['tyNormalColor', 'tyHighlightColor', 'tyLineHeight']) $('#' + id).addEventListener('input', tyChanged);
+for (const id of ['tyNormalColor', 'tyHighlightColor', 'tyLineHeight', 'tyNormalGlow', 'tyHighlightGlow']) $('#' + id).addEventListener('input', tyChanged);
 $('#tySave').onclick=async()=>{const btn=$('#tySave');btn.disabled=true;clearTimeout(tyTimer);typographyPreview();try{await api('/api/brand/typography',{method:'PUT',body:JSON.stringify(TY)});await loadFont();$('#tyStatus').textContent='Saved';toast('Text style saved. Render existing reels again to apply it.');}catch(e){$('#tyStatus').textContent=e.message;}finally{btn.disabled=false;}};
 $('#fontFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;

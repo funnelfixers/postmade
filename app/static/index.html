@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
 <link rel="manifest" href="/static/manifest.json?v=4">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=50">
+<link rel="stylesheet" href="/static/app.css?v=51">
 <style>
 @font-face{font-family:PMReelSerif;src:url('/static/fonts/NotoSerifCondensed-Medium.woff2');font-display:swap}
 @font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
@@ -308,7 +308,9 @@
         <div class="typrev"><img id="tyPreview" alt="Preview of a heading with body text and highlighted words"></div>
         <div class="scell"><button class="fprow" id="tyHeadingFont" type="button" aria-expanded="false" aria-controls="fontPick"><small>Heading</small><b></b></button></div>
         <div class="scell"><button class="fprow" id="tyNormalFont" type="button" aria-expanded="false" aria-controls="fontPick"><small>Body text</small><b></b></button><input id="tyNormalColor" type="color" aria-label="Text color" value="#ffffff"></div>
+        <label class="scell tyglow"><span class="sl">Glow on text</span><input id="tyNormalGlow" type="checkbox" role="switch"></label>
         <div class="scell"><button class="fprow" id="tyHighlightFont" type="button" aria-expanded="false" aria-controls="fontPick"><small>Highlighted · *words*</small><b></b></button><input id="tyHighlightColor" type="color" aria-label="Highlighted text color" value="#fff0b3"></div>
+        <label class="scell tyglow"><span class="sl">Glow on highlighted words</span><input id="tyHighlightGlow" type="checkbox" role="switch"></label>
         <div class="fontpick hidden" id="fontPick"></div>
         <div class="scell hidden" id="tyHeadSpaceRow"><label class="field" style="width:100%"><span class="tyrow">Heading letter spacing<output id="tyHeadOut" for="tyHeadSpacing"></output></span><input id="tyHeadSpacing" type="range" min="-12" max="12" step="0.5" value="0"></label></div>
         <div class="scell"><label class="field" style="width:100%"><span class="tyrow">Letter spacing<output id="tyLetterOut" for="tyLetterSpacing"></output></span><input id="tyLetterSpacing" type="range" min="-12" max="12" step="0.5" value="0"></label></div>
@@ -465,7 +467,7 @@
 <script src="/static/swipeback.js?v=5"></script>
 <script src="/static/capture.js?v=7"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=105"></script>
+<script src="/static/app.js?v=106"></script>
 
 <script src="/static/editor.js?v=41"></script>
 <script src="/static/editor-extra.js?v=2"></script>

@@ -783,6 +783,13 @@ h4,h5,h6,.ed-heading b{font-family:var(--hf)}
 .fprow{flex:1;min-width:0;min-height:44px;display:flex;flex-direction:column;justify-content:center;gap:2px;text-align:left}
 .fprow small{font-size:13px;color:var(--mute)}
 .fprow b{font-weight:400;font-size:21px;line-height:1.25;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tyglow{cursor:pointer;font-size:15px}
+.sgroup .tyglow input{appearance:none;-webkit-appearance:none;flex:none;width:50px;height:30px;padding:0;margin:0;border-radius:999px;background:var(--line);position:relative;cursor:pointer;transition:background .18s}
+.tyglow input::before{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .18s}
+.sgroup .tyglow input:checked{background:var(--text)}
+.tyglow input:checked::before{transform:translateX(20px)}
+.sgroup .tyglow input:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.tyglow input,.tyglow input::before{transition:none}}
 .fprow[aria-expanded=true] small::after{content:" · tap to close"}
 .fontpick{padding:4px 14px 14px;background:var(--card2)}
 .fontpick h4{margin:14px 0 8px;font-size:13px;font-weight:500;color:var(--mute)}
