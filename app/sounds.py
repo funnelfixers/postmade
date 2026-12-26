@@ -512,7 +512,7 @@ def trend_candidate(t, country='US', at=0):
     return {'id': sid, 'song': t.get('song') or ('Original audio' if t.get('original') else 'Sound'),
             'artist': t.get('artist') or '', 'original': bool(t.get('original')),
             'uses':0, 'accounts':[], 'lift':0, 'newest':0, 'posts':t.get('posts') or [],
-            'thumb': None, 'preview': t.get('preview'), 'link': f'https://www.instagram.com/reels/audio/{sid}/' if sid.isdigit() else None,
+            'thumb': None, 'preview': t.get('preview'), 'song_dur': t.get('dur'), 'link': f'https://www.instagram.com/reels/audio/{sid}/' if sid.isdigit() else None,
             'trend': {country: {k:t.get(k,0) for k in ('reels','per_day','creators','pos','trending')} | {'at':at}},
             'score':0, 'proven':False}
 
@@ -537,7 +537,7 @@ def catalog(now=None):
             item = trend_candidate(t, country, at)
             if item['id'] in by_id:
                 known = by_id[item['id']]
-                known['trend'].update(item['trend']); known['preview'] = item['preview']
+                known['trend'].update(item['trend']); known['preview'] = item['preview']; known['song_dur'] = item['song_dur']
                 known['posts'] = known['posts'] + [p for p in item['posts'] if all(p[1] != k[1] for k in known['posts'])]
             else:
                 by_id[item['id']] = item
@@ -634,12 +634,12 @@ def drop_reel_audio():
     print(f'sounds: {n} audio files taken from reels dropped', flush=True)
 
 def _lookup(s):
-    """The official track of a song in Instagram's own library: its download link. Only the exact same sound id counts, never a cover."""
+    """The official track of a song in Instagram's own library: (download link, length of the song in s). Only the exact same sound id counts, never a cover."""
     if not is_song(s) or not str(s['id']).isdigit() or not config.APIFY_TOKEN: return None
     r = httpx.post(SONG_ACTOR, params={'token': config.APIFY_TOKEN, 'timeout': 60, 'maxTotalChargeUsd': SONG_BUDGET}, timeout=75,
                    json={'queries': [f'{s["song"]} {s.get("artist") or ""}'.strip()], 'reelsPerTrack': 0, 'maxItems': 3})
     if r.status_code >= 300: raise instagram.apify_error(r.status_code, r.text)
-    return next((x.get('downloadUrl') or x.get('previewUrl') for x in r.json() or [] if str(x.get('audioClusterId')) == str(s['id'])), None)
+    return next(((x.get('downloadUrl') or x.get('previewUrl'), x.get('durationSeconds')) for x in r.json() or [] if str(x.get('audioClusterId')) == str(s['id'])), None)
 
 def highlight(src):
     """Where a full song gets going (s): the earliest 20 seconds that are nearly as loud as its loudest. A reel cannot wait for an intro."""
@@ -652,16 +652,18 @@ def highlight(src):
     return int(np.argmax(win >= 0.7 * win.max())) if win.max() > 0 else 0
 
 def _official(s, tmp):
-    """(audio file, start in the song) from the official track, or None: the chart's link first (free, expires after days), else looked up."""
-    for find_url in (lambda: s.get('preview'), lambda: _lookup(s)):
+    """(audio file, start in the song) from the official track, or None: the chart's link first (free, expires after days), else looked up.
+    The start is None when the file may be a fragment instead of the whole song: then its place in the song is not known."""
+    for find_url in (lambda: (s.get('preview'), s.get('song_dur')), lambda: _lookup(s)):
         try:
-            url = find_url()
+            url, full = find_url() or (None, None)
             if not url: continue
             src = instagram.download(url, os.path.join(tmp, 'song.mp4'))
             if not media.has_audio(src): continue
             start = highlight(src); out = os.path.join(tmp, 'song.m4a')
             r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(start), '-t', str(EXCERPT), '-i', src, '-vn', '-c:a', 'aac', '-b:a', '192k', out], capture_output=True)
-            if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 2000: return out, start
+            known = start if full and abs(media.duration(src) - full) <= 3 else None
+            if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 2000: return out, known
         except Exception as e: print(f'sound {s["id"]}: official track not loaded ({type(e).__name__}: {str(e)[:120]})', flush=True)
     return None
 
@@ -670,7 +672,7 @@ def _keep(s, src, log, **meta):
     d = media.duration(path(s['id']))
     db.put('sounds', key(s['id']), {'sid': s['id'], 'song': s.get('song'), 'artist': s.get('artist'), 'dur': round(d, 2) if d else None, 'at': time.time(), **meta})
     measure_bpm(s['id'])
-    log(f'sound {s["id"]} ({s.get("song")}) ' + (f'official track from {meta["start"]}s' if meta.get('official') else f'from @{meta.get("owner")}/{meta.get("code")}'))
+    log(f'sound {s["id"]} ({s.get("song")}) ' + (f'official track, start {meta["start"]}' if meta.get('official') else f'from @{meta.get("owner")}/{meta.get("code")}'))
     return path(s['id'])
 
 def fetch(s, log=print):

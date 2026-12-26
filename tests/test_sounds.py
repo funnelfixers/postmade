@@ -109,19 +109,26 @@ class Sounds(unittest.TestCase):
     def test_official_track_first_and_from_its_loud_part(self):
         src = os.path.join(self.tmp, 'song.mp4')   # 40 s of quiet intro, then the song
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', "aevalsrc='sin(2*PI*330*t)*if(lt(t,40),0.03,0.6)':s=22050:d=150", '-c:a', 'aac', src], check=True)
-        s = {'id': '4242', 'song': 'Big Song', 'artist': 'Band', 'preview': 'https://cdn/song', 'posts': [(0, 'TALK', 'u', 'talker', None, None)]}
+        s = {'id': '4242', 'song': 'Big Song', 'artist': 'Band', 'preview': 'https://cdn/song', 'song_dur': 150.0, 'posts': [(0, 'TALK', 'u', 'talker', None, None)]}
         with patch('app.instagram.download', side_effect=lambda url, dst: shutil.copy(src, dst)), patch('app.instagram.fetch') as reel:
             a = self.s.fetch(s)
             reel.assert_not_called()   # never the reel with someone talking when the real song is there
         m = self.db.get('sounds', '4242')
         self.assertTrue(a and m['official']); self.assertLess(abs(m['start'] - 36), 6); self.assertGreater(m['dur'], 90)
 
+    def test_fragment_never_claims_a_start(self):
+        src = music(os.path.join(self.tmp, 'frag.mp4'), dur=30.0)
+        for sid, full in (('4301', 207.0), ('4302', None), ('4303', 30.0)):
+            with patch('app.instagram.download', side_effect=lambda url, dst: shutil.copy(src, dst)):
+                self.assertTrue(self.s.fetch({'id': sid, 'song': 'Song', 'artist': 'B', 'preview': 'u', 'song_dur': full, 'posts': []}))
+            self.assertEqual(self.db.get('sounds', sid)['start'], 0 if full == 30.0 else None)
+
     def test_lookup_takes_only_the_exact_sound(self):
         class R:
             status_code = 200
-            def json(self): return [{'audioClusterId': '1', 'downloadUrl': 'cover'}, {'audioClusterId': '4243', 'downloadUrl': 'real'}]
+            def json(self): return [{'audioClusterId': '1', 'downloadUrl': 'cover', 'durationSeconds': 9}, {'audioClusterId': '4243', 'downloadUrl': 'real', 'durationSeconds': 200}]
         with patch.object(self.s.config, 'APIFY_TOKEN', 'x'), patch('httpx.post', return_value=R()):
-            self.assertEqual(self.s._lookup({'id': '4243', 'song': 'Big Song', 'artist': 'Band'}), 'real')
+            self.assertEqual(self.s._lookup({'id': '4243', 'song': 'Big Song', 'artist': 'Band'}), ('real', 200))
             self.assertIsNone(self.s._lookup({'id': '4244', 'song': 'Big Song', 'artist': 'Band'}))
             self.assertIsNone(self.s._lookup({'id': '4243', 'song': 'Original audio', 'artist': 'someone'}))
 
