@@ -899,7 +899,7 @@ function renderItem(it) {
   const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>`;
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
-  if (has && reel && it.check && !it.check.ok) h += checkView(it);
+  if (has && reel && it.check && !it.check.ok && !tinyRepeats(it.check)) h += checkView(it);
   if (has && reel) h += soundRow(it);
   if (has) {
     h += publishState(it);
@@ -913,7 +913,7 @@ function renderItem(it) {
   const src = it.ref?.url || it.request?.urls?.[0];
   if (has) more += publishView(it);
   if (!busy && it.kind !== 'concept' && (has || it.caption)) more += `<div class="sec"><h3>Copy separately</h3><div class="actions"><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
-  if (has && reel) more += hooksView(it) + reelPublishSound(it) + reelExportsView(it) + (it.check?.ok ? checkView(it) : '');
+  if (has && reel) more += hooksView(it) + reelPublishSound(it) + reelExportsView(it) + (it.check?.ok || tinyRepeats(it.check) ? checkView(it) : '');
   if (has && !reel && it.sound) more += itemSound(it);
   if (has && it.plan?.th?.style) more += talkView(it);
   if (!busy && it.plan && it.kind !== 'concept') more += editorView(it);
@@ -1002,10 +1002,16 @@ function reveal(it) {
 }
 
 /* the render's own check: are all cuts that should be there really in the video */
+/* only loose repeated frames (1/30 s each), never two in a row: a detail for under More, not an error above his reel */
+function tinyRepeats(c) {
+  const at = c?.hitch_at || [];
+  return !!at.length && c.hitches <= at.length && (c.bad || []).join() === 'frozen frames' && at.every((t, i) => !i || t - at[i - 1] > 1.5 / (c.fps || 30));
+}
 function checkView(it) {
   const c = it.check; if (!c || c.v !== it.version || c.want_cuts == null) return '';
   const what = c.remake ? 'cuts from the original' : 'planned cuts';
   if (c.ok) return `<p class="subtle">Verified: ${c.seen_cuts} of ${c.want_cuts} ${what} included, no stutters.</p>`;
+  if (tinyRepeats(c)) return `<p class="subtle">All ${c.want_cuts} ${what} included. ${c.hitches === 1 ? 'One single frame repeats' : c.hitches + ' single frames repeat'}, from ${Math.floor(c.hitch_at[0])}s. If it looks smooth to you, leave it.</p>`;
   const why = {'shots dropped': 'shots were dropped', 'frame count': 'duration is incorrect', 'example cuts missing': `${(c.missing_cuts || []).length} original cuts are missing`, 'cuts not visible': `${(c.unseen || []).length} cuts are not visible`, 'frozen frames': `the video freezes ${c.hitches} times (around ${(c.hitch_at || []).slice(0, 3).map(t => t + 's').join(', ')})`};
   return `<p class="err">Check: ${(c.bad || []).map(b => why[b] || b).join(', ')} (${c.seen_cuts ?? '?'} of ${c.want_cuts ?? '?'} ${what}). ${(c.bad || []).every(b => b === 'frozen frames' || b === 'cuts not visible') ? 'Pick another clip there with Edit.' : 'Retry the render or report it.'}</p>`;
 }
