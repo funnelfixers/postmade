@@ -653,8 +653,9 @@ def create(item_id, **_):
             narr = ownvoice.prepare(item_id, req.get('recording'), req.get('text'), b, log=lambda m: log(item_id, m))
             story_text = narr['text']; plan_text = ownvoice.brief(narr)
             if not (req.get('text') or '').strip(): db.update('items', item_id, said=story_text[:4000])   # told without a script: this is how he talks
-        snd, sinfo = None, None
-        if req.get('sound_auto') and not req.get('sound') and kind == 'reel' and not ref:
+        snd, sinfo, retimed = None, None, False
+        if exact and it.get('custom_timing'): db.update('items', item_id, custom_timing=None)   # made again: the timing starts from the example
+        if req.get('sound_auto') and not req.get('sound') and kind == 'reel' and (exact or not ref):
             try:
                 log(item_id, 'Picking a sound that fits')
                 pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), claim=lambda sid: _claim_sound(item_id, sid), log=lambda m: print(m, flush=True))
@@ -663,7 +664,7 @@ def create(item_id, **_):
                     log(item_id, f'Sound: {pick.get("song") or "original audio"}')
                 else: log(item_id, 'No fitting sound available now: pick one on the finished reel')
             except Exception as e: traceback.print_exc(); log(item_id, 'Sound not picked: ' + str(e)[:160])
-        if req.get('sound') and kind == 'reel' and not ref:   # a trending sound he picked on Maak: the reel is cut on that music
+        if req.get('sound') and kind == 'reel' and (exact or not ref):   # a trending sound he picked on Maak: the reel is cut on that music
             try:
                 log(item_id, f'Fetching sound: {req["sound"].get("song") or "trending sound"}')
                 snd = sounds.audio_for(req['sound'], log=lambda m: print(m, flush=True))
@@ -701,6 +702,13 @@ def create(item_id, **_):
             if exact and ref and kind == 'reel':
                 try: _ref_timing(p, ref)
                 except Exception: traceback.print_exc()
+                if snd:   # he wants another sound under it: the example's shots, moved onto the beat of that music
+                    try:
+                        timing.conform(p, ref, _split_shots)
+                        if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])
+                        _beat_timing(p, snd); retimed = True; db.update('items', item_id, custom_timing=True)
+                        log(item_id, f'Cuts aligned to the beat ({sinfo.get("bpm") or "?"} BPM)')
+                    except Exception: traceback.print_exc()
             elif kind == 'reel' and ref and ref.get('audio') and os.path.exists(ref['audio']):
                 try: _beat_timing(p, ref['audio'], _ref_cuts(ref))
                 except Exception: traceback.print_exc()
@@ -715,7 +723,7 @@ def create(item_id, **_):
                     log(item_id, f'Using {len(selected)} manually selected videos')
                     _prog(item_id, p)
                 else:
-                    try: _whole_plan(p, ref, exact)
+                    try: _whole_plan(p, ref, exact and not retimed)
                     except Exception: traceback.print_exc()
                     try: _fresh_clips(p)
                     except Exception: traceback.print_exc()
@@ -730,7 +738,7 @@ def create(item_id, **_):
             if not exact: reel_style.apply(p, req.get('reel_style'))
         pre = None
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
-            try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
+            try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req, 'custom_timing': retimed}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
             except Exception: traceback.print_exc()
         if not exact and not narr and not locked:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
             if voice.has_voice(b): log(item_id, 'Matching your voice' + (' (rendering visuals in parallel)' if pre else ''))

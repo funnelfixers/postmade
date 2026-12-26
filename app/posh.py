@@ -185,7 +185,8 @@ def _with_cards(m):
             audio = posh_remake.audio_state(it) or {}
             text += (f"\n[Live remake: {it.get('title', p.get('title'))} | status: {it.get('status', 'deleted')}"
                      f" | reference analyzed: {bool((it.get('ref') or {}).get('analysis'))}"
-                     f" | original audio preview: {audio.get('state', 'unknown')}]")
+                     f" | {'chosen sound' if (it.get('request') or {}).get('sound') else 'original audio'} preview: {audio.get('state', 'unknown')}"
+                     f" | his wishes: {(it.get('request') or {}).get('text') or 'none, exactly like the example'}]")
             continue
         text += (f"\n[Proposed {p.get('format', 'post')} card {c['id']}: {p.get('title', '')} | hook: {p.get('hook', '')}"
                  f" | clips: {', '.join(p.get('footage_ids') or []) or 'automatic'} | status: {c.get('status')}]")

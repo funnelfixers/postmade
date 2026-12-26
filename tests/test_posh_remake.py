@@ -45,7 +45,7 @@ class Remake(unittest.TestCase):
     def test_explicit_turn_starts_one_real_draft_even_on_retry(self):
         cmd = f'{REEL}?igsh=abc123\nMaak deze na!'
         answer = self.send(cmd)
-        self.assertIn('Ik ga beginnen', answer['text'])
+        self.assertIn('originele sound', answer['text'])
         self.assertEqual(self.send(cmd), answer)
         card = answer['cards'][0]
         self.client.post(self.path + '/cards/' + card['id'] + '/create', json={})
@@ -104,8 +104,84 @@ class Remake(unittest.TestCase):
         for text in ('Maak na met dezelfde muziek', 'maak deze na met mijn beelden, zelfde geluid', 'Recreate this with my footage and the same sound',
                      'Maak deze reel na met mijn eigen video\'s en het originele geluid'):
             self.assertTrue(posh_remake.answer([{'text': REEL + ' ' + text}]), text)
-        for text in ('Maak deze na zonder geluid', 'Maak een reel over wat ik na mijn werk doe', 'Maak dit na als carousel'):
+        for text in ('Make my own version of this reel:', 'Maak dit na als carousel', 'Wat maakt deze goed?', 'Geef me ideeën hiermee', 'als inspiratie'):
             self.assertIsNone(posh_remake.answer([{'text': REEL + ' ' + text}]), text)
+
+    def request(self, card):
+        return db.get('items', card['item_id'])['request']
+
+    def test_an_example_reel_is_remade_by_default(self):
+        """Raoul 2026-12-26: 'als ik een voorbeeld reel aan cue geef moet hij standaard de reel analyseren en namaken'."""
+        for i, text in enumerate((REEL + '\n(Create it now.)', 'Zo een wil ik ook ' + REEL, REEL + ' herschrijf de tekst naar mijn app')):
+            card = self.send(text, f'k{i}')['cards'][0]
+            self.assertEqual(self.request(card)['mode'], 'remake')
+            self.assertNotIn('sound', self.request(card)); self.assertNotIn('sound_auto', self.request(card))
+        self.chat.assert_not_called()
+
+    def test_only_what_he_asks_changes_the_sound(self):
+        for i, (text, want) in enumerate((('zonder muziek', {'sound': None}), ('met een andere sound', {'sound_auto': True}), ('zelfde sound, andere tekst', {}))):
+            req = self.request(self.send(REEL + ' ' + text, f'k{i}')['cards'][0])
+            self.assertEqual({k: v for k, v in req.items() if k.startswith('sound')}, want, text)
+
+    def test_choices_on_the_screen_go_along(self):
+        self.addCleanup(db.delete, 'library', 'pick1')
+        db.put('library', 'pick1', {'kind': 'video', 'status': 'ready', 'file': 'x.mp4'})
+        r = self.client.post(self.path + '/turns', json={'turn_id': 'a', 'text': REEL + '\n(Create it now.)', 'footage_ids': ['pick1'], 'sound': {'id': 's1', 'song': 'Mine'}})
+        card = r.json()['messages'][-1]['cards'][0]
+        self.assertEqual(self.request(card)['footage_ids'], ['pick1']); self.assertEqual(self.request(card)['sound']['song'], 'Mine')
+        self.assertEqual(card['item']['sound']['song'], 'Mine'); self.assertIn('die je koos', r.json()['messages'][-1]['text'])
+
+    def test_same_sound_as_the_example_after_another_proposal(self):
+        """The chat of 2026-12-26: Cue had made something else with another song and said it could not use the example's."""
+        with patch.object(main.posh_reference, 'analyze', return_value={'kind': 'reel', 'url': REEL}), \
+             patch.object(main.posh_ai, 'reply', return_value={'text': 'Voorstel', 'cards': [{'id': 'c1', 'type': 'post', 'status': 'proposed', 'payload': {'title': 'Other', 'format': 'reel'}}]}):
+            self.send('Make my own version of this reel: ' + REEL)
+        card = self.send('Nee je moet dezelfde sound gebruiken als het voorbeeld', 'two')['cards'][0]
+        self.assertEqual(self.request(card)['urls'], [REEL]); self.assertNotIn('sound', self.request(card))
+        self.assertIn('own version', self.request(card)['text'])
+        self.chat.return_value = {'text': 'Ik kijk wat er misging', 'cards': []}
+        with patch.object(main.posh_reference, 'analyze', return_value={'kind': 'reel', 'url': REEL}), patch.object(main.posh_ai, 'reply', return_value={'text': 'Uitleg', 'cards': []}):
+            self.assertFalse(self.send('Maar dit is niet dezelfde sound', 'three')['cards'])
+
+    def test_cue_can_start_the_remake_again_with_a_change(self):
+        self.send(REEL)
+        self.chat.return_value = {'text': 'Ik maak hem.', 'cards': [], 'remake': {'wish': 'Tekst: Build it anyway', 'sound': None}}
+        card = self.send('Zet er Build it anyway op', 'two')['cards'][0]
+        self.assertEqual(self.request(card)['text'], 'Tekst: Build it anyway'); self.assertEqual(self.request(card)['urls'], [REEL])
+        self.assertEqual(self.queue.call_count, 2)
+
+    def test_the_link_of_a_remake_never_comes_from_the_model(self):
+        self.chat.return_value = {'text': 'Ik maak ' + SHARE, 'cards': [], 'remake': {'wish': '', 'sound': None}}
+        self.assertFalse(self.send('Maak iets leuks')['cards']); self.queue.assert_not_called()
+
+    def test_model_answer_becomes_a_remake_only_with_his_link(self):
+        said = {'reply': 'Ik maak hem opnieuw.', 'cards': [{'type': 'remake', 'wish': 'andere sound', 'sound': 'other'}]}
+        with patch.object(main.posh_ai.ai, 'claude_json', return_value=said):
+            posh.append_message(self.tid, 'a', 'user', 'Hoi')
+            self.assertNotIn('remake', main.posh_ai.reply({}, self.tid))
+            posh.append_message(self.tid, 'a', 'assistant', 'Hoi')
+            posh.append_message(self.tid, 'b', 'user', REEL + ' toch anders')
+            self.assertEqual(main.posh_ai.reply({}, self.tid)['remake'], {'wish': 'andere sound', 'sound': 'other'})
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
+    def test_maker_keeps_the_examples_sound_unless_he_chose_another(self):
+        ref = {'kind': 'reel', 'url': REEL, 'music': {'song': 'Theirs'}, 'analysis': {'v': 3, 'duration': 4, 'fps': 30, 'cuts': [1, 2, 3], 'text_blocks': [{'t0': 0, 't1': 4, 'lines': ['Their words']}]}}
+        def plan(*a, **k): return {'dur': 4, 'shots': [{'t0': i, 't1': i + 1, 'clip_id': 'c', 'start': 0} for i in range(4)], 'blocks': [{'t0': 0, 't1': 4, 'lines': ['Their *words*']}]}
+        with tempfile.TemporaryDirectory() as d:
+            tone = os.path.join(d, 't.m4a')
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', tone], check=True)
+            for extra, retimed in (({}, None), ({'sound': {'id': 's', 'song': 'Mine'}}, True)):
+                card, item = posh_remake.draft(self.tid, REEL, '', extra); iid = item['id']; self.addCleanup(db.delete, 'items', iid); db.put('items', iid, item)
+                with patch.object(jobs, '_fetch_ref', side_effect=lambda *a: dict(ref)), patch.object(planner, 'plan', side_effect=plan), patch.object(jobs.sounds, 'audio_for', return_value=tone) as audio, \
+                     patch.object(jobs.sounds, 'auto') as auto, patch.object(jobs, '_clip', return_value={'id': 'c', 'kind': 'video'}), patch.object(planner, 'catalog', return_value=[{'id': 'c', 'type': 'video'}]), \
+                     patch.object(jobs, '_fresh_clips'), patch.object(jobs, 'engine_plan', side_effect=RuntimeError('no render here')), patch.object(jobs.traceback, 'print_exc'), \
+                     patch.object(jobs, '_beat_timing') as beat, patch.object(jobs, '_render_new') as made:
+                    jobs.create(iid)
+                row = db.get('items', iid)
+                self.assertNotEqual(row['status'], 'error', row.get('error'))
+                self.assertEqual(made.call_args.args[3]['blocks'][0]['lines'], ['Their *words*'])
+                auto.assert_not_called(); self.assertEqual(audio.called, bool(extra)); self.assertEqual(beat.called, bool(extra))
+                self.assertEqual(row.get('custom_timing'), retimed)
 
     def test_wishes_go_along_to_the_maker(self):
         wish = 'Maak deze na met mijn beelden maar dan over Postmade bouwen'
@@ -133,7 +209,7 @@ class Remake(unittest.TestCase):
 
     def test_no_stale_link_or_model_supplied_url(self):
         with patch.object(main.posh_reference, 'analyze', return_value={'summary':'A visual example'}), patch.object(main.posh_ai, 'reply', return_value={'text':'Analysis only','cards':[]}):
-            self.send(REEL)
+            self.send('Wat vind je van ' + REEL)
         self.chat.return_value = {'text': SHARE, 'cards': [], 'url': SHARE}
         self.send('Ander onderwerp', 'two')
         self.assertFalse(self.send('maak deze na', 'three')['cards'])

@@ -1,4 +1,5 @@
-"""Explicit reel commands from the creator. No model output can start a remake."""
+"""An example reel in the chat is remade: same build-up, words and sound, with his footage. Only what he asks to be different changes
+(Raoul 2026-12-26). The link always comes from him, never from the model."""
 import re
 from . import db, instagram
 
@@ -22,7 +23,22 @@ _COMMAND = re.compile(
 # The same command with wishes behind it ("maak deze na, maar over mijn app"): the wishes go along to the maker.
 _WISH = re.compile(r"\b(?:(?:maak|doe) (?:(?:deze|dit|die|hem|'m|ze|de|het)(?: (?:\d |twee |drie |vier |vijf )?(?:reels?|video'?s?|filmpjes?|posts?|links))? )?(?:even |eens |ff |allemaal )?na\b(?! (?:mijn|m'n|het|de|een) )"
                    r'|namaken\b|(?:remake|recreate) (?:this|that|it|the|these|those|them)\b)', re.I)
-_NOT_WISH = re.compile(r"\b(?:niet|geen|not|don.?t|never|zonder|without|hoe|how|wat|what|waarom|why|carrou?sels?|carousels?)\b", re.I)
+# A question, "do not remake it", or another kind of post: that is for the chat.
+_NOT_WISH = re.compile(r"(?:^|[.!?:,] )(?:(?:en|maar|ok|oke|oké|hey|hoi|hi|cue),? )?(?:wat|hoe|waarom|welke?|wie|what|how|why|which|who)\b|\b(?:wat|what) (?:vind|vindt|denk|do|is|does)\b"
+                       r"|\bniet (?:meer |zomaar |letterlijk )?(?:na(?:maken|doen)?|kopi\w+|maken)\b|\b(?:don.?t|do not|never|nooit|not) (?:\w+ )?(?:remake|recreate|copy|make)\b"
+                       r"|\b(?:carrou?sels?|carousels?)\b", re.I)
+# Without a command a link is still an example to remake, unless he asks for one of these.
+_OTHER = re.compile(r"\b(?:bekijk\w*|kijk\w*|analy[sz]\w*|check\w*|beoordeel\w*|review\w*|watch|look at|samenvat\w*|vat|summari[sz]e|transcri\w*|vertel|leg|explain|tell"
+                    r"|vind je|denk je|think|geef me|give me|bedenk|brainstorm\w*|idee\w*|ideas?|scripts?|bewaar\w*|onthoud\w*|save|remember"
+                    r"|inspir\w*|(?:eigen|own|original) (?:versie|version|reel|verhaal|story|draai|take)|(?:in|naar) mijn (?:eigen )?stijl|in my (?:own )?style"
+                    r"|(?:herschrijf\w*|rewrite|rework)(?! (?:de |het |the |alleen de |zijn |haar )?(?:tekst|text|on-screen)))\b", re.I)
+_MANY = re.compile(r'\(Make \d different posts')
+_SOUND = r"(?:sounds?|geluid|muziek|audio|music|nummer|liedje|song|track)"
+_SAME_SOUND = re.compile(r"\b(?:(?:de)?zelfde|het zelfde|originele?|same|original) " + _SOUND + r"\b|\b" + _SOUND + r" (?:\w+ ){0,3}(?:voorbeeld|origineel|example|original)\b", re.I)
+_NO_SOUND = re.compile(r"\b(?:zonder|geen|without|no) (?:enige |any )?" + _SOUND + r"\b", re.I)
+_NEW_SOUND = re.compile(r"\b(?:andere?|nieuwe?|trending|different|another|other|new) (?:trending )?" + _SOUND + r"\b|\b(?:met|op|onder|gebruik|with|use) (?:de |het |the |een |a )?(?:sound|nummer|liedje|song|track)\b", re.I)
+_NOT_SAME = re.compile(r"\b(?:niet|geen|not|don.?t) (?:\w+ ){0,2}(?:(?:de)?zelfde|originele?|same|original)\b", re.I)
+_AS_EXAMPLE = re.compile(r"\b(?:precies|exact\w*|gewoon|helemaal|just|hetzelfde|the same)\b.{0,40}\b(?:voorbeeld|origineel|example|original)\b", re.I)
 # Added by the app when he picked "Reel" before his first message; a remake of a reel is one anyway.
 _REEL_NOTE = re.compile(r'(?:\s*\((?:Make it a reel|Make \d different posts(?:, all reels)?|Create it now)\.\))+\s*$')
 MAX_LINKS = 5
@@ -45,10 +61,21 @@ def _parse(text):
     return links, words
 
 
-STARTED = 'Oké, is goed. Ik ga beginnen met jouw beelden en zoek de originele sound erbij.'
+def sound_wish(words):
+    """What he says about the music: 'none', 'other', or None for the example's own sound."""
+    if _NO_SOUND.search(words): return 'none'
+    if _NOT_SAME.search(words): return 'other'
+    if _SAME_SOUND.search(words): return None
+    return 'other' if _NEW_SOUND.search(words) else None
 
 
-NO_PICK = 'An exact remake picks the clips that fit each shot, so the footage you selected is not used here.'
+def started(words='', n=1, sound=None):
+    """What Cue says when it starts. sound: 'none', 'other', 'own' (picked on the screen) or None for the example's."""
+    if re.search(r'\b(?:remake|recreate|this|the|with|same|use)\b', words, re.I):
+        end = {'none': 'without music', 'other': 'with another sound', 'own': 'with the sound you picked'}.get(sound, 'with the original sound' + 's' * (n > 1))
+        return f'Okay, I’ll recreate {f"all {n} reels" if n > 1 else "this reel"} with your footage, {end}.'
+    end = {'none': 'zonder muziek', 'other': 'met een andere sound', 'own': 'met de sound die je koos'}.get(sound, 'met de originele sound' + 's' * (n > 1))
+    return f'Oké, is goed. Ik maak {f"alle {n} reels" if n > 1 else "deze reel"} na met jouw beelden, {end}.'
 
 
 def is_retry(text):
@@ -69,17 +96,50 @@ def _again(messages):
     return None
 
 
+def _example(messages):
+    """(link, his words with it) of the newest example he sent, or None."""
+    for m in reversed(messages):
+        if m['role'] == 'user' and not m.get('cancelled'):
+            links, words = _parse(_REEL_NOTE.sub('', m['text']))
+            if links: return (links[0], words) if len(links) == 1 and links[0] else None
+    return None
+
+
+def example_link(messages):
+    found = _example(messages[-14:])
+    return found and found[0]
+
+
+def _corrected(messages, words):
+    """'No, use the same sound as the example' after something else was made from his link: now it is remade like the example."""
+    if _NOT_WISH.search(words) or _NOT_SAME.search(words) or not (_SAME_SOUND.search(words) or _AS_EXAMPLE.search(words)): return None
+    found = _example(messages[-15:-1])
+    if not found: return None
+    card = next((c for m in reversed(messages) for c in m.get('cards') or [] if c.get('type') == 'post'), None)
+    if card and (card.get('payload') or {}).get('mode') == 'remake':
+        req = (db.get('items', card.get('item_id') or '') or {}).get('request') or {}
+        if not req.get('sound_auto') and 'sound' not in req: return None   # it already has the example's sound: Cue looks at what went wrong
+    link, before = found
+    return link, '\n'.join(w for w in ('' if _COMMAND.fullmatch(before) else before, words) if w)
+
+
 def answer(messages):
-    """Handle a link with an instruction, or two consecutive turns in this thread."""
+    """A link he sends is an example to remake, with the wishes he adds; a question about it or another kind of post goes to the chat."""
     if is_retry(messages[-1]['text']):
         return None if messages[-1].get('selection') else _again(messages)
     links, words = _parse(_REEL_NOTE.sub('', messages[-1]['text']))
     command = _COMMAND.fullmatch(words)
-    wish = ''
+    wish, default = '', False
     if words and not command:
-        if not links or not _WISH.search(words) or _NOT_WISH.search(words):
-            return None
-        command, wish = True, words
+        if not links:
+            fixed = None if messages[-1].get('selection') else _corrected(messages, words)
+            if not fixed: return None
+            links, wish = [fixed[0]], fixed[1]
+        elif _NOT_WISH.search(words): return None
+        elif not _WISH.search(words):
+            if _OTHER.search(words) or _MANY.search(messages[-1]['text']): return None
+            default = True
+        command, wish = True, wish or words
     if len(messages) >= 3 and not messages[-2].get('cancelled') and not messages[-2].get('cards'):
         prior_links, prior_words = _parse(_REEL_NOTE.sub('', messages[-3]['text']))
         if command and not links and not prior_words:
@@ -88,29 +148,39 @@ def answer(messages):
             command = _COMMAND.fullmatch(prior_words)
             if command:
                 words = prior_words
+            elif _OTHER.search(prior_words) or _NOT_WISH.search(prior_words): return None   # he asked something first, this is the link for it
+            elif len(messages) == 3: wish = prior_words
+    if links and not command:   # only a link: remake it
+        if _MANY.search(messages[-1]['text']): return None
+        command = default = True
     if not links:
         return {'text': 'Stuur me de Instagram-link van de reel die je wilt namaken.'} if command else None
     links = list(dict.fromkeys(links))
-    if len(links) > 1 and not command:
-        return {'text': 'Wil je deze posts allemaal namaken? Zeg “maak deze na”, dan start ik ze tegelijk. Wil je er één laten bekijken, stuur dan alleen die link.'}
     if len(links) > MAX_LINKS:
         return {'text': f'Ik kan er {MAX_LINKS} tegelijk namaken. Stuur hooguit {MAX_LINKS} links per bericht.'}
     if not all(links):
         return {'text': 'Stuur de link van de reel zelf via Delen → Link kopiëren in Instagram.'}
-    if not command:
-        return None  # a pasted URL starts reference analysis, not a generic chat reply
-    english = re.search(r'\b(?:remake|recreate)\b', words, re.I)
+    sound = sound_wish(words)
+    more = {'request': wish, 'sound': sound, **({'default': True} if default else {})}
     # A share or /p/ link may be a carousel: the worker finds out what it is before the remake starts.
     # Several links start right away; one that turns out not to be a reel says so on its own card.
     if len(links) > 1:
-        return {'urls': links, 'request': wish, 'text': f'Okay, I’ll make all {len(links)} with your footage and look for the original sounds.' if english else
-                f'Oké, is goed. Ik maak ze alle {len(links)} met jouw beelden en zoek de originele sounds erbij.'}
+        return {'urls': links, **more, 'text': started(words, len(links), sound)}
     unknown = re.search(r'instagram\.com/(?:[\w.]+/)?(?:p|share)/', links[0])
-    return {**({'reference_url': links[0]} if unknown else {'urls': links}), 'request': wish, 'text': "Okay, I’ll get started with your footage and look for the original sound." if english else
-            STARTED}
+    return {**({'reference_url': links[0]} if unknown else {'urls': links}), **more, 'text': started(words, 1, sound)}
 
 
-def draft(tid, url, wish=''):
+def options(sound=None, picked=None, footage_ids=None, effect=None):
+    """What differs from the example, as the maker reads it. picked: (sound,) chosen on the screen, (None,) for no music."""
+    out = {}
+    if picked or sound == 'none': out['sound'] = picked[0] if picked else None
+    elif sound == 'other': out['sound_auto'] = True
+    if footage_ids: out['footage_ids'] = list(footage_ids)
+    if effect == 'silhouette': out['effect'] = effect
+    return out
+
+
+def draft(tid, url, wish='', opts=None):
     """Return a linked Studio item and chat card for one atomic write."""
     iid, cid = db.new_id(), db.new_id()
     title = 'Instagram remake'
@@ -118,7 +188,8 @@ def draft(tid, url, wish=''):
             'payload': {'title': title, 'format': 'reel', 'mode': 'remake'}}
     item = {'id': iid, 'title': title, 'kind': 'reel', 'status': 'queued', 'log': [],
             'request': {'mode': 'remake', 'format': 'reel', 'urls': [url], 'text': wish, 'effect': None,
-                        'posh': {'thread': tid, 'card': cid}}}
+                        'posh': {'thread': tid, 'card': cid}, **(opts or {})}}
+    if (opts or {}).get('sound'): item['sound'] = opts['sound']
     return card, item
 
 
@@ -154,5 +225,5 @@ def audio_state(item):
         state = 'off'
     else:
         state = 'unavailable'
-    return {'state': state, 'music': music, 'retry': state == 'unavailable' and item.get('status') == 'ready'
+    return {'state': state, **({'off': True} if 'sound' in req and not item.get('sound') else {}), 'music': music, 'retry': state == 'unavailable' and item.get('status') == 'ready'
             and bool(item.get('plan')) and 'sound' not in req}
