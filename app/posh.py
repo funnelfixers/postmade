@@ -171,7 +171,7 @@ def delete_thread(thread_id):
 def _wishes(p):
     """What he asked for on this proposal, so a changed proposal keeps it."""
     up, snd = p.get('uploads'), (p.get('sound') or {}).get('song') or p.get('sound_pool')
-    return (f" | uploads: {up['label']}" if up else '') + (' | chronological: true' if p.get('chrono') else '') + (f' | sound: {snd}' if snd else '')
+    return (f" | uploads: {up['label']}" if up else '') + (' | chronological: true' if p.get('chrono') else '') + (f" | style: {p['style']}" if p.get('style') else '') + (f' | sound: {snd}' if snd else '')
 
 
 def _with_cards(m):

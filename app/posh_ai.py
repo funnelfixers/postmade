@@ -7,7 +7,7 @@ import re
 import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-from . import ai, config, copycheck, db, footage, planner, posh, strategy, knowledge, reference_copy, sounds, trends
+from . import ai, config, copycheck, daylife, db, footage, planner, posh, strategy, knowledge, reference_copy, sounds, trends
 
 MAX_CARDS = 5
 # added by the Create button on the start screen (posh.js)
@@ -102,6 +102,9 @@ Post cards (type "post"):
   footage of a day ("today", "yesterday"; see "added" in LIBRARY and NOW). The app then takes ALL his videos from that moment, also the ones still being
   processed, so leave footage_ids []. Otherwise "". When he wants only some of that day's videos, leave it "" and give those footage_ids.
 - chronological: true for a reel made from one day's or one batch of footage: the videos play in the order he filmed them. false when he asks for another order, and for every other reel.
+- style: "daylife" when he asks for a "day in my life" / "day in the life" / "dag uit mijn leven" reel: a quick montage of one day with the time per moment on
+  screen. That is a complete request too: give one card, with "uploads" for the day he means ("last" when he names none) or the footage_ids he asks for (at least 4),
+  and in the brief only what he told about that day, with the times he named. The app makes the title and the labels. Otherwise "".
 - footage_ids: for a reel, 0-8 ids from LIBRARY (videos only) that fit the moment, or [] to let the editor choose.
   Prefer clips with low "used" counts unless he asks for specific ones. "Yesterday's clips" means the "added" day.
 - why: one short sentence in his language: why this post, now."""
@@ -203,6 +206,9 @@ def clean_cards(raw, brand, valid_clip):
             up = footage.uploads(x.get('uploads'), db.all('library')) if x.get('uploads') else None
             if up: payload['uploads'] = up
             if x.get('chronological') is True or up and x.get('chronological') is not False: payload['chrono'] = True
+        if fmt == 'reel' and x.get('style') == 'daylife':   # the day itself is the footage: nothing to film first
+            payload.update(style='daylife', chrono=True); shots = []
+            if not payload.get('uploads') and len(payload['footage_ids']) < daylife.MIN_CLIPS: payload['uploads'] = daylife.window(db.all('library'), time.time())
         payload['project'] = str(x.get('project') or '').strip()[:100]
         payload['shotlist'] = shots
         outline = x.get('slide_outline')
@@ -299,7 +305,7 @@ def reply(brand, thread_id, reference=None, known=None):
         parts.append('EXPLICIT TEXT COPY MODE: the latest user asked to preserve the visible source text. If the ordinary on-screen wording can be reused, give one post card matching the source format with copy_reference_text: true. Do not rewrite, translate, shorten, or generate replacement copy. The server will lock the source lines to the card. If there is a specific limitation, explain it briefly and produce no alternative card. This is text-only; use Raoul’s own media.')
     parts.append('CONVERSATION (the last RAOUL message is the one to answer):\n' + convo)
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", "core", "trend", "trend_note", '
-                 '"sound": "", "uploads": "", "chronological": false, "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
+                 '"sound": "", "uploads": "", "chronological": false, "style": "", "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
                  'or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
     r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'] + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply')
     text = str(r.get('reply') or '').strip()

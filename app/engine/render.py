@@ -82,7 +82,7 @@ def select_font(key):
 NOTO = os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')   # the font 'default' stands for
 CAPTION_STYLES = ('cinematic-bold', 'cinematic-film')
 _CAPTION = threading.local()
-REEL_FONTS = ('brand', 'serif', 'sans', 'soft-bold', 'blur-medium', *fontlib.LIBRARY)   # a font picked for one reel
+REEL_FONTS = ('brand', 'serif', 'sans', 'soft-bold', 'blur-medium', 'daylife', *fontlib.LIBRARY)   # a font picked for one reel
 
 def preset_font(style):
     if style == 'cinematic-bold':
@@ -181,8 +181,13 @@ def custom_font(highlight=False):
         if override in ('soft-bold', 'blur-medium'): return paths.get(BLUR_FONT_ID)
         if override == 'serif': return os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')
         if override == 'sans': return paths.get('inter-tight-medium')
+        if override == 'daylife': return os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf') if getattr(_CAPTION, 'head', False) else paths.get('inter-tight-bold')
         if override in fontlib.LIBRARY: return paths.get(override)
     return preset_font(style) if style in CAPTION_STYLES else paths.get(settings['heading_font' if own_heading() else 'normal_font'])
+
+def daylife():
+    """Day in my life has two fonts of its own: headings serif in the accent colour, the rows under them bold sans in white (daylife.py)."""
+    return getattr(_CAPTION, 'font', None) == 'daylife' and getattr(_CAPTION, 'style', None) not in CAPTION_STYLES
 
 def track(highlight=False):
     """Extra space between letters, as a share of the font size. The Brand setting belongs to the brand fonts:
@@ -191,6 +196,7 @@ def track(highlight=False):
     own_role = highlight and settings['highlight_font'] != 'inherit'
     picked = getattr(_CAPTION, 'font', None) not in (None, 'brand') and not own_role
     if v is not None and not picked and getattr(_CAPTION, 'style', None) not in CAPTION_STYLES: return v
+    if daylife(): return TRACK * 1.5 if getattr(_CAPTION, 'head', False) else 0.0
     return 0.0 if custom_font(highlight) else TRACK
 
 def _join(segs, size):
@@ -259,6 +265,7 @@ def text_width(t, size, highlight=False):
 
 def role_segments(line):
     cfg = typography_settings()
+    if daylife(): cfg = {**cfg, 'normal_color': cfg['highlight_color'] if getattr(_CAPTION, 'head', False) else WHITE}
     return [(fit_chars(t, bool(i % 2)), cfg['highlight_color' if i % 2 else 'normal_color'], bool(i % 2))
             for i, t in enumerate(line.split('*')) if t]
 
@@ -308,7 +315,7 @@ def layout(lines, size, maxw, lh=1.28, ls=None, head=None):
     head: per line whether it is a heading (head_rows), for the heading font; None = all body."""
     rows = []
     cfg = typography_settings()
-    if lh == 1.28: lh = cfg['line_height']
+    if lh == 1.28: lh = .95 if daylife() else cfg['line_height']
     lines = [curly(ln) for ln in lines]
     for i, ln in enumerate(lines):
         sz = int(round(size * (ls[i] if ls and i < len(ls) else 1)))
@@ -321,7 +328,7 @@ def layout(lines, size, maxw, lh=1.28, ls=None, head=None):
         x = -(sum(ws) + sum(gaps)) / 2; dy = cy + LH / 2; cy += LH; width = max(width, sum(ws) + sum(gaps))
         for (t, col, role), w, gap in zip(sg, ws, gaps):
             items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'head': hd, 'dx': x + w / 2, 'dy': dy}); x += w + gap
-            if cfg['highlight_glow' if role else 'normal_glow']: items[-1]['glow'] = True
+            if cfg['highlight_glow' if role or hd and daylife() else 'normal_glow']: items[-1]['glow'] = True
     return items, width, tot
 
 FISH = 0.5   # fisheye strength: the middle of the text comes out 1/(1-FISH) = 2x bigger, the edges stay put (editor preview uses the same code)
@@ -1426,7 +1433,7 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                     if ov > 0:
                         c = _shot_faces(s, W, H); face = c if face is None else np.maximum(face, c)
                         m = (c >= 10).astype(np.float32) * ov; wt = m if wt is None else wt + m
-                y = 0.5 if face is None else safezone.center_or_dodge(face, tw, th, weight=wt)
+                y = b.get('y0') or 0.5; y = y if face is None else safezone.center_or_dodge(face, tw, th, weight=wt, home=y)
             pos = (W / 2, H * y)
             if b.get('x') is not None:   # dragged in the editor: exactly where it was left
                 if bold: pos = bold_anchor(items, W, H, b['x'], y)

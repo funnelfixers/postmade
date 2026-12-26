@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, prompter, example
+from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, prompter, example, daylife
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -682,7 +682,7 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
-    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'ownvoice', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
+    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'ownvoice', 'daylife', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
     talk = None
     if fx == 'talkinghead':   # a link is the example of the editing style, never of the content
         try: talk = talkstyle.options(b.get('talk'))
@@ -692,6 +692,13 @@ async def new_items(req: Request):
     if fx in ('textpost','btb','cinematic-bold','cinematic-film') and urls:
         raise HTTPException(400, 'This template does not support reference links.')
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
+    day = None
+    if fx == 'daylife':   # his videos of one day: the ones he chose, else what he uploaded today or last
+        fmt, mode, urls = 'reel', 'make', []
+        if not b.get('footage_ids'):
+            day = daylife.window(db.all('library'), time.time())
+            if day['n'] < daylife.MIN_CLIPS: raise HTTPException(400, daylife.NEEDS)
+        elif isinstance(b['footage_ids'], list) and len(b['footage_ids']) < daylife.MIN_CLIPS: raise HTTPException(400, daylife.NEEDS)
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
     if fx == 'textpost':   # Tekstpost: his words on one photo, with profile picture and @handle
         fmt, mode, urls = 'carousel', 'make', []
@@ -724,11 +731,11 @@ async def new_items(req: Request):
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
     if mode == 'remake' and not urls: raise HTTPException(400, 'Paste at least one Instagram link to recreate')
-    if not text.strip() and not urls and not own: raise HTTPException(400, 'Record an idea or paste a link')
+    if not text.strip() and not urls and not own and fx != 'daylife': raise HTTPException(400, 'Record an idea or paste a link')
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Choose one reference, or Recreate for one post per link.')
-    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or cinematic or own) and fmt != 'carousel' else None
-    auto = b.get('sound_auto') is True and not snd and mode == 'make' and not urls and not own and not speech and not vo and fmt != 'carousel' and (fx in (None, 'silhouette') or cinematic)
+    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette', 'daylife') or cinematic or own) and fmt != 'carousel' else None
+    auto = b.get('sound_auto') is True and not snd and mode == 'make' and not urls and not own and not speech and not vo and fmt != 'carousel' and (fx in (None, 'silhouette', 'daylife') or cinematic)
     try: creative = reel_style.normalize(b.get('reel_style')) if mode == 'make' and fmt != 'carousel' and not speech else None
     except ValueError as e: raise HTTPException(400, str(e))
     pillar = strategy.normalize(jobs.brand(), b.get('pillar'))
@@ -736,7 +743,7 @@ async def new_items(req: Request):
     ids = []
     for bu in batches:
         iid = db.new_id()
-        db.put('items', iid, {'title': (text[:60] or ('My voice' if own else 'Nieuw')), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
+        db.put('items', iid, {'title': (text[:60] or ('My voice' if own else 'Day in my life' if fx == 'daylife' else 'Nieuw')), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
                                           **({'clip': {'clip_id': str(b['clip']['clip_id']), **({'script': b['clip']['script'].strip()[:4000]} if isinstance(b['clip'].get('script'), str) and b['clip']['script'].strip() else {})}} if speech else {}),
@@ -746,6 +753,7 @@ async def new_items(req: Request):
                                           **({'narration_voice': b.get('narration_voice','cedar')} if vo else {}),
                                           **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
                                           **({'reel_style': creative} if creative else {}),
+                                          **({'uploads': day} if day else {}),
                                           **({'sound_auto': True} if auto else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
@@ -1767,8 +1775,8 @@ def _posh_make_card(t, cid, b):
     snd = sounds.chosen(b['sound'] if 'sound' in b else p.get('sound')) if fmt == 'reel' else None   # his pick on the screen, else the one he asked Cue for
     auto = fmt == 'reel' and 'sound' not in b and not snd and p.get('music') is not False
     ride = (p.get('trend') or {}).get('sound')
-    fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
-    if not (fmt == 'reel' and (cinematic or fx == 'silhouette')): fx, cinematic = None, False   # a style only fits its own format; a Text post is his own words and goes straight to /api/items
+    fx = b.get('effect') or p.get('style'); cinematic = fx in render.CAPTION_STYLES
+    if not (fmt == 'reel' and (cinematic or fx in ('silhouette', 'daylife'))): fx, cinematic = None, False   # a style only fits its own format; a Text post is his own words and goes straight to /api/items
     iid = db.new_id()
     db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
                           'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),

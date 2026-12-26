@@ -170,7 +170,7 @@ function mkState() {
   $('#mkSound').classList.toggle('hidden', !snds);
   $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Original audio', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'No music · change' : soundAuto(segVal('mkFx')) ? 'Cue picks a fitting sound · change' : 'Choose a viral Instagram sound';
   window.poshComposer?.();   // Home shows parts of this form for a talking video or a voice-over
-  $('#mkGo').disabled = isOwnVoice(segVal('mkFx')) ? !MK_REC || REC?.state === 'recording' : usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
+  $('#mkGo').disabled = isOwnVoice(segVal('mkFx')) ? !MK_REC || REC?.state === 'recording' : usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : segVal('mkFx') !== 'daylife' && !(txt || urls);
 }
 
 /* ---------- content partner: one sharp question while the idea is vague, several posts from one long story ---------- */
@@ -231,7 +231,7 @@ function renderIdeas() {
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
   $('#options').classList.toggle('hidden',v==='concept');
-  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
+  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead','ownvoice','daylife','cinematic-bold','cinematic-film'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
   partnerState();
   $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
   $('#urlLbl').textContent = v === 'remake' ? 'Which posts do you want to recreate? One link per line' : 'One Instagram reference link';
@@ -245,13 +245,14 @@ function formatLabel(){
 }
 seg('mkFmt', () => { formatLabel(); mkState(); partnerState(); }); seg('mkFx', v => {
   formatLabel(); partnerState();
-  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
+  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','ownvoice','daylife','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
   updateCinematicSource(v);
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Text post: one image
-  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
-  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
+  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','ownvoice','daylife','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
+  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','ownvoice','daylife','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'What happened this week? Work, building, family, training… I will use this weekly visuals from your library.'
     : isOwnVoice(v) ? 'Optional: put your script here and read it from the screen while you record.'
+    : v === 'daylife' ? 'Optional: what kind of day was it? Your videos of today are used, or your last uploads.'
     : isCinematic(v) ? cinematicHint(v)
     : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? 'Optional: caption or editing instructions, such as what you are discussing or what to cut.'
     : v === 'textpost' ? 'Enter your text. It appears as a Threads-style post on your photo, with your profile photo and @handle. Use *asterisks* for lime text.'
@@ -442,7 +443,7 @@ $('#mkGo').onclick = async () => {
   if($('#mkUrls').value.trim() && urls.length!==$('#mkUrls').value.trim().split(/\s+/).length) return $('#mkErr').textContent='Check your Instagram link.';
   if(urls.length>1 && segVal('mkMode')!=='remake') return $('#mkErr').textContent='Choose one reference, or Recreate for one post per link.';
   if(talkReel() && !urls.length) return $('#mkErr').textContent='Paste the link of the reel whose editing style you want.';
-  if(urls.length && ['btb','textpost','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Choose Freeform to use a reference or remove the link.';
+  if(urls.length && ['btb','textpost','daylife','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Choose Freeform to use a reference or remove the link.';
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx'), pillar: MK_PILLAR};
   if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
     if (!talkReel()) body.urls = [];
@@ -479,7 +480,7 @@ async function startMake(body) {
 
 /* ---------- trending sound: Cue picks one that fits while it makes the reel. Here he picks another one, before or after ---------- */
 const soundAuto = fx => !isOwnVoice(fx) && !usesSpeech(fx) && !usesVoiceover(fx);   // under a voice there is only music when he asks for it
-const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette'].includes(b.effect || '') || isCinematic(b.effect)) && b.format !== 'carousel';
+const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette', 'daylife'].includes(b.effect || '') || isCinematic(b.effect)) && b.format !== 'carousel';
 let SND = {body:null, list:[], chart:[], niche:[], favorites:[], tab:'suggest', pending:new Set()}, SND_AU = null;
 const soundIcon = '<svg viewBox="0 0 24 24"><path class="pl" d="M8 5v14l11-7z"/><path class="pa" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
 function sndStop() { if (SND_AU) { SND_AU.pause(); SND_AU = null; } $$('#sndBody .sndc.play').forEach(x => x.classList.remove('play')); }

@@ -334,3 +334,7 @@ body.ph .ed-frame:not(.cinematic-bold):not(.cinematic-film)[data-reel-font=brand
   .ed[data-panel=style] .ed-tlw,.ed[data-panel=anim] .ed-tlw,.ed[data-panel=trans] .ed-tlw,.ed[data-panel=motion] .ed-tlw,.ed[data-panel=adjust] .ed-tlw,.ed[data-panel=frame] .ed-tlw{height:0;overflow:hidden}
   .ed[data-panel=speed] .ed-track:not(#edShots),.ed[data-panel=moment] .ed-track:not(#edShots){display:none}
 }
+
+/* Day in my life (render.daylife): serif headings, bold sans rows under them, set tight */
+#edFrame[data-reel-font=daylife] .ed-blk{font-family:IT,Arial,sans-serif;font-weight:700;line-height:.95!important;letter-spacing:0!important}
+#edFrame[data-reel-font=daylife] .ed-blk .hd{font-family:NSC,Georgia,serif;font-weight:500;letter-spacing:-.03em}
