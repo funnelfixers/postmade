@@ -19,9 +19,10 @@ function cueMessageState(message) {
 /* what he may choose before Create. Nothing chosen means Cue decides, so no choice is ever a required step */
 const PICK_FMT = [['', 'Cue decides'], ['reel', 'Reel'], ['carousel', 'Slides']];
 const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinematic-bold', 'Cinematic Bold', 'reel'], ['cinematic-film', 'Cinematic Film', 'reel'],
-  ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
+  ['daylife', 'Day in my life', 'reel'], ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
 /* styles where his own video, voice or words are the post: no proposal from Cue in between, Create makes it right away */
 const DIRECT = {
+  daylife: {say: 'Optional: what kind of day was it?', hint: 'Your videos of today in the order you filmed them, with the time on screen. No uploads today? Then your last ones. Or choose them under Footage.'},
   talkinghead: {say: 'Optional: your idea, or what to cut'},
   voice: {say: 'Optional: your script, to read while you record', ai: 'The exact words the voice should read…'},
   textpost: {say: 'Your text, exactly as it should appear…', hint: 'Your own words, unchanged, as a post on your photo.'},
@@ -71,7 +72,7 @@ function poshInit() {
 function poshPicks() {
   const k = POSH.pick, fx = PICK_FX.find(x => x[0] === (k.fx || '')), song = k.snd ? k.snd.song || 'Original audio' : 'snd' in k ? 'No music' : '';
   const b = (id, label, on) => `<button type="button" data-pick="${id}" class="${on ? 'on' : ''}" aria-haspopup="menu"><svg viewBox="0 0 24 24">${PICK_IC[id]}</svg><span>${esc(label)}</span></button>`;
-  const d = DIRECT[k.fx], video = k.fmt !== 'carousel' && (!d || k.fx === 'voice'), foot = (k.foot || []).length;
+  const d = DIRECT[k.fx], video = k.fmt !== 'carousel' && (!d || ['voice', 'daylife'].includes(k.fx)), foot = (k.foot || []).length;
   $('#poshPicks').innerHTML = (d ? '' : b('fmt', k.fmt === 'reel' ? 'Reel' : k.fmt ? 'Slides' : 'Format', k.fmt)) + b('fx', k.fx ? fx[1] : 'Style', k.fx)
     + (video ? b('foot', foot ? foot + (foot === 1 ? ' clip' : ' clips') : 'Footage', foot) + b('snd', song || 'Sound', 'snd' in k) : '') + (d ? '' : b('n', k.n > 1 ? k.n + ' posts' : '1 post', k.n > 1));
   $$('#poshPicks button').forEach(x => x.onclick = () => poshMenu(x.dataset.pick));
@@ -95,6 +96,7 @@ function poshMissing(text) {
   const fx = POSH.pick.fx;
   if (fx === 'talkinghead') return !MK_VID || talkReel() && !igLinks().length;
   if (fx === 'voice' && !poshAI()) return !MK_REC || REC?.state === 'recording';
+  if (fx === 'daylife') return false;
   return !text || poshAI() && text.length > 1000;
 }
 async function poshDirect() {
@@ -102,7 +104,7 @@ async function poshDirect() {
   if (POSH.busy || poshMissing(t.value.trim())) return;
   POSH.busy = true; poshMenu(); poshComposer(); haptic('light');
   $('#mkText').value = t.value.trim(); setDraftPillar('');
-  MK_FOOTAGE = k.fx === 'voice' ? k.foot || [] : []; MK_SOUND = 'snd' in k ? k.snd : undefined;
+  MK_FOOTAGE = ['voice', 'daylife'].includes(k.fx) ? k.foot || [] : []; MK_SOUND = 'snd' in k ? k.snd : undefined;
   $$('#mkCreative select, #mkCreative input').forEach(x => { if (x.type === 'checkbox') x.checked = x.defaultChecked; else x.selectedIndex = Math.max(0, [...x.options].findIndex(o => o.defaultSelected)); });   // never an old setting he cannot see here
   try { await $('#mkGo').onclick(); } finally { POSH.busy = false; }
   const err = $('#mkErr').textContent;
@@ -117,7 +119,7 @@ function poshMenu(id) {
   m.innerHTML = id === 'n' ? Array.from({length: MAX_POSTS}, (_, i) => row(i + 1, i ? `${i + 1} posts` : '1 post', i === MAX_POSTS - 1 ? 'Each its own angle, made at the same time' : '', (k.n || 1) === i + 1)).join('')
     : id === 'fmt' ? PICK_FMT.map(([v, t]) => row(v, t, '', (k.fmt || '') === v)).join('')
     : id === 'fx' ? PICK_FX.map(([v, t]) => `<button type="button" role="menuitemradio" aria-checked="${(k.fx || '') === v}" class="${(k.fx || '') === v ? 'on' : ''}" data-v="${v}"><i class="tim" data-fx="${v === 'voice' ? 'ownvoice' : v}"></i>${esc(t)}</button>`).join('')
-    : id === 'foot' ? row('auto', 'Cue decides', 'The clips that fit best', !k.foot) + row('lib', k.foot ? `${k.foot.length} selected` : 'Choose clips', k.foot ? 'Only these are used. Tap to change' : 'From your library', !!k.foot)
+    : id === 'foot' ? row('auto', k.fx === 'daylife' ? 'Today' : 'Cue decides', k.fx === 'daylife' ? 'What you uploaded today, or last' : 'The clips that fit best', !k.foot) + row('lib', k.foot ? `${k.foot.length} selected` : 'Choose clips', k.foot ? 'Only these are used. Tap to change' : 'From your library', !!k.foot)
     : (k.fx === 'voice' ? '' : row('auto', 'Cue decides', 'A trending sound that fits', !('snd' in k))) + row('lib', k.snd ? k.snd.song || 'Original audio' : 'Sound library', k.snd ? 'Tap to change' : 'Trending, rising and your favorites', !!k.snd) + row('none', 'No music', '', k.snd === null || k.fx === 'voice' && !k.snd);
   m.classList.remove('hidden'); if (id === 'fx') tplThumbs('#poshMenu .tim');
   m.querySelectorAll('button').forEach(b => b.onclick = () => {
@@ -468,6 +470,15 @@ async function poshShotPicker(cid, index) {
   } catch (e) { const root = sh.querySelector('[data-video-list]'); if(root) root.textContent=e.message; }
 }
 
+/* what he asked for in his own sentence, so he sees it was understood: which footage, in what order, on which sound */
+function poshAsked(p) {
+  const up = p.uploads, day = up && up.label !== 'last' ? new Date(up.label + 'T12:00') : null;
+  const from = !up ? '' : !day ? 'you just uploaded' : day.toDateString() === new Date().toDateString() ? 'from today' : 'from ' + day.toLocaleDateString('en-GB', {day: 'numeric', month: 'long'});
+  const foot = up ? `${up.n} ${up.n === 1 ? 'video' : 'videos'} ${from}${p.chrono ? ', in the order you filmed them' : ''}` : p.chrono ? 'In the order you filmed them' : '';
+  const snd = p.sound ? '♪ ' + (p.sound.song || 'Original audio') + (p.sound.artist ? ' · ' + p.sound.artist : '') : p.sound_pool === 'mine' ? '♪ From your sounds' : p.sound_pool ? '♪ A trending sound' : '';
+  return [foot, snd].filter(Boolean).map(x => `<p class="pc-auto">${esc(x)}</p>`).join('');
+}
+
 function poshCard(c, old) {
   if (c.type === 'project') return poshProject(c);
   if (c.type === 'story') return poshStory(c);
@@ -499,7 +510,8 @@ function poshCard(c, old) {
     ${p.why ? `<p class="pc-why">${esc(p.why)}</p>` : ''}
     ${p.trend ? `<a class="pc-trend" href="${esc(p.trend.url || '')}" target="_blank" rel="noopener"><b>Format from @${esc(p.trend.owner)} ↗</b>${p.trend.note ? esc(p.trend.note) : ''}</a>` : ''}
     ${p.slide_outline?.length ? `<details class="posh-old"><summary>${p.slide_outline.length} slides · View outline</summary><ol>${p.slide_outline.map(s => `<li>${esc(s)}</li>`).join('')}</ol></details>` : ''}
-    ${clips ? `<div class="pc-clips" aria-label="${(c.clips || []).length} clips">${clips}</div>` : p.format === 'reel' ? '<p class="pc-auto">Cue picks the clips and the sound</p>' : ''}
+    ${clips ? `<div class="pc-clips" aria-label="${(c.clips || []).length} clips">${clips}</div>` : p.format === 'reel' && !p.uploads ? '<p class="pc-auto">Cue picks the clips and the sound</p>' : ''}
+    ${poshAsked(p)}
     ${poshShots(c)}
     ${foot}
   </article>`;
