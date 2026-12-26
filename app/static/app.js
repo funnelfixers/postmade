@@ -1054,18 +1054,24 @@ function capCheckView(cap, tags) {
   return `<p class="cc-feed">${esc(c.visible)}${c.cut ? '<span>… more</span>' : ''}</p>
   <ul>${c.checks.map(x => `<li class="${x.ok ? 'ok' : 'no'}">${esc(x.text)}</li>`).join('')}</ul>`;
 }
-/* the caption needs his why. Without it Postmade asks here; with it the page shows what the caption was built on, so a wrong reading stands out */
+/* under the caption: write it again as it is, or tell something and have it written around that. Below it what the caption was built on, so a wrong reading stands out */
+const PENCIL = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 6M20 5v6h-6"/></svg>', CAP_PREV = {};
 function storyView(it) {
-  const s = it.cap_story || {}, form = `<div class="fb"><textarea id="story" class="auto" rows="2" placeholder="Tell it like you would tell a friend. Dutch is fine." aria-label="What this post is about"></textarea><button class="mic sm" id="storyRec" type="button" aria-label="Record your story">${MIC}</button></div>
-    <button class="btn small" id="storyGo" type="button" disabled>Write my caption</button><p class="hint err" id="storyErr" role="alert"></p>`;
-  if (s.core) return `<div class="cap-story"><p class="hint">Built on: ${esc(s.core)}</p><details class="more"><summary>Make it stronger</summary>${s.question ? `<p class="q">${esc(s.question)}</p>` : ''}${form}</details></div>`;
-  return `<div class="box cap-story"><p class="q">${esc(s.question || 'What is this post really about for you? The choice, and why.')}</p><p class="hint">${s.question ? 'I have nothing new from you for this one yet, so I kept the caption short. ' : ''}Tell me and I will write the caption around it.</p>${form}</div>`;
+  const s = it.cap_story || {};
+  return `<div class="cap-story">${s.question ? `<p class="q">${esc(s.question)}</p>` : ''}
+    <button class="btn story-rec" id="storyRec" type="button">${MIC}<span>Tell it yourself</span></button>
+    <p class="hint" id="storyHint" aria-live="polite">Tap, talk, tap again. I write the caption right after. Dutch is fine.</p>
+    <p class="hint err" id="storyErr" role="alert"></p>
+    <details class="more"><summary>Type instead</summary><textarea id="story" class="auto" rows="3" placeholder="Tell it like you would tell a friend" aria-label="What this post is about"></textarea>
+    <button class="btn small" id="storyGo" type="button" disabled>Write my caption</button></details>
+    ${s.core ? `<p class="hint">Built on: ${esc(s.core)}</p>` : ''}${s.no_story ? '<p class="hint">Your story is still empty. Add it in Brand &amp; settings, Brand DNA, My story, so I can use it here.</p>' : ''}</div>`;
 }
 function captionView(it) {
   return `<div class="sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
   <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (up to 5)"></div>
   <div class="capcheck" id="capCheck" aria-live="polite">${capCheckView(it.caption, it.hashtags)}</div>
-  <div class="actions copyrow"><button class="btn" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button></div>
+  <div class="actions copyrow"><button class="btn" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button>${it.plan ? `<button class="btn" id="capAgain" type="button">${PENCIL}<span>Rewrite</span></button>` : ''}</div>
+  ${CAP_PREV[it.id] ? '<button class="btn small ghost" id="capUndo" type="button">Back to the previous caption</button>' : ''}
   ${it.plan ? storyView(it) : ''}</div>`;
 }
 function publishView(it) {
@@ -1123,16 +1129,29 @@ function bindItem(it) {
   on('#sendFb', async () => { try { await post(`/api/items/${it.id}/feedback`, {text: $('#fb').value}); try {localStorage.removeItem('feedback:'+it.id);}catch{} toast('Processing feedback…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   ['#cap', '#tags'].forEach(sel => $(sel)?.addEventListener('input', () => { $('#capCheck').innerHTML = capCheckView($('#cap').value, tags()); }));
   if ($('#storyRec')) {
-    const box = $('#story'), go = $('#storyGo'), key = 'story:' + it.id;
-    recorder($('#storyRec'), box);
-    try { box.value = localStorage.getItem(key) || ''; } catch {}
-    const state = () => { go.disabled = !box.value.trim(); }; state();
-    box.addEventListener('input', () => { state(); try { localStorage.setItem(key, box.value); } catch {} });
-    go.onclick = async () => {
-      go.disabled = true; go.textContent = 'Writing…'; $('#storyErr').textContent = '';
-      try { await post(`/api/items/${it.id}/story`, {text: box.value}); try { localStorage.removeItem(key); } catch {} toast('Caption written'); if (go.isConnected) refreshOpen(true); }
-      catch (e) { $('#storyErr').textContent = e.message; go.textContent = 'Write my caption'; state(); }
+    const box = $('#story'), go = $('#storyGo'), again = $('#capAgain'), rec = $('#storyRec'), key = 'story:' + it.id; let writing = false;
+    const label = (b, t) => b.querySelector('span').textContent = t;
+    const state = () => { go.disabled = writing || !box.value.trim(); again.disabled = writing; };
+    const write = async (body, b, busy, idle) => {
+      if (writing) return;
+      writing = true; state(); if (b === go) go.textContent = busy; else label(b, busy); rec.disabled = true; $('#storyErr').textContent = '';
+      const prev = {cap: $('#cap').value, tags: $('#tags').value};
+      try {
+        await post(`/api/items/${it.id}/story`, body); CAP_PREV[it.id] = prev;
+        if (body.text) try { localStorage.removeItem(key); } catch {}
+        toast('Caption written'); if (go.isConnected) refreshOpen(true);
+      } catch (e) { if ($('#storyErr')) $('#storyErr').textContent = e.message; }
+      finally { writing = false; if (go.isConnected) { if (b === go) go.textContent = idle; else label(b, idle); rec.disabled = false; state(); } }
     };
+    recorder(rec, box, $('#storyHint'), {key, persistText: false, onState: x => { if (!writing) label(rec, x.recording ? 'Stop and write' : x.busy ? 'One moment…' : 'Tell it yourself'); }});
+    try { box.value = localStorage.getItem(key) || ''; } catch {}
+    if (box.value.trim()) box.closest('details').open = true;
+    state();
+    box.addEventListener('input', () => { state(); try { localStorage.setItem(key, box.value); } catch {} });
+    box.addEventListener('spoken', () => setTimeout(() => write({text: box.value}, rec, 'Writing…', 'Tell it yourself')));   // after the recorder let go of its button
+    go.onclick = () => write({text: box.value}, go, 'Writing…', 'Write my caption');
+    again.onclick = () => write({again: true}, again, 'Writing…', 'Rewrite');
+    on('#capUndo', async () => { const p = CAP_PREV[it.id]; $('#cap').value = p.cap; $('#tags').value = p.tags; try { await saveCap(); delete CAP_PREV[it.id]; refreshOpen(true); } catch (e) { toast(e.message); } });
   }
   $$('[data-talk]').forEach(b => b.onchange = async () => {
     $$('[data-talk]').forEach(x => x.disabled = true);

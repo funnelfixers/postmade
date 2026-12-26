@@ -15,13 +15,16 @@ the first part to the last, and what is its point? The caption picks that up and
 - Use the subject's own words, so that somebody who reads only the caption knows what the post was about. A caption that would fit under another post of his is wrong.
 - Do not recite the post: the viewer has just seen it.
 
-1. FIND WHAT THIS POST IS ABOUT FOR HIM. Start from the on-screen text: what does it claim, and what is his own version of that? Look in this order and
-stop at the first that really fits:
-a. WHAT HE TOLD ABOUT THIS POST and REQUEST. This always wins.
-b. PERSONAL KNOWLEDGE BANK, MEMORY, FACTS, VALUES: a moment, habit or thought of his that belongs to exactly this on-screen text.
-c. MY STORY: ONE scene or turn from it that this on-screen text is about and that is not in ALREADY TOLD. Go into that one scene and leave the rest of his
-   road out. MY STORY is background: his whole road, his being a dad who builds again, his goal and "peace of mind" are not a subject, and they are not an ending either.
-d. None of these fits, or it was told already? Then there is no core for this post: step 3. That is a normal outcome, not a failure.
+1. JOIN THE POST WITH HIS STORY. Every caption is both: something concrete from THE POST, and the one part of his own life that shows why it is true or matters
+for him. Only the post is a description, only his life could stand under any post. Work like this:
+a. Say to yourself in one sentence what THE POST claims.
+b. Find the piece of his life that belongs to it, in this order: WHAT HE TOLD ABOUT THIS POST and REQUEST (always wins); then PERSONAL KNOWLEDGE BANK, MEMORY,
+   FACTS and VALUES; then MY STORY, where you take ONE scene or turn that is not in ALREADY TOLD. It does not have to use the same words as the post: ask which
+   scene made him think, choose or live the way the post says. (Somebody else: "Rest is work too" belonged to the year she worked nights.)
+c. Go into that one scene with its details and say how it leads to what the post says. Let them run into each other: the scene explains the post, the post finishes the scene.
+   Not first a paragraph about the post and then one about his life.
+d. The link has to be honest. Put next to each other what he told and what the post says; never claim that one caused the other if he did not say so.
+MY STORY is a set of scenes, not one summary: never give his whole road, and do not end on his goal or "peace of mind" unless this post is about that.
 A core is something specific plus what it did or why it matters: an event, a choice, a mistake, a way of working, an opinion with its origin. A bare status
 ("building a business", "training after the school run") is not a core, and an unrelated anecdote is not either.
 Then pick the FORM that this material asks for; do not press everything into "I chose this, because":
@@ -40,7 +43,7 @@ words he picks. If he said it in one plain running sentence, write one plain run
 - Keep the order in which things happened; do not jump back and forth in time.
 - Length follows what he told: a short thought is 20 to 60 words, one scene 40 to 120, a long story that he told himself up to 250. Stop when he has said it. A question only if it grows out of this exact story; no ask is fine.
 
-3. NO CORE? Then do not fake one, and do not dress up a habit as a story. Write one or two plain sentences that pick up something concrete
+3. NOTHING OF HIS THAT HONESTLY FITS (rare when MY STORY is filled in)? Then do not fake it, and do not dress up a habit as a story. Write one or two plain sentences that pick up something concrete
 from THE POST, add something true to it and stop: no question, no lesson. Leave "evidence" empty.
 
 TRUTH: every event, person, place, time, number, quote, reason and feeling comes from his words. Do not fill gaps: no invented past failures,
@@ -167,9 +170,9 @@ def off_topic(r, post):
     if n and _stems('\n'.join(post)) & _stems(r['caption']): return []
     return ['it does not go into what this post says or shows. Pick the part of THE POST that matters most to him and write about that']
 
-def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=False):
+def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=False, instead=''):
     """Puts caption and hashtags in plan and returns {'core', 'question'} for the item. When the answer cannot be used the draft
-    caption stays and None comes back; strict raises instead (he is waiting for exactly this)."""
+    caption stays and None comes back; strict raises instead (he is waiting for exactly this). instead: the caption he wants replaced."""
     from .planner import brand_text
     screen = '\n'.join(' '.join(t).replace('*', '') for t in voice.texts_of(kind, plan))
     told = (told or '').strip()[:MAX_TOLD]
@@ -177,6 +180,7 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
     sysp = '\n\n'.join(x for x in [GUIDE, story.HOUSE, story.skill('storytelling'), voice.voice_text(brand), brand_text(brand, knowledge_query=f'{told} {request} {screen}'),
         'LANGUAGE: write the caption in the BRAND LANGUAGE, also when his words are Dutch: translate what people said naturally. '
         'Max 3 hashtags, prefer his own. No em dashes, no hype, no guru tone, no lists of three for rhythm.\n' + copycheck.avoid_text()] if x)
+    mine_known = bool(told or (brand.get('story') or '').strip())   # he told enough to join a piece of his life to any post
     post = content(kind, plan); heard = str((plan.get('narration') or {}).get('text') or '')[:4000]
     if heard: post.append('SPOKEN in the reel: ' + heard)
     parts = ['THE POST (final, in order):\n' + ('\n'.join(f'{n}. {x}' for n, x in enumerate(post, 1)) or '-'), f'REQUEST (his words, may be Dutch):\n{request or "-"}',
@@ -185,9 +189,10 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
              ledger.text(item_id) or 'ALREADY TOLD: -',
              'HIS LAST CAPTIONS (do not reuse their opening, details, phrasing or ending):\n' + ('\n---\n'.join(_recent(item_id)) or '-')]
     if note: parts.append('FOR THIS FORMAT: ' + note)
+    if instead.strip(): parts.append('HE WANTS ANOTHER CAPTION THAN THIS ONE. Take another part of his story or of the post, and another opening:\n' + instead.strip()[:3000])
     used = ledger.recent_forms(item_id)
     if used: parts.append('FORMS OF HIS LAST CAPTIONS: ' + ', '.join(used) + '. Take another one, unless what he told about this post can only be told that way.')
-    check = lambda r: _check(r, screen + '\n' + heard, source, own) + ledger.repeats(r['caption'], r['evidence'], fresh, item_id) + off_topic(r, post)
+    check = lambda r: _check(r, screen + '\n' + heard, source, own) + ledger.repeats(r['caption'], r['evidence'], fresh, item_id) + off_topic(r, post) + ([] if r['evidence'] or not mine_known else [NO_STORY])
     parts.append(ai.CACHE)   # the second look reads all of this again
     try:
         r = ai.claude_json(sysp, parts + [RETURN], max_tokens=2500, model=config.WRITER_MODEL)
@@ -201,13 +206,12 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
             bad2 = check(r2)
             if not _made_up(bad2): r, bad = r2, bad2
         except Exception as e: print('caption: no second look,', str(e)[:200], flush=True)
-        if _again(bad):   # still an old story: rather two plain lines and a question for him than the same post twice
+        if _again(bad):   # still a story his followers read a few posts ago: one more try with another part of it
             try:
-                r3 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'This tells a story his followers already read. There is no new material for this post, so follow step 3: '
-                    'one or two plain sentences about something concrete in THE POST, nothing from his road or goals, "evidence" and "core" empty, form "plain". Ask in "question" for the one thing from his life that belongs to this text.', RETURN],
-                    max_tokens=2500, model=config.WRITER_MODEL)
+                r3 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'This tells a story his followers already read. Write a new caption: keep the point of THE POST, and join it with '
+                    'ANOTHER part of his life, one that is not in ALREADY TOLD. Also wrong:\n' + '\n'.join('- ' + b for b in bad) + '\nOnly when no other part honestly fits: step 3.', RETURN], max_tokens=2500, model=config.WRITER_MODEL)
                 bad3 = check(r3)
-                if not _made_up(bad3) and not _again(bad3) and not r3['evidence']: r, bad = r3, bad3
+                if not _made_up(bad3) and not _again(bad3): r, bad = r3, bad3
             except Exception as e: print('caption: repeat not replaced,', str(e)[:200], flush=True)
         if bad: print('caption: left, ' + '; '.join(bad)[:300], flush=True)
         if _made_up(bad): raise ai.AIError('I could not write this without making things up. Tell me a bit more about the why.')
@@ -218,9 +222,11 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
     plan['caption'] = r['caption']
     if isinstance(r.get('hashtags'), list) and r['hashtags']: plan['hashtags'] = [str(h) for h in r['hashtags']][:3]
     form = r.get('form') if r.get('form') in ledger.FORMS else ''
-    print(f'caption: form={form or "?"} words={len(r["caption"].split())} from={"this post" if r["evidence"] and proven(r["evidence"], fresh) else "his notes" if r["evidence"] else "nothing"}', flush=True)
+    print(f'caption: form={form or "?"} words={len(r["caption"].split())} from={"this post" if r["evidence"] and proven(r["evidence"], fresh) else "his notes" if r["evidence"] else "nothing"} my_story={len((brand.get("story") or "").strip())} parts={r.get("about")}', flush=True)
     return {'core': str(r.get('core') or '').strip()[:240] if r['evidence'] else '', 'question': str(r.get('question') or '').strip()[:240],
-            'evidence': r['evidence'][:240], 'form': form}
+            'evidence': r['evidence'][:240], 'form': form, **({'no_story': True} if not (brand.get('story') or '').strip() else {})}
+
+NO_STORY = 'it only talks about the post. Join it with one part of what he told: the scene from MY STORY that explains why this matters to him, with its quote in "evidence"'
 
 def _again(bad): return any(b.startswith('repeats an earlier post') for b in bad)
 
