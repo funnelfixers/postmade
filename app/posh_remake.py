@@ -13,17 +13,19 @@ _COMMAND = re.compile(
     r'(?:(?:maak|doe) (?:(?:deze|dit|die|hem|de|het)(?: (?:reel|video|filmpje))? )?(?:even |eens |ff )?na'
     r'|(?:kan|kun|wil|zou) je (?:deze|dit|die|hem|de)(?: (?:reel|video|filmpje))? (?:even |ff )?'
     r'(?:voor mij )?(?:kunnen )?namaken'
+    r'|(?:maak|doe) (?:deze|die|de) (?:(?:\d|twee|drie|vier|vijf) )?(?:reels|video\x27?s|filmpjes|links) (?:even |eens |ff |allemaal )?na|(?:maak|doe) ze (?:even |eens |ff )?(?:allemaal |alle\w* )?na'
     r'|(?:deze |dit |die )?(?:reel )?namaken'
-    r'|(?:can you )?(?:remake|recreate)(?: (?:this|that|it|the)(?: (?:one|reel|video))?)?)'
+    r'|(?:can you )?(?:remake|recreate)(?: (?:this|that|it|the)(?: (?:one|reel|video))?| (?:these|those|them)(?: (?:\d )?(?:reels|videos))?(?: all)?)?)'
     r'(?: voor mij)?(?: (?:met|with) (?:mijn|m’n|m\x27n|my) (?:eigen |own )?(?:beelden|video\x27?s|footage|clips))?'
     r'(?:,? (?:en |and )?(?:met |with )?(?:de |het |the )?(?:de)?(?:zelfde|originele?|same|original) (?:sounds?|geluid|muziek|audio|music))?'
     r'(?: aub| alsjeblieft| please)?', re.I)
 # The same command with wishes behind it ("maak deze na, maar over mijn app"): the wishes go along to the maker.
-_WISH = re.compile(r"\b(?:(?:maak|doe) (?:(?:deze|dit|die|hem|'m|de|het)(?: (?:reel|video|filmpje|post))? )?(?:even |eens |ff )?na\b(?! (?:mijn|m'n|het|de|een) )"
-                   r'|namaken\b|(?:remake|recreate) (?:this|that|it|the)\b)', re.I)
+_WISH = re.compile(r"\b(?:(?:maak|doe) (?:(?:deze|dit|die|hem|'m|ze|de|het)(?: (?:\d |twee |drie |vier |vijf )?(?:reels?|video'?s?|filmpjes?|posts?|links))? )?(?:even |eens |ff |allemaal )?na\b(?! (?:mijn|m'n|het|de|een) )"
+                   r'|namaken\b|(?:remake|recreate) (?:this|that|it|the|these|those|them)\b)', re.I)
 _NOT_WISH = re.compile(r"\b(?:niet|geen|not|don.?t|never|zonder|without|hoe|how|wat|what|waarom|why|carrou?sels?|carousels?)\b", re.I)
 # Added by the app when he picked "Reel" before his first message; a remake of a reel is one anyway.
-_REEL_NOTE = re.compile(r'(?:\s*\((?:Make it a reel|Create it now)\.\))+\s*$')
+_REEL_NOTE = re.compile(r'(?:\s*\((?:Make it a reel|Make \d different posts(?:, all reels)?|Create it now)\.\))+\s*$')
+MAX_LINKS = 5
 _RETRY = re.compile(
     r'(?:(?:ok|oke|oké|ja|nee),? )?(?:(?:bekijk|kijk|probeer|doe|analyseer|check|try)(?: (?:het|de|deze|die|dit|hem|it|this|the))?'
     r'(?: (?:post|reel|link|video|carrou?sel))? )?(?:nog (?:een |één |1 )?keer|nog eens|nogmaals|opnieuw|again|retry)'
@@ -60,7 +62,7 @@ def _again(messages):
             return None
         if m.get('role') == 'user' and not is_retry(m['text']):
             r = answer(messages[:i + 1])
-            return r if r and (r.get('url') or r.get('reference_url')) else None
+            return r if r and (r.get('urls') or r.get('reference_url')) else None
     return None
 
 
@@ -85,16 +87,23 @@ def answer(messages):
                 words = prior_words
     if not links:
         return {'text': 'Stuur me de Instagram-link van de reel die je wilt namaken.'} if command else None
-    if len(links) != 1:
-        return {'text': 'Welke reel wil je namaken? Stuur één link per bericht.'}
-    if not links[0]:
+    links = list(dict.fromkeys(links))
+    if len(links) > 1 and not command:
+        return {'text': 'Wil je deze posts allemaal namaken? Zeg “maak deze na”, dan start ik ze tegelijk. Wil je er één laten bekijken, stuur dan alleen die link.'}
+    if len(links) > MAX_LINKS:
+        return {'text': f'Ik kan er {MAX_LINKS} tegelijk namaken. Stuur hooguit {MAX_LINKS} links per bericht.'}
+    if not all(links):
         return {'text': 'Stuur de link van de reel zelf via Delen → Link kopiëren in Instagram.'}
     if not command:
         return None  # a pasted URL starts reference analysis, not a generic chat reply
     english = re.search(r'\b(?:remake|recreate)\b', words, re.I)
     # A share or /p/ link may be a carousel: the worker finds out what it is before the remake starts.
+    # Several links start right away; one that turns out not to be a reel says so on its own card.
+    if len(links) > 1:
+        return {'urls': links, 'request': wish, 'text': f'Okay, I’ll make all {len(links)} with your footage and look for the original sounds.' if english else
+                f'Oké, is goed. Ik maak ze alle {len(links)} met jouw beelden en zoek de originele sounds erbij.'}
     unknown = re.search(r'instagram\.com/(?:[\w.]+/)?(?:p|share)/', links[0])
-    return {'reference_url' if unknown else 'url': links[0], 'request': wish, 'text': "Okay, I’ll get started with your footage and look for the original sound." if english else
+    return {**({'reference_url': links[0]} if unknown else {'urls': links}), 'request': wish, 'text': "Okay, I’ll get started with your footage and look for the original sound." if english else
             STARTED}
 
 

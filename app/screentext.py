@@ -1,11 +1,12 @@
 """On-screen text of a reel, read from the picture itself (OCR on this server) instead of by the AI.
 Used when the AI refuses to copy the words out (a well-known quote, 2026-12-25), because a remake keeps the example's own words."""
-import re, subprocess
+import re, subprocess, threading
 from difflib import SequenceMatcher
 
 VERSION = 2   # bump when reading improves: examples read before are read again at their next remake
 FPS, W, H = 5, 720, 1280
 _engine = None
+_lock = threading.Lock()
 
 def _ocr():
     global _engine
@@ -16,7 +17,7 @@ def _ocr():
 
 def rows(frame):
     """[{text, x0, x1, y, h}] of one RGB frame, top to bottom; positions as fractions of the frame."""
-    r = _ocr()(frame[:, :, ::-1], use_cls=False)
+    with _lock: r = _ocr()(frame[:, :, ::-1], use_cls=False)   # several remakes can be made at once; one engine reads one frame at a time
     if r.txts is None: return []
     out = []
     for box, txt, score in zip(r.boxes, r.txts, r.scores):

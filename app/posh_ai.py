@@ -7,8 +7,10 @@ import re
 import time
 from . import ai, config, copycheck, db, planner, posh, strategy, knowledge, reference_copy, trends
 
-MAX_CARDS = 3
-CREATE_NOW = re.compile(r'\n?\(Create it now\.\)')   # added by the Create button on the start screen (posh.js)
+MAX_CARDS = 5
+# added by the Create button on the start screen (posh.js)
+CREATE_NOW = re.compile(r'\n?\((?:Create it now|Make \d different posts(?:, all (?:reels|carousels))?)\.\)')
+MIN_OWN_CLIPS = 3
 MAX_CARD_CLIPS = 12
 LIB_ROWS = 60
 
@@ -28,7 +30,13 @@ How you work:
 - "(Create it now.)" under his message means he tapped Create: he wants the post, not a talk. Answer with exactly ONE post card,
   built only from what he said and what you know, and one short sentence. Leave "core" empty when he did not give the why.
   Only when he names no moment, subject or idea at all, ask your one question instead.
-- When you know enough, propose 1 post card (at most 3 when he asks for options or several posts). He taps
+- "(Make N different posts.)" means he wants N post cards at once, all of them real posts he could publish next to each other. Give each its own
+  moment, angle or lesson from what he told and what is saved (FACTS, MEMORY, notes, TODAY'S IDEAS), its own opening and its own form;
+  never the same point in other words. "all reels" or "all carousels" fixes the format, otherwise mix. When there is honestly not enough true
+  material for N, give the number that is, and say in one sentence what he could tell you for the rest.
+- With more than one reel, give every reel its own clips: no clip on two cards, unless he asks for that. Leave footage_ids [] when
+  fewer than 3 fitting clips are left for it.
+- When you know enough, propose 1 post card (up to 5 when he asks for several posts or options; give the number he asks for). He taps
   "Create draft" to have it made; you never claim something is made, scheduled or posted.
 - If he asks "what should I post", use TODAY'S IDEAS, approved notes, memory, pillars and what works for him. Propose cards
   only for ideas built on something real; otherwise ask what happened this week.
@@ -128,7 +136,7 @@ def selection_text(sel):
 
 def clean_cards(raw, brand, valid_clip):
     """Model output is untrusted: keep only well-formed post cards, real ready videos, and server-made ids."""
-    out = []
+    out = []; taken = set()
     for x in raw if isinstance(raw, list) else []:
         if not isinstance(x, dict):
             continue
@@ -156,6 +164,9 @@ def clean_cards(raw, brand, valid_clip):
             for cid in x.get('footage_ids') or []:
                 if isinstance(cid, str) and cid not in clips and valid_clip(cid):
                     clips.append(cid)
+        own = [c for c in clips if c not in taken]   # posts made together do not share footage; too few left = the editor picks from the whole library
+        if len(own) < len(clips) and len(clips) >= MIN_OWN_CLIPS: clips = own if len(own) >= MIN_OWN_CLIPS else []
+        taken |= set(clips)
         payload = {'title': str(x.get('title') or 'Post').strip()[:60], 'format': fmt,
                    'hook': str(x.get('hook') or '').strip()[:180], 'brief': brief[:1500],
                    'footage_ids': clips[:MAX_CARD_CLIPS], 'why': str(x.get('why') or '').strip()[:240],
@@ -227,7 +238,7 @@ def reply(brand, thread_id, reference=None, known=None):
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", "core", "trend", "trend_note", '
                  '"footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
                  'or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
-    r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'] + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 2500, model=config.CLAUDE_MODEL, prose='reply')
+    r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'] + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply')
     text = str(r.get('reply') or '').strip()
     raw_cards = r.get('cards')
     if copy_requested:
