@@ -2,7 +2,7 @@
 import json, os
 from . import ai, config, copycheck, db, knowledge, media, memory, results, voice, screentext
 from .engine import look
-from . import brand_dna, strategy, footage, reel_style, story, studio
+from . import brand_dna, strategy, footage, reel_style, story, studio, told
 
 RULES = """WRITING RULES (strict):
 - Write every word of the post (on-screen text, caption, hashtags) in the BRAND LANGUAGE, also when the request, his notes or his example posts are in Dutch. Only another language if the request asks for it. Text that must stay word for word keeps its own language.
@@ -14,7 +14,7 @@ RULES = """WRITING RULES (strict):
 - Lime is his accent colour: every block or slide gets exactly one short span in lime, marked with *asterisks*, on the word (or two) that carries the point (e.g. 'Walking *without my phone*.'). Never more than one span.
 - Never copy another creator's wording, except when the request explicitly says to keep the original text.
 - Open on the most specific true moment, quote or surprising detail in the request. Preserve numbers and negations. Never invent dialogue.
-- Caption: what this post means to him, told as a small story: the choice he made and why, or a true moment that shows it. Not a summary of the on-screen text and not a stack of loose statements. No why in his words? Then one or two plain sentences, never an invented one.
+- Caption: what this post means to him, told as a small story: one specific true thing (a moment, a choice, a mistake, how he does it) and why it matters to him. Not a summary of the on-screen text and not a stack of loose statements. No why in his words? Then one or two plain sentences, never an invented one.
 - Instagram hides everything after about 125 characters behind "... more", so line 1 is the boldest true line. End where the story ends; a question only if it grows out of this exact story.
 - Max 3 hashtags (prefer the brand's own), never in the first line.
 """ + copycheck.avoid_text()
@@ -23,7 +23,8 @@ HOUSE = """HOUSE STYLE (one look for the whole feed, so every post looks like th
 - Footage: prefer wide, static shots where he is small in the room or landscape (framing "wide"/"medium", camera "static"), quiet moody light.
   Close handheld selfies only when the moment needs them (talking, a reaction).
 - Text: one short sentence, small, centred. Same rhythm across a post.
-- Carousels are a series: every slide uses the SAME sentence template with one word changed
+- A carousel that lists, compares or repeats is a series: every slide uses the SAME sentence template with one word changed. A carousel that tells
+  something that happened is not: there every slide is the next step of the story, in its own sentence. Series example
   (e.g. 'he's focused again.' / 'he's training again.' / 'he's eating clean again.'), one sentence per slide.
   The cover (slide 1) may be a bigger two-line headline with the key words in lime ("text_size" stays as is; give that slide "size": 46).
 - For a contrast (some vs others, before vs after) use a tweeluik slide: {"grid": [{"clip_id", "t", "lines": ["Some get in shape in 6 months."]},
@@ -63,10 +64,11 @@ def brand_text(b, knowledge_query=None, tests=True):
     if b.get('private'): out.append('NEVER USE IN CONTENT (names, places, topics he keeps private; never mention them, not even indirectly):\n' + b['private'])
     return '\n\n'.join(out)
 
-def writer(b, query=""):
-    """Brand + his voice (real posts, voice card, his corrections) + rules: the shared head of every writing prompt."""
-    v = voice.voice_text(b)
-    return brand_text(b, knowledge_query=query or '') + ('\n\n' + v if v else '') + '\n\n' + RULES
+def writer(b, query="", new=False):
+    """Brand + his voice (real posts, voice card, his corrections) + rules: the shared head of every writing prompt.
+    new: this makes a new story, so it also gets what his last posts told. Not for a remake, a revision or words that are fixed."""
+    v = voice.voice_text(b); t = told.text() if new else ''
+    return brand_text(b, knowledge_query=query or '') + ('\n\n' + v if v else '') + '\n\n' + RULES + ('\n\n' + t if t else '')
 
 # ---------- library ----------
 def analyze_clip(sheet_path, dur, kind, note=''):
@@ -263,7 +265,7 @@ def analyze_reference(ref, folder):
 
 # ---------- concepts & plans ----------
 def concept(brand, text):
-    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + writer(brand, text) + '\n\n' + story.SCREEN, [
+    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + writer(brand, text, new=True) + '\n\n' + story.SCREEN, [
         f'BRAINDUMP:\n{text}',
         'Return {"title": short working title, "format": "reel|carousel", "role": "SHOW|TEACH|TELL", "hook": on-screen hook, '
         '"idea": 2-3 sentences, "texts": [on-screen lines in order, with one *lime* span each], "shots": [what footage to use or shoot], '
@@ -312,7 +314,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
            ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + story.SCREEN + '\n' + HOUSE + '\n' + cinematic_selection())
-    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand, request)
+    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand, request, new=not exact and 'LOCKED ON-SCREEN TEXT' not in (request or ''))
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})
         dur = a.get('duration')

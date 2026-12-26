@@ -12,7 +12,7 @@ def ipost(code, owner, mid, song, artist, views, days=3, original=False, followe
     return {'code': code, 'url': f'https://www.instagram.com/reel/{code}/', 'account': owner if followed else None, 'owner': owner,
             'kind': 'reel', 'caption': '', 'ts': time.time() - days * 86400, 'views': views, 'likes': 10, 'comments': 1, 'dur': 9,
             'pinned': False, 'music': {'id': mid, 'song': song, 'artist': artist, 'original': original}, 'hist': [], 'thumb': None,
-            'tags': [] if followed else ['x'], 'fit': None if followed else 8, 'followers': 2000}
+            'tags': [] if followed else ['x'], 'fit': 9, 'followers': 2000}
 
 class Sounds(unittest.TestCase):
     @classmethod
@@ -25,9 +25,9 @@ class Sounds(unittest.TestCase):
         ps = []
         for u in ('anna', 'bram', 'cas'):   # three normal reels each, so every account has a median
             ps += [ipost(f'{u}{i}', u, '111', 'Old Song', 'Band', 1000, days=40) for i in range(3)]
-        ps += [ipost('a1', 'anna', '900', 'Hot Song', 'Singer', 6000), ipost('b1', 'bram', '900', 'Hot Song', 'Singer', 3000),
-               ipost('c1', 'cas', '901', 'Calm Song', 'Pianist', 1200),
-               ipost('c2', 'cas', '555', 'Original audio', 'cas', 9000, original=True)]   # his own voice-over: not a sound for Raoul
+        ps += [ipost('a1', 'anna', '900', 'Hot Song', 'Singer', 60000), ipost('b1', 'bram', '900', 'Hot Song', 'Singer', 30000),
+               ipost('c1', 'cas', '901', 'Calm Song', 'Pianist', 12000),
+               ipost('c2', 'cas', '555', 'Original audio', 'cas', 90000, original=True)]   # his own voice-over: not a sound for Raoul
         for p in ps: db.put('inspo', p['code'], p)
         cls.tmp = tempfile.mkdtemp()
 
@@ -40,15 +40,13 @@ class Sounds(unittest.TestCase):
         self.assertEqual(ids[0], '900')          # two niche accounts, best views
         self.assertIn('901', ids)
         self.assertNotIn('555', ids)             # someone's own original audio
-        self.assertNotIn('111', ids)             # older than 30 days
+        self.assertNotIn('111', ids)             # too few views to prove anything
         self.assertEqual(c[0]['link'], 'https://www.instagram.com/reels/audio/900/')
         self.assertEqual(c[0]['posts'][0][1], 'a1')   # the best reel on it is where the audio comes from
 
     def test_suggest_without_claude_uses_ranking(self):
-        with patch.object(self.s, 'fetch_bg') as fb:
-            out = self.s.suggest({}, 'ochtendroutine', n=4)
+        out = self.s.suggest({}, 'ochtendroutine', n=4)
         self.assertEqual([x['id'] for x in out], ['900', '901'])
-        self.assertEqual(fb.call_count, 2)
         self.assertEqual(out[0]['n_accounts'], 2)
 
     def test_suggest_claude_picks(self):
@@ -94,20 +92,53 @@ class Sounds(unittest.TestCase):
         self.db.put('trend', 'NL', {'at': now, 'items': [
             self.s._trend_item({'audioId': '777', 'title': 'Viral', 'artist': 'X', 'isTrending': True, 'reelsCount': 200000, 'reelsGrowthPerDay': 9000,
                                 'creatorsInSample': 15, 'topReels': [{'reelUrl': 'https://www.instagram.com/reel/TOP1/', 'reelAuthor': 'zz'}]}),
-            self.s._trend_item({'audioId': '778', 'title': 'Original audio', 'artist': 'someone', 'isOriginalAudio': True, 'reelsCount': 1, 'reelsGrowthPerDay': -5})]})
+            self.s._trend_item({'audioId': '778', 'title': 'Original audio', 'artist': 'someone', 'isOriginalAudio': True, 'reelsCount': 90000, 'reelsGrowthPerDay': 5})]})
         ts = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(now - 86400))
         items = [{'ownerUsername': f'maker{i}', 'shortCode': f'h{i}', 'timestamp': ts, 'videoPlayCount': 500,
                   'musicInfo': {'audio_id': '901', 'song_name': 'Calm Song', 'artist_name': 'Pianist'}} for i in range(4)]
         items.append({'ownerUsername': 'offniche', 'shortCode': 'h9', 'timestamp': ts, 'musicInfo': {'audio_id': '901'}})
         self.assertEqual(self.s.tally(items, [f'maker{i}' for i in range(4)]), 4)
         with patch.object(self.s, 'countries', return_value=['NL']):
-            c = {x['id']: x for x in self.s.candidates()}
+            c = {x['id']: x for x in self.s.catalog()}
         self.assertIn('777', c); self.assertNotIn('778', c)
         self.assertEqual(c['777']['posts'][0][1], 'TOP1')
-        self.assertEqual(c['901']['niche'], 5)   # cas from the feed + 4 hashtag makers, not the off-niche one
-        v = self.s.view(c['777']); self.assertEqual(v['trend'], {'country': 'NL', 'reels': 200000, 'per_day': 9000})
+        v = self.s.view(c['777'])['trend']; self.assertEqual((v['country'], v['reels'], v['per_day']), ('NL', 200000, 9000))
         for k in ('trend', 'niche_snd'):
             for d in self.db.all(k): self.db.delete(k, d['id'])
+
+    def test_official_track_first_and_from_its_loud_part(self):
+        src = os.path.join(self.tmp, 'song.mp4')   # 40 s of quiet intro, then the song
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', "aevalsrc='sin(2*PI*330*t)*if(lt(t,40),0.03,0.6)':s=22050:d=150", '-c:a', 'aac', src], check=True)
+        s = {'id': '4242', 'song': 'Big Song', 'artist': 'Band', 'preview': 'https://cdn/song', 'song_dur': 150.0, 'posts': [(0, 'TALK', 'u', 'talker', None, None)]}
+        with patch('app.instagram.download', side_effect=lambda url, dst: shutil.copy(src, dst)), patch('app.instagram.fetch') as reel:
+            a = self.s.fetch(s)
+            reel.assert_not_called()   # never the reel with someone talking when the real song is there
+        m = self.db.get('sounds', '4242')
+        self.assertTrue(a and m['official']); self.assertLess(abs(m['start'] - 36), 6); self.assertGreater(m['dur'], 90)
+
+    def test_fragment_never_claims_a_start(self):
+        src = music(os.path.join(self.tmp, 'frag.mp4'), dur=30.0)
+        for sid, full in (('4301', 207.0), ('4302', None), ('4303', 30.0)):
+            with patch('app.instagram.download', side_effect=lambda url, dst: shutil.copy(src, dst)):
+                self.assertTrue(self.s.fetch({'id': sid, 'song': 'Song', 'artist': 'B', 'preview': 'u', 'song_dur': full, 'posts': []}))
+            self.assertEqual(self.db.get('sounds', sid)['start'], 0 if full == 30.0 else None)
+
+    def test_lookup_takes_only_the_exact_sound(self):
+        class R:
+            status_code = 200
+            def json(self): return [{'audioClusterId': '1', 'downloadUrl': 'cover', 'durationSeconds': 9}, {'audioClusterId': '4243', 'downloadUrl': 'real', 'durationSeconds': 200}]
+        with patch.object(self.s.config, 'APIFY_TOKEN', 'x'), patch('httpx.post', return_value=R()):
+            self.assertEqual(self.s._lookup({'id': '4243', 'song': 'Big Song', 'artist': 'Band'}), ('real', 200))
+            self.assertIsNone(self.s._lookup({'id': '4244', 'song': 'Big Song', 'artist': 'Band'}))
+            self.assertIsNone(self.s._lookup({'id': '4243', 'song': 'Original audio', 'artist': 'someone'}))
+
+    def test_reel_audio_dropped_unless_a_post_uses_it(self):
+        for sid in ('5001', '5002', '5003'):
+            open(self.s.path(sid), 'wb').write(b'x' * 3000); self.db.put('sounds', sid, {'sid': sid, 'official': sid == '5003'})
+        self.db.put('items', 'it1', {'id': 'it1', 'sound': {'id': '5002'}})
+        self.s.drop_reel_audio()
+        self.assertEqual([bool(self.s.ready(x)) for x in ('5001', '5002', '5003')], [False, True, True])
+        self.db.delete('items', 'it1')
 
     def test_chosen_is_clean(self):
         self.assertIsNone(self.s.chosen({'song': 'x'}))

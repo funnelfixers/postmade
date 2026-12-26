@@ -3,7 +3,7 @@ import os, tempfile, unittest
 from unittest.mock import patch
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp())
 from fastapi.testclient import TestClient
-from app import ai, caption, config, db, jobs, main, openings as op, planner, posh_ai, strategy, studio
+from app import ai, caption, config, db, jobs, main, openings as op, planner, posh_ai, strategy, told
 
 def clip(cid, desc, dur=10): return {'kind': 'video', 'status': 'ready', 'file': f'/x/{cid}.mp4', 'dur': dur, 'desc': desc, 'people': 'me', 'light': 'dark', 'tags': [], 'segs': []}
 def shot(cid, t0, t1, **k): return {'clip_id': cid, 't0': t0, 't1': t1, 'start': 1., **k}
@@ -63,6 +63,13 @@ class Making(Base):
         self.assertIsNone(op.why_not(reel()))
         for bad in (reel(kind='carousel'), reel(test={'id': 'x', 'n': 1}), *[reel(plan={**reel()['plan'], **x}) for x in ({'template': 'talkinghead'}, {'narration': {'voice': 'x'}}, {'caption_style': 'cinematic-film'}, {'blocks': []})]):
             self.assertTrue(op.why_not(bad))
+
+    def test_a_version_may_tell_the_same_story(self):
+        t = self.start(cap_story={'core': 'why I stopped', 'evidence': 'my own words here'}); b = t['rows'][1]['item']
+        db.put('items', 'old', {'kind': 'reel', 'status': 'ready', 'title': 'Old', 'caption': 'Something from before.', 'created': 1})
+        self.assertEqual([p['title'] for p in told.posts(b)], ['Old']); self.assertEqual(caption._recent(b), ['Something from before.'])
+        self.assertEqual([p['title'] for p in told.posts('a')], ['Old'])
+        self.assertEqual([p['title'] for p in told.posts('new')], ['T', 'Old'])   # for the next post the test is one post
 
     def test_versions_are_one_post(self):
         t = self.start(); b = self.items(t)[1]; db.update('items', b['id'], status='ready', publish={'status': 'posted', 'at_done': __import__('time').time()})

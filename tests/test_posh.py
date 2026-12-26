@@ -83,7 +83,7 @@ class PoshTests(unittest.TestCase):
 
     def test_context_delegates_to_existing_writer(self):
         posh.append_message(self.id, 'a', 'user', 'I built a tool')
-        fake = SimpleNamespace(writer=lambda brand, query: f"{brand['tone']} / {query}")
+        fake = SimpleNamespace(writer=lambda brand, query, new=False: f"{brand['tone']} / {query}")
         with patch.dict(sys.modules, {'app.planner': fake}), patch('app.planner', fake, create=True):
             result = posh.prompt_context(self.id, {'tone': 'personal'})
         self.assertEqual(result['brand_context'], 'personal / I built a tool')

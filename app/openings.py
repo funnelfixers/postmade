@@ -125,7 +125,7 @@ def start(iid, brand):
     r = it.get('request') or {}; line1 = (it.get('caption') or '').strip().split('\n')[0][:200]
     for nid, _ in made:
         _reuse_shots(iid, nid)
-        jobs.enqueue('render', nid, write={'source': '\n'.join(x for x in (it.get('told'), r.get('text')) if x),
+        jobs.enqueue('render', nid, write={'source': '\n'.join(x for x in (r.get('text'), it.get('told')) if x),   # what he told last: told.own reads what follows SOURCE
                                            'note': f'this is another version of a reel he also posts, with another opening. Tell the same story, but start with another first line than: "{line1}"'})
     return db.get(COLL, tid)
 

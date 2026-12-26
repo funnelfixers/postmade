@@ -1,7 +1,7 @@
 """Postmade as a content partner: ask one sharp question when an idea has no story yet, and turn one long braindump
 into several distinct posts (a 'content session'). Both run on the fast model and return quickly; making the posts
 themselves still goes through the normal create job."""
-from . import ai, config, planner, strategy, trends
+from . import ai, config, planner, strategy, told, trends
 
 ASK = """You are Raoul's content partner. He just spoke an idea for an Instagram post (reel or carousel) about his life:
 building a business, being a dad, health, freedom. A strong post opens on ONE specific, true moment: something that
@@ -74,7 +74,7 @@ def today(brand, recent, slots=None, previous=None):
     import time as _t
     parts = [
         f'TODAY: {_t.strftime("%A %d %B %Y")}',
-        'RECENT POSTS (titles):\n' + ('\n'.join('- ' + t for t in recent[:15]) or '-'),
+        'RECENT POSTS (titles):\n' + ('\n'.join('- ' + t for t in recent[:15]) or '-'), told.text() or 'ALREADY TOLD: -',
         'PREVIOUS SUGGESTIONS TO AVOID (titles):\n' + ('\n'.join('- ' + t for t in (previous or [])[:6]) or '-'),
     ]
     tr = trends.text(want_sounds=False)

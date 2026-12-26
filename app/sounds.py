@@ -1,5 +1,5 @@
 """Discover niche and chart sound metadata, retaining recent evidence and a bounded daily scan budget."""
-import hashlib, math, os, re, statistics, threading, time, traceback
+import hashlib, math, os, re, statistics, subprocess, tempfile, threading, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 import httpx
 from . import config, db, inspo, instagram, media
@@ -29,9 +29,16 @@ CHART_ARCHIVE_AGE = 30 * 86400
 CHART_ARCHIVE_KEY = 'sound_chart_catalog_v1'
 DISCOVERY_KEY = 'sound_discovery_v3'
 DAILY_SCAN_BUDGET = 0.20
+CHART_VERSION = 2      # 2: songs only, with the link to the official track. An older chart is replaced once, right away
+MIN_CHART_REELS = 1000 # "trending" with a handful of reels is noise
+TAGS_VERSION = 2
+SONG_ACTOR = 'https://api.apify.com/v2/acts/seemuapps~instagram-music-scraper/run-sync-get-dataset-items'
+SONG_BUDGET = 0.03     # one lookup of an official track, only when a song is played or used for the first time
+EXCERPT = 120          # seconds kept of an official track, from its first full-energy part
 GENRES = ('Cinematic', 'Ambient', 'Deep house', 'Hip-hop', 'Indie', 'Lo-fi', 'Electronic', 'Pop', 'Rock', 'Classical', 'Other')
 MOODS = ('Dark', 'Reflective', 'Calm', 'Energetic', 'Epic', 'Upbeat', 'Melancholic', 'Other')
 _tag_lock = threading.Lock()
+_tag_tried = [0]
 TREND_ACTOR = 'https://api.apify.com/v2/acts/s_actors~instagram-trending-audio/runs'
 _locks = {}
 _pool = ThreadPoolExecutor(max_workers=3)
@@ -66,14 +73,14 @@ def _trend_item(x):
     return {'id': sid, 'song': x.get('title') or '', 'artist': x.get('artist') or '', 'original': bool(x.get('isOriginalAudio')),
             'trending': bool(x.get('isTrending')), 'reels': x.get('reelsCount') or 0, 'per_day': x.get('reelsGrowthPerDay') or 0,
             'creators': x.get('creatorsInSample') or 0, 'pos': x.get('position'), 'dur': x.get('durationSeconds'), 'posts': posts,
-            'cover': x.get('coverUrl')}
+            'cover': x.get('coverUrl'), 'preview': x.get('previewUrl')}
 
 def _run_trend(c):
     """One country's list. A fresh list (no shared one built yet today) takes a few minutes, longer than Apify's
     run-sync wait, so: start the run, wait for it, read its dataset."""
     tok = {'token': config.APIFY_TOKEN}
     r = httpx.post(TREND_ACTOR, params=tok | {'timeout': 900, 'maxTotalChargeUsd': DAILY_SCAN_BUDGET}, timeout=60,
-                   json={'countries': [c], 'maxSounds': CHART_LIMIT, 'topReels': 3, 'soundType': 'all', 'trendingOnly': True})
+                   json={'countries': [c], 'maxSounds': CHART_LIMIT, 'topReels': 3, 'soundType': 'songs', 'trendingOnly': True})
     if r.status_code >= 300: raise instagram.apify_error(r.status_code, r.text)
     run = r.json()['data']; t0 = time.time()
     while run.get('status') in ('READY', 'RUNNING') and time.time() - t0 < 960:
@@ -106,21 +113,34 @@ def discovery_state():
     # Respect the old scheduler's last attempt when migrating.
     return dict(state, tried=max(state.get('tried') or 0, niche.get('tried') or 0, niche.get('at') or 0))
 
+def is_song(t):
+    """A real, named track. 'Original audio' is mostly someone talking in his own reel: no music to put under another reel."""
+    song = str(t.get('song') or '').strip()
+    return bool(song) and not t.get('original') and not _ORIGINAL.search(song)
+
+def _chart_song(t):
+    return is_song(t) and (t.get('reels') is None or t['reels'] >= MIN_CHART_REELS)
+
+def chart_outdated(state):
+    """The stored chart was made the old way and was not replaced yet: one extra scan, whatever the daily rhythm says."""
+    return state.get('renewed') != CHART_VERSION and (db.get('trend', countries()[0]) or {}).get('v') != CHART_VERSION
+
 def _sync_chart(now):
     country = countries()[0]
     rows = {}
     for raw in _run_trend(country):
         item = _trend_item(raw)
-        if item and (item['song'] or item['original']):
+        if item and is_song(item):
             rows[item['id']] = item
     if not rows: raise RuntimeError('No chart sounds returned')
     items = list(rows.values())
+    classify(items, wait=True)   # before he sees them: in December most of this list is Christmas music
     archive = db.get('settings', CHART_ARCHIVE_KEY) or {}
     kept = {str(x['id']):x for x in archive.get('items', []) if now-(x.get('seen') or 0) <= CHART_ARCHIVE_AGE}
     kept.update({sid:dict(item, seen=now, country=country) for sid,item in rows.items()})
     db.put('settings', CHART_ARCHIVE_KEY, {'items':sorted(kept.values(),key=lambda x:-x['seen'])[:CATALOG_LIMIT]})
     record_history(country, items, now)
-    db.put('trend', country, {'at': now, 'items': items})
+    db.put('trend', country, {'at': now, 'v': CHART_VERSION, 'items': items})
     print(f'sound chart: {len(items)} metadata records from {country}', flush=True)
     return len(items)
 
@@ -158,16 +178,18 @@ def refresh_trending(force=False):
     try:
         state = discovery_state()
         now = time.time()
-        if not scan_due(state, now): return
-        source = state.get('next_source') or 'chart'
+        renew = chart_outdated(state)
+        if not renew and not scan_due(state, now): return
+        source = 'chart' if renew else state.get('next_source') or 'chart'
         next_source = 'niche' if source == 'chart' else 'chart'
         # Persist the attempt before starting the actor. A restart cannot bypass the budget.
-        state = dict(state, tried=now, next_source=next_source, last_source=source, error=None)
+        state = dict(state, tried=now, next_source=next_source, last_source=source, error=None, **({'renewed': CHART_VERSION} if renew else {}))
         db.put('settings', DISCOVERY_KEY, state)
+        if renew: drop_reel_audio()
         try:
             count = _sync_chart(now) if source == 'chart' else _sync_niche(db.get('settings', NICHE_SCAN) or {}, now)
             db.put('settings', DISCOVERY_KEY, dict(state, at=time.time(), count=count, **{source+'_at':time.time()}))
-            classify_bg(catalog()[:TOP_SOUNDS])
+            classify_bg(catalog())
             print(f'sound discovery: {source} updated ({count} records)', flush=True)
         except Exception as e:
             db.put('settings', DISCOVERY_KEY, dict(state, error=type(e).__name__))
@@ -258,7 +280,8 @@ def maybe_trending():
     if backfill.get('status') == 'running':
         threading.Thread(target=backfill_niche_once, daemon=True).start()
         return
-    if scan_due(discovery_state()):
+    state = discovery_state()
+    if scan_due(state) or chart_outdated(state):
         threading.Thread(target=refresh_trending, daemon=True).start()
 
 def schedule_trending():
@@ -326,10 +349,8 @@ def candidates(now=None, discovery=False):
     for p in rows.values():
         mu = p.get('music') or {}; owner = p['owner']; views = p['views']
         song = str(mu.get('song') or '').strip(); artist = str(mu.get('artist') or '').strip()
-        original = bool(mu.get('original') or re.search(r'^(original audio|origineel geluid|original sound)$', song, re.I))
-        if original and discovery and mu.get('id'):
-            song = song or 'Original audio'; artist = artist or '@'+owner
-        if not song or (original and not discovery): continue
+        original = False
+        if not is_song({'song': song, 'original': mu.get('original')}): continue
         if not artist and not mu.get('id'): continue
         if p.get('pinned') or (views < 5000 and not discovery): continue
         sid = str(mu.get('id') or f'{song}|{artist}')
@@ -339,7 +360,7 @@ def candidates(now=None, discovery=False):
         followers = p.get('followers') or pr.get('followers') or 0
         age = (now-p['ts'])/86400
         viral = age <= VIRAL_DAYS and views >= 10000 and (views >= 100000 or lift >= 2 or (followers > 0 and views >= 3*followers))
-        proven = not original and views >= 5000 and (viral or views >= 10000 or lift >= 1.5)
+        proven = views >= 5000 and (viral or views >= 10000 or lift >= 1.5)
         if not discovery and not proven: continue
         s = groups.setdefault(sid, {'id':sid,'song':song,'artist':artist,'original':original,'posts':[], 'proven':False,
                                     'trend':{},'accounts':set(),'newest':0,'lift':0,'uses':0,'best_views':0,
@@ -369,7 +390,7 @@ def candidates(now=None, discovery=False):
 
 def instagram_only(s):
     """No audio here and no reel to take it from: this sound can only be added in Instagram itself."""
-    return not s.get('posts') and not ready(s['id'])
+    return not s.get('posts') and not s.get('preview') and not ready(s['id'])
 
 def _trend_best(s):
     if not s.get('trend'): return None
@@ -379,9 +400,13 @@ def _trend_best(s):
 # December charts can be dominated by holiday tracks. Keep the actual chart
 # intact, but default discovery to non-seasonal sounds from already collected data.
 _HOLIDAY = re.compile(r"\b(?:holly jolly|feliz navidad|most wonderful time of the year|santa|christmas|xmas|kerst(?:mis|muziek)?|navidad|no[eë]l|weihnacht\w*|hanukkah|sinterklaas|jingle bells?|santa(?: claus| tell me| baby)?|mistletoe|sleigh ride|winter wonderland|let it snow|silent night|holy night|deck the halls|white christmas|little drummer boy|little saint nick|happy holidays|happy holiday|holiday season|rockin['’]?(?:g)? around(?: the tree)?|underneath the tree|the christmas tree|run rudolph run|rudolph|frosty the snowman|snowman|nutcracker|carol of the bells|the first noel|do they know it['’]?s christmas|god rest ye|joy to the world|hark the herald|all i want for christmas|silver bells|baby it['’]?s cold outside|auld lang syne|new year['’]?s eve|i wish it could be christmas|fairytale of new york|o come all ye faithful|o come o come emmanuel)\b", re.I)
+# Wider net for titles nobody has judged yet; also hits ordinary songs, so Claude's own answer replaces it.
+_WINTRY = re.compile(r"merry|chr?is?t?mas|nut ?cracker|sugar plum|polar express|home alone|somewhere in my memory|waltz of the|tannenbaum|sleigh|\b(?:december|winter|snow|holiday)|\belf\b", re.I)
+_ORIGINAL = re.compile(r'^(?:original (?:audio|sound)|origineel geluid|originele audio)\b', re.I)
 def is_seasonal(s):
     tag = db.get('sound_tags', key(s['id'])) or {}
-    return bool(tag.get('seasonal') or _HOLIDAY.search(str(s.get('song') or '')))
+    name = f"{s.get('song') or ''} {s.get('artist') or ''}"
+    return bool(tag.get('seasonal') or _HOLIDAY.search(name) or (tag.get('v') != TAGS_VERSION and _WINTRY.search(name)))
 
 def seasonal_request(text):
     return bool(_HOLIDAY.search(str(text or '')))
@@ -445,29 +470,34 @@ def sound_tags(sid):
     d = db.get('sound_tags', key(sid)) or {}
     return {'genre': d.get('genre'), 'mood': d.get('mood')}
 
+def _untagged(items):
+    return [x for x in items if (db.get('sound_tags', key(x['id'])) or {}).get('v') != TAGS_VERSION]
+
 def classify_bg(items):
-    if any('seasonal' not in (db.get('sound_tags', key(x['id'])) or {}) for x in items):
+    if _untagged(items) and time.time() - _tag_tried[0] > 600:
         threading.Thread(target=classify, args=(items,), daemon=True).start()
 
-def classify(items):
-    if not _tag_lock.acquire(blocking=False): return
+def classify(items, wait=False):
+    """Genre, mood and season of every sound that has none yet; each sound is judged once."""
+    if not _tag_lock.acquire(blocking=wait): return
     try:
-        missing = [x for x in items if 'seasonal' not in (db.get('sound_tags', key(x['id'])) or {})][:TOP_SOUNDS]
-        if not missing: return
-        state = db.get('settings', 'sound_classify_v2') or {}
-        if time.time() - (state.get('at') or 0) < TREND_TTL: return
-        db.put('settings', 'sound_classify_v2', {'at': time.time()})
+        missing = _untagged(items); _tag_tried[0] = time.time()
         from . import ai
-        rows = '\n'.join(f"{i}. {x.get('song','')} — {x.get('artist','')} (original={x.get('original')})" for i,x in enumerate(missing))
-        result = ai.claude_json('Classify music by title and artist metadata only. If uncertain, use Other. Never invent tempo or facts.',
-            [f"Choose one genre from {GENRES} and one mood from {MOODS}; these are approximate tags. Return JSON {{\"tags\":[{{\"i\":0,\"genre\":\"Ambient\",\"mood\":\"Calm\",\"seasonal\":false}}]}}. Set seasonal true for Christmas, holiday carols and other explicitly seasonal music, false for ordinary songs. Classify each index once.\n"+rows],
-            tries=1, max_tokens=2600, temperature=0)
-        tags = {x.get('i'): x for x in result.get('tags', []) if isinstance(x, dict) and isinstance(x.get('i'), int)}
-        for i, x in enumerate(missing):
-            a = tags.get(i, {})
-            db.put('sound_tags', key(x['id']), {'genre': a.get('genre') if a.get('genre') in GENRES else 'Other',
-                                                'mood': a.get('mood') if a.get('mood') in MOODS else 'Other',
-                                                'seasonal': a.get('seasonal') is True or bool(_HOLIDAY.search(str(x.get('song') or '')))})
+        for n in range(0, len(missing), TOP_SOUNDS):
+            batch = missing[n:n+TOP_SOUNDS]
+            rows = '\n'.join(f"{i}. {x.get('song','')} — {x.get('artist','')}" for i,x in enumerate(batch))
+            result = ai.claude_json('Classify music by title and artist metadata only. If uncertain, use Other. Never invent tempo or facts.',
+                [f"Choose one genre from {GENRES} and one mood from {MOODS}; these are approximate tags. Return JSON {{\"tags\":[{{\"i\":0,\"genre\":\"Ambient\",\"mood\":\"Calm\",\"seasonal\":false}}]}}. "
+                 "Set seasonal true for anything people use as Christmas, December or winter-holiday music: carols and Christmas songs, instrumentals with a December or snow theme, "
+                 "The Nutcracker, music from Christmas films (Home Alone, The Polar Express, Elf), New Year songs, also remixes of these. False for ordinary songs. Classify each index once.\n"+rows],
+                tries=1, max_tokens=4000)
+            tags = {x.get('i'): x for x in result.get('tags', []) if isinstance(x, dict) and isinstance(x.get('i'), int)}
+            for i, x in enumerate(batch):
+                a = tags.get(i)
+                if not a: continue   # skipped by Claude: asked again later
+                db.put('sound_tags', key(x['id']), {'genre': a.get('genre') if a.get('genre') in GENRES else 'Other',
+                                                    'mood': a.get('mood') if a.get('mood') in MOODS else 'Other',
+                                                    'seasonal': a.get('seasonal') is True, 'v': TAGS_VERSION})
     except Exception: traceback.print_exc()
     finally: _tag_lock.release()
 
@@ -482,7 +512,7 @@ def trend_candidate(t, country='US', at=0):
     return {'id': sid, 'song': t.get('song') or ('Original audio' if t.get('original') else 'Sound'),
             'artist': t.get('artist') or '', 'original': bool(t.get('original')),
             'uses':0, 'accounts':[], 'lift':0, 'newest':0, 'posts':t.get('posts') or [],
-            'thumb': None, 'link': f'https://www.instagram.com/reels/audio/{sid}/' if sid.isdigit() else None,
+            'thumb': None, 'preview': t.get('preview'), 'song_dur': t.get('dur'), 'link': f'https://www.instagram.com/reels/audio/{sid}/' if sid.isdigit() else None,
             'trend': {country: {k:t.get(k,0) for k in ('reels','per_day','creators','pos','trending')} | {'at':at}},
             'score':0, 'proven':False}
 
@@ -503,19 +533,21 @@ def catalog(now=None):
         at = chart.get('at') or 0
         if not at or now-at > CHART_MAX_AGE: continue
         for t in chart.get('items') or []:
+            if not _chart_song(t): continue
             item = trend_candidate(t, country, at)
             if item['id'] in by_id:
                 known = by_id[item['id']]
-                known['trend'].update(item['trend'])
+                known['trend'].update(item['trend']); known['preview'] = item['preview']; known['song_dur'] = item['song_dur']
                 known['posts'] = known['posts'] + [p for p in item['posts'] if all(p[1] != k[1] for k in known['posts'])]
             else:
                 by_id[item['id']] = item
     # Earlier chart sounds remain searchable, without claiming they are still trending.
     archive = db.get('settings', CHART_ARCHIVE_KEY) or {}
     for item in archive.get('items', []):
-        if str(item['id']) in by_id or now-(item.get('seen') or 0) > CHART_ARCHIVE_AGE: continue
+        if not _chart_song(item) or str(item['id']) in by_id or now-(item.get('seen') or 0) > CHART_ARCHIVE_AGE: continue
         by_id[str(item['id'])] = dict(trend_candidate(item), trend={})
-    return list(by_id.values())
+    # What demonstrably works first: hits in his niche, then the chart, then other niche finds and earlier chart songs.
+    return sorted(by_id.values(), key=lambda s: 0 if s['proven'] else 1 if s['trend'] else 2 if s['accounts'] else 3)
 
 def library():
     maybe_trending()
@@ -586,35 +618,87 @@ def prefetch(n=6):
     """After the feed was refreshed: the audio of the top sounds, so the suggestions can be played right away."""
     pass  # audio is fetched on demand only, not for unused recommendations
 
+def drop_reel_audio():
+    """Audio cached before the official tracks were used was cut from someone's reel, often with talking over it. Forget it, so the
+    next play gets the real song. What a post of his already uses stays: that reel is cut on exactly that audio."""
+    used = set()
+    for it in db.all('items'):
+        for s in (it.get('sound'), (it.get('request') or {}).get('sound')):
+            if isinstance(s, dict) and s.get('id'): used.add(key(s['id']))
+    n = 0
+    for m in db.all('sounds'):
+        sid = m.get('sid')
+        if not sid or m.get('official') or key(sid) in used: continue
+        if os.path.exists(path(sid)): os.remove(path(sid)); n += 1
+        db.delete('sounds', key(sid))
+    print(f'sounds: {n} audio files taken from reels dropped', flush=True)
+
+def _lookup(s):
+    """The official track of a song in Instagram's own library: (download link, length of the song in s). Only the exact same sound id counts, never a cover."""
+    if not is_song(s) or not str(s['id']).isdigit() or not config.APIFY_TOKEN: return None
+    r = httpx.post(SONG_ACTOR, params={'token': config.APIFY_TOKEN, 'timeout': 60, 'maxTotalChargeUsd': SONG_BUDGET}, timeout=75,
+                   json={'queries': [f'{s["song"]} {s.get("artist") or ""}'.strip()], 'reelsPerTrack': 0, 'maxItems': 3})
+    if r.status_code >= 300: raise instagram.apify_error(r.status_code, r.text)
+    return next(((x.get('downloadUrl') or x.get('previewUrl'), x.get('durationSeconds')) for x in r.json() or [] if str(x.get('audioClusterId')) == str(s['id'])), None)
+
+def highlight(src):
+    """Where a full song gets going (s): the earliest 20 seconds that are nearly as loud as its loudest. A reel cannot wait for an intro."""
+    import numpy as np
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-vn', '-ac', '1', '-ar', '8000', '-f', 'f32le', '-'], capture_output=True)
+    x = np.frombuffer(r.stdout, np.float32); n = x.size // 8000
+    if n < 60: return 0
+    power = (x[:n*8000].reshape(n, 8000) ** 2).mean(1)
+    win = np.convolve(power, np.ones(20) / 20, 'valid')[:n - 45]   # enough song left after it
+    return int(np.argmax(win >= 0.7 * win.max())) if win.max() > 0 else 0
+
+def _official(s, tmp):
+    """(audio file, start in the song) from the official track, or None: the chart's link first (free, expires after days), else looked up.
+    The start is None when the file may be a fragment instead of the whole song: then its place in the song is not known."""
+    for find_url in (lambda: (s.get('preview'), s.get('song_dur')), lambda: _lookup(s)):
+        try:
+            url, full = find_url() or (None, None)
+            if not url: continue
+            src = instagram.download(url, os.path.join(tmp, 'song.mp4'))
+            if not media.has_audio(src): continue
+            start = highlight(src); out = os.path.join(tmp, 'song.m4a')
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', str(start), '-t', str(EXCERPT), '-i', src, '-vn', '-c:a', 'aac', '-b:a', '192k', out], capture_output=True)
+            known = start if full and abs(media.duration(src) - full) <= 3 else None
+            if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 2000: return out, known
+        except Exception as e: print(f'sound {s["id"]}: official track not loaded ({type(e).__name__}: {str(e)[:120]})', flush=True)
+    return None
+
+def _keep(s, src, log, **meta):
+    os.replace(src, path(s['id']))
+    d = media.duration(path(s['id']))
+    db.put('sounds', key(s['id']), {'sid': s['id'], 'song': s.get('song'), 'artist': s.get('artist'), 'dur': round(d, 2) if d else None, 'at': time.time(), **meta})
+    measure_bpm(s['id'])
+    log(f'sound {s["id"]} ({s.get("song")}) ' + (f'official track, start {meta["start"]}' if meta.get('official') else f'from @{meta.get("owner")}/{meta.get("code")}'))
+    return path(s['id'])
+
 def fetch(s, log=print):
-    """The sound's audio, from a reel that uses it. Returns the path or None. Tries the next reel when one has no sound track."""
+    """The sound's audio: the official track, else what a reel that uses it plays. Returns the path or None. Tries the next reel when
+    one has no sound track."""
     if instagram_only(s): return None
     k = key(s['id']); lock = _locks.setdefault(k, threading.Lock())
     with lock:
         if ready(s['id']): return ready(s['id'])
+        with tempfile.TemporaryDirectory(dir=DIR, prefix='.') as tmp:
+            got = _official(s, tmp)
+            if got: return _keep(s, got[0], log, official=True, start=got[1])
         err = None
         for _, code, url, owner, _dur, _th in (s.get('posts') or [])[:3]:
-            tmp = os.path.join(DIR, f'.{k}-{code}'); os.makedirs(tmp, exist_ok=True)
             try:
-                it = instagram.fetch(url)
-                src = instagram.download_audio(it, tmp)
-                if not src and it.get('videoUrl'):
-                    v = instagram.download(it['videoUrl'], os.path.join(tmp, 'v.mp4')); src = v if media.has_audio(v) else None
-                if not src: err = f'@{owner}: no audio track'; continue
-                out = media.extract_audio(src, path(s['id']) + '.tmp.m4a')
-                if not out: err = 'could not convert audio'; continue
-                os.replace(out, path(s['id']))
-                d = media.duration(path(s['id']))
-                db.put('sounds', k, {'sid': s['id'], 'song': s.get('song'), 'artist': s.get('artist'), 'code': code, 'owner': owner,
-                                     'dur': round(d, 2) if d else None, 'at': time.time()})
-                measure_bpm(s['id'])
-                log(f'sound {s["id"]} ({s.get("song")}) from @{owner}/{code}')
-                return path(s['id'])
+                with tempfile.TemporaryDirectory(dir=DIR, prefix='.') as tmp:
+                    it = instagram.fetch(url)
+                    src = instagram.download_audio(it, tmp)
+                    if not src and it.get('videoUrl'):
+                        v = instagram.download(it['videoUrl'], os.path.join(tmp, 'v.mp4')); src = v if media.has_audio(v) else None
+                    if not src: err = f'@{owner}: no audio track'; continue
+                    out = media.extract_audio(src, os.path.join(tmp, 'out.m4a'))
+                    if not out: err = 'could not convert audio'; continue
+                    return _keep(s, out, log, code=code, owner=owner)
             except Exception as e:
                 err = str(e)[:200]; traceback.print_exc()
-            finally:
-                for f in os.listdir(tmp): os.remove(os.path.join(tmp, f))
-                os.rmdir(tmp)
         db.put('sounds', k, {'sid': s['id'], 'error': err or 'no reel with this sound found', 'at': time.time()})
         return None
 

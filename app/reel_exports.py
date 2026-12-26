@@ -1,7 +1,8 @@
 """Publishing assets. The preview is the full reel; the base export omits music.
 
-A downloaded excerpt starts at zero in our render, but the provider does not
-supply its offset within the official Instagram song. Never invent that offset.
+A downloaded excerpt starts at zero in our render. Its offset within the official
+Instagram song is only known when we cut it from that song ourselves (track_start);
+an excerpt taken from a reel has none. Never invent that offset.
 """
 import json
 import os
@@ -9,7 +10,7 @@ import re
 import subprocess
 
 
-def music_details(sound=None, reference=None, source_code=None, *, rendered=False):
+def music_details(sound=None, reference=None, source_code=None, *, rendered=False, track_start=None):
     ref = reference or {}
     s = sound or ref.get('music') or {}
     if not s and not ref.get('url'):
@@ -23,7 +24,7 @@ def music_details(sound=None, reference=None, source_code=None, *, rendered=Fals
         'instagram_url': f'https://www.instagram.com/reels/audio/{sid}/' if sid.isascii() and sid.isdigit() else None,
         'source_url': f'https://www.instagram.com/reel/{code}/' if re.fullmatch(r'[A-Za-z0-9_-]+', code) else ref.get('url'),
         'excerpt_start_seconds': 0 if rendered else None,
-        'track_start_seconds': None,
+        'track_start_seconds': track_start,
         'rendered': rendered,
     }
 

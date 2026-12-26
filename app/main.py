@@ -587,6 +587,25 @@ def item_thumb(iid: str):
         return storage.pinned_file(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
 
 
+@app.get('/api/items/{iid}/voice.m4a')
+def voice_export(iid: str, version: int):
+    """Only the voice of a talking head or voice-over reel. The base video never holds the music, so its sound is the voice."""
+    import tempfile
+    with storage.item_lock(iid):
+        it = db.get('items', iid) or {}
+        o = it.get('outputs') or {}
+        if it.get('kind') != 'reel' or it.get('version') != version or not o.get('voice') or not o.get('video'):
+            raise HTTPException(404, 'Voice export unavailable')
+        try:
+            with storage.output_local(o['video']) as source, tempfile.TemporaryDirectory(prefix='postmade-voice-') as td:
+                dst = os.path.join(td, 'voice.m4a')
+                if not reel_exports.extract_rendered_audio(source, dst):
+                    raise HTTPException(503, 'Voice export unavailable')
+                return storage.pinned_file(dst, media_type='audio/mp4', filename='voice.m4a', headers={'Cache-Control': 'private, no-store'})
+        except FileNotFoundError:
+            raise HTTPException(404, 'Voice export unavailable')
+
+
 def _clean_slides(o):
     """the carousel slides without text, as single images (the zip sits next to their folder)"""
     d = os.path.join(os.path.dirname(o['clean']), 'zonder-tekst') if o.get('clean') else None
@@ -622,7 +641,8 @@ def _item_view(it):
         full = o.get('preview') or o['video']
         has_music = full != o['video']
         it['media'].update(full=media_url(full), music_free=media_url(o['video']), has_music=has_music,
-                           music_file=media_url(o.get('music_file')) or (f"/api/items/{it['id']}/music.m4a?version={it.get('version', 0)}" if has_music and not o.get('voice') else None))
+                           music_file=media_url(o.get('music_file')) or (f"/api/items/{it['id']}/music.m4a?version={it.get('version', 0)}" if has_music and not o.get('voice') else None),
+                           voice_file=f"/api/items/{it['id']}/voice.m4a?version={it.get('version', 0)}" if o.get('voice') else None)
         if has_music or it.get('sound') or (it.get('ref') or {}).get('music'):
             r = it.get('ref') or {}
             selected = it.get('sound')
