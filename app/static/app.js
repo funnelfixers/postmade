@@ -545,7 +545,7 @@ function renderSounds() {
       (s.trend?'<span class="kv tr">'+kfmt(s.trend.reels)+' reels'+(s.trend.per_day>0?' · +'+kfmt(s.trend.per_day)+'/day':'')+(s.trend.growth7!=null?' · '+(s.trend.growth7>=0?'+':'')+kfmt(s.trend.growth7)+'/7d':'')+'</span>':'')+
       (s.n_accounts?'<span class="kv">'+(s.viral_reels?'Viral · '+s.viral_reels+' recent viral reels':(s.evidence_tier==='discovered'?'Discovered':'Niche selection')+' · '+(s.age_d!=null?fmtAge(s.age_d):'') )+' · '+s.n_accounts+' creators</span>':'')+
       (s.source_views&&s.from&&s.code?'<span class="kv tr"><a class="sndSource" href="https://www.instagram.com/reel/'+encodeURIComponent(s.code)+'/" target="_blank" rel="noopener noreferrer">@'+esc(s.from)+' · '+kfmt(s.source_views)+' views ↗</a></span>':'')+
-      (external?'<span class="kv">Add in Instagram'+(link?' · <a class="sndSource" href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">Open sound ↗</a>':'')+'</span>':'')+
+      (external?'<span class="kv">Only in Instagram'+(link?' · <a class="sndSource" href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">Open sound ↗</a>':'')+'</span>':'')+
       (s.why?'<span class="why">'+esc(s.why)+'</span>':'')+
       (s.error&&!s.audio?'<span class="why err">Preview unavailable. Try again later.</span>':'')+
       '</div><button class="sndfav '+(isFav?'saved':'')+'" data-i="'+i+'" aria-label="'+(isFav?'Remove favorite':'Save favorite')+'">'+(isFav?'♥':'♡')+'</button></div>';
@@ -554,7 +554,7 @@ function renderSounds() {
   const selectedExternal = !!SND.selected?.metadata_only && !SND.selected?.audio;
   h += '<div class="sndgo">'+(SND.selected?'<div class="sndchosen">'+esc(SND.selected.song||'Original audio')+' · '+esc(SND.selected.artist||'')+'</div>':'')+
     (SND.selected&&!selectedExternal?'<button class="btn primary wide" id="sndGo">'+(SND.labels?.go||(SND.selectOnly?'Choose this sound':'Create with this sound'))+'</button>':'')+
-    (selectedExternal&&sndLink(SND.selected)?'<a class="btn primary wide" href="'+esc(sndLink(SND.selected))+'" target="_blank" rel="noopener noreferrer">Open sound in Instagram ↗</a><p class="hint">Save it as a favorite and add it when posting. No audio is downloaded into Postmade.</p>':'')+
+    (selectedExternal&&sndLink(SND.selected)?'<a class="btn primary wide" href="'+esc(sndLink(SND.selected))+'" target="_blank" rel="noopener noreferrer">Open sound in Instagram ↗</a><p class="hint">Postmade has no audio for this sound. Add it in Instagram when you post.</p>':'')+
     '<button class="btn wide '+(SND.selected?'ghost':'primary')+'" id="sndNone">'+(SND.labels?.none||(SND.selectOnly?'Choose no music':'Create without music'))+'</button></div>';
   $('#sndBody').innerHTML = h;
   $$('.sndtabs button').forEach(x=>x.onclick=()=>{sndStop(); SND.tab=x.dataset.tab; SND.query=''; SND.genre=''; SND.mood=''; SND.bpm=''; SND.sort='rank'; SND.includeSeasonal=false; SND.selected=null; renderSounds();});
@@ -569,7 +569,7 @@ function renderSounds() {
       SND.favorites=enabled?[s,...SND.favorites.filter(f=>f.id!==s.id)]:SND.favorites.filter(f=>f.id!==s.id); sndStop(); renderSounds();
     }catch(err){toast(err.message);b.disabled=false;}
   });
-  const go = s => { const body={...SND.body}; if(s)body.sound={id:s.id,song:s.song,artist:s.artist,original:s.original,link:s.link,from:s.from,code:s.code,metadata_only:!!s.metadata_only};
+  const go = s => { const body={...SND.body}; if(s)body.sound={id:s.id,song:s.song,artist:s.artist,original:s.original,link:s.link,from:s.from,code:s.code};
     closeSounds(); if(SND.onPick){SND.onPick(body.sound||null);return;} if(SND.selectOnly){MK_SOUND=body.sound||null;mkState();return;} startMake(body); };
   if($('#sndGo'))$('#sndGo').onclick=()=>go(SND.selected);
   $('#sndNone').onclick=()=>go(null);
@@ -617,7 +617,8 @@ function itemSound(it) {
 /* the music under this reel, with one button to swap it */
 function soundRow(it) {
   const m = it.media.music_details, s = m || it.sound, name = s ? [s.song || (s.original ? 'Original audio' : 'Unknown track'), s.artist].filter(Boolean).join(' · ') : it.media.has_music ? 'Reference sound' : '';
-  const sub = !name ? (it.media.voice ? 'Only your voice' : 'This reel plays without music') : it.sound?.auto ? 'Picked by Cue' + (it.sound.why ? ' · ' + it.sound.why.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase()) : '') : 'Your reel is cut to this sound';
+  const missing = !!it.sound && !it.media.has_music && it.status === 'ready';   // its audio could not be loaded: the reel plays without it
+  const sub = missing ? 'Could not load, pick another' : !name ? (it.media.voice ? 'Only your voice' : 'This reel plays without music') : it.sound?.auto ? 'Picked by Cue' + (it.sound.why ? ' · ' + it.sound.why.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase()) : '') : 'Your reel is cut to this sound';
   return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}</div>`;
 }
 function swapSound(it) {
