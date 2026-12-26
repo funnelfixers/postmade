@@ -267,7 +267,7 @@ function cinematicHint(fx) {
 }
 function updateCinematicSource(fx) {
   $('#mkSourceWrap').classList.toggle('hidden', !isCinematic(fx));
-  $('#mkVid').classList.toggle('hidden', !usesSpeech(fx));
+  $('#mkVid').classList.toggle('hidden', !usesSpeech(fx)); $('#mkPrompt').classList.toggle('hidden', fx !== 'talkinghead' || !window.poshOn?.());
   $('#mkVoiceWrap').classList.toggle('hidden', !usesVoiceover(fx));
   if (!usesVoiceover(fx)) $('#mkVoiceAudio').pause();
   if (isCinematic(fx)) $('#mkText').placeholder = cinematicHint(fx);
