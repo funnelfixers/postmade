@@ -1396,7 +1396,7 @@ const nf = n => n == null ? '–' : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 
 const ago = h => h < 1 ? 'now' : h < 24 ? Math.round(h) + ' h' : h < 24 * 14 ? Math.round(h / 24) + ' d' : Math.round(h / 168) + ' w';
 const agoLong = h => h < 1 ? 'just posted' : h < 24 ? Math.round(h) + ' hours ago' : Math.round(h / 24) === 1 ? 'yesterday' : Math.round(h / 24) + ' days ago';
 const sinceTxt = at => (Date.now() / 1000 - at) < 3600 ? 'just now' : agoLong((Date.now() / 1000 - at) / 3600);
-const xf = x => x == null ? '' : String(x).replace(',', '.') + 'x';
+const xf = x => x == null ? '' : String(x >= 10 ? Math.round(x) : x).replace(',', '.') + 'x';
 const reach = p => p.kind === 'reel' && p.views ? p.views : p.likes;
 const soundId = m => m.id || (m.song + '|' + m.artist);
 const soundName = m => !m ? '' : m.original ? `Original audio · ${m.artist}` : `${m.song}${m.artist ? ' · ' + m.artist : ''}`;
@@ -1418,14 +1418,14 @@ function setSrc(v) {
 }
 function renderDisc() {
   const d = INSP.discover || {}, ts = d.terms || [];
-  const rule = IN_SRC==='rising'?'Recent reach outliers or measured growth.':IN_SRC==='trending'?'Popular content with demonstrated reach.':'Recent high-performing reels from creators of all sizes, ranked by fit and real performance.';
+  const rule = IN_SRC==='rising'?'Posts with at least 2x the views their maker normally gets.':IN_SRC==='trending'?'Popular content with demonstrated reach.':'Recent high-performing reels from creators of all sizes, ranked by fit and real performance.';
   $('#inState').textContent = !ts.length ? rule + ' Import Instagram saves to learn your interests automatically.'
     : d.status === 'working' ? `${d.step || 'Searching'}… (takes a few minutes)`
     : d.status === 'error' ? 'Searching failed: ' + (d.error || '')
     : rule + (d.at ? ` Updated ${sinceTxt(d.at)}. Refreshed daily.` : '');
   const fu = d.funnel;
   $('#inFunnel').innerHTML = fu && d.status !== 'working' ? (fu.relevant != null
-    ? `Last scan: ${fu.reels} reels from ${fu.owners} accounts matching your hashtags. ${fu.relevant} accounts match what you are looking for, ${fu.small} are small${fu.deep ? `, checked reels from ${fu.deep}` : ''}. <b>${fu.hits} reels from ${fu.accounts} accounts reached 2x their follower count</b> (and above their own baseline), ${fu.fit} match your niche. Showing a diverse mix of creators.`
+    ? `Last scan: ${fu.reels} reels from ${fu.owners} accounts matching your hashtags. ${fu.relevant} accounts match what you are looking for${fu.deep ? `, measured what is normal for ${fu.deep}` : ''}. <b>${fu.hits} outliers from ${fu.accounts} accounts</b>${fu.measured != null ? ` (${fu.measured} checked against the maker's own normal)` : ''}, ${fu.fit} match your niche. Showing a diverse mix of creators.`
     : `Last scan: ${fu.reels} reels matching your hashtags, ${fu.small} small accounts found, ${fu.scored} reels with views. <b>${fu.hits} reached 2x their follower count</b>, ${fu.fit} match your niche.`) : '';
   const look = d.taste || d.want;
   $('#inWant').innerHTML = `<div class="accinfo"><span>${look ? 'Looking for: <b>' + esc(look) + '</b>' : 'I search based on the accounts you follow. Tell me what you are looking for.'}</span><button id="inWantB" type="button">Edit</button></div>`;
@@ -1530,7 +1530,7 @@ function renderInspo() {
   const by = {vf: p => -(p.vf || 0), trend: p => order.has(p.code)?order.get(p.code):-p.score, new: p => p.age_h, reach: p => -(reach(p) || 0), er: p => -(p.er || 0)}[sort];
   xs = xs.slice().sort((a, b) => by(a) - by(b));
   if (!xs.length && !INSP.explore?.saved_count && disc && !(INSP.discover?.active_terms||[]).length) $('#inPrefs').open=true;
-  const badge = p => p.small ? `<i class="xb">${xf(p.vf)} followers</i>` : p.hot ? `<i class="xb">${xf(p.x)}</i>` : '';
+  const badge = p => p.outlier ? `<i class="xb">${xf(p.x)} normal</i>` : p.x == null && p.small ? `<i class="xb">${xf(p.vf)} followers</i>` : '';
   const grid = $('#inGrid');
   let note = $('#inNote');
   if (!note) { note = document.createElement('div'); note.id = 'inNote'; grid.before(note); }
@@ -1581,12 +1581,12 @@ function openInspo(code) {
   $('#inTitle').textContent = '@' + p.owner;
   const stat = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
   const what = p.kind === 'reel' && p.views ? 'views' : 'likes';
-  const why = p.small ? `${nf(p.views)} views with ${nf(p.followers)} followers: ${xf(p.vf)} times as many views as followers`
-    : p.x ? `${xf(p.x)} the usual ${what} for @${esc(p.account)}` : '';
+  const why = p.x != null ? `${xf(p.x)} the usual ${what} for @${esc(p.owner)} (normally about ${nf(p.normal)}, from ${p.normal_n} posts)`
+    : p.small ? `${nf(p.views)} views with ${nf(p.followers)} followers: ${xf(p.vf)} times as many views as followers. What is normal for this maker is not measured yet.` : '';
   $('#inBody').innerHTML = `
     <a class="ihero" href="${esc(p.url)}" target="_blank" rel="noopener" ${p.thumb ? `style="background-image:url('${p.thumb}')"` : ''}><i>${p.kind === 'reel' ? PLAY_IC + 'View on Instagram' : 'View on Instagram'}</i></a>
     <p class="kv" style="text-align:center;margin:10px 0 14px">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Photo'}${p.dur ? ' · ' + Math.round(p.dur) + 's' : ''} · ${agoLong(p.age_h)}${p.pinned ? ' · pinned' : ''}${p.tags.length ? ' · ' + p.tags.map(t => '#' + esc(t)).join(' ') : ''}</p>
-    ${why ? `<p class="why ${p.hot || p.small ? 'hot' : ''}">${why}</p>` : ''}
+    ${why ? `<p class="why ${p.outlier || (p.x == null && p.small) ? 'hot' : ''}">${why}</p>` : ''}
     ${p.why && !p.followed ? `<p class="kv" style="text-align:center;margin:-8px 0 14px">${esc(p.why)}</p>` : ''}
     ${p.works ? `<div class="sec"><h3>Why it may work</h3><div class="box"><p>${esc(p.works)}</p><p class="hint">Based on the available cover, caption and performance numbers.</p></div></div>` : ''}
     ${p.stale ? `<p class="hint" style="text-align:center">Already ${Math.round(p.age_h / 24 / 7)} weeks old. Check whether the format is becoming saturated.</p>` : ''}
@@ -1600,7 +1600,8 @@ function openInspo(code) {
       <p class="hint" style="margin-bottom:0">Add this sound in Instagram when you post.</p></div></div>` : ''}
     ${p.caption ? `<details class="more"><summary>Caption</summary><div class="box"><p style="white-space:pre-wrap">${esc(p.caption)}</p></div></details>` : ''}
     <div class="sec"><h3>Use as inspiration</h3><div class="useacts">${window.poshOn?.() ? `
-      <button class="btn primary" data-use="cue">Make my own version<span>Same format, your story. Cue asks what it needs.</span></button>
+      <button class="btn primary" data-use="cue">Make my own version<span>Same format, your story. Cue asks what it needs.</span></button>${p.kind === 'reel' ? `
+      <button class="btn" data-use="say">Say it yourself<span>Same structure, your story, on the teleprompter. For reels where someone talks.</span></button>` : ''}
       <button class="btn" data-use="remake">Recreate exactly<span>Same timing and text, with your footage</span></button>` : `
       <button class="btn primary" data-use="remake">Recreate exactly<span>Same timing and text. Specify your changes.</span></button>
       <button class="btn" data-use="make">Apply this format<span>Make your own original version for your Brand DNA</span></button>
@@ -1613,6 +1614,7 @@ function openInspo(code) {
 $('#inBack').onclick = () => $('#inSheet').classList.add('hidden');
 function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
+  if (mode === 'say') return tpFrom(p.url);
   if (window.poshOn?.() && (mode === 'cue' || p.kind === 'reel'))   // everything starts at Cue
     return poshAsk(mode === 'cue' ? `Make my own version of this ${p.kind === 'carousel' ? 'carousel' : p.kind === 'reel' ? 'reel' : 'post'}: ${p.url}` : `Recreate this reel https://www.instagram.com/reel/${p.code}/`);
   if (window.poshOn?.()) {   // a carousel to copy slide by slide needs nothing from him: make it right away
@@ -1720,6 +1722,7 @@ function vrBack() {
   clearTimeout(VR_APOLL);VR_VERSION++;VR_CURRENT=null;VR_ANALYSIS=null;$('#vrDetail').classList.add('hidden');$('#vrSearchPane').classList.remove('hidden');
 }
 $('#vrBack').onclick=vrBack;
+$('#vrSay').onclick=()=>{ if(VR_CURRENT) tpFrom(VR_CURRENT.url); };
 async function vrOpen(code) {
   const p=VR_SEARCH?.rows?.find(x=>x.code===code);if(!p)return;
   clearTimeout(VR_APOLL);const version=++VR_VERSION;VR_CURRENT=p;VR_ANALYSIS=null;VR_AKEY='';VR_SKEY='';
@@ -1732,6 +1735,7 @@ async function vrOpen(code) {
     <a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="${esc(p.url)}">View on Instagram</a></div></article>
     ${p.sound?.title?`<p class="hint">${NOTE_IC} ${esc(p.sound.title)} · ${esc(p.sound.artist)}</p>`:''}
     ${p.caption?`<details class="more"><summary>Original caption (reference)</summary><p class="vr-copy">${esc(p.caption)}</p></details>`:''}`;
+  $('#vrSay').classList.toggle('hidden',!window.poshOn?.());
   vrBindPictures($('#vrSource'));$('#vrAngle').value='';$('#vrAnalysis').innerHTML='';$('#vrScriptBox').classList.add('hidden');$('#vrWriting').classList.add('hidden');
   $('#vrAnalysisState').textContent='Loading…';$('#vrAnalyze').disabled=true;$('#vrAnalyze').classList.remove('hidden');
   scrollTo(0,0);

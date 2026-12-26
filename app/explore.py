@@ -188,6 +188,10 @@ def enrich_saved(apify):
         found+=1
     return found
 
+def lift(p):
+    """How far above normal: times the maker's own median when that is known; views per follower is only a stand-in, so it never beats a measured outlier."""
+    return p['x'] if p.get('x') is not None else min(p.get('vf') or 0, 2)
+
 def rank(posts,mode='for_you'):
     """Rank actual evidence; saved creators are a preference, not the only result source."""
     now=time.time(); sig=summary(); hidden=set(sig['dismissed_ids']); bookmarked=set(sig['saved_ids'])
@@ -199,18 +203,18 @@ def rank(posts,mode='for_you'):
     def score(p):
         age=max(0,(p.get('age_h') or 0)/24)
         reach=max(0,p.get('views') or p.get('likes') or 0)
-        lift=max(p.get('vf') or 0,p.get('x') or 0)
+        up=lift(p)
         if mode=='trending': return math.log10(1+reach)/(1+age/30)
-        if mode=='rising': return math.log1p(lift)/(1+age/14) + math.log1p(max(0,p.get('per_day') or 0))/15
+        if mode=='rising': return math.log1p(up)/(1+age/14) + math.log1p(max(0,p.get('per_day') or 0))/15
         affinity=min(3,creator_counts.get(p.get('owner'),0))*0.6
         affinity+=0.35*min(3,len(terms.intersection(str(t).lower().lstrip('#') for t in (p.get('tags') or []))))
-        return (p.get('fit') or 4)/2+affinity+math.log1p(lift)*0.8+math.log10(1+reach)*0.6-age/25
+        return (p.get('fit') or 4)/2+affinity+math.log1p(up)*0.8+math.log10(1+reach)*0.6-age/25
     candidates=[p for p in posts if p['code'] not in hidden and p['code'] not in bookmarked and not p.get('pinned')]
     if mode=='for_you':
-        candidates=[p for p in candidates if (p.get('views') or 0)>=10000 or max(p.get('vf') or 0,p.get('x') or 0)>=2 or (p.get('kind')!='reel' and (p.get('likes') or 0)>=1000)]
+        candidates=[p for p in candidates if (p.get('views') or 0)>=10000 or lift(p)>=2 or (p.get('kind')!='reel' and (p.get('likes') or 0)>=1000)]
     if mode=='following': candidates=[p for p in candidates if p.get('followed')]
     if mode=='trending': candidates=[p for p in candidates if (p.get('views') or 0)>=10000 or (p.get('kind')!='reel' and (p.get('likes') or 0)>=1000)]
-    if mode=='rising': candidates=[p for p in candidates if max(p.get('vf') or 0,p.get('x') or 0)>=2 or (p.get('per_day') or 0)>0]
+    if mode=='rising': candidates=[p for p in candidates if lift(p)>=2]   # the Outliers tab
     out=[]; owner_count={}
     for p in sorted(candidates,key=lambda p:(-score(p),p['code'])):
         owner=p.get('owner') or p['code']
@@ -230,7 +234,7 @@ def format_trends(posts):
     groups={}
     for p in posts:
         if p.get('pinned') or (p.get('age_h') or 0)>30*24: continue
-        if not ((p.get('views') or 0)>=10000 or max(p.get('vf') or 0,p.get('x') or 0)>=2): continue
+        if not ((p.get('views') or 0)>=10000 or lift(p)>=2): continue
         fmt=p.get('format')
         if fmt not in FORMAT_LABELS: continue
         groups.setdefault(fmt,[]).append(p)

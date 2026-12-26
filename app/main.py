@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, prompter
+from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, prompter, example
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -806,11 +806,22 @@ async def partner_ask(req: Request):
 
 @app.post('/api/partner/script')
 async def partner_script(req: Request):
-    """{text: his idea, script?: what is on the prompter now, change?: what to change}: the words he reads aloud."""
+    """{text: his idea, script?: what is on the prompter now, change?: what to change, example?: code of the reel whose structure to follow}: the words he reads aloud."""
     b = await req.json(); t, cur, change = (str(b.get(k) or '').strip()[:n] for k, n in (('text', 12000), ('script', 4000), ('change', 1000)))
     if not t and not cur: raise HTTPException(400, 'Tell Cue what you want to talk about first')
-    try: return await asyncio.to_thread(prompter.script, jobs.brand(), t, cur, change)
+    code = str(b.get('example') or ''); form = example.ready(code)
+    if code and not form: raise HTTPException(409, 'The example reel is not ready yet. Wait a moment, or remove it')
+    try: return await asyncio.to_thread(prompter.script, jobs.brand(), t, cur, change, form)
     except ai.AIError as e: raise HTTPException(502, str(e))
+
+@app.post('/api/partner/example')
+async def partner_example(req: Request):
+    """{url}: listen to this reel in the background and find out how it is built up."""
+    try: return await asyncio.to_thread(example.start, str((await req.json()).get('url') or '')[:600])
+    except (instagram.IGError, example.ExampleError) as e: raise HTTPException(422, str(e))
+
+@app.get('/api/partner/example/{code}')
+def partner_example_status(code: str): return example.get(code)
 
 @app.post('/api/partner/ideas')
 async def partner_ideas(req: Request):
@@ -1527,7 +1538,11 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
                 print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
                 copy = wants_copy and evidence.get('text_local')   # only the maker can place words the AI will not repeat
                 if (remake or copy) and evidence.get('kind') == 'reel': r = start(link or evidence.get('url') or url)   # a video behind a /p/ link
-                else: r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
+                else:
+                    try: r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
+                    except ai.AIBlocked:   # sung or quoted words the AI will not work with: the picture alone still gives an answer
+                        if not evidence.get('speech'): raise
+                        r = posh_ai.reply(jobs.brand(), tid, reference={k: v for k, v in evidence.items() if k not in ('speech', 'speech_note')} | {'audio_analyzed': False})
         except Exception as e:
             print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}' +
                   (f': {str(e)[:300]}' if isinstance(e, (ai.AIError, instagram.IGError)) else ''), flush=True)

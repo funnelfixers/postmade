@@ -16,16 +16,19 @@ MAX_ACCOUNTS = 30
 # discover: small accounts whose reel got far more views than they have followers, found via hashtags
 MAX_FOLLOWERS = 10000     # "small" account
 MIN_RATIO = 2.0           # views at least this many times the follower count
-DISCOVER_PER_TAG = 100    # reels per hashtag per run (Instagram often gives fewer, and a third come without a view count)
+DISCOVER_PER_TAG = 80     # reels per hashtag per run (Instagram often gives fewer, and a third come without a view count)
 DISCOVER_DAYS = 60        # a reel that outperformed in the last two months is still worth remaking
-DEEP_ACCOUNTS = 25        # small accounts per run whose own latest reels we also check (their views are reliable)
+DEEP_ACCOUNTS = 35        # makers per run whose own latest reels we fetch: that is what tells an outlier from their normal
+DEEP_BACKFILL = 12        # of those, at most this many for stored discoveries whose maker was never measured
 DEEP_PER_ACCOUNT = 12
 DEEP_TTL = 3 * 86400
 FRESH_DAYS = 5            # trending score halves after this many days (formats expire)
 STALE_DAYS = 21           # older than this: the sheet warns the format may already be crowded
 MIN_FIT = 6               # Claude's 0-10 fit with what Raoul looks for; below this (or not judged yet) a discovery stays hidden
 MIN_TRIAGE = 4            # owners whose captions score below this (text-only, before any lookup) are skipped
-OWN_X = 1.5               # a deep-fetched reel must also beat its maker's own median views by this much (a real outlier)
+OUTLIER_X = 2.0           # an outlier has at least this many times its maker's normal (median) views
+MIN_BASELINE = 4          # other reels of the maker we need before we call something normal
+MIN_OUTLIER_VIEWS = 2000  # below this, 2x normal is noise
 STORE_PER_OWNER = 5       # discoveries kept per account per run
 FEED_PER_OWNER = 4        # discoveries shown per account, so one prolific account can't fill the feed
 TASTE_TTL = 7 * 86400
@@ -188,6 +191,8 @@ def maybe_refresh():
     if accounts() and not busy() and time.time() - (state().get('at') or 0) > STALE_H * 3600: refresh_bg()
     if active_terms() and not _dlock.locked():
         if time.time() - max(dstate().get('at') or 0,dstate().get('tried') or 0) > DISCOVER_STALE_H * 3600: discover_bg()
+        elif time.time() - (dstate().get('measure_tried') or 0) > DISCOVER_STALE_H * 3600 and _unmeasured():
+            threading.Thread(target=measure_stored, daemon=True).start()
         elif ((db.get('settings', 'discover') or {}).get('taste') or {}).get('key') != _taste_key() and not busy() \
                 and time.time() - (dstate().get('retune_at') or 0) > 3600: retune_bg()
 
@@ -327,6 +332,70 @@ def _profiles(users):
 
 JUDGE_BATCH = 12          # reels per Claude call (each with its cover image)
 
+def baseline(owner, code=None, profile=None):
+    """What is normal for this maker: (median views of their latest reels, how many reels). Pinned reels are not in it and neither is
+    the post itself. (None, n) when too few are known. Only reels fetched from the profile count: stored discoveries are mostly hits."""
+    own = (profile if profile is not None else db.get('profiles', (owner or '').lower()) or {}).get('own') or {}
+    xs = [v for c, v in own.items() if c != code and v]
+    return (statistics.median(xs) if len(xs) >= MIN_BASELINE else None), len(xs)
+
+def is_outlier(views, followers, med):
+    """Against the maker's own normal. Never measured: only a reel that went far beyond the followers passes, until it is measured."""
+    if not views or views < MIN_OUTLIER_VIEWS: return False
+    return views >= OUTLIER_X * med if med else bool(followers) and views >= MIN_RATIO * followers
+
+def _unmeasured():
+    """Makers of discoveries in the feed whose normal we never measured, best fit first."""
+    out = {}
+    for p in sorted(db.all('inspo'), key=lambda p: -(p.get('fit') or 0)):
+        o = (p.get('owner') or '').lower()
+        if o and p.get('tags') and not p.get('account') and p.get('kind') == 'reel' and (p.get('fit') or 0) >= MIN_FIT \
+                and 'own' not in (db.get('profiles', o) or {}): out[o] = 1
+    return list(out)
+
+def _measure(owners, now):
+    """Fetch the latest reels of these makers (paid) and keep their views as what is normal for them. Returns the fetched reels."""
+    items = _apify([f'https://www.instagram.com/{o}/' for o in owners], 'posts', DEEP_PER_ACCOUNT); own = {}; out = []
+    for it in items:
+        o = _input_user(it)
+        if it.get('error') or o not in owners or (it.get('ownerUsername') or '').lower() != o: continue   # also skips a collab on someone else's account
+        v = it.get('videoPlayCount') or it.get('igPlayCount')
+        if v and not it.get('isPinned') and it.get('shortCode'): own.setdefault(o, {})[it['shortCode']] = v
+        out.append(it)
+    for o in owners:
+        pr = (db.get('profiles', o) or {'fetched': 0}) | {'deep_at': now, 'own': own.get(o) or (db.get('profiles', o) or {}).get('own') or {}}
+        db.put('profiles', o, pr | {'med': baseline(o, profile=pr)[0]})
+    return out
+
+def measure_stored():
+    """Discoveries from before makers were measured: find out which of them really are outliers, without a full (dearer) search."""
+    if not _dlock.acquire(blocking=False): return
+    try:
+        todo = _unmeasured()[:DEEP_ACCOUNTS]
+        if not todo: return
+        _set_dstate(status='working', step=f'Measuring what is normal for {len(todo)} accounts', measure_tried=time.time())
+        _measure(todo, time.time())
+        _set_dstate(status='idle', step=None, error=None)
+    except Exception as e:
+        traceback.print_exc(); _set_dstate(status='error', error=str(e)[:300], step=None)
+    finally:
+        _dlock.release()
+
+def _to_measure(cand, prof, tri, relevant, small, now):
+    """Which makers get their own latest reels fetched this run (the paid step): stored discoveries without a baseline, then makers
+    of any size with a reel that looks big for them, then the best fitting small accounts (their other reels are a source too)."""
+    def due(o):
+        p = db.get('profiles', o) or {}
+        return 'own' not in p or p.get('deep_at', 0) < now - DEEP_TTL
+    best = {}
+    for _, it, views in cand.values():
+        o = it['ownerUsername'].lower(); f = (prof.get(o) or {}).get('followers')
+        if o in relevant and f and not prof[o].get('private') and views >= MIN_OUTLIER_VIEWS and (views >= 0.5 * f or views >= 10000):
+            best[o] = max(best.get(o, 0), views / f)
+    promising = sorted(best, key=lambda o: (-tri.get(o, 0), -best[o]))
+    order = _unmeasured()[:DEEP_BACKFILL] + promising + small
+    return [o for o in dict.fromkeys(order) if due(o)][:DEEP_ACCOUNTS]
+
 def _judge(posts):
     """Claude looks at each outlier (cover + caption + numbers) and says how well it fits Raoul (0-10, a few words why)
     and why it probably worked: hook, format, topic. That second part is what he copies when he remakes it."""
@@ -336,7 +405,7 @@ def _judge(posts):
     for i in range(0, len(posts), JUDGE_BATCH):
         parts = [brand] + ([tt] if tt else []) + ['Reels, each with its cover image right after its data:']
         for p in posts[i:i + JUDGE_BATCH]:
-            row = {'code': p['code'], 'account': p['owner'], 'followers': p.get('followers'), 'views': p.get('views'),
+            row = {'code': p['code'], 'account': p['owner'], 'followers': p.get('followers'), 'views': p.get('views'), 'makers_normal_views': baseline(p['owner'], p['code'])[0],
                    'seconds': round(p['dur']) if p.get('dur') else None, 'hashtag': (p.get('tags') or [''])[0], 'caption': (p.get('caption') or '')[:400]}
             parts.append(json.dumps(row, ensure_ascii=False))
             if p.get('thumb') and os.path.exists(p['thumb']): parts.append(('image', p['thumb']))
@@ -392,11 +461,10 @@ def explain_hot():
         except Exception: traceback.print_exc()
 
 def discover(only=None):
-    """Find reels from small accounts (<= MAX_FOLLOWERS) with views >= MIN_RATIO x followers, in Raoul's niche:
-    1. newest reels per hashtag, 2. follower counts of their makers, 3. the latest reels of the small makers themselves
-    (hashtag results are thin: many lack a view count or are old), 4. Claude drops what doesn't fit his niche.
-    Makers are first triaged on their captions against his taste (followed accounts + his own words), deep-fetched reels
-    must beat the maker's own median too, and at most a few reels per maker are kept, so one account can't flood the feed."""
+    """Find outliers in Raoul's niche: reels with at least OUTLIER_X times the views their maker normally gets, whatever the account size.
+    1. newest reels per hashtag, 2. makers triaged on their captions against his taste, 3. their follower counts, 4. the latest reels of the
+    promising makers, to know their normal (also a source of reels: hashtag results are thin), 5. Claude drops what doesn't fit his niche.
+    At most a few reels per maker are kept, so one account can't flood the feed."""
     if not config.APIFY_TOKEN: raise InspoError('APIFY_TOKEN is missing from Railway Variables')
     got = _dlock.acquire(timeout=900) if only else _dlock.acquire(blocking=False)
     if not got: return False
@@ -436,31 +504,24 @@ def discover(only=None):
         prof = _profiles(relevant)
         small = [o for o in relevant if (prof.get(o) or {}).get('followers') and not prof[o].get('private') and prof[o]['followers'] <= MAX_FOLLOWERS]
         small.sort(key=lambda o: -tri.get(o, 0))   # best-fitting makers get the deep look first
-        deep = [o for o in small if (db.get('profiles', o) or {}).get('deep_at', 0) < now - DEEP_TTL][:DEEP_ACCOUNTS]
-        own = {}   # maker -> views of their own latest reels, to tell a real outlier from their normal
+        deep = _to_measure(cand, prof, tri, set(relevant), small, now)
         if deep:
-            _set_dstate(step=f'Reviewing reels from {len(deep)} small accounts')
-            deep_items = _apify([f'https://www.instagram.com/{o}/' for o in deep], 'posts', DEEP_PER_ACCOUNT)
+            _set_dstate(step=f'Measuring what is normal for {len(deep)} accounts')
+            deep_items = _measure(deep, now)
             try:
                 from . import sounds; sounds.tally(deep_items, deep)
             except Exception: traceback.print_exc()
             for it in deep_items:
-                if it.get('error'): continue
-                o = _input_user(it)
-                if o in owner_tag and (it.get('ownerUsername') or '').lower() == o:
-                    v = it.get('videoPlayCount') or it.get('igPlayCount')
-                    if v and not it.get('isPinned'): own.setdefault(o, []).append(v)
-                    consider(it, owner_tag[o])
-            for o in deep: db.update('profiles', o, deep_at=now, med=statistics.median(own[o]) if len(own.get(o) or []) >= 4 else None)
-        by_owner = {}
+                o = it['ownerUsername'].lower()
+                if o in owner_tag: consider(it, owner_tag[o])
+        by_owner = {}; checked = 0
         for tag, it, views in cand.values():
             o = it['ownerUsername'].lower(); pr = prof.get(o) or db.get('profiles', o) or {}; f = pr.get('followers')
             if o not in relevant or not f or pr.get('private'): continue
-            med = (db.get('profiles', o) or {}).get('med')
-            breakout = views >= MIN_RATIO*f and (not med or views >= OWN_X*med)
-            broad = views >= 10000 and (views >= 50000 or (med and views >= OWN_X*med) or views >= f)
-            if not (breakout or broad): continue   # this account always does these numbers: not an outlier
-            by_owner.setdefault(o, []).append((views / f, tag, it, f))
+            med = baseline(o, it['shortCode'])[0]
+            if not is_outlier(views, f, med): continue   # this account always does these numbers
+            if med: checked += 1
+            by_owner.setdefault(o, []).append((views / (med or f), tag, it, f))
         hits = []
         for o, xs in by_owner.items():
             for _, tag, it, f in sorted(xs, key=lambda x: -x[0])[:STORE_PER_OWNER]:
@@ -480,7 +541,7 @@ def discover(only=None):
             if p.get('tags') and not p.get('account') and now - p.get('ts', 0) > DISCOVER_DAYS * 86400: _drop(p)
         fits = sum(1 for p in hits if ((db.get('inspo', p['code']) or {}).get('fit') or 0) >= MIN_FIT)
         _set_dstate(status='idle', at=now if not only else dstate().get('at') or now, error=None, step=None,
-                    funnel={'reels': n_items, 'owners': len(owner_tag), 'relevant': len(relevant), 'scored': len(cand), 'small': len(small), 'accounts': len(by_owner), 'deep': len(deep), 'hits': len(hits), 'fit': fits},
+                    funnel={'reels': n_items, 'owners': len(owner_tag), 'relevant': len(relevant), 'scored': len(cand), 'small': len(small), 'accounts': len(by_owner), 'deep': len(deep), 'measured': checked, 'hits': len(hits), 'fit': fits},
                     last_hits=len(hits), last_seen=len(cand))
         from . import sounds; sounds.prefetch()
         return True
@@ -532,21 +593,27 @@ def feed():
     for p in posts:
         m = _metric(p)
         if m is not None and not p.get('pinned') and p.get('account') in accs: base.setdefault((p['account'], p['kind'] == 'reel'), []).append(m)
-    out = []
+    out = []; prof = {}
     for p in posts:
         a = accs.get(p.get('account')) or {'followers': p.get('followers')}; m = _metric(p); grp = base.get((p.get('account'), p['kind'] == 'reel')) or []
-        med = statistics.median(grp) if len(grp) >= 3 else None
+        med, n_med = (statistics.median(grp), len(grp)) if len(grp) >= 3 else (None, 0)
+        if p.get('account') not in accs and p['kind'] == 'reel' and p.get('views'):   # a discovery: against its maker's own latest reels
+            o = (p.get('owner') or '').lower()
+            if o not in prof: prof[o] = db.get('profiles', o) or {}
+            med, n_med = baseline(o, p['code'], prof[o])
+            if med and p['views'] < OUTLIER_X * med: continue   # normal for this maker after all
         x = round(m / med, 1) if m is not None and med else None
         age_d = max(0.0, (now - p['ts']) / 86400)
         er = round(((p.get('likes') or 0) + (p.get('comments') or 0)) / a['followers'] * 100, 2) if a.get('followers') else None
         vf = round(p['views'] / a['followers'], 1) if p.get('views') and a.get('followers') else None   # views per follower
         # formats wear out once copycats pile in, so a fresh outlier beats a bigger old one: the score halves after FRESH_DAYS
-        lift = x if p.get('account') in accs else vf
+        lift = x if x is not None else min(vf or 1, MIN_RATIO)   # not measured yet: never above a proven outlier
         score = (lift or 1) / (1 + age_d / FRESH_DAYS) * (0.5 if p.get('pinned') else 1)
         out.append({k: p.get(k) for k in ('code', 'url', 'account', 'owner', 'kind', 'caption', 'ts', 'views', 'likes', 'comments', 'dur', 'pinned', 'music')}
                    | {'thumb': '/media/' + os.path.relpath(p['thumb'], config.DATA) if p.get('thumb') and os.path.exists(p['thumb']) else None,
                       'x': x, 'er': er, 'per_day': _per_day(p, now), 'age_h': round((now - p['ts']) / 3600, 1), 'score': round(score, 3),
                       'hot': bool(x and x >= 2 and age_d <= 14), 'followers': a.get('followers'), 'vf': vf, 'tags': p.get('tags') or [],
+                      'outlier': bool(x and x >= OUTLIER_X), 'normal': round(med) if med else None, 'normal_n': n_med,
                       'small': bool(vf and vf >= MIN_RATIO and a.get('followers') and a['followers'] <= MAX_FOLLOWERS),
                       'followed': p.get('account') in accs, 'fit': p.get('fit'), 'why': p.get('why'), 'works': p.get('works'), 'format':p.get('format'),
                       'stale': age_d > STALE_DAYS})

@@ -1,7 +1,7 @@
 /* Teleprompter: he records himself here while his script runs just under the camera, and the take goes straight into the talking-head edit.
-   Three steps on one dark screen: script (his own words, or written by Cue), camera, and looking at the take.
+   Three steps on one dark screen: script (his own words, or written by Cue, on the structure of a reel he picks), camera, and looking at the take.
    Opened from Home > Style > Talking head. The recording stays on the phone until it is uploaded, so a lost connection loses nothing. */
-const TP = {step: '', stream: null, video: null, rec: null, take: null, ready: null, raw: true, run: 0, y: 0, busy: false};
+const TP = {step: '', stream: null, video: null, rec: null, take: null, ready: null, raw: true, run: 0, y: 0, busy: false, hooks: [], ex: null, mic: {}};
 const TP_MAX = 300, TP_WPM = [90, 230], TP_SIZES = [24, 29, 35];
 const tpStore = (k, v) => { try { if (v === undefined) return localStorage['tp' + k]; localStorage['tp' + k] = v; } catch (e) {} };
 const tpWpm = () => Math.min(TP_WPM[1], Math.max(TP_WPM[0], Number(tpStore('Wpm')) || 150));
@@ -12,17 +12,18 @@ const tpWait = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() 
 async function tpOpen() {
   const idea = $('#poshText').value.trim(), t = $('#tpScript');
   const fresh = idea && idea !== tpStore('Idea');   // something new typed on Home wins from the script that was left here
-  t.value = fresh ? idea : tpStore('Script') || idea; TP.idea = idea || tpStore('Idea') || ''; TP.asked = ''; TP.undo = null;
+  t.value = fresh ? idea : tpStore('Script') || idea; TP.idea = idea || tpStore('Idea') || ''; TP.asked = ''; TP.undo = null; TP.hooks = [];
   if (fresh) { tpStore('Idea', idea); tpStore('Script', idea); }
   $('#tp').classList.remove('hidden'); document.body.classList.add('editing', 'tp-on');
-  tpStep('script'); tpScript();
+  tpStep('script'); tpScript(); tpExample();
   if (!TP.take) TP.take = await capture.store('take').catch(() => null) || null;
   if (TP.take && TP.step === 'script') tpStep('review');
 }
 function tpClose() {
   if (TP.busy) return;
+  if (TP.mic.recording) return $(TP.asked === '' ? '#tpMic' : '#tpMic2').click();   // first keep what he said
   if (TP.rec) { if (!confirm('Stop and throw away this recording?')) return; tpStop(true); }
-  tpCamOff(); tpStep(''); $('#tp').classList.add('hidden'); document.body.classList.remove('editing', 'tp-on');
+  clearTimeout(TP.exT); tpCamOff(); tpStep(''); $('#tp').classList.add('hidden'); document.body.classList.remove('editing', 'tp-on');
 }
 function tpStep(step) {
   TP.step = step; $('#tp').dataset.step = step;
@@ -35,26 +36,93 @@ function tpStep(step) {
 
 /* ---------- step 1: the script ---------- */
 function tpScript() {
-  const n = tpWords(), sec = Math.round(n / tpWpm() * 60);
-  $('#tpLen').textContent = n ? `${n} words · about ${mmss(sec)}` : 'No script yet. You can also record without one.';
-  $('#tpWrite').textContent = TP.busy ? 'Cue is writing…' : TP.asked !== '' ? 'Rewrite' : 'Let Cue write it';
-  $('#tpWrite').disabled = TP.busy || !n; $('#tpToCam').disabled = TP.busy; $('#tpScript').readOnly = TP.busy;
+  const n = tpWords(), sec = Math.round(n / tpWpm() * 60), talk = TP.mic.recording || TP.mic.busy, wait = TP.ex?.status === 'working';
+  if (!talk) $('#tpLen').textContent = n ? `${n} words · about ${mmss(sec)}` : 'No script yet. You can also record without one.';
+  $('#tpWrite').textContent = TP.busy ? 'Cue is writing…' : wait ? 'Listening…' : TP.asked !== '' ? 'Rewrite' : 'Let Cue write it';
+  $('#tpWrite').disabled = TP.busy || !n || talk || wait; $('#tpToCam').disabled = TP.busy || talk; $('#tpScript').readOnly = TP.busy;
   $('#tpUndo').classList.toggle('hidden', !TP.undo || TP.busy);
-  $('#tpChangeW').classList.toggle('hidden', TP.asked === '');
+  $('#tpChangeW').classList.toggle('hidden', TP.asked === ''); $('#tpMic').classList.toggle('hidden', TP.asked !== ''); $('.tp-beats')?.classList.toggle('hidden', TP.asked !== '');   // the script needs the room
+  tpHooks();
 }
 /* the first time his text is the idea; after that it is the script, and he only says what should change */
 async function tpWrite() {
   const t = $('#tpScript'), before = t.value, again = TP.asked !== '', change = $('#tpChange').value.trim();
-  if (again && !change) return $('#tpChange').focus();
+  const swapped = again && !change && TP.ex?.status === 'ready' && TP.ex.code !== TP.wrote;   // he picked another example: that is the change
+  if (again && !change && !swapped) return $('#tpChange').focus();
   TP.busy = true; $('#tpErr').textContent = ''; tpScript();
   try {
     if (!again) { TP.idea = before.trim(); tpStore('Idea', TP.idea); }
-    const r = await post('/api/partner/script', again ? {text: TP.idea, script: before, change} : {text: TP.idea});
+    const r = await post('/api/partner/script', {text: TP.idea, ...(again && !swapped ? {script: before, change} : {}), ...(TP.ex?.status === 'ready' ? {example: TP.ex.code} : {})});
+    const hooks = TP.hooks, wrote = TP.wrote; TP.wrote = TP.ex?.code; TP.hooks = r.hooks || [];
     t.value = r.script; tpStore('Script', r.script); TP.asked = r.question || ' ';
     $('#tpAsk').textContent = r.question || 'Something to change? Tell Cue.'; $('#tpChange').value = ''; t.scrollTop = 0;
-    TP.undo = () => { t.value = before; tpStore('Script', before); if (!again) TP.asked = ''; TP.undo = null; tpScript(); };
+    TP.undo = () => { t.value = before; TP.hooks = hooks; TP.wrote = wrote; tpStore('Script', before); if (!again) TP.asked = ''; TP.undo = null; tpScript(); };
   } catch (e) { if (e.message !== 'login') $('#tpErr').textContent = e.message; }
   finally { TP.busy = false; tpScript(); }
+}
+
+/* three first sentences: a tap puts another one on top of the same script */
+const tpHook = () => TP.hooks.find(h => $('#tpScript').value.startsWith(h));   // gone once he rewrites the first sentence himself
+function tpHooks() {
+  const now = tpHook(), show = TP.hooks.length > 1 && now !== undefined && !TP.busy;
+  $('#tpHooks').classList.toggle('hidden', !show); if (!show) return;
+  $('#tpHooks').innerHTML = '<p class="hint">First sentence</p>' + TP.hooks.map((h, i) => `<button type="button" role="radio" aria-checked="${h === now}" data-i="${i}">${esc(h)}</button>`).join('');
+  $$('#tpHooks button').forEach(b => b.onclick = () => {
+    const t = $('#tpScript'), old = tpHook(), h = TP.hooks[b.dataset.i]; if (old === undefined || old === h) return;
+    t.value = h + t.value.slice(old.length); t.scrollTop = 0; tpStore('Script', t.value); TP.undo = null; haptic('light'); tpScript();
+  });
+}
+
+/* ---------- step 1b: a reel whose structure the script follows ---------- */
+const TP_TALKS = ['talking_head', 'tutorial', 'storytelling', 'voiceover_broll'];
+function tpSetEx(ex) { TP.ex = ex; tpStore('Ex', ex ? JSON.stringify({code: ex.code, url: ex.url}) : ''); tpExample(); }
+function tpExample() {   // draws the row; a reel left here before is looked up again
+  const el = $('#tpEx'); let x = TP.ex;
+  if (!x) { try { const s = JSON.parse(tpStore('Ex') || 'null'); if (s?.code) { x = TP.ex = {...s, status: 'working', step: 'One moment'}; } } catch (e) {} }
+  clearTimeout(TP.exT);
+  if (!x) {
+    el.innerHTML = '<button id="tpExAdd" class="tp-ex" type="button"><span><b>Follow a reel that works</b><small>Its structure, your story</small></span><i aria-hidden="true">＋</i></button>';
+    $('#tpExAdd').onclick = tpPick;
+  } else {
+    const ok = x.status === 'ready', bad = x.status === 'error' || x.status === 'none';
+    el.innerHTML = `<div class="tp-ex${bad ? ' bad' : ''}"><span><b>${x.owner ? '@' + esc(x.owner) + (x.plays ? ' · ' + nf(x.plays) + ' views' : '') : 'Your example reel'}</b>
+      <small role="status">${ok ? 'Its structure, your story' : bad ? esc(x.error || 'Could not open this reel.') : esc(x.step || 'Listening to the reel') + '…'}</small></span>
+      ${bad ? '<button id="tpExRetry" type="button">Try again</button>' : ''}<button id="tpExDel" type="button" aria-label="Remove the example"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      ${ok ? `<details class="tp-beats"><summary>How it is built up</summary><ol>${[x.opening, ...(x.beats || []), x.ending].filter(Boolean).map(b => `<li>${esc(b)}</li>`).join('')}</ol></details>` : ''}`;
+    $('#tpExDel').onclick = () => tpSetEx(null);
+    if (bad) $('#tpExRetry').onclick = () => tpFollow(x.url);
+    if (!ok && !bad && x.code) TP.exT = setTimeout(() => tpExPoll(x.code), x.owner || x.step !== 'One moment' ? 2500 : 0);
+  }
+  tpScript();
+}
+async function tpExPoll(code) {
+  let r; try { r = await api('/api/partner/example/' + encodeURIComponent(code)); } catch (e) { r = null; }
+  if (TP.ex?.code !== code || $('#tp').classList.contains('hidden')) return;
+  if (r) TP.ex = {...TP.ex, ...r, url: r.url || TP.ex.url}; else TP.ex.step = 'No connection, trying again';
+  tpExample();
+}
+async function tpFollow(url) {
+  tpSetEx({url, status: 'working', step: 'Opening the reel'});
+  try { const r = await post('/api/partner/example', {url}); if (TP.ex?.url === url) tpSetEx({...r, url: r.url || url}); }
+  catch (e) { if (e.message !== 'login' && TP.ex?.url === url) { TP.ex = {url, status: 'error', error: e.message}; tpExample(); } }
+}
+async function tpPick() {
+  const el = $('#tpEx');
+  el.innerHTML = `<form class="tp-pick"><div><input id="tpUrl" inputmode="url" autocomplete="off" autocapitalize="none" maxlength="600" placeholder="Paste an Instagram reel link" aria-label="Instagram reel link"><button class="btn primary" type="submit">Use</button></div>
+    <div id="tpFeed" class="tp-feed"></div><button id="tpPickX" type="button">Cancel</button></form>`;
+  $('#tpPickX').onclick = tpExample;
+  el.firstElementChild.onsubmit = e => { e.preventDefault(); const v = $('#tpUrl').value.trim(); if (v) tpFollow(v); };
+  let posts = []; try { posts = (await api('/api/inspo')).posts || []; } catch (e) {}
+  const row = $('#tpFeed'); if (!row) return;
+  posts = posts.filter(p => p.kind === 'reel' && TP_TALKS.includes(p.format)).sort((a, b) => TP_TALKS.indexOf(a.format) - TP_TALKS.indexOf(b.format) || b.score - a.score).slice(0, 12);
+  row.innerHTML = posts.map((p, i) => `<button type="button" data-i="${i}" ${p.thumb ? `style="background-image:url('${p.thumb}')"` : ''} aria-label="Reel by @${esc(p.owner)}"><span>@${esc(p.owner)}${p.views ? '<br>' + nf(p.views) + ' views' : ''}</span></button>`).join('');
+  row.querySelectorAll('button').forEach(b => b.onclick = () => tpFollow(posts[b.dataset.i].url));
+}
+/* from Discover: Home ready for a talking head, the teleprompter open, this reel as the example */
+function tpFrom(url) {
+  if (POSH.busy) return toast('Cue is still answering.');
+  poshReset(); POSH.pick = {fx: 'talkinghead', fmt: 'reel'}; tab('posh'); poshPicks(); poshSetup();
+  tpOpen(); tpFollow(url);
 }
 
 /* ---------- step 2: the camera ---------- */
@@ -196,7 +264,7 @@ async function tpUse() {
   try {
     const d = new Date(), stamp = d.toISOString().slice(0, 19).replace(/\D/g, ''), name = `postmade-take-${stamp}.${/webm/.test(run.type) ? 'webm' : 'mp4'}`;
     const id = await uploadFile(new File([run], name, {type: run.type}), 'Talking to the camera', pct => { b.textContent = `Uploading ${pct}%`; });
-    TP.take = null; capture.store('take', null).catch(() => {}); tpStore('Script', ''); tpStore('Idea', '');
+    TP.take = null; capture.store('take', null).catch(() => {}); tpStore('Script', ''); tpStore('Idea', ''); tpStore('Ex', ''); TP.ex = null;
     MK_VID = {clip_id: id, ...(script ? {script} : {})};
     $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Your recording · tap to change';
     const t = $('#poshText'); if (t.value.trim() === TP.idea) { t.value = ''; grow(t); localStorage.removeItem('poshDraft'); }   // it became the script; it is not a note for the edit
@@ -214,6 +282,9 @@ function tpAgain() {
 $('#mkPrompt').onclick = tpOpen; $('#tpX').onclick = tpClose;
 $('#tpUndo').onclick = () => TP.undo?.();
 $('#tpScript').oninput = () => { TP.undo = null; tpStore('Script', $('#tpScript').value); tpScript(); };
+/* before there is a script he tells his idea; after that he answers Cue or says what should change */
+capture.bind($('#tpMic'), $('#tpScript'), $('#tpLen'), {key: 'tpIdea', persistText: false, onState: s => { TP.mic = s; tpScript(); }});
+capture.bind($('#tpMic2'), $('#tpChange'), $('#tpSayHint'), {key: 'tpChange', persistText: false, onState: s => { TP.mic = s; if (!s.recording && !s.busy) $('#tpSayHint').textContent = ''; tpScript(); }});
 $('#tpWrite').onclick = tpWrite; $('#tpToCam').onclick = tpCamera; $('#tpRec').onclick = tpRecord;
 $('#tpChange').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); tpWrite(); } };
 $('#tpBack').onclick = () => { tpCamOff(); tpStep('script'); tpScript(); };

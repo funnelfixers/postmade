@@ -1,6 +1,6 @@
 """Resolve user-owned chat turns to visual Instagram reference evidence, not a render job."""
 import re
-from . import ai, instagram, posh_remake, refs, visual_posts, reference_copy
+from . import ai, example, instagram, posh_remake, refs, visual_posts, reference_copy
 
 # A follow-up may refer to a link in the preceding user turns, never an assistant-supplied URL.
 _ACTION = re.compile(r'\b(?:bekijk\w*|kijk\w*|analy[sz]\w*|check\w*|herschrijf\w*|rewrite\w*|watch\w*|review\w*|'
@@ -37,7 +37,7 @@ def target(messages):
 
 
 def analyze(url, require_text=False):
-    """Visual-only reference: measured cuts, sampled frames, observed text and caption. No soundtrack."""
+    """Reference: measured cuts, sampled frames, observed text, caption and what is said in it. Never the sound itself."""
     canonical, code, selected = instagram.reference_target(url)
     if '/p/' in canonical:
         post = visual_posts.analyze(canonical, code, selected, require_text=True) if require_text else visual_posts.analyze(canonical, code, selected)
@@ -67,13 +67,15 @@ def analyze(url, require_text=False):
                        'position': b.get('position'), 'size': b.get('size')})
     shots = [{'t0': s.get('t0'), 't1': s.get('t1'), 'what': str(s.get('what') or '')[:250]}
              for s in (a.get('shots') or [])[:24] if isinstance(s, dict)]
+    # a request to copy the on-screen text needs no speech; a quote the AI will not repeat may well be spoken too
+    said = {} if require_text or withheld or a.get('text_local') else example.for_cue(ref.get('url') or url)
     return {'url': ref.get('url') or url, 'kind': 'reel', 'owner': str(ref.get('owner') or '')[:100],
             'caption': str(ref.get('caption') or '')[:1800], 'summary': str(a.get('summary') or '')[:1600],
             'hook': str(a.get('hook') or '')[:500], 'duration': a.get('duration'),
             'cuts': (a.get('cuts') or [])[:100], 'pace': str(a.get('pace') or '')[:60],
             'text_blocks': blocks, 'text_complete': text_complete,
             **({'text_local': True} if a.get('text_local') else {}),
-            **({'text_note': 'The on-screen words could not be read. Say so plainly if he wants the text; never make up a replacement.'} if withheld else {}), 'shots': shots, 'audio_analyzed': False}
+            **({'text_note': 'The on-screen words could not be read. Say so plainly if he wants the text; never make up a replacement.'} if withheld else {}), 'shots': shots, **said, 'audio_analyzed': bool(said)}
 
 
 def failure(error):

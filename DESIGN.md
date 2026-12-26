@@ -68,7 +68,7 @@ No outlines. `lift` for cards and chips, `float` for the composer and the naviga
 
 ## Components
 - **Composer**: on Home text on top, then the choices (Format, Style, Footage, Sound, number of posts), then microphone and a black Create. A choice shows its value on the chip; nothing chosen means Cue decides. A style that needs something from him (his video, his voice, a photo) asks for it right there, above the choices; there is no separate options screen. In a conversation only text and microphone or send.
-- **Teleprompter** (Style > Talking head): full screen and dark like the editors. The words sit at the top, right under the camera, white on a dark fade; the line to read is the second one. While recording only the pace, the text size and stop are on screen.
+- **Teleprompter** (Style > Talking head): full screen and dark like the editors. The script step has one quiet row for a reel to follow, a microphone, and after writing three first sentences to pick from. The words sit at the top, right under the camera, white on a dark fade; the line to read is the second one. While recording only the pace, the text size and stop are on screen.
 - **Ready screen**: the result, Share (the one black button) and Edit, the sound Cue picked with Change, the caption, one line to ask Cue for a change. Everything else goes under More, which starts closed.
 - **Selected chip**: black fill. **Segmented control**: grey track, white thumb.
 - **Settings**: short grouped rows that open their own screen.
