@@ -3,7 +3,7 @@ import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice
+from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -353,7 +353,19 @@ def download_original(lid: str, req: Request):
     if rec['backend'] == 'bucket': return _bucket_file(rec, req, name)
     return FileResponse(_safe(rec['path']), filename=name)
 
+_strip_locks = {}
 STRIP_FPS, STRIP_W, STRIP_H = 2, 36, 64   # editor filmstrip: one 36x64 frame per half second of source
+
+def _make_strip(c, src, out):
+    n = max(1, min(1200, int(-(-float(c.get('dur') or 1) * STRIP_FPS // 1))))
+    tmp = out + f'.{os.getpid()}.tmp.jpg'
+    with render.PREVIEWS:
+        r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vf', f'fps={STRIP_FPS},scale={STRIP_W}:{STRIP_H}:force_original_aspect_ratio=increase,crop={STRIP_W}:{STRIP_H},tile={n}x1',
+                            '-frames:v', '1', '-q:v', '5', tmp], capture_output=True, text=True)
+    if not os.path.exists(tmp):
+        print(f'filmstrip {c["id"]}: code {r.returncode} {(r.stderr or "")[-200:]}', flush=True)
+        raise HTTPException(500, 'Filmstrip generation failed')
+    os.replace(tmp, out)
 
 @app.get('/api/library/{lid}/strip.jpg')
 def lib_strip(lid: str):
@@ -363,13 +375,8 @@ def lib_strip(lid: str):
     src = render.graded(c['file']) or c['file']
     maintenance.touch(src)
     out = os.path.join(config.LIB, f'{lid}.{"g" if src != c["file"] else ""}strip.jpg')
-    if not os.path.exists(out):
-        n = max(1, min(1200, int(-(-float(c.get('dur') or 1) * STRIP_FPS // 1))))
-        tmp = out + f'.{os.getpid()}.tmp.jpg'
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vf', f'fps={STRIP_FPS},scale={STRIP_W}:{STRIP_H}:force_original_aspect_ratio=increase,crop={STRIP_W}:{STRIP_H},tile={n}x1',
-                        '-frames:v', '1', '-q:v', '5', tmp], capture_output=True)
-        if not os.path.exists(tmp): raise HTTPException(500, 'Filmstrip generation failed')
-        os.replace(tmp, out)
+    with _strip_locks.setdefault(out, threading.Lock()):   # the editor asks for the same strip more than once: made once, the others wait
+        if not os.path.exists(out): _make_strip(c, src, out)
     return storage.pinned_file(out, headers={'Cache-Control': 'max-age=86400'})
 
 @app.get('/api/library/{lid}/edit.mp4')
@@ -378,7 +385,9 @@ def lib_edit(lid: str, warm: int = 0):
     c = db.get('library', lid)
     if not c or not c.get('file') or not os.path.exists(c['file']): raise HTTPException(404)
     try: out = render.edit_copy(c['file'])
-    except Exception as e: raise HTTPException(500, str(e)[:200])
+    except Exception as e:
+        print(f'editor copy {lid}: {str(e)[-200:]}', flush=True)
+        raise HTTPException(500, str(e)[:200])
     maintenance.touch(out)
     if warm: return Response(status_code=204)
     try: return storage.pinned_file(out, media_type='video/mp4', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
@@ -698,6 +707,7 @@ async def new_items(req: Request):
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Choose one reference, or Recreate for one post per link.')
     snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or cinematic or own) and fmt != 'carousel' else None
+    auto = b.get('sound_auto') is True and not snd and mode == 'make' and not urls and not own and not speech and not vo and fmt != 'carousel' and (fx in (None, 'silhouette') or cinematic)
     try: creative = reel_style.normalize(b.get('reel_style')) if mode == 'make' and fmt != 'carousel' and not speech else None
     except ValueError as e: raise HTTPException(400, str(e))
     pillar = strategy.normalize(jobs.brand(), b.get('pillar'))
@@ -715,6 +725,7 @@ async def new_items(req: Request):
                                           **({'narration_voice': b.get('narration_voice','cedar')} if vo else {}),
                                           **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
                                           **({'reel_style': creative} if creative else {}),
+                                          **({'sound_auto': True} if auto else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
@@ -1353,8 +1364,18 @@ def unschedule(iid: str):
 
 @app.post('/api/items/{iid}/posted')
 def mark_posted(iid: str):
-    it = db.get('items', iid); pub = it.get('publish') or {}; pub.update(status='posted', at_done=time.time())
-    db.update('items', iid, publish=pub); return {'ok': True}
+    it = db.get('items', iid)
+    if not it: raise HTTPException(404)
+    pub = it.get('publish') or {}
+    if pub.get('status') != 'posted': db.update('items', iid, publish={**pub, 'status': 'posted', 'at_done': time.time(), 'was': pub or None})
+    return {'ok': True}
+
+@app.post('/api/items/{iid}/unposted')
+def unmark_posted(iid: str):
+    """Undo: he shared it somewhere else, or did not post after all. What was planned comes back."""
+    it = db.get('items', iid)
+    if not it: raise HTTPException(404)
+    db.update('items', iid, publish=(it.get('publish') or {}).get('was')); return {'ok': True}
 
 # ---------- Ask Cue: proposals and explicit Instagram remake commands ----------
 NO_STORE = {'Cache-Control': 'no-store'}
@@ -1381,7 +1402,8 @@ def _posh_view(t):
             iid = c.get('item_id')
             if iid and iid not in items:
                 it = db.get('items', iid)
-                items[iid] = None if not it else {'id': iid, 'status': it.get('status'), 'title': it.get('title'), 'kind': it.get('kind'),
+                items[iid] = None if not it else {'id': iid, 'status': it.get('status'), 'title': it.get('title'), 'kind': it.get('kind'), 'sound': it.get('sound'),
+                                                  'sound_auto': bool((it.get('request') or {}).get('sound_auto')),
                                                   'hint': posh_remake.status_hint(it) if (it.get('request') or {}).get('mode') == 'remake' else None,
                                                   'source_audio': posh_remake.audio_state(it),
                                                   'thumb': f"/api/items/{iid}/thumb.jpg?v={it.get('version', 0)}&s=480" if (it.get('outputs') or {}).get('video') else
@@ -1422,24 +1444,44 @@ def _posh_answer(tid):
     try: return posh_ai.reply(jobs.brand(), tid)
     finally: studio.local.item = None
 
-def _posh_reference_worker(tid, turn_id, url):
+def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
+    """remake: what Cue answers when he asked to remake this post; a reel then goes straight to the maker."""
     # A slow Instagram fetch/vision call must not hold an HTTP connection open.
+    def start(link):
+        card, item = posh_remake.draft(tid, link, wish)
+        return {'text': remake or posh_remake.STARTED, 'cards': [card], 'item': item}
     with _posh_reference_slots:
         studio.local.item = 'posh:' + tid
         try:
-            print(f'Cue reference analysis started ({turn_id})', flush=True)
-            pending = posh.pending_turn(tid) or {}
-            wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
-            evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
-            print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
-            r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
+            link = instagram.clean_url(url)[0] if remake else ''
+            if '/reel/' in link:
+                # No separate look first: making it analyses the reel anyway, and brings the original sound.
+                print(f'Cue remake started from link ({turn_id})', flush=True)
+                r = start(link)
+            else:
+                print(f'Cue reference analysis started ({turn_id})', flush=True)
+                pending = posh.pending_turn(tid) or {}
+                wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
+                evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
+                print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
+                copy = wants_copy and evidence.get('text_local')   # only the maker can place words the AI will not repeat
+                if (remake or copy) and evidence.get('kind') == 'reel': r = start(link or evidence.get('url') or url)   # a video behind a /p/ link
+                else: r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
         except Exception as e:
-            print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}', flush=True)
-            r = {'text': posh_reference.failure(e), 'cards': []}
+            print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}' +
+                  (f': {str(e)[:300]}' if isinstance(e, (ai.AIError, instagram.IGError)) else ''), flush=True)
+            r = None
+            if isinstance(e, instagram.IGError) and not posh_reference.reference_copy.requested((posh.pending_turn(tid) or {}).get('text', '')):
+                try:   # Discover may know this post: then its cover, caption and numbers are enough for an own version
+                    known = trends.find(instagram.clean_url(url)[1])
+                    if known: r = posh_ai.reply(jobs.brand(), tid, known=known)
+                except Exception as e2: print(f'Cue stored reference failed ({turn_id}): {type(e2).__name__}', flush=True)
+            r = r or {'text': posh_reference.failure(e), 'cards': []}
         finally:
             studio.local.item = None
         try:
-            posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'))
+            posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'), new_item=r.get('item'))
+            if r.get('item'): jobs.enqueue('create', r['item']['id'])
         except (ValueError, KeyError):
             # The thread was deleted or the turn no longer belongs to it.
             pass
@@ -1466,7 +1508,7 @@ async def posh_turn(tid: str, req: Request):
         t = _posh_thread(tid)
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
         if not done:
-            if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=user['text'][:60])
+            if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make it a|Create it now)', user['text'])[0][:60])
             r = posh_remake.answer(t['messages'])
             item = None
             if r is None or r.get('reference_url'):
@@ -1474,7 +1516,7 @@ async def posh_turn(tid: str, req: Request):
                 if target and target.get('url'):
                     _posh_reference_active[tid] = user['turn_id']
                     try:
-                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url']), daemon=True).start()
+                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url'], r and r.get('text'), (r or {}).get('request') or ''), daemon=True).start()
                     except Exception:
                         _posh_reference_active.pop(tid, None)
                         raise
@@ -1485,7 +1527,7 @@ async def posh_turn(tid: str, req: Request):
                     try: r = await asyncio.to_thread(_posh_answer, tid)
                     except ai.AIError as e: raise HTTPException(502, str(e))
             elif r.get('url'):
-                card, item = posh_remake.draft(tid, r['url'])
+                card, item = posh_remake.draft(tid, r['url'], r.get('request') or '')
                 r['cards'] = [card]
             posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_item=item)
             if item:
@@ -1569,8 +1611,8 @@ async def posh_attach_shot(tid: str, cid: str, req: Request):
 
 @app.post('/api/posh/threads/{tid}/cards/{cid}/create')
 async def posh_create(tid: str, cid: str, req: Request):
-    """He tapped Create draft: one normal post through the usual create job. Tapping twice makes it once.
-    {sound?}: a reel is cut on the trending sound he picked, exactly like Create."""
+    """He tapped Make it: one normal post through the usual create job. Tapping twice makes it once.
+    {effect?}: the style he chose at the start. {sound?}: his own pick, or null for no music. Without it Cue picks a fitting sound itself while making the reel."""
     _posh_on(); t = _posh_thread(tid)
     try: b = await req.json()
     except ValueError: b = {}
@@ -1592,16 +1634,21 @@ async def posh_create(tid: str, cid: str, req: Request):
         source_turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
         said = []
         for m in posh.content_messages(tid):
-            if m['role'] == 'user': said.append(m['text'])
+            if m['role'] == 'user': said.append(posh_ai.CREATE_NOW.sub('', m['text']))
             if m['turn_id'] == source_turn and m['role'] == 'assistant': break
         snd = sounds.chosen(b.get('sound')) if fmt == 'reel' else None
+        auto = fmt == 'reel' and 'sound' not in b and p.get('music') is not False
+        ride = (p.get('trend') or {}).get('sound')
+        fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
+        if not ((fmt == 'reel' and (cinematic or fx == 'silhouette')) or (fmt == 'carousel' and fx == 'textpost')): fx, cinematic = None, False   # a style only fits its own format
         iid = db.new_id()
         db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
-                              'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': None,
+                              'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
                                           'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                           **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
                                           **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
                                           **({'locked_text': p['locked_text']} if p.get('locked_text') else {}),
+                                          **({'sound_auto': True, **({'trend_sound': ride} if ride else {})} if auto else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
         jobs.enqueue('create', iid)
@@ -1662,7 +1709,7 @@ def _start():
             except OSError: pass
     import threading
     threading.Thread(target=storage.check_bucket, daemon=True).start()
-    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); inspo.schedule_explore(); daily.start()
+    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); inspo.schedule_explore(); results.schedule(); daily.start()
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
         from .engine import look
         for st in [look.style_key()] + [k for k in look.STYLES if k != look.style_key()]:   # every style, the saved one first

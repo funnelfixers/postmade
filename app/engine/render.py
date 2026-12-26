@@ -773,6 +773,8 @@ _edit_locks, _edit_lock = {}, threading.Lock()
 def edit_name(clip):
     return os.path.splitext(clip)[0] + '.edit.mp4'
 
+PREVIEWS = threading.BoundedSemaphore(3)   # opening the editor asks for every clip at once: a few ffmpegs at a time, the rest waits
+
 def edit_copy(clip, build=True):
     """Small copy of a library clip (graded when it can be) for the video editor preview.
     The masters are 1080x1920 at crf 15-17 with a keyframe every ~8 s: on an iPhone every cut downloaded
@@ -795,11 +797,12 @@ def edit_copy(clip, build=True):
             if os.path.getmtime(out) >= max(os.path.getmtime(x) for x in deps): maintenance.touch(out); return out
         except OSError: pass
         tmp = out + f'.{os.getpid()}.part.mp4'
-        r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src,
-                            '-vf', "scale='if(gt(iw,ih),960,540)':-2:flags=bicubic," + (lut + ',' if lut else '') + "format=yuv420p",
-                            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-maxrate', '4M', '-bufsize', '8M',
-                            '-profile:v', 'high', '-level', '4.0', '-g', '15', '-keyint_min', '15', '-sc_threshold', '0',
-                            *BT709, '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
+        with PREVIEWS:
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src,
+                                '-vf', "scale='if(gt(iw,ih),960,540)':-2:flags=bicubic," + (lut + ',' if lut else '') + "format=yuv420p",
+                                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-maxrate', '4M', '-bufsize', '8M',
+                                '-profile:v', 'high', '-level', '4.0', '-g', '15', '-keyint_min', '15', '-sc_threshold', '0',
+                                *BT709, '-an', '-movflags', '+faststart', tmp], capture_output=True, text=True)
         if r.returncode != 0 or not os.path.exists(tmp):
             try: os.remove(tmp)
             except OSError: pass
@@ -851,6 +854,18 @@ def base_key(plan, W=1080, H=1920):
         if rec: shot['master_sha'] = rec['sha256']
     return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect'), any(x.get('th') for x in plan['shots']) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
+SHOT_KEEP = 6 * 3600   # a rendered shot that no version of this reel used for this long is thrown away
+_PICKS = {}            # shot key -> the frames _moving_frames chose, so a reused shot is not measured again
+
+def shot_key(s, n, W, H, fps):
+    """Everything the picture of one rendered shot depends on; not its place in the reel. Swapping one clip, or repairing one
+    shot that stood still, then renders that shot only: a full second pass took 1.5 to 2.5 minutes (2026-12-25)."""
+    import hashlib
+    sh = {k: v for k, v in s.items() if k not in ('gamma', 't0', 't1')}
+    rec = storage.original_record(s['clip'])
+    return hashlib.sha1(json.dumps([sh, n, fps, W, H, BASE_V, rec and rec['sha256'], os.path.getmtime(s['clip']), os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V,
+        look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), bool(s.get('th')) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
+
 def _reserve(s, n):
     # Only ordinary moving footage can borrow frames beyond the end.
     # Preserve sync, zoom keyframes, speed ramps and intentional slow motion.
@@ -885,40 +900,61 @@ def _moving_frames(part, n):
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
     shots = plan['shots']; dur = float(plan['dur']); fps = plan.get('fps') or FPS
-    for s in shots:   # exposure guard for people in shot
-        if 'gamma' in s: continue
+    folder, name = os.path.split(os.path.abspath(out))
+    def kept(s):
+        """Where this shot is kept between renders of the same reel (only next to a cached base), and whether it is there."""
+        n = int(round(s['t1'] * fps)) - int(round(s['t0'] * fps))
+        if n <= 0 or not name.startswith('base-'): return None, False
+        p = os.path.join(folder, f'shot-{shot_key(s, n, W, H, fps)}.mp4'); ok = video_ok(p)
+        if ok: os.utime(p)
+        return p, ok
+    keeps = [kept(s) for s in shots]
+    for s, (_, ok) in zip(shots, keeps):   # exposure guard for people in shot
+        if ok or 'gamma' in s: continue
         fr = shot_frames(s, 1, W, H, probe=True)[0]
         g = safezone.lift_gamma(safezone.subject_luma(cv2.cvtColor(np.ascontiguousarray(fr), cv2.COLOR_RGB2BGR)))
         if g < 1: s['gamma'] = round(1 / g, 2)
     # Every shot is its own small ffmpeg run, the pieces are joined without re-encoding. One graph with every shot as an input
     # held ~130 MB per shot: a remake with 35 quick cuts needed ~4.7 GB and ffmpeg was killed without a word ("ffmpeg render:").
     jobs = []
-    for s in shots:
+    for s, keep in zip(shots, keeps):
         n = int(round(s['t1'] * fps)) - int(round(s['t0'] * fps))
-        if n > 0: jobs.append((len(jobs), s, n))
+        if n > 0: jobs.append((len(jobs), s, n, keep))
     if not jobs: raise RuntimeError('Geen shots om te renderen')
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as td, ExitStack() as stack:
-        masters = {clip: stack.enter_context(storage.original(clip)) for clip in {j[1]["clip"] for j in jobs}}
+        need = list({j[1]['clip'] for j in jobs if not j[3][1]}); masters = {}
+        if need:   # originals in the bucket are downloaded a few at a time instead of one after the other
+            with ThreadPoolExecutor(3) as ex:
+                masters = dict(zip(need, ex.map(lambda clip: stack.enter_context(storage.original(clip)), need)))
         workers = 1 if any(masters.values()) else 3  # high-resolution decoding costs considerably more memory
         def part(job):
-            i, shot, count = job
+            i, shot, count, (path, ok) = job
+            key = path and os.path.basename(path)
             reserve = _reserve(shot, count)
+            if ok:
+                if key not in _PICKS: _PICKS[key] = _moving_frames(path, count) if reserve else None
+                return path, _PICKS[key]
             if reserve:
                 # The safety margin must not move an editor's in-point earlier.
                 start = shot.get('start', 0)
                 usable = len(motion(shot['clip'])) - round(start * SRC_FPS)
                 while reserve and _src_need(shot, count+reserve) > usable:
                     reserve -= 1
-            path = _render_shot(shot, count + reserve, W, H, fps, os.path.join(td, f'{i:03d}.mp4'), masters[shot['clip']])
-            return path, _moving_frames(path, count) if reserve else None
+            done = _render_shot(shot, count + reserve, W, H, fps, os.path.join(td, f'{i:03d}.mp4'), masters[shot['clip']])
+            picks = _moving_frames(done, count) if reserve else None
+            if path:
+                os.replace(done, path); done = path
+                if len(_PICKS) > 500: _PICKS.clear()
+                _PICKS[key] = picks
+            return done, picks
         with ThreadPoolExecutor(workers) as ex:
             parts, picks = zip(*ex.map(part, jobs))
         tmp = out + '.part.mp4'
         _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp, picks)
     nf = sum(j[2] for j in jobs)
-    print(f'base: {len(jobs)} shots, {nf} frames at {fps} fps ({dur:.2f}s)', flush=True)
+    print(f'base: {len(jobs)} shots ({sum(j[3][1] for j in jobs)} reused), {nf} frames at {fps} fps ({dur:.2f}s)', flush=True)
     fx = plan.get('effect')
     if fx and fx.get('kind') == 'silhouette':
         # the plain cut is kept next to it (cut-<key>.mp4): the self-check measures cuts and frozen frames there,

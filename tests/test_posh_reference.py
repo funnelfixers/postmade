@@ -133,6 +133,15 @@ class Chat(unittest.TestCase):
             model.assert_not_called()
         self.queue.assert_not_called()
 
+    def test_again_looks_at_the_post_again(self):
+        with patch.object(refs, 'visual_reel', side_effect=[ai.AIError('Claude API 529: overloaded'), REF]) as fetch, \
+             patch.object(ai, 'claude_json', return_value={'reply': 'Nu wel', 'cards': []}):
+            self.send(REEL + ' analyseer deze reel', 'first')
+            self.assertIn('De link zelf is in orde', self.wait()['messages'][-1]['text'])
+            self.send('Bekijk opnieuw', 'again')
+            self.assertEqual(self.wait()['messages'][-1]['text'], 'Nu wel')
+            self.assertEqual(fetch.call_count, 2)
+
     def test_carousel_reference_and_original_draft_preserve_outline(self):
         reference = {'kind':'carousel','url':'https://www.instagram.com/p/TestCarousel/',
                      'slide_count':12,'analyzed_slides':12,'selected_slide':10,'complete':True,

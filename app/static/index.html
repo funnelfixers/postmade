@@ -12,16 +12,16 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
 <link rel="manifest" href="/static/manifest.json?v=4">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=45">
+<link rel="stylesheet" href="/static/app.css?v=47">
 <style>
 @font-face{font-family:PMReelSerif;src:url('/static/fonts/NotoSerifCondensed-Medium.woff2');font-display:swap}
 @font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
 #mkCreative{margin:12px 0} #mkCreative summary{cursor:pointer} .mk-style-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px} .mk-style-grid .field{margin:0;min-width:0} .mk-style-grid select{width:100%} .mk-style-check{display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0} .mk-style-check input{width:auto} .mk-style-preview{width:min(190px,100%);aspect-ratio:9/16;position:relative;overflow:hidden;border-radius:12px;background:#282c2c;margin:12px auto 4px;container-type:inline-size} #mkStyleStill{position:absolute;inset:0;background-size:cover;background-position:center;background-color:#292b2e} #mkStyleStill.push{transform:scale(1.06);transition:transform 2s ease-out} #mkStyleCaption{position:absolute;left:50%;top:50%;width:82%;transform:translate(-50%,-50%);text-align:center;color:#fff;text-shadow:0 1px 5px #000;line-height:1.28;font-family:PC,PMReelSerif,Georgia,serif;overflow-wrap:anywhere} #mkStyleCaption em{font-style:normal;color:#e8fe84} #mkStyleCaption[data-font=serif],#edFrame[data-reel-font=serif] .ed-blk,#edFrame[data-reel-font=serif] .ed-layer{font-family:PMReelSerif,Georgia,serif!important} #mkStyleCaption[data-font=sans],#edFrame[data-reel-font=sans] .ed-blk,#edFrame[data-reel-font=sans] .ed-layer{font-family:PMReelSans,Arial,sans-serif!important}
 </style>
-<link rel="stylesheet" href="/static/editor.css?v=26">
+<link rel="stylesheet" href="/static/editor.css?v=27">
 <link rel="stylesheet" href="/static/feel.css?v=3">
-<link rel="stylesheet" href="/static/posh.css?v=4">
-<link rel="stylesheet" href="/static/look.css?v=5">
+<link rel="stylesheet" href="/static/posh.css?v=6">
+<link rel="stylesheet" href="/static/look.css?v=7">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -34,7 +34,7 @@
 </div>
 
 <main id="app" class="hidden">
-  <div class="brand"><span class="mark" id="pimTop"><svg class="pim idle" viewBox="-4 -15 243 239" aria-hidden="true"><g class="pb" fill="currentColor"><path d="M163.5 1.1 Q180 -4 180 13.5 V52 L68 90.5 Q56 94.5 56 106 V145 L16 158 Q0 163.5 0 146 V74 Q0 57 16 51 Z"/><path class="pf" d="M71.5 207.9 Q55 213 55 195.5 V157 L167 118.5 Q179 114.5 179 103 V64 L219 51 Q235 45.5 235 63 V135 Q235 152 219 158 Z"/></g></svg></span><b><img class="brand-wordmark" src="/static/wordmark-frame-light.svg" alt="Postmade"></b><button class="keywarn hidden" id="keyWarn" type="button">Missing API keys</button><span class="date-pill" id="datePill"></span><button class="profile-btn" data-tab="brand" type="button" aria-label="Brand and settings" title="Brand and settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></button></div>
+  <div class="brand"><button id="navOpen" class="posh-ic nav-open" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg viewBox="0 0 24 24"><path d="M4 8h16M4 16h10"/></svg><i class="badge hidden" id="navBusy"></i></button><span class="mark" id="pimTop"><svg class="pim idle" viewBox="-4 -15 243 239" aria-hidden="true"><g class="pb" fill="currentColor"><path d="M163.5 1.1 Q180 -4 180 13.5 V52 L68 90.5 Q56 94.5 56 106 V145 L16 158 Q0 163.5 0 146 V74 Q0 57 16 51 Z"/><path class="pf" d="M71.5 207.9 Q55 213 55 195.5 V157 L167 118.5 Q179 114.5 179 103 V64 L219 51 Q235 45.5 235 63 V135 Q235 152 219 158 Z"/></g></svg></span><b><img class="brand-wordmark" src="/static/wordmark-frame-light.svg" alt="Postmade"></b><button class="keywarn hidden" id="keyWarn" type="button">Missing API keys</button><span class="date-pill" id="datePill"></span><button class="posh-ic nav-fast" data-tab="lib" type="button" aria-label="Media" title="Media"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 012 2v12"/><path d="M3 16l4-4 4 4 2-2 4 4"/></svg></button><button class="posh-ic nav-fast" data-tab="plan" type="button" aria-label="Planning" title="Planning"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></button><button id="poshNew" class="posh-ic nav-new hidden" type="button" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button class="profile-btn" data-tab="brand" type="button" aria-label="Brand and settings" title="Brand and settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg></button></div>
 
   <!-- MAAK -->
   <section id="tab-make" class="tab">
@@ -229,6 +229,7 @@
   <!-- PLANNING -->
   <section id="tab-plan" class="tab hidden">
     <header class="top"><h1>Planning</h1></header>
+    <div id="dailyToday" aria-live="polite"></div>
     <div id="strategyPlan" class="hidden"></div>
     <div id="planList"></div>
   </section>
@@ -333,33 +334,22 @@
 
   <!-- ASK POSH (only when switched on) -->
   <section id="tab-posh" class="tab hidden" aria-label="Ask Cue">
-    <header class="posh-top">
-      <button id="poshBack" type="button">‹ Home</button>
-      <h1>Ask Cue</h1>
-      <button id="poshManual" class="posh-ic" type="button" aria-label="Create manually" title="Create manually"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>
-      <button id="poshHist" class="posh-ic" type="button" aria-label="Conversations" title="Conversations"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
-      <button id="poshNew" class="posh-ic" type="button" aria-label="New conversation" title="New conversation"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
-    </header>
     <div id="poshLog" class="posh-log" aria-live="polite"></div>
     <div class="posh-dock">
       <p id="recHintPosh" class="hint posh-rechint hidden"></p>
       <div class="posh-composer">
-        <textarea id="poshText" class="auto" rows="1" aria-label="Message Cue" placeholder="Ask Cue anything…"></textarea>
-        <div class="pc-fmt" id="poshFmt" role="group" aria-label="Format"><button type="button" data-v="reel" aria-pressed="false">Reel</button><button type="button" data-v="carousel" aria-pressed="false">Slides</button><button type="button" data-v="" class="on" aria-pressed="true">Not sure</button></div>
+        <textarea id="poshText" class="auto" rows="1" aria-label="Message Cue" placeholder="Tell Cue what happened…"></textarea>
+        <div class="posh-picks" id="poshPicks" role="group" aria-label="Your choices"></div>
         <button id="poshMic" class="posh-mic" type="button" aria-label="Speak to Cue"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
+        <button id="poshCreateGo" class="posh-make" type="button" disabled>Create</button>
         <button id="poshSend" class="posh-send" type="button" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+        <div class="posh-menu hidden" id="poshMenu" role="menu"></div>
       </div>
-    </div>
-    <div id="poshAfter">
-      <div id="poshQuick" class="posh-quick"></div>
-      <p class="posh-cap">Every post takes the same six steps.</p>
-      <div id="poshSteps" class="posh-steps"></div>
-      <div id="dailyToday" aria-live="polite"></div>
-      <button class="posh-manual" id="poshManual2" type="button">Or create it yourself, with all options ›</button>
     </div>
   </section>
 
-  <nav class="nav">
+  <div id="navShade" class="nav-shade" aria-hidden="true"></div>
+  <nav class="nav" id="nav" aria-label="Menu">
     <button class="dk newchat" id="navNew" type="button"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
     <p class="dk g1">Create</p><p class="dk g2">Your stuff</p>
     <button data-tab="make" class="on" aria-current="page"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/></svg>Home</button>
@@ -368,6 +358,7 @@
     <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Planning</button>
     <button data-tab="lib"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 012 2v12"/><path d="M3 16l4-4 4 4 2-2 4 4"/></svg>Media</button>
     <button class="dk" data-tab="knowledge"><svg viewBox="0 0 24 24"><path d="M4 5h10a3 3 0 0 1 3 3v12H7a3 3 0 0 1-3-3zM7 16h10M20 5v15"/></svg>Knowledge</button>
+    <div class="nav-chats"><p>Recent chats<button id="poshHist" type="button">Manage</button></p><div id="navChats"></div></div>
     <button class="dk know" data-tab="brand"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg>Brand &amp; settings<em id="navKnows"></em></button>
   </nav>
 </main>
@@ -443,13 +434,13 @@
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
 <script src="/static/feel.js?v=1"></script>
-<script src="/static/swipeback.js?v=2"></script>
+<script src="/static/swipeback.js?v=3"></script>
 <script src="/static/capture.js?v=6"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=89"></script>
+<script src="/static/app.js?v=91"></script>
 <script src="/static/editor.js?v=38"></script>
-<script src="/static/posh.js?v=11"></script>
-<script src="/static/daily.js?v=3"></script>
+<script src="/static/posh.js?v=13"></script>
+<script src="/static/daily.js?v=4"></script>
 </body>
 </html>
 

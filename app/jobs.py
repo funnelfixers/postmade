@@ -225,7 +225,9 @@ def _ref_blocks(p, ref):
     timing), only adding his lime accent on the words the plan marked. The planner tends to merge 8 quick reveals into 4 blocks,
     and then the words no longer change on the beat."""
     src = (ref.get('analysis') or {}).get('text_blocks') or []; blocks = p.get('blocks') or []
-    if not src or not blocks or not studio.matches([l for b in blocks for l in b.get('lines') or []], [l for b in src for l in b.get('lines') or []]):
+    if (ref.get('analysis') or {}).get('text_local') and not any(re.search(r'\w', str(l)) for b in blocks for l in b.get('lines') or []):
+        blocks = []   # placeholders: the plan never saw the words, they come from the picture
+    elif not src or not blocks or not studio.matches([l for b in blocks for l in b.get('lines') or []], [l for b in src for l in b.get('lines') or []]):
         return
     lime = [w.lower() for b in blocks for l in b.get('lines') or [] for w in re.findall(r'\*([^*]+)\*', l)][::-1]   # newest first: in 'in this / lifetime' the new word wins
     out = []
@@ -259,9 +261,10 @@ def _ref_timing(p, ref):
         bands.append((y - half, y + half))
     try: ch = media.band_changes(ref['video'], bands)
     except Exception: traceback.print_exc(); return
+    tol = 0.25 if a.get('text_local') else 0.6   # read from 5 frames a second: already close, and quick reveals sit nearer than 0.6s
     for b, c in zip(blocks, ch):
         cand = sorted(set(cuts) | set(c) | {0.0, dur})
-        b['t0'] = round(_snap(float(b['t0']), cand, 0.6), 3); b['t1'] = round(_snap(float(b['t1']), cand, 0.6), 3)
+        b['t0'] = round(_snap(float(b['t0']), cand, tol), 3); b['t1'] = round(_snap(float(b['t1']), cand, tol), 3)
         if b['t1'] - b['t0'] < 0.2: b['t1'] = round(min(dur, b['t0'] + 0.2), 3)
     blocks.sort(key=lambda b: b['t0'])
     for x, y in zip(blocks, blocks[1:]):   # back to back in the original: no gap or overlap of a few frames
@@ -580,6 +583,15 @@ def create(item_id, **_):
             story_text = narr['text']; plan_text = ownvoice.brief(narr)
             if not (req.get('text') or '').strip(): db.update('items', item_id, said=story_text[:4000])   # told without a script: this is how he talks
         snd, sinfo = None, None
+        if req.get('sound_auto') and not req.get('sound') and kind == 'reel' and not ref:
+            try:
+                log(item_id, 'Picking a sound that fits')
+                pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), log=lambda m: print(m, flush=True))
+                if pick:
+                    req = {**req, 'sound': pick}; db.update('items', item_id, request=req, sound=pick)
+                    log(item_id, f'Sound: {pick.get("song") or "original audio"}')
+                else: log(item_id, 'No fitting sound available now: pick one on the finished reel')
+            except Exception as e: traceback.print_exc(); log(item_id, 'Sound not picked: ' + str(e)[:160])
         if req.get('sound') and kind == 'reel' and not ref:   # a trending sound he picked on Maak: the reel is cut on that music
             try:
                 log(item_id, f'Fetching sound: {req["sound"].get("song") or "trending sound"}')
@@ -609,6 +621,7 @@ def create(item_id, **_):
         if exact and ref and kind == 'reel':
             try: _ref_blocks(p, ref)
             except Exception: traceback.print_exc()
+        if exact and kind == 'reel' and any('…' == str(l).strip() for b_ in p.get('blocks') or [] for l in b_.get('lines') or []): raise ai.AIError(planner.TEXT_UNREADABLE)
         if exact and ref: _ref_text_form(p, kind, ref)
         if exact and ref and kind == 'reel':
             try: _ref_timing(p, ref)
@@ -923,7 +936,8 @@ def ensure_base(item_id, ep):
             os.makedirs(folder, exist_ok=True)
             render.render_base(ep, path)
             for f in os.listdir(folder):   # keep only the newest base per item (they are large)
-                if (f.startswith('base-') and f != os.path.basename(path)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:]):
+                if (f.startswith('base-') and f != os.path.basename(path)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:]) or \
+                        (f.startswith('shot-') and time.time() - os.path.getmtime(os.path.join(folder, f)) > render.SHOT_KEEP):
                     try: os.remove(os.path.join(folder, f))
                     except OSError: pass
     maintenance.touch(path)
@@ -1022,6 +1036,7 @@ def _replace_frozen(it, ep, shot, count, used):
             it['request'] = {**it['request'], 'footage_fixed': sorted(_his_clips(it)),
                              'footage_ids': list(dict.fromkeys(s['clip_id'] for s in it['plan']['shots']))}
         used.add(c['id'])
+        if was.get('id'): db.update('library', was['id'], calm=True)   # the planner keeps it for short shots from now on
         return True
     return False
 

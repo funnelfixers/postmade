@@ -59,17 +59,16 @@ Calm and light, like cards laid on a desk. The person's own footage is the only 
 One family, Inter Tight. Hierarchy comes from size and from ink against muted ink, as in the greeting: first line black, second line grey. Sentence case.
 
 ## Layout
-- Home, top to bottom: what Posh knows, greeting, a fan of up to four cards, the composer, quick starts, the six steps, Daily Reel.
-- Phone: a floating white bar with five tabs. From 900 px: a floating white sidebar with New chat, groups and Brand & settings at the bottom.
+- Home is Cue's chat, still empty: a greeting, the composer at the bottom and one quiet "No idea yet?". No blocks with ideas, trends, numbers or steps: Cue brings those up in the conversation. Daily Reel lives in Planning.
+- Phone: no tab bar. Media and Planning stay one tap away top right. The menu button top left opens a panel with New chat, the screens, recent chats and Brand & settings at the bottom; a dot on the button means something is being made. From 900 px the same panel is a fixed sidebar.
 - 18 px side margins on the phone. Rows that scroll sideways run to the screen edge.
 
 ## Elevation
-No outlines. `lift` for cards and chips, `float` for the composer, the fan and the navigation. Dark mode swaps shadows for a 1 px ring.
+No outlines. `lift` for cards and chips, `float` for the composer and the navigation. Dark mode swaps shadows for a 1 px ring.
 
 ## Components
-- **Fan card**: white, 7 px inner margin, picture on top, white label pill on the picture, two-line title, one grey line. Turned between -4 and 5 degrees, straight on hover or press.
-- **Composer**: text on top, format chips bottom left, microphone and round black send button bottom right.
-- **Step card**: small numbered circle, title, one live count. Counts are always real data.
+- **Composer**: on Home text on top, then the choices (Format, Style, Sound, More), then microphone and a black Create. A choice shows its value on the chip; nothing chosen means Cue decides. In a conversation only text and microphone or send.
+- **Ready screen**: the result, Share (the one black button) and Edit, the sound Cue picked with Change, the caption, one line to ask Cue for a change. Everything else goes under More, which starts closed.
 - **Selected chip**: black fill. **Segmented control**: grey track, white thumb.
 - **Settings**: short grouped rows that open their own screen.
 

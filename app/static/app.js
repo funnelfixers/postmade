@@ -59,7 +59,7 @@ function tab(name) {
     toast('Finish recording or saving first.'); return;
   }
   stopMedia();
-  $$('.nav button, .profile-btn').forEach(b => {
+  $$('.nav button, .profile-btn, .nav-fast').forEach(b => {
     const active = b.dataset.tab === name;
     b.classList.toggle('on', active);
     if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -155,8 +155,9 @@ function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
   footageState(); updateCreative();
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
-  $('#mkSound').classList.toggle('hidden', !(isCinematic(segVal('mkFx')) || isOwnVoice(segVal('mkFx'))) || m !== 'make');
-  $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Original audio', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'No music · change' : 'Choose a viral Instagram sound';
+  const snds = m === 'make' && (isOwnVoice(segVal('mkFx')) || soundFits({mode: m, urls: urls ? [urls] : [], effect: segVal('mkFx'), format: segVal('mkFmt')}));
+  $('#mkSound').classList.toggle('hidden', !snds);
+  $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Original audio', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'No music · change' : soundAuto(segVal('mkFx')) ? 'Cue picks a fitting sound · change' : 'Choose a viral Instagram sound';
   $('#mkGo').disabled = isOwnVoice(segVal('mkFx')) ? !MK_REC || REC?.state === 'recording' : usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 
@@ -329,9 +330,9 @@ $('#mkRec').onclick = async () => {
 $('#mkRecRetry').onclick = () => { if (REC_BLOB) sendRec(REC_BLOB, REC_BLOB.recName); };
 $('#mkRecFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) sendRec(f, f.name); };
 /* the template tiles show your own latest post in that form; until there is one, a drawn preview (CSS) */
-function tplThumbs() {
+function tplThumbs(sel = '#mkFx .tim') {
   const img = it => it.kind === 'reel' ? it.media?.thumb : it.media?.slides?.[0];
-  $$('#mkFx .tim').forEach(el => {
+  $$(sel).forEach(el => {
     const fx = el.dataset.fx, it = ITEMS.find(i => !i.archived && i.status === 'ready' && ((i.request || {}).effect || '') === fx && img(i));
     el.style.backgroundImage = it ? `url('${img(it)}')` : ''; el.classList.toggle('own', !!it);
   });
@@ -446,9 +447,10 @@ $('#mkGo').onclick = async () => {
   if (footageFits()) body.reel_style = creativeStyle();
   if (footageFits() && MK_FOOTAGE.length) { body.footage_ids = [...MK_FOOTAGE]; body.format = 'reel'; }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
-  if ((isCinematic(body.effect) || isOwnVoice(body.effect)) && MK_SOUND !== undefined) {
+  if (isOwnVoice(body.effect) || soundFits(body)) {
     if (MK_SOUND) body.sound = MK_SOUND;
-  } else if (soundFits(body)) return openSounds(body);
+    else if (MK_SOUND === undefined && soundAuto(body.effect)) body.sound_auto = true;   // swapped on the finished reel with one tap
+  }
   await startMake(body);
 };
 async function startMake(body) {
@@ -464,7 +466,8 @@ async function startMake(body) {
   mkState();
 }
 
-/* ---------- trending sound: before a reel is made he picks the music it is cut on ---------- */
+/* ---------- trending sound: Cue picks one that fits while it makes the reel. Here he picks another one, before or after ---------- */
+const soundAuto = fx => !isOwnVoice(fx) && !usesSpeech(fx) && !usesVoiceover(fx);   // under a voice there is only music when he asks for it
 const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette'].includes(b.effect || '') || isCinematic(b.effect)) && b.format !== 'carousel';
 let SND = {body:null, list:[], chart:[], niche:[], favorites:[], tab:'suggest', pending:new Set()}, SND_AU = null;
 const soundIcon = '<svg viewBox="0 0 24 24"><path class="pl" d="M8 5v14l11-7z"/><path class="pa" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
@@ -476,7 +479,7 @@ function allSounds() { return [...SND.chart, ...(SND.niche || []), ...(SND.trend
 function sndPick(s) { SND.selected = s; haptic('light'); }
 async function openSounds(body, selectOnly = false, onPick = null, labels = null) {   // labels: {go, none} button texts   // onPick: someone else (Ask Cue) makes the post with the picked sound
   sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll);
-  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], trending:[], rising:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) || isOwnVoice(body.effect) ? MK_SOUND || null : null,
+  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], trending:[], rising:[], favorites:[], tab:'chart', selected: selectOnly ? MK_SOUND || null : null,
     pending:new Set(), tried:0, genres:[], moods:[], genre:'', mood:'', bpm:'', query:'', sort:'rank', includeSeasonal:false,
     loading:true, chartLoading:true, chartTries:0};
   const session = SND;
@@ -613,6 +616,19 @@ function itemSound(it) {
     <div class="row"><button class="btn small" id="itCopySnd">Copy name</button>${s.link ? `<a class="btn small ghost" href="${esc(s.link)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}</div>
     <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' || it.plan?.narration ? 'Your voice stays in the download. Add this sound in Instagram at low volume.' : 'Your reel is cut to this sound. Choose it in Instagram; the popular section is usually ready to use.') : 'Add this sound to your carousel in Instagram.'}</p></div></div>`;
 }
+/* the music under this reel, with one button to swap it */
+function soundRow(it) {
+  const m = it.media.music_details, s = m || it.sound, name = s ? [s.song || (s.original ? 'Original audio' : 'Unknown track'), s.artist].filter(Boolean).join(' · ') : it.media.has_music ? 'Reference sound' : '';
+  const sub = !name ? (it.media.voice ? 'Only your voice' : 'This reel plays without music') : it.sound?.auto ? 'Picked by Cue' + (it.sound.why ? ' · ' + it.sound.why.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase()) : '') : 'Your reel is cut to this sound';
+  return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}</div>`;
+}
+function swapSound(it) {
+  const words = (it.plan?.blocks || []).map(b => (b.lines || []).join(' ')).join('\n').replace(/\*/g, '');
+  openSounds({text: [it.title, words].filter(Boolean).join('\n'), effect: '', source: 'library'}, false, async sound => {
+    try { await put(`/api/items/${it.id}/sound`, {sound}); toast(sound ? 'Cutting your reel to the new sound…' : 'Removing the music…'); refreshOpen(true); loadItems(); }
+    catch (e) { toast(e.message); }
+  }, {go: 'Use this sound', none: 'Use no music'});
+}
 function reelPublishSound(it) {
   const m = it.media.music_details, hasMusic = it.media.has_music;
   if (!m && !hasMusic) return '';
@@ -704,7 +720,7 @@ function renderList(force) {
     $('#list').innerHTML = xs.map(tile).join(''); $('#list').classList.toggle('enter', first);
     $('#swipeHint').classList.add('hidden');
     $$('#list .ft').forEach(t => t.onclick = () => openItem(t.dataset.id, t));
-    $('#busyBadge').classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+    for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
     return;
   }
   $('#list').dataset.g = '';
@@ -713,7 +729,7 @@ function renderList(force) {
     : pimEmpty(arch ? 'The archive is empty.' : f === 'all' ? 'Nothing yet. Start on Home.' : 'Nothing here yet.');
   $('#swipeHint').classList.toggle('hidden', !xs.length || localStorage.pmSwiped);
   $$('#list .swipe').forEach(swipeRow);
-  $('#busyBadge').classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+  for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
 }
 async function setArchived(id, on) {
   OPEN_ROW = null; DRAG = false; const it = ITEMS.find(i => i.id === id); if (it) it.archived = on; renderList(); renderPlan();
@@ -825,15 +841,10 @@ async function copyText(t) {
 const SHARE_IC = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>';
 const EDIT_IC = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
 const CHECK_IC = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+let MORE_OPEN = null;   // the item whose More is open, so a refresh leaves it open
 function renderItem(it) {
   const b = $('#sBody'), busy = BUSY.includes(it.status); let h = '';
   if (busy) h += makingOf(it);
-  if (!busy && it.usage?.models && Object.keys(it.usage.models).length) {
-    const models=Object.values(it.usage.models);
-    const total=k=>models.reduce((n,row)=>n+(row[k]||0),0);
-    const usd=it.usage.estimated_model_usd;
-    h+=`<details class="more"><summary>AI usage for this post</summary><p class="hint">${total('calls')} requests · ${total('input_tokens')} input tokens · ${total('output_tokens')} uit · ${total('minutes').toFixed(1)} min transcription</p><p class="hint">${usd==null?'Pricing or usage data is incomplete.':'Estimated model cost $'+usd.toFixed(4)} Excludes recording, reference analysis, media library, hosting and Instagram data.</p></details>`;
-  }
   if (it.status === 'error') {
     const err = String(it.error || '');
     const cutError = /^Could not verify the cut|^The render did not preserve the timeline|^The export lost frames|^Shot [0-9]+ decoded/.test(err);
@@ -848,22 +859,36 @@ function renderItem(it) {
   if (it.kind === 'concept' && it.concept) h += conceptView(it) + (busy ? '' : hooksView(it));
   const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>`;
-  if (has && reel) h += reelPublishSound(it) + reelExportsView(it);
-  if (has && !reel && it.sound) h += itemSound(it);
-  if (has && reel) h += checkView(it);
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
-  if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button></div>
-    <p class="subtle">Choose Instagram from the share menu, then ${reel ? 'Reel' : 'Post'}. The caption is already on your clipboard: paste it, ${it.media?.music_details || it.sound ? 'add the official sound above, ' : ''}publish or schedule.</p>
-    <div class="actions">${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}${it.publish?.status !== 'posted' ? `<button class="btn" id="posted">${CHECK_IC}Mark as posted</button>` : ''}</div>`;
-  if (has && it.old_look) h += `<div class="state"><p>Created using an older brand look.</p><button class="btn small" id="relook">Apply brand look</button></div>`;
+  if (has && reel && it.check && !it.check.ok) h += checkView(it);
+  if (has && reel) h += soundRow(it);
+  if (has) {
+    h += publishState(it);
+    h += `<div class="actions sharerow"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button>${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}</div>
+    <p class="subtle">Choose Instagram, then ${reel ? 'Reel' : 'Post'}. Your caption is copied, so you can paste it${it.media?.music_details || it.sound ? ', and add the sound there' : ''}.</p>`;
+  }
+  if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
+  if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it);
+  // everything he does not need every time sits behind one button
+  let more = '';
   const src = it.ref?.url || it.request?.urls?.[0];
-  if (src) h += `<div class="sec"><h3>${it.request?.talk ? 'Editing style from' : 'Original'}</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Copy</button></div></div>`;
-  if (!busy && it.pillar_options?.length) h += `<label class="pillar-field"><span>Content pillar</span><select id="itemPillar" aria-label="Content pillar for this post">${pillarOptions(it.pillar_options, it.pillar, 'Unclassified')}</select></label>`;
-  if (!busy && it.kind !== 'concept' && (has || it.caption)) h += (has && reel ? hooksView(it) : '') + captionView(it);
-  if (has && it.plan?.th?.style) h += talkView(it);
-  if (has) h += publishView(it);
-  if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
-  h += `<div class="linkrow">${has && !reel ? `<a id="save" href="${it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
+  if (has) more += publishView(it);
+  if (!busy && it.kind !== 'concept' && (has || it.caption)) more += `<div class="sec"><h3>Copy separately</h3><div class="actions"><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
+  if (has && reel) more += hooksView(it) + reelPublishSound(it) + reelExportsView(it) + (it.check?.ok ? checkView(it) : '');
+  if (has && !reel && it.sound) more += itemSound(it);
+  if (has && it.plan?.th?.style) more += talkView(it);
+  if (!busy && it.plan && it.kind !== 'concept') more += editorView(it);
+  if (has && it.old_look) more += `<div class="state"><p>Created using an older brand look.</p><button class="btn small" id="relook">Apply brand look</button></div>`;
+  if (!busy && it.pillar_options?.length) more += `<label class="pillar-field"><span>Content pillar</span><select id="itemPillar" aria-label="Content pillar for this post">${pillarOptions(it.pillar_options, it.pillar, 'Unclassified')}</select></label>`;
+  if (src) more += `<div class="sec"><h3>${it.request?.talk ? 'Editing style from' : 'Original'}</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Copy</button></div></div>`;
+  if (!busy && it.usage?.models && Object.keys(it.usage.models).length) {
+    const models=Object.values(it.usage.models);
+    const total=k=>models.reduce((n,row)=>n+(row[k]||0),0);
+    const usd=it.usage.estimated_model_usd;
+    more+=`<details class="more"><summary>AI usage for this post</summary><p class="hint">${total('calls')} requests · ${total('input_tokens')} input tokens · ${total('output_tokens')} output · ${total('minutes').toFixed(1)} min transcription</p><p class="hint">${usd==null?'Pricing or usage data is incomplete.':'Estimated model cost $'+usd.toFixed(4)} Excludes recording, reference analysis, media library, hosting and Instagram data.</p></details>`;
+  }
+  more += `<div class="linkrow">${has && !reel ? `<a id="save" href="${it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
+  h += has ? `<details class="more all" id="itMore"${MORE_OPEN === it.id ? ' open' : ''}><summary>More<small>Schedule, downloads, text and details</small></summary>${more}</details>` : more;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Create reel</button><button class="btn" data-make="carousel">Create carousel</button></div>`;
   b.innerHTML = h; bindItem(it); growAll(b);
 }
@@ -928,7 +953,7 @@ function reveal(it) {
   const toSheet = async () => { close(); if (OPEN !== it.id || $('#sheet').classList.contains('hidden')) await openItem(it.id); };
   $('#rvX').onclick = close; $('#rvMore').onclick = toSheet;
   $('#rvShare').onclick = () => shareNow(it, it.caption_full || [it.caption, (it.hashtags || []).join(' ')].filter(Boolean).join('\n\n'));
-  $('#rvPlan').onclick = async () => { await toSheet(); setTimeout(() => { const w = $('#when'); if (w) { w.scrollIntoView({behavior: 'smooth', block: 'center'}); w.focus(); } }, 350); };
+  $('#rvPlan').onclick = async () => { await toSheet(); setTimeout(() => { if ($('#itMore')) $('#itMore').open = true; const w = $('#when'); if (w) { w.scrollIntoView({behavior: 'smooth', block: 'center'}); w.focus(); } }, 350); };
   if ($('#rvEdit')) $('#rvEdit').onclick = async () => { await toSheet(); reel ? openEditor(it) : openCarousel(it); };
   if ($('#rvSnd')) $('#rvSnd').onclick = () => { const v = $('#rvV'); v.muted = !v.muted; $('#rvSnd').classList.toggle('on', !v.muted); if (v.paused) v.play().catch(() => {}); };
   const v = $('#rvV'); if (v) { v.onloadedmetadata = () => { $('#rvBadge').textContent = 'Ready · ' + mmss(v.duration); }; v.play().catch(() => {}); }
@@ -953,7 +978,7 @@ function conceptView(it) {
   <div class="sec"><h3>Caption</h3><div class="box"><p style="white-space:pre-wrap">${esc(c.caption)}</p><p class="kv">${esc((c.hashtags || []).join(' '))}</p></div></div>`;
 }
 function feedbackView(it) {
-  return `<details class="more" id="fbMore" style="margin-top:26px"><summary>Request an edit</summary>
+  return `<details class="more" id="fbMore" style="margin-top:26px"><summary>Ask Cue to change something</summary>
   <div class="fb"><textarea id="fb" class="auto" rows="2" placeholder="E.g. different clip in block 2, and faster at the end"></textarea><button class="mic sm" id="fbRec" type="button" aria-label="Record feedback">${MIC}</button></div>
   <button class="btn wide" id="sendFb" style="margin-top:10px" disabled>Apply changes</button></details>`;
 }
@@ -1000,16 +1025,23 @@ function captionView(it) {
   return `<div class="sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
   <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (up to 5)"></div>
   <div class="capcheck" id="capCheck" aria-live="polite">${capCheckView(it.caption, it.hashtags)}</div>
-  ${it.plan ? storyView(it) : ''}
-  <div class="actions copyrow"><button class="btn primary" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
+  <div class="actions copyrow"><button class="btn" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button></div>
+  ${it.plan ? storyView(it) : ''}</div>`;
 }
 function publishView(it) {
   const p = it.publish;
   const local = p?.at ? new Date(p.at * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   let st = '';
+  if (p?.status === 'posted') return '';
   if (p?.status === 'planned') st = `<div class="state"><p>Scheduled for <b>${fmtTime(p.at)}</b></p><button class="btn small ghost" id="unsched">Remove</button></div>`;
-  else if (p?.status === 'posted') st = `<div class="state ok"><p>Posted${p.at_done ? ' on ' + fmtTime(p.at_done) : ''}</p></div>`;
-  return `<div class="sec"><h3>Schedule</h3>${st}${p?.status === 'posted' ? '' : `<div class="when"><input type="datetime-local" id="when" value="${local}" aria-label="When to post"><button class="btn" id="sched">${p?.status === 'planned' ? 'Change' : 'Schedule'}</button></div>`}</div>`;
+  return `<div class="sec"><h3>Schedule</h3>${st}<div class="when"><input type="datetime-local" id="when" value="${local}" aria-label="When to post"><button class="btn" id="sched">${p?.status === 'planned' ? 'Change' : 'Schedule'}</button></div>
+    <div class="actions"><button class="btn" id="posted" type="button">${CHECK_IC}Mark as posted</button></div></div>`;
+}
+/* where this post is on its way to Instagram, when there is something to say */
+function publishState(it) {
+  const p = it.publish;
+  if (p?.status === 'posted') return `<div class="state ok"><p>Posted${p.at_done ? ' on ' + fmtTime(p.at_done) : ''}</p><button class="btn small ghost" id="unposted" type="button">Not posted</button></div>`;
+  return p?.status === 'planned' ? `<p class="subtle">Scheduled for ${fmtTime(p.at)}</p>` : '';
 }
 function bindItem(it) {
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
@@ -1092,7 +1124,8 @@ function bindItem(it) {
     catch (e) { toast(e.message); }
   });
   on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); loadItems(); loadStrategy(); });
-  on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Marked as posted'); refreshOpen(true); loadItems(); loadStrategy(); });
+  on('#posted', () => setPosted(it, true)); on('#unposted', () => setPosted(it, false)); on('#swapSnd', () => swapSound(it));
+  $('#itMore')?.addEventListener('toggle', e => { if (e.target.id === 'itMore') MORE_OPEN = e.target.open ? it.id : null; });
   on('#share', () => shareNow(it, capText()));
   on('#itCopySnd', () => copySound(it.media?.music_details || it.sound || it.ref?.music));
   // Download: on a phone the share sheet with the real photo/video files offers "Save N afbeeldingen" / "Save video",
@@ -1109,12 +1142,19 @@ function bindItem(it) {
 }
 /* iOS only opens the share sheet straight from the tap. So no awaits before share():
    the files are fetched ahead (prepShare), and the caption copy runs alongside. */
+async function setPosted(it, on, msg) {
+  try { await post(`/api/items/${it.id}/${on ? 'posted' : 'unposted'}`); } catch (e) { return toast(e.message); }
+  it.publish = {...(it.publish || {}), status: on ? 'posted' : null};   // the full screen view still holds this item: sharing again must not count twice
+  toast(on ? msg || 'Marked as posted' : 'Not posted', on ? () => setPosted(it, false) : null);
+  if (OPEN === it.id) refreshOpen(true);
+  loadItems(); loadStrategy();
+}
 function shareNow(it, cap) {
   const ready = SHARE.key === shareKey(it) && SHARE.files;
   if (!ready) { prepShare(it); return toast('Preparing, tap again in a moment'); }
   navigator.clipboard?.writeText(cap || '').catch(() => {});
   if (!(navigator.canShare && navigator.canShare({files: SHARE.files}))) return toast('Sharing is unavailable here. Use Download.');
-  navigator.share({files: SHARE.files}).then(() => { haptic('success'); toast('Caption copied to your clipboard'); }).catch(e => { if (e.name !== 'AbortError') toast(e.message); });
+  navigator.share({files: SHARE.files}).then(() => { haptic('success'); if (it.publish?.status === 'posted') toast('Caption copied to your clipboard'); else setPosted(it, true, 'Caption copied. Counted as posted'); }).catch(e => { if (e.name !== 'AbortError') toast(e.message); });
 }
 const canShareFiles = () => { try { return !!(navigator.canShare && navigator.canShare({files: [new File([''], 'x.jpg', {type: 'image/jpeg'})]})); } catch (e) { return false; } };
 let SHARE = {key: null, files: null};
@@ -1535,12 +1575,14 @@ function openInspo(code) {
     ${!p.followed ? `<div class="row" style="margin:4px 0 6px"><button class="btn small" id="inFollow">Follow @${esc(p.owner)}</button><a class="btn small ghost" href="https://www.instagram.com/${esc(p.owner)}/" target="_blank" rel="noopener">Profile</a></div>` : ''}
     ${p.music ? `<div class="sec"><h3>Sound</h3><div class="box sndbox"><p><b>${esc(p.music.original ? 'Original audio' : p.music.song)}</b><br><span class="kv">${esc(p.music.artist || '')}${snd && snd.uses > 1 ? ` · ${snd.uses}× used across ${snd.accounts.length > 1 ? snd.accounts.length + ' accounts' : 'this account'}` : ''}</span></p>
       <div class="row"><button class="btn small" id="inCopySnd">Copy name</button>${snd?.link ? `<a class="btn small ghost" href="${snd.link}" target="_blank" rel="noopener">Open sound</a>` : ''}</div>
-      <p class="hint" style="margin-bottom:0">Postmade creates your reel without music. Add this sound in Instagram.</p></div></div>` : ''}
+      <p class="hint" style="margin-bottom:0">Add this sound in Instagram when you post.</p></div></div>` : ''}
     ${p.caption ? `<details class="more"><summary>Caption</summary><div class="box"><p style="white-space:pre-wrap">${esc(p.caption)}</p></div></details>` : ''}
-    <div class="sec"><h3>Use as inspiration</h3><div class="useacts">
+    <div class="sec"><h3>Use as inspiration</h3><div class="useacts">${window.poshOn?.() ? `
+      <button class="btn primary" data-use="cue">Make my own version<span>Same format, your story. Cue asks what it needs.</span></button>
+      <button class="btn" data-use="remake">Recreate exactly<span>Same timing and text, with your footage</span></button>` : `
       <button class="btn primary" data-use="remake">Recreate exactly<span>Same timing and text. Specify your changes.</span></button>
       <button class="btn" data-use="make">Apply this format<span>Make your own original version for your Brand DNA</span></button>
-      <button class="btn" data-use="concept">Write a concept<span>Start with an idea and create it later</span></button></div></div>`;
+      <button class="btn" data-use="concept">Write a concept<span>Start with an idea and create it later</span></button>`}</div></div>`;
   $('#inSheet').classList.remove('hidden'); $('#inSheet').scrollTop = 0;
   $('#inCopySnd') && ($('#inCopySnd').onclick = async () => { const t = p.music.original ? `${p.music.artist} original audio` : `${p.music.song} ${p.music.artist}`; try { await navigator.clipboard.writeText(t.trim()); toast('Sound copied'); } catch (e) { toast(t); } });
   $('#inFollow') && ($('#inFollow').onclick = async () => { try { await post('/api/inspo/accounts', {username: p.owner}); toast(`Now following @${p.owner} in My accounts`); $('#inFollow').disabled = true; loadInspo(); } catch (e) { toast(e.message); } });
@@ -1549,6 +1591,8 @@ function openInspo(code) {
 $('#inBack').onclick = () => $('#inSheet').classList.add('hidden');
 function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
+  if (window.poshOn?.() && (mode === 'cue' || p.kind === 'reel'))   // everything starts at Cue. Only a carousel to copy slide by slide needs the options screen
+    return poshAsk(mode === 'cue' ? `Make my own version of this ${p.kind === 'carousel' ? 'carousel' : p.kind === 'reel' ? 'reel' : 'post'}: ${p.url}` : `Recreate this reel https://www.instagram.com/reel/${p.code}/`);
   tab('make');
   $(`#mkMode button[data-v=${mode}]`).click();
   if (mode === 'make') $(`#mkFmt button[data-v=${p.kind === 'reel' || p.kind === 'carousel' ? p.kind : 'auto'}]`).click();   // a photo post stays a post

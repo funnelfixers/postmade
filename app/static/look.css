@@ -43,7 +43,7 @@ h3{letter-spacing:-.005em}
 .date-pill,.nav .dk{display:none}
 
 /* surfaces: no outlines, a soft lift */
-.card,.home-create,.home-discover,.idea,.partner,.sgroup,.kb-form,.kb-note,.vr-form,.vr-block,.vr-card,.vr-source,.box,.block,.state,.capbox,.fb,.stats div,.sndc,.snd,.strategy-panel,.posh-card,.posh-threads,.keys,.discover-prefs,.pm-err{border-color:transparent;box-shadow:var(--lift)}
+.card,.home-create,.home-discover,.idea,.partner,.sgroup,.kb-form,.kb-note,.vr-form,.vr-block,.vr-card,.vr-source,.box,.block,.state,.sndrow,.capbox,.fb,.stats div,.sndc,.snd,.strategy-panel,.posh-card,.posh-threads,.keys,.discover-prefs,.pm-err{border-color:transparent;box-shadow:var(--lift)}
 .swipe{overflow:visible}.swipe.sw,.swipe.open{overflow:hidden}.swipe .card{box-shadow:var(--lift)}
 .card{border-radius:18px}.card .t{font-weight:600;letter-spacing:-.015em}
 .snd.on,.sndc.on{border-color:var(--text)}
@@ -126,6 +126,38 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
 .dock{bottom:calc(env(safe-area-inset-bottom)*.6 + 82px)}
 #tab-lib .lseg{bottom:calc(env(safe-area-inset-bottom)*.6 + 86px)}
 
+/* with Cue on, the phone has no bar: one menu slides in from the left, like the sidebar on a computer */
+.nav-open,.nav-fast,.nav-shade,.nav-chats{display:none}
+.nav-fast.on{color:var(--text);background:var(--card2);box-shadow:none}
+.nav-open{position:relative}.nav-open .badge{position:absolute;right:1px;top:1px;width:10px;height:10px;border-radius:50%;background:var(--violet)}
+.posh-on .nav-chats:not(.hidden){display:flex;flex-direction:column;min-height:0;flex:0 1 auto;order:5;margin-top:14px}
+.nav-chats p{display:flex;align-items:center;justify-content:space-between;margin:0 0 2px 12px;font-size:12.5px;color:var(--mute)}
+.nav-chats #navChats{overflow-y:auto;min-height:0}
+.posh-on .nav .nav-chats button{display:block;flex:none;width:100%;min-height:40px;padding:9px 12px;border-radius:12px;font-size:15px;font-weight:400;color:var(--soft);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.posh-on .nav .nav-chats button.cur{background:var(--card2);color:var(--text)}
+.posh-on .nav .nav-chats p button{width:auto;font-size:12.5px;color:var(--mute)}
+.posh-on .nav [data-tab=posh],.posh-on .nav p.dk,.posh-on #app .profile-btn{display:none}
+@media(max-width:899px){
+  .posh-on #app{padding-top:0;padding-bottom:calc(env(safe-area-inset-bottom) + 40px)}
+  .posh-on #app>.brand{position:sticky;top:0;z-index:5;margin:0 -18px;padding:calc(env(safe-area-inset-top) + 8px) 14px 8px;min-height:56px;background:linear-gradient(var(--bg) 70%,transparent)}
+  .posh-on #pimTop{display:none}.posh-on :is(.nav-open,.nav-fast){display:grid}
+  .posh-on .nav{left:0;top:0;bottom:0;right:auto;width:min(312px,84vw);z-index:9;flex-direction:column;justify-content:flex-start;gap:2px;border-radius:0 26px 26px 0;padding:calc(env(safe-area-inset-top) + 16px) 12px calc(env(safe-area-inset-bottom) + 12px);transform:translateX(-105%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s .26s}
+  .posh-on.nav-on .nav{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+  .posh-on.nav-on{overflow:hidden}
+  .posh-on .nav>button{display:flex;flex:none;flex-direction:row;justify-content:flex-start;gap:13px;min-height:46px;padding:11px 12px;border-radius:14px;font-size:16.5px;color:var(--text)}
+  .posh-on .nav>button svg{width:21px;height:21px}
+  .posh-on .nav>button.newchat{background:var(--acc);color:var(--on);margin-bottom:8px}
+  .posh-on .nav .badge{position:static;margin-left:auto}
+  .posh-on .nav>button.know{order:6;margin-top:auto}.know em{margin-left:auto;font-style:normal;font-size:13px;color:var(--mute)}
+  .posh-on .nav-shade{display:block;position:fixed;inset:0;z-index:8;background:rgba(10,10,12,.34);opacity:0;pointer-events:none;transition:opacity .26s}
+  .posh-on.nav-on .nav-shade{opacity:1;pointer-events:auto}
+  .posh-on .dock{bottom:calc(env(safe-area-inset-bottom) + 12px)}
+  .posh-on #tab-lib .lseg{bottom:calc(env(safe-area-inset-bottom) + 16px)}
+  .posh-on .snav{top:calc(env(safe-area-inset-top) + 56px);padding-top:4px}
+  .posh-on #typographyControls .typrev{top:calc(env(safe-area-inset-top) + 114px)}
+}
+@media(prefers-reduced-motion:reduce){.posh-on .nav,.nav-shade{transition:none!important}}
+
 /* editors: same neutral accent, lime stays for the text highlight only */
 .ed-ai{border-color:var(--line)}
 .ed-bar{background:rgba(255,255,255,.1);color:#F6F5F1;border-color:rgba(255,255,255,.35)}
@@ -145,7 +177,7 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
   .nav button.dk{display:flex}.nav p.dk{display:block;margin:16px 12px 4px;font-size:11px;font-weight:500;letter-spacing:.05em;text-transform:uppercase;color:var(--mute)}
   .nav [data-tab=discover],.nav [data-tab=content]{order:2}.nav .g1{order:1}.nav .g2{order:3}
   .nav [data-tab=plan],.nav [data-tab=lib],.nav [data-tab=knowledge]{order:4}
-  .nav button.know{order:5;margin-top:auto}.know em{margin-left:auto;font-style:normal;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+  .nav button.know{order:6;margin-top:auto}.know em{margin-left:auto;font-style:normal;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
   #app>.brand #pimTop{left:26px;top:28px}#app>.brand>b{left:64px;top:36px}
   #app>.brand .profile-btn{display:none}
   .date-pill{display:block;background:var(--card);box-shadow:var(--lift);border-radius:999px;padding:8px 14px;font-size:13px;font-weight:500;color:var(--text)}

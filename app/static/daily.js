@@ -5,7 +5,7 @@ function dailyInit(){
   if(DAILY.started || !$('#dailyToday')) return;
   DAILY.started=true;
   dailyLoad();
-  DAILY.timer=setInterval(()=>{if(!DAILY.busy&&!$('#tab-posh').classList.contains('hidden'))dailyLoad()},5000);
+  DAILY.timer=setInterval(()=>{if(!DAILY.busy&&['#tab-posh','#tab-plan'].some(t=>!$(t).classList.contains('hidden')))dailyLoad()},5000);
 }
 async function dailyLoad(){
   if(DAILY.busy) return;
