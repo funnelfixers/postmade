@@ -364,9 +364,12 @@ def candidates(now=None, discovery=False):
         s['thumb'] = next((p[5] for p in s['posts'] if p[5]),None)
         s['link'] = f'https://www.instagram.com/reels/audio/{s["id"]}/' if s['id'].isdigit() else None
         s['score'] = round(s['posts'][0][0] + 1.5*math.log2(s['niche']) + 0.5*math.log2(max(1,s['viral_reels'])),3)
-        s['metadata_only'] = bool(discovery and not s['proven'])
         out.append(s)
     return sorted(out, key=lambda s:(not bool(s['viral_reels']),not s['proven'],-s['score'],s['id']))[:CATALOG_LIMIT if discovery else TOP_SOUNDS]
+
+def instagram_only(s):
+    """No audio here and no reel to take it from: this sound can only be added in Instagram itself."""
+    return not s.get('posts') and not ready(s['id'])
 
 def _trend_best(s):
     if not s.get('trend'): return None
@@ -390,7 +393,7 @@ def view(s, why=None):
             'accounts': s['accounts'][:4], 'n_accounts': len(s['accounts']), 'lift': round(s['lift'], 1) if s['lift'] > 1 else None,
             'age_d': round((time.time() - s['newest']) / 86400, 1) if s['accounts'] else None, 'trend': _trend_best(s),
             'thumb': s.get('thumb'), 'link': s.get('link'), 'best_views': s.get('best_views'), 'source_views': s.get('source_views'), 'viral_reels': s.get('viral_reels'), 'evidence_tier': 'viral' if s.get('viral_reels') else ('niche' if s.get('proven') else ('discovered' if s.get('accounts') else 'chart')),
-            'metadata_only': bool(s.get('metadata_only') and not a),
+            'metadata_only': instagram_only(s),
             'from': s['posts'][0][3] if s['posts'] else None, 'code': s['posts'][0][1] if s['posts'] else None,
             'audio': '/media/' + os.path.relpath(a, config.DATA) if a else None, 'dur': m.get('dur'),
             'error': m.get('error') if not a else None, 'why': why, 'bpm': m.get('bpm'),
@@ -481,21 +484,19 @@ def trend_candidate(t, country='US', at=0):
             'uses':0, 'accounts':[], 'lift':0, 'newest':0, 'posts':t.get('posts') or [],
             'thumb': None, 'link': f'https://www.instagram.com/reels/audio/{sid}/' if sid.isdigit() else None,
             'trend': {country: {k:t.get(k,0) for k in ('reels','per_day','creators','pos','trending')} | {'at':at}},
-            'score':0, 'metadata_only':True, 'proven':False}
+            'score':0, 'proven':False}
 
 def catalog(now=None):
     now = time.time() if now is None else now
     # Keep real niche evidence separate from general chart ranking; merge by audio id.
     niche = candidates(now, discovery=True)
-    # Keep the existing eligible sound-selection scope; newly discovered metadata never starts a download.
+    # A proven sound takes its audio from the reels that proved it. Listing a sound never downloads it: only a tap on play or using it does.
     established = {s['id']:s for s in candidates(now)}
     by_id = {}
     for item in niche:
         old = established.get(item['id'])
         if old:
-            item = dict(item, posts=old['posts'], metadata_only=False)
-        else:
-            item = dict(item, metadata_only=True)
+            item = dict(item, posts=old['posts'])
         by_id[item['id']] = item
     for country in countries():
         chart = db.get('trend', country) or {}
@@ -504,7 +505,9 @@ def catalog(now=None):
         for t in chart.get('items') or []:
             item = trend_candidate(t, country, at)
             if item['id'] in by_id:
-                by_id[item['id']]['trend'].update(item['trend'])
+                known = by_id[item['id']]
+                known['trend'].update(item['trend'])
+                known['posts'] = known['posts'] + [p for p in item['posts'] if all(p[1] != k[1] for k in known['posts'])]
             else:
                 by_id[item['id']] = item
     # Earlier chart sounds remain searchable, without claiming they are still trending.
@@ -557,7 +560,7 @@ def request_preview(sid):
     if not s: return False
     if ready(sid):
         if 'bpm' not in (db.get('sounds', key(sid)) or {}): measure_bpm(sid)
-    elif not s.get('metadata_only'):
+    elif not instagram_only(s):
         fetch_bg(s)
     else: return False
     return True
@@ -585,7 +588,7 @@ def prefetch(n=6):
 
 def fetch(s, log=print):
     """The sound's audio, from a reel that uses it. Returns the path or None. Tries the next reel when one has no sound track."""
-    if s.get('metadata_only'): return ready(s['id'])
+    if instagram_only(s): return None
     k = key(s['id']); lock = _locks.setdefault(k, threading.Lock())
     with lock:
         if ready(s['id']): return ready(s['id'])
@@ -618,14 +621,14 @@ def fetch(s, log=print):
 def chosen(sound):
     """A sound picked on the Maak page as stored on the item: only what the app needs later."""
     if not isinstance(sound, dict) or not sound.get('id'): return None
-    return {k: str(sound.get(k) or '')[:200] for k in ('id', 'song', 'artist', 'link', 'from', 'code')} | {'original': bool(sound.get('original')), 'metadata_only': bool(sound.get('metadata_only'))}
+    return {k: str(sound.get(k) or '')[:200] for k in ('id', 'song', 'artist', 'link', 'from', 'code')} | {'original': bool(sound.get('original'))}
 
 def auto(brand, text, prefer=None, log=print):
     """Cue picks the music itself: the first fitting sound whose audio is really there, as (sound for the item, audio path), or
     (None, None). prefer: the sound of the trend this reel rides on, tried first. He swaps it on the finished reel with one tap."""
     picks = []
     s = find(prefer) if prefer else None
-    if s and not s.get('metadata_only') and (not is_seasonal(s) or seasonal_request(text)): picks.append(view(s, 'The sound of the trend this reel follows'))
+    if s and not instagram_only(s) and (not is_seasonal(s) or seasonal_request(text)): picks.append(view(s, 'The sound of the trend this reel follows'))
     try: picks += [p for p in suggest(brand, text, n=4) if all(p['id'] != x['id'] for x in picks)]
     except inspo.InspoError as e: log(f'auto sound: {e}')
     for p in picks[:4]:
@@ -639,10 +642,8 @@ def audio_for(sound, log=print):
     if not sound: return None
     a = ready(sound['id'])
     if a: return a
-    if sound.get('metadata_only'): return None
     s = find(sound['id'])
-    if s and s.get('metadata_only'): return None
-    if not s and sound.get('code'):   # dropped out of the feed since: the reel he saw it on still has it
+    if (not s or instagram_only(s)) and sound.get('code'):   # dropped out of the feed since: the reel he saw it on still has it
         s = {'id': sound['id'], 'song': sound.get('song'), 'artist': sound.get('artist'),
              'posts': [(0, sound['code'], f'https://www.instagram.com/reel/{sound["code"]}/', sound.get('from'), None, None)]}
     return fetch(s, log) if s else None

@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import copy, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy
+from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext
 from .engine import render
 
 Q = queue.Queue()
@@ -562,7 +562,7 @@ def create(item_id, **_):
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and req.get('posh') and rk != 'reel':
             raise instagram.IGError('No reel video found. Send a public Instagram reel link.')
-        if exact and ref and not ref.get('visual_only') and (ref.get('analysis') or {}).get('v', 1) < 3:   # analysed before text size/position (v2) or per-row sizes (v3) were measured
+        if exact and ref and not ref.get('visual_only') and ((ref.get('analysis') or {}).get('v', 1) < 3 or 0 < (ref['analysis'].get('text_local') or 0) < screentext.VERSION):   # analysed before text size/position (v2) or per-row sizes (v3) were measured
             try: log(item_id, 'Measuring reference text'); ref = refs.reanalyse(ref.get('url') or req['urls'][0])
             except Exception: traceback.print_exc()
         if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
