@@ -35,7 +35,7 @@ def _build(url, code):
         db.put('refs', code, ref)
         return ref
 
-def visual_reel(url):
+def visual_reel(url, post=None):
     """Worker-only: resolve the share link and analyse video, without fetching a soundtrack."""
     url, code = instagram.clean_url(url)
     saved = db.get('visual_refs', code)
@@ -49,7 +49,7 @@ def visual_reel(url):
             ref = {k: existing.get(k) for k in ('url', 'kind', 'owner', 'caption', 'likes', 'plays', 'analysis')}
             src = existing['video']
         else:
-            post = instagram.fetch(url)
+            post = post or instagram.fetch(url)
             if not post.get('videoUrl') or post.get('type') == 'Sidecar':
                 raise instagram.IGError('No reel video found. Send a public Instagram reel link.')
             ref = {'kind': 'reel', 'url': url, 'owner': post.get('ownerUsername', ''),

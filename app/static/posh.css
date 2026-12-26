@@ -1,8 +1,5 @@
 /* Ask Cue: chat Home in the current app style (dark, cream text, lime accent via --acc) */
 #tab-posh{padding-bottom:170px}
-.posh-manual{display:block;margin:18px auto 0;color:var(--mute);font-size:14px;padding:8px}
-.posh-top{display:flex;align-items:center;gap:6px;margin:18px 0 8px}
-.posh-top h1{flex:1;font-family:var(--hf);font-weight:700;font-size:28px;letter-spacing:-.035em}
 .posh-ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--soft);border:1px solid var(--line);background:var(--card)}
 .posh-ic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
 .posh-back{color:var(--mute);font-size:15px;padding:12px 0 0}
@@ -92,94 +89,78 @@
 .posh-old[open] summary{margin-bottom:4px}
 .posh-old .posh-card{margin-top:8px;border:0;padding:0;background:none}
 
-/* ---------- Home: greeting, a fan of starting points, one composer, the six steps ---------- */
-.posh-home{padding-bottom:0!important}
-.posh-home .posh-top h1,.posh-home #poshBack{visibility:hidden;width:0;overflow:hidden;white-space:nowrap}
-.posh-home .posh-top{position:absolute;right:0;top:0;margin:0;z-index:2}
-.posh-home{position:relative;margin-top:16px}
-.posh-home #poshNew,.posh-home #poshManual,.posh-home #poshBack,#tab-posh:not(.posh-home) #poshAfter{display:none}
-#poshBack{font-size:15px;font-weight:500;color:var(--soft);padding:10px 10px 10px 0;flex:none}
-#tab-posh:not(.posh-home) .posh-top h1{font-size:20px;text-align:center}
-.posh-knows{display:inline-flex;align-items:center;gap:8px;max-width:calc(100% - 100px);margin:0 auto;white-space:nowrap;background:var(--card);box-shadow:var(--lift);border-radius:999px;padding:6px 14px 6px 7px;font-size:13px;color:var(--mute);letter-spacing:-.01em;min-height:40px;text-align:left;line-height:1.2}
-.posh-knows b{color:var(--text);font-weight:600}
-.posh-hello .posh-knows .pim{margin:0;width:26px;height:26px;padding:6px;border-radius:50%;background:var(--card2);color:var(--text);flex:none}
-.posh-home .posh-hello{padding:0;gap:0}
-.posh-home .posh-hello h1{font-size:clamp(28px,8.7vw,42px);line-height:1.06;letter-spacing:-.05em;margin:26px 0 0;text-align:center;width:100%;text-wrap:balance}
-.posh-hello h1 span{display:block;color:var(--mute);opacity:.75}
-.posh-fan{display:flex;overflow-x:auto;scrollbar-width:none;margin:8px -18px 0;padding:18px 22px 26px;scroll-snap-type:x proximity;scroll-padding:0 22px}
-.posh-fan::-webkit-scrollbar{display:none}
-.pf-card{flex:none;width:164px;margin-right:-10px;background:var(--card);border-radius:18px;box-shadow:var(--float);padding:7px 7px 13px;text-align:left;position:relative;scroll-snap-align:center;transform:rotate(var(--r,0deg)) translateY(var(--y,0));transition:transform var(--t-mid,.28s) var(--spring,ease)}
-.pf-card:nth-child(4n+1){--r:-4deg;--y:3px}.pf-card:nth-child(4n+2){--r:-1.2deg}.pf-card:nth-child(4n+3){--r:2deg;--y:-2px}.pf-card:nth-child(4n+4){--r:5deg;--y:6px}
-.pf-card:active{transform:rotate(0) scale(.97)}
-.pf-card .pic{display:grid;place-items:center;height:136px;border-radius:12px;background:var(--card2) center 30%/cover;margin-bottom:10px}
-.pf-card .pic .pim{width:34px;height:34px;color:var(--text)}
-.pf-card em{position:absolute;left:13px;top:13px;font-style:normal;font-size:11px;font-weight:600;background:#fff;color:#0D0D0F;border-radius:999px;padding:4px 9px;box-shadow:0 1px 4px rgba(0,0,0,.12)}
-.pf-card b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14.5px;font-weight:600;line-height:1.22;letter-spacing:-.02em;color:var(--text);margin:0 5px;min-height:2.44em}
-.pf-card small{display:block;margin:6px 5px 0;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* ---------- the chat: the start screen is the same chat, still empty ---------- */
+#tab-posh{padding-bottom:190px}
+.posh-home{display:flex;flex-direction:column;justify-content:center;min-height:calc(100vh - env(safe-area-inset-top) - 64px);min-height:calc(100dvh - env(safe-area-inset-top) - 64px);padding-bottom:230px!important}
+.posh-home.hidden{display:none}
+.posh-hello{padding:0;gap:14px}
+.posh-hello .cue-avatar{width:60px;height:60px}
+.posh-hello h1{font-size:clamp(28px,8.2vw,38px);line-height:1.08;letter-spacing:-.045em;text-wrap:balance}
+.posh-hello h1 span{display:block;color:var(--mute);opacity:.8}
+.posh-hello button{min-height:40px;padding:8px 14px;font-size:15px;font-weight:500;color:var(--mute)}
 
-.posh-composer{background:var(--card);border-color:transparent;box-shadow:var(--float)}
-.posh-dock{bottom:calc(env(safe-area-inset-bottom)*.6 + 78px);background:linear-gradient(to top,var(--bg) 60%,transparent)}
+.posh-dock{bottom:0;padding:26px 14px calc(env(safe-area-inset-bottom)*.7 + 12px);background:linear-gradient(to top,var(--bg) 72%,transparent);pointer-events:none}
+.posh-dock>*{pointer-events:auto}
+.posh-composer{position:relative;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px 8px;background:var(--card);border-color:transparent;box-shadow:var(--float);border-radius:26px;padding:8px}
+.posh-composer textarea{grid-column:1/-1;padding:8px 10px 4px;font-size:17px;letter-spacing:-.01em}
+.posh-composer textarea::placeholder{color:var(--mute);opacity:.85}
+.posh-home .posh-composer textarea{min-height:64px}
+.posh-picks{grid-column:1/-1;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -8px;padding:0 8px}
+.posh-picks::-webkit-scrollbar{display:none}
+.posh-picks button{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:40px;max-width:170px;padding:0 12px 0 10px;border-radius:999px;background:var(--card2);color:var(--soft);font-size:14px;font-weight:500}
+.posh-picks button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.posh-picks button.on{color:var(--text);box-shadow:inset 0 0 0 1.5px var(--text)}
+.posh-picks svg{flex:none;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .posh-mic{background:var(--card2);color:var(--text)}
 .posh-mic.on{background:var(--live);color:#fff}
-.posh-send{background:var(--acc);color:var(--on)}
-.pc-fmt{display:none}
-.posh-home .posh-dock{position:static;padding:0;background:none}
-.posh-home .posh-composer{display:grid;grid-template-columns:1fr auto auto;align-items:center;border-radius:22px;padding:8px 10px 10px 16px;gap:4px 8px}
-.posh-home .posh-composer textarea{grid-column:1/-1;min-height:62px;padding:8px 0;font-size:16.5px;letter-spacing:-.01em}
-.posh-home .posh-composer textarea::placeholder{color:var(--mute);opacity:.8}
-.posh-home .pc-fmt{display:flex;gap:6px;margin-left:-4px;min-width:0}
-.pc-fmt button{background:var(--card2);color:var(--soft);border-radius:999px;padding:8px 12px;font-size:13px;font-weight:500;white-space:nowrap}
-.pc-fmt button.on{background:var(--acc);color:var(--on)}.pc-fmt button.on[data-v=""]{background:var(--card2);color:var(--text)}
-.posh-home .posh-mic.hidden,.posh-home .posh-send.hidden{display:grid!important}
+.posh-send{grid-column:3;background:var(--acc);color:var(--on)}
+#tab-posh:not(.posh-home) .posh-mic{grid-column:3}
+.posh-make{grid-column:3;min-height:44px;padding:0 26px;border-radius:999px;background:var(--acc);color:var(--on);font-size:16px;font-weight:600}
+.posh-make:disabled{opacity:.35}
+.posh-menu{position:absolute;left:0;bottom:calc(100% + 8px);min-width:250px;max-width:100%;padding:6px;border-radius:20px;background:var(--card);box-shadow:var(--float);z-index:3}
+.posh-menu button{display:block;width:100%;min-height:44px;padding:11px 14px;border-radius:14px;text-align:left;font-size:16px;color:var(--text)}
+.posh-menu button.on,.posh-menu button:active{background:var(--card2)}
+.posh-menu small{display:block;color:var(--mute);font-size:13px;margin-top:1px}
+.posh-menu.styles{right:0;display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.posh-menu.styles.hidden{display:none}
+.posh-menu.styles button{padding:6px 6px 9px;font-size:13px;font-weight:500;text-align:center}
+.posh-menu.styles .tim{margin-bottom:6px}
 
-.posh-quick{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:14px -18px 0;padding:2px 18px 6px}
-.posh-quick::-webkit-scrollbar{display:none}
-.posh-quick button{flex:none;font-size:13.5px;font-weight:500;color:var(--soft);padding:9px 14px;border-radius:999px;background:var(--card);box-shadow:var(--lift)}
-.posh-cap{text-align:center;font-size:13px;color:var(--mute);margin:26px 0 10px}
-.posh-steps{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -18px;padding:2px 18px 16px}
-.posh-steps::-webkit-scrollbar{display:none}
-.posh-steps button{flex:1 0 auto;min-width:132px;text-align:left;background:var(--card);box-shadow:var(--lift);border-radius:14px;padding:11px 14px;display:grid;gap:4px}
-.posh-steps b{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:var(--text);letter-spacing:-.015em}
-.posh-steps b i{font-style:normal;font-size:11px;font-weight:500;color:var(--mute);background:var(--card2);width:18px;height:18px;border-radius:50%;display:grid;place-items:center}
-.posh-steps small{font-size:13px;color:var(--mute)}.posh-steps small strong{color:var(--text);font-weight:600}
-
-.dl{background:var(--card);box-shadow:var(--lift);border-radius:18px;padding:14px 16px;margin-top:4px}
+.dl{background:var(--card);box-shadow:var(--lift);border-radius:18px;padding:14px 16px;margin:4px 0 14px}
 .dl-top{display:flex;align-items:center;gap:10px}.dl-top b{font-weight:600;letter-spacing:-.015em}.dl-top span{flex:1;min-width:0;color:var(--mute);font-size:13px}
 .dl-top button{font-size:13px;font-weight:500;color:var(--text);padding:8px 0;min-height:40px}
 .dl>p{margin:2px 0 12px;color:var(--mute);font-size:14px}
 .dl .posh-card{box-shadow:none;background:var(--card2)}.dl .posh-card .btn.ghost{background:var(--card)}
-.posh-home .posh-manual{margin-bottom:6px}
 
-.pm-me{background:var(--acc);color:var(--on)}
+.pm-me{background:var(--card);box-shadow:var(--lift);color:var(--text);border-radius:20px}
 .pm-av{border-color:transparent;box-shadow:var(--lift)}
 .pc-kind,.pc-pill{border-color:transparent;background:var(--card2);color:var(--soft)}
 .pc-kind{color:var(--text)}
 .posh-made>.pim{color:var(--text)}
 
 @media(min-width:900px){
-  .posh-home{max-width:900px;margin:0 auto}
-  .posh-home .posh-top{position:fixed;left:250px;right:auto;top:20px}
-  .posh-home .posh-hello{padding-top:6px}
-  .posh-home .posh-hello h1{font-size:46px;margin-top:24px}
-  .posh-fan{justify-content:center;margin:26px 0 0;padding:14px 20px 24px;overflow:visible}
-  .pf-card{width:206px;margin-right:-6px}.pf-card .pic{height:166px}.pf-card b{font-size:16px}
-  .pf-card:hover{transform:rotate(0) translateY(-8px);z-index:2}
-  .posh-dock{left:240px;right:0;width:auto;bottom:0;padding-bottom:18px;background:linear-gradient(to top,var(--bg) 60%,transparent)}
-  .posh-dock>*{max-width:680px}
-  .posh-home .posh-dock>*{max-width:640px}
-  #tab-posh:not(.posh-home){max-width:720px;margin:0 auto}
-  .posh-quick{justify-content:center;margin:16px 0 0}
-  .posh-steps{margin:0;padding:2px 2px 16px}.posh-steps button{min-width:0;flex:1}
+  #tab-posh{max-width:720px;margin:0 auto}
+  .posh-home{min-height:calc(100vh - 120px)}
+  .posh-hello h1{font-size:44px}
+  .posh-dock{left:240px;right:0;width:auto;bottom:0;padding-bottom:18px;background:linear-gradient(to top,var(--bg) 72%,transparent)}
+  .posh-dock>*{max-width:720px}
 }
-@media(prefers-reduced-motion:reduce){.pf-card{transition:none}}
 
 /* Cue: original hand-drawn creative director. Keep the Postmade logo separate. */
 .cue-avatar{display:block;flex:none;width:40px;height:40px;object-fit:contain;object-position:center;background:#faf7ee;border-radius:50%;padding:2px;box-sizing:border-box}
-.posh-hello .posh-knows .cue-avatar{width:36px;height:36px;margin:0;padding:2px}
-.posh-knows{padding:4px 14px 4px 5px}
 .pm-av{width:38px;height:38px;background:#faf7ee;overflow:hidden}
 .pm-av .cue-avatar{width:38px;height:38px;padding:1px}
-.pf-card .pic .cue-avatar{width:56px;height:56px}
 .posh-made>.cue-avatar{width:40px;height:40px}
 .cue-error-line{display:flex;align-items:center;gap:8px}
 .cue-error-line .cue-avatar{width:30px;height:30px}
+
+.pc-trend{display:block;font-size:14px;line-height:1.4;color:var(--mute);text-decoration:none;background:var(--card2);border-radius:12px;padding:10px 12px}
+.pc-trend b{display:block;color:var(--text);font-weight:600}
+/* Options is part of Cue's route: Home already shows the ideas, Discover and Knowledge */
+.posh-on #tab-make .home-aside{display:none}
+.posh-on #tab-make .home-layout{display:block;max-width:640px}
+/* Cue writes across the full width, and stands only under the newest answer */
+.pm-posh{flex-direction:column-reverse;gap:8px;align-items:stretch}
+.pm-posh>div{flex:none}
+.pm-posh>.pm-av{display:none}
+.pm-posh:last-of-type>.pm-av{display:grid}
+.pm-posh p{font-size:17px;line-height:1.5}

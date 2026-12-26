@@ -1,13 +1,36 @@
 """Claude (writing, vision, planning) and Whisper (voice) over plain HTTP."""
-import base64, json, re, httpx
+import base64, json, re, time, httpx
 from . import config, studio
 
 class AIError(Exception):
     pass
 
+class AIBlocked(AIError):
+    """The answer itself was refused (e.g. copying out a known quote or lyric). The same question gets the same refusal."""
+
 def _img_block(path_or_bytes, media='image/jpeg'):
     b = path_or_bytes if isinstance(path_or_bytes, bytes) else open(path_or_bytes, 'rb').read()
     return {'type': 'image', 'source': {'type': 'base64', 'media_type': media, 'data': base64.b64encode(b).decode()}}
+
+RETRY_STATUS = (429, 500, 502, 503, 504, 529)   # busy or a hiccup at Anthropic: the same call usually works seconds later
+RETRY_WAIT = (2, 6, 15)
+
+def _post(body):
+    """One Messages API call. A busy or briefly unreachable API is tried again; every refusal is logged with its reason."""
+    for wait in (*RETRY_WAIT, None):
+        try:
+            r = httpx.post('https://api.anthropic.com/v1/messages', timeout=600,
+                           headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
+                           json=body)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as e:
+            why = f'Claude API unreachable ({type(e).__name__})'; again = True
+        else:
+            if r.status_code == 200: return r.json()
+            why = f'Claude API {r.status_code}: {r.text[:400]}'; again = r.status_code in RETRY_STATUS
+        again = again and wait is not None
+        print(f'claude: {why}' + (f'; trying again in {wait}s' if again else ''), flush=True)
+        if not again: raise (AIBlocked if 'content filtering' in why else AIError)(why)
+        time.sleep(wait)
 
 THINK_ROOM = 16000   # the model thinks before it answers, and its thinking counts against max_tokens
 
@@ -28,13 +51,8 @@ def _claude(system, parts, max_tokens=6000, model=None):
             content.append({'type': 'text', 'text': str(p)})
     if not content:
         raise AIError('Empty prompt: nothing to send to Claude')
-    r = httpx.post('https://api.anthropic.com/v1/messages', timeout=600,
-                   headers={'x-api-key': config.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'},
-                   json={'model': model or config.CLAUDE_MODEL, 'max_tokens': max_tokens + THINK_ROOM, 'system': system,
-                         'messages': [{'role': 'user', 'content': content}]})
-    if r.status_code != 200:
-        raise AIError(f'Claude API {r.status_code}: {r.text[:400]}')
-    j = r.json()
+    j = _post({'model': model or config.CLAUDE_MODEL, 'max_tokens': max_tokens + THINK_ROOM, 'system': system,
+               'messages': [{'role': 'user', 'content': content}]})
     studio.meter(model or config.CLAUDE_MODEL, j.get('usage') or {})
     txt = ''.join(b.get('text', '') for b in j.get('content') or [])
     if j.get('stop_reason') not in ('end_turn', 'stop_sequence') or not txt.strip():
@@ -42,6 +60,16 @@ def _claude(system, parts, max_tokens=6000, model=None):
     return txt, j.get('stop_reason')
 
 def _parse(txt):
+    """The JSON object in an answer. Sometimes the model corrects itself and writes a second, complete object after the first
+    ("Correction: ... here is the final answer"): then the last one with the same fields counts. That used to cost a whole new call."""
+    try:
+        at = txt.index('{'); first, end = json.JSONDecoder().raw_decode(txt, at); best = first
+        while (at := txt.find('{', end)) >= 0:
+            try: nxt, end = json.JSONDecoder().raw_decode(txt, at)
+            except json.JSONDecodeError: break
+            if set(nxt) >= set(first): best = nxt
+        return best
+    except (ValueError, json.JSONDecodeError): pass
     m = re.search(r'\{.*\}', txt, re.S)
     if not m: raise ValueError('no JSON')
     s = m.group(0)
@@ -49,14 +77,16 @@ def _parse(txt):
     except json.JSONDecodeError:
         return json.loads(re.sub(r',\s*([}\]])', r'\1', s))   # trailing commas
 
-def claude_json(system, parts, tries=3, max_tokens=6000, temperature=None, model=None):
+def claude_json(system, parts, tries=3, max_tokens=6000, temperature=None, model=None, prose=None):
     """One JSON object from Claude. An empty or broken answer (it happens now and then, e.g. a stray quote inside a text
-    line) is asked again, up to `tries` times, instead of failing the whole item."""
+    line) is asked again, up to `tries` times, instead of failing the whole item.
+    prose: in a conversation a plain sentence is a fine answer too; it comes back as {prose: the text}."""
     sysj = system + '\n\nAnswer with ONE JSON object only. No markdown fences, no commentary. Escape double quotes inside strings.'
     err = None
     for i in range(tries):
         txt, stop = _claude(sysj, parts, max_tokens, model)
         if stop == 'max_tokens': max_tokens *= 2   # cut off: more room next time
+        if prose and '{' not in txt and txt.strip() and stop != 'max_tokens': return {prose: txt.strip()}
         try: return _parse(txt)
         except (ValueError, json.JSONDecodeError) as e:
             err = e; pos = getattr(e, 'pos', None)

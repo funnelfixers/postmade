@@ -17,6 +17,7 @@
       const p = document.querySelector('#tab-brand .spage:not(.hidden)');
       if (p) return {el: p, back: p.querySelector('[data-back]'), page: true};
     }
+    if (document.body.classList.contains('posh-on') && shown('#tab-make')) return {el: $('#tab-make'), back: $('#backPosh')};   // Options, opened from Cue
     return null;
   }
   /* things that use a sideways drag themselves */

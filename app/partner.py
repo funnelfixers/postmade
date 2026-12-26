@@ -1,7 +1,7 @@
 """Postmade as a content partner: ask one sharp question when an idea has no story yet, and turn one long braindump
 into several distinct posts (a 'content session'). Both run on the fast model and return quickly; making the posts
 themselves still goes through the normal create job."""
-from . import ai, config, planner, strategy
+from . import ai, config, planner, strategy, trends
 
 ASK = """You are Raoul's content partner. He just spoke an idea for an Instagram post (reel or carousel) about his life:
 building a business, being a dad, health, freedom. A strong post opens on ONE specific, true moment: something that
@@ -62,11 +62,13 @@ TODAY = """You are Raoul's content partner. Suggest 3 posts he could make today.
 an approved dated PERSONAL KNOWLEDGE BANK note, a saved MEMORY, a FACT, one of his PILLARS, or WHAT WORKS FOR HIM. Prioritize a specific recent note when it fits the assigned pillar; connect to a real update instead of inventing one. Never invent events; an idea is an invitation for him
 to tell a true moment, so phrase it as what to tell or show, not as something that happened. Vary the pillars and
 formats, and avoid the topics of his RECENT POSTS. Lean towards what works for him when that is known.
+- TRENDS (when given) shows formats that do well in his niche now. At most two of the ideas may ride on one: put that post's code in
+  "trend" and shape "start" and "hook" on its form. Never take its words, story or numbers, and leave "trend" empty when it does not fit.
 - title: 2-5 words in English.
 - format: "reel" (a moment, shown with his footage) or "carousel" (a list, a lesson, a comparison).
 - start: one English sentence in his own first person that starts the idea in the Home composer, e.g.
   "A reel about the moment I close my laptop at 4 pm." (he adds the details by voice).
-- ask: one short English question that pulls the concrete moment out of him."""
+- ask: one short English question that pulls out the concrete moment and why it matters to him."""
 
 def today(brand, recent, slots=None, previous=None):
     import time as _t
@@ -75,6 +77,8 @@ def today(brand, recent, slots=None, previous=None):
         'RECENT POSTS (titles):\n' + ('\n'.join('- ' + t for t in recent[:15]) or '-'),
         'PREVIOUS SUGGESTIONS TO AVOID (titles):\n' + ('\n'.join('- ' + t for t in (previous or [])[:6]) or '-'),
     ]
+    tr = trends.text(want_sounds=False)
+    if tr: parts.append(tr)
     if slots:
         import json
         parts.append('STRATEGY: suggest one idea for each assigned pillar in the exact order below, with the first most needed. '
@@ -84,14 +88,15 @@ def today(brand, recent, slots=None, previous=None):
                      'Give an optional short English on-screen hook (or the configured brand language) that makes no unverified factual claims. '
                      'If details are missing, the ask question must get those details before making the post.\n'
                      + json.dumps(slots, ensure_ascii=False))
-    parts.append('Return {"ideas": [{"title", "format": "reel|carousel", "start", "ask", "hook", "pillar"}]}')
+    parts.append('Return {"ideas": [{"title", "format": "reel|carousel", "start", "ask", "hook", "pillar", "trend"}]}')
     r = ai.claude_json(TODAY + '\n\n' + _brand(brand), parts, max_tokens=2000, model=config.CLAUDE_MODEL)
     out = []
     for x in r.get('ideas') or []:
         if not isinstance(x, dict) or not str(x.get('start') or '').strip(): continue
         out.append({'title': str(x.get('title') or 'Idee').strip()[:60], 'format': x.get('format') if x.get('format') in ('reel', 'carousel') else 'reel',
                     'start': str(x['start']).strip(), 'ask': str(x.get('ask') or '').strip(),
-                    'hook': str(x.get('hook') or '').strip()[:180], 'pillar': strategy.normalize(brand, x.get('pillar'))})
+                    'hook': str(x.get('hook') or '').strip()[:180], 'pillar': strategy.normalize(brand, x.get('pillar')),
+                    **({'trend': t} if (t := trends.ride(x.get('trend'))) else {})})
     # Keep only proposals matching the planned slots, in priority order, without relabeling off-topic output.
     if slots:
         seen = {t.strip().casefold() for t in (recent[:15] + (previous or [])[:6]) if isinstance(t, str)}

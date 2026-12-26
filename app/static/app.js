@@ -59,7 +59,7 @@ function tab(name) {
     toast('Finish recording or saving first.'); return;
   }
   stopMedia();
-  $$('.nav button, .profile-btn').forEach(b => {
+  $$('.nav button, .profile-btn, .nav-fast').forEach(b => {
     const active = b.dataset.tab === name;
     b.classList.toggle('on', active);
     if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -111,7 +111,8 @@ const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkS
 const TALK_HINT = {clean: 'Calm captions, tight cuts and a few zooms.', big: 'The words that matter large, the rest small.', reel: 'Paste a reel with someone talking. I copy how it is edited, with your words, font and colors.'};
 const talkReel = () => segVal('mkFx') === 'talkinghead' && segVal('mkTalk') === 'reel';   // the link is an example of the editing style
 const usesVoiceover = fx => isCinematic(fx) && segVal('mkSource') === 'voiceover';
-const makeSource = fx => usesSpeech(fx) ? 'speech' : usesVoiceover(fx) ? 'voiceover' : 'library';
+const isOwnVoice = fx => fx === 'ownvoice';   // his own recording, only library footage in view
+const makeSource = fx => isOwnVoice(fx) ? 'recording' : usesSpeech(fx) ? 'speech' : usesVoiceover(fx) ? 'voiceover' : 'library';
 const footageFits = () => segVal('mkMode') === 'make' && segVal('mkFmt') !== 'carousel' && !['btb','textpost'].includes(segVal('mkFx')) && !usesSpeech(segVal('mkFx'));
 const CREATIVE_FIELDS = {size:'mkStyleSize', position:'mkStylePosition', font:'mkStyleFont', pace:'mkStylePace', grade:'mkStyleGrade', zoom:'mkStyleZoom', highlight:'mkStyleHighlight'};
 function creativeStyle() { return Object.fromEntries(Object.entries(CREATIVE_FIELDS).map(([k,id])=>[k,$('#'+id).type==='checkbox' ? $('#'+id).checked : $('#'+id).value])); }
@@ -153,9 +154,10 @@ function mkState() {
   const m = segVal('mkMode'), txt = $('#mkText').value.trim(), urls = $('#mkUrls').value.trim();
   footageState(); updateCreative();
   if ($('#recBtn').matches('.on,.busy')) { $('#mkGo').disabled=true; return; }
-  $('#mkSound').classList.toggle('hidden', !isCinematic(segVal('mkFx')) || m !== 'make');
-  $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Original audio', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'No music · change' : 'Choose a viral Instagram sound';
-  $('#mkGo').disabled = usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
+  const snds = m === 'make' && (isOwnVoice(segVal('mkFx')) || soundFits({mode: m, urls: urls ? [urls] : [], effect: segVal('mkFx'), format: segVal('mkFmt')}));
+  $('#mkSound').classList.toggle('hidden', !snds);
+  $('#mkSoundLbl').textContent = MK_SOUND ? [MK_SOUND.song || 'Original audio', MK_SOUND.artist].filter(Boolean).join(' · ') : MK_SOUND === null ? 'No music · change' : soundAuto(segVal('mkFx')) ? 'Cue picks a fitting sound · change' : 'Choose a viral Instagram sound';
+  $('#mkGo').disabled = isOwnVoice(segVal('mkFx')) ? !MK_REC || REC?.state === 'recording' : usesSpeech(segVal('mkFx')) ? !MK_VID : m === 'remake' ? !urls : !(txt || urls);
 }
 
 /* ---------- content partner: one sharp question while the idea is vague, several posts from one long story ---------- */
@@ -216,7 +218,7 @@ function renderIdeas() {
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
   $('#options').classList.toggle('hidden',v==='concept');
-  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead','cinematic-bold','cinematic-film'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
+  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
   partnerState();
   $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
   $('#urlLbl').textContent = v === 'remake' ? 'Which posts do you want to recreate? One link per line' : 'One Instagram reference link';
@@ -230,16 +232,19 @@ function formatLabel(){
 }
 seg('mkFmt', () => { formatLabel(); mkState(); partnerState(); }); seg('mkFx', v => {
   formatLabel(); partnerState();
-  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
+  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
   updateCinematicSource(v);
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Text post: one image
-  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
-  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
+  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
+  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','ownvoice','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'What happened this week? Work, building, family, training… I will use this weekly visuals from your library.'
+    : isOwnVoice(v) ? 'Optional: put your script here and read it from the screen while you record.'
     : isCinematic(v) ? cinematicHint(v)
     : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? 'Optional: caption or editing instructions, such as what you are discussing or what to cut.'
     : v === 'textpost' ? 'Enter your text. It appears as a Threads-style post on your photo, with your profile photo and @handle. Use *asterisks* for lime text.'
     : segVal('mkMode') === 'remake' ? 'What should your version be about? (optional)' : 'Or write your idea here…';
+  if (!isOwnVoice(v)) { stopRec(); $('#mkRecAudio').pause(); }
+  $('#mkRecWrap').classList.toggle('hidden', !isOwnVoice(v));
   updateTalk(v); mkState();
 });
 function cinematicHint(fx) {
@@ -274,10 +279,58 @@ $('#mkVoicePreview').onclick = async () => {
   } catch(e) { $('#mkVoiceErr').textContent=e.message; }
   finally { b.disabled=false; b.textContent='Preview voice'; }
 };
+/* My voice: he records himself here (or picks an audio file); the reel shows only library footage under it */
+let MK_REC = null, REC = null, REC_BLOB = null, REC_URL = null, REC_RUN = 0;
+const REC_HINT = 'Make a mistake? Say the sentence again. I cut out pauses and earlier takes.';
+function stopRec() { if (REC?.state === 'recording') REC.stop(); }
+function recState(state, message = '') {   // idle | recording | sending | failed | ready
+  const b = $('#mkRec'), busy = state === 'sending';
+  b.disabled = busy; b.classList.toggle('on', state === 'recording');
+  b.textContent = state === 'recording' ? 'Stop recording' : busy ? 'Saving your voice…' : MK_REC || REC_BLOB ? 'Record again' : 'Record my voice';
+  $('#mkRecErr').textContent = message;
+  if (state !== 'recording') $('#mkRecHint').textContent = state === 'ready' ? `Your recording is ready (${mmss(Math.round(MK_REC.dur))}).` : REC_HINT;
+  $('#mkRecRetry').classList.toggle('hidden', state !== 'failed');
+  $('#mkRecUp').classList.toggle('hidden', state === 'recording' || busy);
+  $('#mkRecAudio').classList.toggle('hidden', state === 'recording' || !(MK_REC || REC_BLOB));
+  mkState();
+}
+function recPlayer(src) { const p = $('#mkRecAudio'); p.pause(); if (REC_URL) { URL.revokeObjectURL(REC_URL); REC_URL = null; } if (src instanceof Blob) src = REC_URL = URL.createObjectURL(src); if (src) p.src = src; else p.removeAttribute('src'); }
+function clearRec() { REC_RUN++; MK_REC = null; REC_BLOB = null; recPlayer(null); recState('idle'); }
+async function sendRec(blob, name) {
+  const run = ++REC_RUN; MK_REC = null; REC_BLOB = blob; REC_BLOB.recName = name; recPlayer(blob); recState('sending'); saveDraft();
+  const data = new FormData(); data.append('audio', blob, name);
+  try {
+    const r = await api('/api/voice-recording', {method: 'POST', body: data});
+    if (run !== REC_RUN) return;
+    MK_REC = r; REC_BLOB = null; recState('ready'); saveDraft(); haptic('light');
+  } catch (e) { if (run === REC_RUN) recState('failed', e.message); }
+}
+$('#mkRec').onclick = async () => {
+  if (REC?.state === 'recording') return stopRec();
+  const btn = $('#mkRec'); btn.disabled = true; $('#mkRecAudio').pause();
+  let stream;
+  try {
+    // call processing makes a voice sound like a phone call; the reel does its own cleaning
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: true}});
+    if (!isOwnVoice(segVal('mkFx'))) { stream.getTracks().forEach(t => t.stop()); return recState(MK_REC ? 'ready' : 'idle'); }
+    const type = ['audio/mp4', 'audio/webm', 'audio/aac'].find(t => MediaRecorder.isTypeSupported(t));
+    const rec = REC = new MediaRecorder(stream, {...(type ? {mimeType: type} : {}), audioBitsPerSecond: 160000}), chunks = [];
+    let meter = () => {};
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      meter(); stream.getTracks().forEach(t => t.stop());
+      if (!chunks.length) return recState(MK_REC ? 'ready' : 'idle', 'No audio received. Try again.');
+      sendRec(new Blob(chunks, {type: rec.mimeType}), /mp4|aac/.test(rec.mimeType) ? 'voice.m4a' : 'voice.webm');
+    };
+    rec.start(3000); recState('recording'); meter = listenLevel(stream, btn, $('#mkRecHint')); haptic('light');
+  } catch (e) { stream?.getTracks().forEach(t => t.stop()); recState(MK_REC ? 'ready' : 'idle', 'Could not record. Check your microphone.'); }
+};
+$('#mkRecRetry').onclick = () => { if (REC_BLOB) sendRec(REC_BLOB, REC_BLOB.recName); };
+$('#mkRecFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) sendRec(f, f.name); };
 /* the template tiles show your own latest post in that form; until there is one, a drawn preview (CSS) */
-function tplThumbs() {
+function tplThumbs(sel = '#mkFx .tim') {
   const img = it => it.kind === 'reel' ? it.media?.thumb : it.media?.slides?.[0];
-  $$('#mkFx .tim').forEach(el => {
+  $$(sel).forEach(el => {
     const fx = el.dataset.fx, it = ITEMS.find(i => !i.archived && i.status === 'ready' && ((i.request || {}).effect || '') === fx && img(i));
     el.style.backgroundImage = it ? `url('${img(it)}')` : ''; el.classList.toggle('own', !!it);
   });
@@ -342,7 +395,7 @@ function prefetchRefs(now) {
 }
 $('#mkUrls').addEventListener('input', () => prefetchRefs());
 function saveDraft() {
-  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR,footage_ids:MK_FOOTAGE,reel_style:creativeStyle(),talk:segVal('mkTalk')})); }
+  try { localStorage.setItem('pmDraft',JSON.stringify({text:$('#mkText').value,urls:$('#mkUrls').value,mode:segVal('mkMode'),fmt:segVal('mkFmt'),fx:segVal('mkFx'),source:segVal('mkSource'),narration_voice:$('#mkNarrationVoice').value,pillar:MK_PILLAR,footage_ids:MK_FOOTAGE,reel_style:creativeStyle(),talk:segVal('mkTalk'),recording:MK_REC})); }
   catch { toast('Draft could not be saved on this device.'); }
 }
 function restoreDraft(){
@@ -356,6 +409,7 @@ function restoreDraft(){
         const choice=$$('#'+id+' button').find(b=>b.dataset.v===value);
         if(choice) choice.click();
       }
+      if (d.recording?.id) { MK_REC = d.recording; recPlayer(MK_REC.audio); recState('ready'); }
       const voiceChoice = [...$('#mkNarrationVoice').options].find(o => o.value === d.narration_voice && !o.disabled);
       if (voiceChoice) $('#mkNarrationVoice').value=voiceChoice.value;
       if(d.urls && segVal('mkFx')!=='talkinghead')showUrls(true);
@@ -387,19 +441,21 @@ $('#mkGo').onclick = async () => {
     }
     if (body.source === 'speech') body.clip = MK_VID;
   }
+  if (isOwnVoice(body.effect)) { body.urls = []; body.format = 'reel'; body.source = 'recording'; body.recording = MK_REC?.id; }
   if (footageFits()) body.reel_style = creativeStyle();
   if (footageFits() && MK_FOOTAGE.length) { body.footage_ids = [...MK_FOOTAGE]; body.format = 'reel'; }
   if (body.effect === 'textpost') { body.urls = []; if (MK_BG) body.bg = MK_BG; body.ig_handle = $('#mkIg').value.trim(); if (body.ig_handle) BRAND.ig_handle = '@' + body.ig_handle.replace(/^@/, ''); }
-  if (isCinematic(body.effect) && MK_SOUND !== undefined) {
+  if (isOwnVoice(body.effect) || soundFits(body)) {
     if (MK_SOUND) body.sound = MK_SOUND;
-  } else if (soundFits(body)) return openSounds(body);
+    else if (MK_SOUND === undefined && soundAuto(body.effect)) body.sound_auto = true;   // swapped on the finished reel with one tap
+  }
   await startMake(body);
 };
 async function startMake(body) {
   $('#mkGo').disabled = true; pim('scan');
   try {
     const r = await post('/api/items', body);
-    $('#mkText').value = ''; $('#mkUrls').value = ''; setDraftPillar(''); MK_BG = null; MK_VID = null; MK_FOOTAGE = []; MK_SOUND = undefined; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Choose your talking video'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Choose background photo'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
+    $('#mkText').value = ''; $('#mkUrls').value = ''; setDraftPillar(''); MK_BG = null; MK_VID = null; clearRec(); MK_FOOTAGE = []; MK_SOUND = undefined; $('#mkSource button[data-v="library"]').click(); $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Choose your talking video'; $('#mkBgTh').style.backgroundImage = ''; $('#mkBgLbl').textContent = 'Choose background photo'; $('#pfHint').textContent = ''; clearTimeout(PF_POLL); growAll($('#tab-make')); showUrls(segVal('mkMode') === 'remake');
     try { localStorage.removeItem('pmDraft'); } catch {}
     resetPartner();
     toast(r.ids.length > 1 ? `${r.ids.length} items started` : 'Started');
@@ -408,7 +464,8 @@ async function startMake(body) {
   mkState();
 }
 
-/* ---------- trending sound: before a reel is made he picks the music it is cut on ---------- */
+/* ---------- trending sound: Cue picks one that fits while it makes the reel. Here he picks another one, before or after ---------- */
+const soundAuto = fx => !isOwnVoice(fx) && !usesSpeech(fx) && !usesVoiceover(fx);   // under a voice there is only music when he asks for it
 const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette'].includes(b.effect || '') || isCinematic(b.effect)) && b.format !== 'carousel';
 let SND = {body:null, list:[], chart:[], niche:[], favorites:[], tab:'suggest', pending:new Set()}, SND_AU = null;
 const soundIcon = '<svg viewBox="0 0 24 24"><path class="pl" d="M8 5v14l11-7z"/><path class="pa" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
@@ -416,11 +473,11 @@ function sndStop() { if (SND_AU) { SND_AU.pause(); SND_AU = null; } $$('#sndBody
 function closeSounds() { sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll); $('#sndSheet').classList.add('hidden'); }
 $('#mkSound').onclick = () => openSounds({text: $('#mkText').value.trim(), effect: segVal('mkFx'), source: makeSource(segVal('mkFx'))}, true);
 function sndActive(session) { return session === SND && !$('#sndSheet').classList.contains('hidden'); }
-function allSounds() { return [...SND.chart, ...(SND.niche || []), ...SND.favorites, ...SND.list]; }
+function allSounds() { return [...SND.chart, ...(SND.niche || []), ...(SND.trending || []), ...(SND.rising || []), ...SND.favorites, ...SND.list]; }
 function sndPick(s) { SND.selected = s; haptic('light'); }
 async function openSounds(body, selectOnly = false, onPick = null, labels = null) {   // labels: {go, none} button texts   // onPick: someone else (Ask Cue) makes the post with the picked sound
   sndStop(); clearTimeout(SND.poll); clearTimeout(SND.chartPoll);
-  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], favorites:[], tab:'chart', selected: isCinematic(body.effect) ? MK_SOUND || null : null,
+  SND = {body, selectOnly, onPick, labels, list:[], chart:[], niche:[], trending:[], rising:[], favorites:[], tab:'chart', selected: selectOnly ? MK_SOUND || null : null,
     pending:new Set(), tried:0, genres:[], moods:[], genre:'', mood:'', bpm:'', query:'', sort:'rank', includeSeasonal:false,
     loading:true, chartLoading:true, chartTries:0};
   const session = SND;
@@ -428,7 +485,7 @@ async function openSounds(body, selectOnly = false, onPick = null, labels = null
   renderSounds();
   loadChart(session);
   try {
-    const r = await post('/api/sounds/suggest', {text: body.text || (['speech','voiceover'].includes(body.source) ? 'Cinematic reel, calm background music under the voice' : 'Cinematic lifestyle reel, suitable trending music')});
+    const r = await post('/api/sounds/suggest', {text: body.text || (['speech','voiceover','recording'].includes(body.source) ? 'Cinematic reel, calm background music under the voice' : 'Cinematic lifestyle reel, suitable trending music')});
     if (!sndActive(session)) return;
     SND.list = r.sounds || []; SND.empty = r.empty; SND.loading = false;
     if (!SND.selected && SND.tab === 'suggest') SND.selected = SND.list[0] || null;
@@ -439,60 +496,68 @@ async function loadChart(session) {
   try {
     const r = await api('/api/sounds/library');
     if (!sndActive(session)) return;
-    SND.chart = r.sounds || []; SND.niche = r.niche || []; SND.favorites = r.favorites || []; SND.genres = r.genres || []; SND.moods = r.moods || [];
-    SND.sources = r.sources || []; SND.updated = r.updated; SND.chartLoading = !!r.scanning; SND.chartError = r.scan_error ? 'The creator scan could not be completed. Only available niche data is shown.' : '';
-    if (!SND.selected && SND.tab === 'chart') SND.selected = filteredSounds()[0] || null;
+    SND.chart = r.sounds || []; SND.niche = r.niche || []; SND.trending = r.trending || []; SND.rising = r.rising || []; SND.favorites = r.favorites || []; SND.genres = r.genres || []; SND.moods = r.moods || [];
+    SND.sources = r.sources || []; SND.updated = r.updated; SND.trendUpdated = r.trend_updated; SND.nicheUpdated = r.niche_updated; SND.nextScan = r.next_scan; SND.nextSource = r.next_source; SND.chartLoading = !!r.scanning; SND.chartError = r.scan_error ? 'The latest scan could not finish. Last successful results are still available.' : '';
+    if (!SND.selected && SND.tab === 'chart') SND.selected = filteredSounds().find(s=>!s.metadata_only) || null;
     if (!SND_AU && !$('#sndQuery')?.matches(':focus')) renderSounds();
-    if ((r.scanning || !SND.updated || SND.chart.some(s => !s.genre)) && SND.chartTries++ < 24)
+    if ((r.scanning || !SND.updated) && SND.chartTries++ < 48)
       SND.chartPoll = setTimeout(() => loadChart(session), 15000);
   } catch(e) { if (sndActive(session)) { SND.chartLoading = false; SND.chartError = e.message; renderSounds(); } }
 }
 function fmtAge(d) { return d < 1 ? 'today' : d < 2 ? 'yesterday' : Math.round(d) + ' days ago'; }
 function filteredSounds() {
-  let L = SND.tab === 'chart' ? SND.chart.filter(s=>SND.includeSeasonal || !s.seasonal) : SND.tab === 'viral' ? SND.chart.filter(s=>s.viral_reels > 0) : SND.tab === 'niche' ? SND.niche : SND.tab === 'fav' ? SND.favorites : SND.list;
-  if (SND.tab === 'suggest') return L;
+  let L = SND.tab === 'trending' ? (SND.trending || []) : SND.tab === 'rising' ? (SND.rising || []) : SND.tab === 'fav' ? SND.favorites : SND.tab === 'suggest' ? [...SND.list,...(SND.niche || []).filter(s=>!SND.list.some(x=>x.id===s.id))] : SND.chart;
   const q = SND.query.trim().toLowerCase();
-  L = L.filter(s => (!q || (s.song+' '+s.artist).toLowerCase().includes(q))
+  L = L.filter(s => (SND.tab==='fav' || SND.includeSeasonal || !s.seasonal) && (!q || [s.song,s.artist,s.from].join(' ').toLowerCase().includes(q))
     && (!SND.genre || s.genre === SND.genre) && (!SND.mood || s.mood === SND.mood)
     && (!SND.bpm || (SND.bpm === 'unknown' ? !s.bpm : s.bpm && (SND.bpm === 'slow' ? s.bpm < 90 : SND.bpm === 'mid' ? s.bpm >= 90 && s.bpm <= 120 : s.bpm > 120))));
-  if (SND.sort === 'growth') L.sort((a,b) => (b.n_accounts || 0)-(a.n_accounts || 0));
-  else if (SND.sort === 'popular') L.sort((a,b) => (b.best_views || 0)-(a.best_views || 0));
-  else if (SND.sort === 'rising') L.sort((a,b) => (a.age_d ?? 999)-(b.age_d ?? 999));
-  else if (['chart','viral'].includes(SND.tab)) L.sort((a,b) => (a.rank || 9999)-(b.rank || 9999));
+  if (SND.sort === 'growth') L.sort((a,b) => (b.trend?.per_day || 0)-(a.trend?.per_day || 0) || (b.n_accounts || 0)-(a.n_accounts || 0));
+  else if (SND.sort === 'popular') L.sort((a,b) => (b.trend?.reels || b.best_views || 0)-(a.trend?.reels || a.best_views || 0));
+  else if (SND.sort === 'recent') L.sort((a,b) => (a.age_d ?? 999)-(b.age_d ?? 999));
   return L;
 }
+function sndDate(t) { return t ? new Date(t*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : 'Not scanned yet'; }
+function sndLink(s) { if (!s?.link) return ''; try { const u=new URL(s.link); return u.protocol==='https:' && ['www.instagram.com','instagram.com'].includes(u.hostname) ? u.href : ''; } catch { return ''; } }
 function sndOptions(items, val, placeholder) { return '<option value="">'+placeholder+'</option>'+items.map(x=>'<option value="'+esc(x)+'"'+(x===val?' selected':'')+'>'+esc(x)+'</option>').join(''); }
 function renderSounds() {
-  const L = filteredSounds(), chart = SND.tab !== 'suggest';
-  const tabs = [['chart','All sounds'],['viral','Viral'],['suggest','For you'],['fav','Favorites']];
+  const L = filteredSounds();
+  const tabs = [['chart','All'],['trending','Trending'],['rising','Rising'],['suggest','For you'],['fav','Favorites']];
   let h = '<div class="sndtabs">'+tabs.map(([v,label])=>'<button data-tab="'+v+'" class="'+(v===SND.tab?'on':'')+'">'+label+'</button>').join('')+'</div>';
-  if (chart) {
-    h += '<div class="sndfilters"><input id="sndQuery" placeholder="Search song or artist" value="'+esc(SND.query)+'" aria-label="Search sound">'+
-      '<div class="sndfiltergrid"><select id="sndGenre" aria-label="Genre">'+sndOptions(SND.genres,SND.genre,'All genres')+'</select><select id="sndMood" aria-label="Mood">'+sndOptions(SND.moods,SND.mood,'All moods')+'</select>'+
-      '<select id="sndBpm" aria-label="BPM">'+[['','All BPM'],['slow','Below 90 BPM'],['mid','90–120 BPM'],['fast','Above 120 BPM'],['unknown','Not measured yet']].map(([v,t])=>'<option value="'+v+'"'+(SND.bpm===v?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
-      '<select id="sndSort" aria-label="Sort by">'+[['rank','Niche ranking'],['rising','Most recent'],['growth','Most creators'],['popular','Most views']].map(([v,t])=>'<option value="'+v+'"'+(SND.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
-    if(SND.tab==='chart') h += '<p class="hint">Up to 50 sounds from your niche. Viral = proven viral reel in the last 30 days; other sounds come from high-performing niche reels up to 60 days old.</p>';
-    h += '<p class="hint sndmeta">'+(SND.updated?'Updated '+new Date(SND.updated*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · ':'')+L.length+' sounds · '+SND.chart.filter(s=>s.viral_reels>0).length+' viral · estimated genre/mood · BPM after preview</p>';
-  } else h += '<p class="hint">'+(['speech','voiceover'].includes(SND.body.source) ? 'Keep your voice prominent. Add the selected music at low volume in Instagram.' : 'Relevant sounds from your niche for this idea. I will cut your reel to your chosen beat.')+'</p>';
+  h += '<div class="sndfilters"><input id="sndQuery" placeholder="Search song, artist or creator" value="'+esc(SND.query)+'" aria-label="Search sound">'+
+    '<div class="sndfiltergrid"><select id="sndGenre" aria-label="Genre">'+sndOptions(SND.genres,SND.genre,'All genres')+'</select><select id="sndMood" aria-label="Mood">'+sndOptions(SND.moods,SND.mood,'All moods')+'</select>'+
+    '<select id="sndBpm" aria-label="BPM">'+[['','All BPM'],['slow','Below 90 BPM'],['mid','90–120 BPM'],['fast','Above 120 BPM'],['unknown','Not measured yet']].map(([v,t])=>'<option value="'+v+'"'+(SND.bpm===v?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
+    '<select id="sndSort" aria-label="Sort by">'+[['rank','Recommended'],['recent','Most recent'],['growth','Fastest growth'],['popular','Most popular']].map(([v,t])=>'<option value="'+v+'"'+(SND.sort===v?' selected':'')+'>'+t+'</option>').join('')+'</select></div></div>';
+  if(SND.tab==='chart') h += '<label class="sndseason"><input type="checkbox" id="sndSeasonal" '+(SND.includeSeasonal?'checked':'')+'> Include seasonal sounds</label>';
+  const updated = ['trending','rising'].includes(SND.tab) ? SND.trendUpdated : SND.tab==='suggest' ? SND.nicheUpdated : SND.updated;
+  h += '<p class="hint sndmeta">'+L.length+' sounds · '+(updated?'Updated '+sndDate(updated):'Awaiting first scan')+(SND.chartLoading?' · Updating…':'')+'</p>';
+  if(SND.tab==='trending') h += '<p class="hint">Recent US chart sounds, ranked by the source chart.</p>';
+  if(SND.tab==='rising') h += '<p class="hint">Ranked by observed growth in reels per day, not guesses.</p>';
+  if(SND.tab==='suggest') h += '<p class="hint">Matched to your idea and creators in your niche.</p>';
+  if(SND.chartError) h += '<p class="hint">'+esc(SND.chartError)+'</p>';
+  if(SND.tab==='chart' && SND.nextScan) h += '<p class="hint sndmeta">Next scheduled scan: '+sndDate(SND.nextScan)+' · '+(SND.nextSource==='chart'?'Trending chart':'Niche creators')+'</p>';
   h += L.map((s,i) => {
-    const isFav = SND.favorites.some(f=>f.id===s.id), p = SND.pending.has(s.id);
+    const isFav = SND.favorites.some(f=>f.id===s.id), p = SND.pending.has(s.id), external = s.metadata_only && !s.audio, link = sndLink(s);
     const title = s.song || (s.original?'Original audio':'Sound');
     return '<div class="sndc '+(SND.selected?.id===s.id?'on':'')+'" data-i="'+i+'">'+
-      '<button class="sndp" data-i="'+i+'" aria-label="Listen" '+(s.thumb?'style="background-image:url('+esc(s.thumb)+')"':'')+'>'+(p?'<i class="spin"></i>':soundIcon)+'</button>'+
-      '<div class="sm"><b>'+(SND.tab==='chart'&&s.rank?'#'+s.rank+' · ':'')+esc(title)+'</b><span>'+esc(s.artist||'')+'</span>'+
+      '<button class="sndp" data-i="'+i+'" aria-label="'+(external?'Open in Instagram':'Listen')+'" '+(s.thumb?'style="background-image:url('+esc(s.thumb)+')"':'')+'>'+(external?'<b>↗</b>':p?'<i class="spin"></i>':soundIcon)+'</button>'+
+      '<div class="sm"><b>'+esc(title)+'</b><span>'+esc(s.artist||'')+'</span>'+
       ((s.genre||s.mood||s.bpm)?'<span class="kv">'+[s.genre,s.mood,s.bpm?s.bpm+' BPM':null].filter(Boolean).map(esc).join(' · ')+'</span>':'')+
       (s.trend?'<span class="kv tr">'+kfmt(s.trend.reels)+' reels'+(s.trend.per_day>0?' · +'+kfmt(s.trend.per_day)+'/day':'')+(s.trend.growth7!=null?' · '+(s.trend.growth7>=0?'+':'')+kfmt(s.trend.growth7)+'/7d':'')+'</span>':'')+
-      (s.n_accounts?'<span class="kv">'+(s.viral_reels?'Viral · '+s.viral_reels+' recent viral reels':'Niche selection · '+(s.age_d!=null?fmtAge(s.age_d):'') )+' · '+s.n_accounts+' creators</span>':'')+
+      (s.n_accounts?'<span class="kv">'+(s.viral_reels?'Viral · '+s.viral_reels+' recent viral reels':(s.evidence_tier==='discovered'?'Discovered':'Niche selection')+' · '+(s.age_d!=null?fmtAge(s.age_d):'') )+' · '+s.n_accounts+' creators</span>':'')+
       (s.source_views&&s.from&&s.code?'<span class="kv tr"><a class="sndSource" href="https://www.instagram.com/reel/'+encodeURIComponent(s.code)+'/" target="_blank" rel="noopener noreferrer">@'+esc(s.from)+' · '+kfmt(s.source_views)+' views ↗</a></span>':'')+
+      (external?'<span class="kv">Add in Instagram'+(link?' · <a class="sndSource" href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">Open sound ↗</a>':'')+'</span>':'')+
       (s.why?'<span class="why">'+esc(s.why)+'</span>':'')+
       (s.error&&!s.audio?'<span class="why err">Preview unavailable. Try again later.</span>':'')+
       '</div><button class="sndfav '+(isFav?'saved':'')+'" data-i="'+i+'" aria-label="'+(isFav?'Remove favorite':'Save favorite')+'">'+(isFav?'♥':'♡')+'</button></div>';
   }).join('');
-  if (!L.length) h += '<p class="hint sndempty">'+esc(SND.tab==='viral'&&!SND.chartLoading?'No proven viral sounds yet. Browse All sounds.':SND.tab==='suggest'?(SND.loading?'Loading suggestions…':SND.empty||'No suggestions found.'):SND.chartLoading?'Scanning reels in your niche…':SND.chartError|| (SND.tab==='fav'?'No favorites match your filters yet.':SND.tab==='niche'?'No niche sounds match these filters.':SND.chart.length?'No sounds match these filters.':'No suitable sounds with enough niche evidence yet. Generic music is not used as filler.'))+'</p>';
-  h += '<div class="sndgo">'+(SND.selected?'<div class="sndchosen">'+esc(SND.selected.song||'Original audio')+' · '+esc(SND.selected.artist||'')+'</div><button class="btn primary wide" id="sndGo">'+(SND.labels?.go||(SND.selectOnly?'Choose this sound':'Create with this sound'))+'</button>':'')+
+  if (!L.length) h += '<p class="hint sndempty">'+esc(SND.chartLoading?'Updating sound catalog…':SND.tab==='suggest'&&SND.loading?'Loading recommendations…':SND.tab==='fav'?'No favorites match your filters.':SND.tab==='trending'&&!SND.trendUpdated?'The first general trend scan is scheduled. Browse All or For you meanwhile.':SND.tab==='rising'?'No verified growth data yet, or no sounds match your filters.':'No sounds match your filters.')+'</p>';
+  const selectedExternal = !!SND.selected?.metadata_only && !SND.selected?.audio;
+  h += '<div class="sndgo">'+(SND.selected?'<div class="sndchosen">'+esc(SND.selected.song||'Original audio')+' · '+esc(SND.selected.artist||'')+'</div>':'')+
+    (SND.selected&&!selectedExternal?'<button class="btn primary wide" id="sndGo">'+(SND.labels?.go||(SND.selectOnly?'Choose this sound':'Create with this sound'))+'</button>':'')+
+    (selectedExternal&&sndLink(SND.selected)?'<a class="btn primary wide" href="'+esc(sndLink(SND.selected))+'" target="_blank" rel="noopener noreferrer">Open sound in Instagram ↗</a><p class="hint">Save it as a favorite and add it when posting. No audio is downloaded into Postmade.</p>':'')+
     '<button class="btn wide '+(SND.selected?'ghost':'primary')+'" id="sndNone">'+(SND.labels?.none||(SND.selectOnly?'Choose no music':'Create without music'))+'</button></div>';
   $('#sndBody').innerHTML = h;
-  $$('.sndtabs button').forEach(x=>x.onclick=()=>{sndStop(); SND.tab=x.dataset.tab; SND.query=''; SND.genre=''; SND.mood=''; SND.bpm=''; renderSounds();});
+  $$('.sndtabs button').forEach(x=>x.onclick=()=>{sndStop(); SND.tab=x.dataset.tab; SND.query=''; SND.genre=''; SND.mood=''; SND.bpm=''; SND.sort='rank'; SND.includeSeasonal=false; SND.selected=null; renderSounds();});
   const holiday=$('#sndSeasonal'); if(holiday) holiday.onchange=()=>{sndStop(); SND.includeSeasonal=holiday.checked; if(!holiday.checked && SND.selected?.seasonal) SND.selected=null; renderSounds();};
   for (const [id,k] of [['sndGenre','genre'],['sndMood','mood'],['sndBpm','bpm'],['sndSort','sort']]) { const el=$('#'+id); if(el) el.onchange=()=>{sndStop(); SND[k]=el.value;renderSounds();}; }
   const q=$('#sndQuery'); if(q) q.oninput=()=>{const pos=q.selectionStart; SND.query=q.value; sndStop(); renderSounds(); const n=$('#sndQuery'); n.focus(); n.setSelectionRange(pos,pos);};
@@ -504,7 +569,7 @@ function renderSounds() {
       SND.favorites=enabled?[s,...SND.favorites.filter(f=>f.id!==s.id)]:SND.favorites.filter(f=>f.id!==s.id); sndStop(); renderSounds();
     }catch(err){toast(err.message);b.disabled=false;}
   });
-  const go = s => { const body={...SND.body}; if(s)body.sound={id:s.id,song:s.song,artist:s.artist,original:s.original,link:s.link,from:s.from,code:s.code};
+  const go = s => { const body={...SND.body}; if(s)body.sound={id:s.id,song:s.song,artist:s.artist,original:s.original,link:s.link,from:s.from,code:s.code,metadata_only:!!s.metadata_only};
     closeSounds(); if(SND.onPick){SND.onPick(body.sound||null);return;} if(SND.selectOnly){MK_SOUND=body.sound||null;mkState();return;} startMake(body); };
   if($('#sndGo'))$('#sndGo').onclick=()=>go(SND.selected);
   $('#sndNone').onclick=()=>go(null);
@@ -512,6 +577,7 @@ function renderSounds() {
 async function sndListen(s,b) {
   const session=SND, card=b.closest('.sndc'), was=card.classList.contains('play');
   sndStop(); if(was)return;
+  if(s.metadata_only && !s.audio) { const link=sndLink(s); if(link) window.open(link,'_blank','noopener,noreferrer'); return; }
   if(s.audio){
     SND_AU=new Audio(s.audio); const au=SND_AU; card.classList.add('play');
     au.onended=()=>{card.classList.remove('play');if(SND_AU===au)SND_AU=null;};
@@ -546,7 +612,20 @@ function itemSound(it) {
   const s = it.sound;
   return `<div class="sec"><h3>Sound</h3><div class="box sndbox"><p><b>${esc(s.original ? 'Original audio' : s.song)}</b><br><span class="kv">${esc(s.artist || '')}${s.from ? ` · used by @${esc(s.from)}` : ''}</span></p>
     <div class="row"><button class="btn small" id="itCopySnd">Copy name</button>${s.link ? `<a class="btn small ghost" href="${esc(s.link)}" target="_blank" rel="noopener">Open sound in Instagram</a>` : ''}</div>
-    <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' ? 'Your voice stays in the download. Add this sound in Instagram at low volume.' : 'Your reel is cut to this sound. Choose it in Instagram; the popular section is usually ready to use.') : 'Add this sound to your carousel in Instagram.'}</p></div></div>`;
+    <p class="hint" style="margin-bottom:0">${it.kind === 'reel' ? (it.plan?.template === 'talkinghead' || it.plan?.narration ? 'Your voice stays in the download. Add this sound in Instagram at low volume.' : 'Your reel is cut to this sound. Choose it in Instagram; the popular section is usually ready to use.') : 'Add this sound to your carousel in Instagram.'}</p></div></div>`;
+}
+/* the music under this reel, with one button to swap it */
+function soundRow(it) {
+  const m = it.media.music_details, s = m || it.sound, name = s ? [s.song || (s.original ? 'Original audio' : 'Unknown track'), s.artist].filter(Boolean).join(' · ') : it.media.has_music ? 'Reference sound' : '';
+  const sub = !name ? (it.media.voice ? 'Only your voice' : 'This reel plays without music') : it.sound?.auto ? 'Picked by Cue' + (it.sound.why ? ' · ' + it.sound.why.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase()) : '') : 'Your reel is cut to this sound';
+  return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}</div>`;
+}
+function swapSound(it) {
+  const words = (it.plan?.blocks || []).map(b => (b.lines || []).join(' ')).join('\n').replace(/\*/g, '');
+  openSounds({text: [it.title, words].filter(Boolean).join('\n'), effect: '', source: 'library'}, false, async sound => {
+    try { await put(`/api/items/${it.id}/sound`, {sound}); toast(sound ? 'Cutting your reel to the new sound…' : 'Removing the music…'); refreshOpen(true); loadItems(); }
+    catch (e) { toast(e.message); }
+  }, {go: 'Use this sound', none: 'Use no music'});
 }
 function reelPublishSound(it) {
   const m = it.media.music_details, hasMusic = it.media.has_music;
@@ -639,7 +718,7 @@ function renderList(force) {
     $('#list').innerHTML = xs.map(tile).join(''); $('#list').classList.toggle('enter', first);
     $('#swipeHint').classList.add('hidden');
     $$('#list .ft').forEach(t => t.onclick = () => openItem(t.dataset.id, t));
-    $('#busyBadge').classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+    for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
     return;
   }
   $('#list').dataset.g = '';
@@ -648,7 +727,7 @@ function renderList(force) {
     : pimEmpty(arch ? 'The archive is empty.' : f === 'all' ? 'Nothing yet. Start on Home.' : 'Nothing here yet.');
   $('#swipeHint').classList.toggle('hidden', !xs.length || localStorage.pmSwiped);
   $$('#list .swipe').forEach(swipeRow);
-  $('#busyBadge').classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+  for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
 }
 async function setArchived(id, on) {
   OPEN_ROW = null; DRAG = false; const it = ITEMS.find(i => i.id === id); if (it) it.archived = on; renderList(); renderPlan();
@@ -760,15 +839,10 @@ async function copyText(t) {
 const SHARE_IC = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>';
 const EDIT_IC = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
 const CHECK_IC = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+let MORE_OPEN = null;   // the item whose More is open, so a refresh leaves it open
 function renderItem(it) {
   const b = $('#sBody'), busy = BUSY.includes(it.status); let h = '';
   if (busy) h += makingOf(it);
-  if (!busy && it.usage?.models && Object.keys(it.usage.models).length) {
-    const models=Object.values(it.usage.models);
-    const total=k=>models.reduce((n,row)=>n+(row[k]||0),0);
-    const usd=it.usage.estimated_model_usd;
-    h+=`<details class="more"><summary>AI usage for this post</summary><p class="hint">${total('calls')} requests · ${total('input_tokens')} input tokens · ${total('output_tokens')} uit · ${total('minutes').toFixed(1)} min transcription</p><p class="hint">${usd==null?'Pricing or usage data is incomplete.':'Estimated model cost $'+usd.toFixed(4)} Excludes recording, reference analysis, media library, hosting and Instagram data.</p></details>`;
-  }
   if (it.status === 'error') {
     const err = String(it.error || '');
     const cutError = /^Could not verify the cut|^The render did not preserve the timeline|^The export lost frames|^Shot [0-9]+ decoded/.test(err);
@@ -783,22 +857,36 @@ function renderItem(it) {
   if (it.kind === 'concept' && it.concept) h += conceptView(it) + (busy ? '' : hooksView(it));
   const reel = it.kind === 'reel', has = !busy && !(reel && it.status === 'error') && it.outputs && (reel ? it.media?.video : it.media?.slides?.length);
   if (has && reel) h += `<video class="player" id="pv" src="${it.media.preview || it.media.video}" ${it.media.thumb ? `poster="${it.media.thumb}"` : ''} controls playsinline loop preload="auto"></video>`;
-  if (has && reel) h += reelPublishSound(it) + reelExportsView(it);
-  if (has && !reel && it.sound) h += itemSound(it);
-  if (has && reel) h += checkView(it);
   if (has && !reel) h += `<div class="slides">${it.media.slides.map(s => `<img src="${s}" alt="">`).join('')}</div>`;
-  if (has) h += `<div class="actions"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button></div>
-    <p class="subtle">Choose Instagram from the share menu, then ${reel ? 'Reel' : 'Post'}. The caption is already on your clipboard: paste it, ${it.media?.music_details || it.sound ? 'add the official sound above, ' : ''}publish or schedule.</p>
-    <div class="actions">${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}${it.publish?.status !== 'posted' ? `<button class="btn" id="posted">${CHECK_IC}Mark as posted</button>` : ''}</div>`;
-  if (has && it.old_look) h += `<div class="state"><p>Created using an older brand look.</p><button class="btn small" id="relook">Apply brand look</button></div>`;
+  if (has && reel && it.check && !it.check.ok) h += checkView(it);
+  if (has && reel) h += soundRow(it);
+  if (has) {
+    h += publishState(it);
+    h += `<div class="actions sharerow"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button>${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}</div>
+    <p class="subtle">Choose Instagram, then ${reel ? 'Reel' : 'Post'}. Your caption is copied, so you can paste it${it.media?.music_details || it.sound ? ', and add the sound there' : ''}.</p>`;
+  }
+  if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
+  if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it);
+  // everything he does not need every time sits behind one button
+  let more = '';
   const src = it.ref?.url || it.request?.urls?.[0];
-  if (src) h += `<div class="sec"><h3>${it.request?.talk ? 'Editing style from' : 'Original'}</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Copy</button></div></div>`;
-  if (!busy && it.pillar_options?.length) h += `<label class="pillar-field"><span>Content pillar</span><select id="itemPillar" aria-label="Content pillar for this post">${pillarOptions(it.pillar_options, it.pillar, 'Unclassified')}</select></label>`;
-  if (!busy && it.kind !== 'concept' && (has || it.caption)) h += (has && reel ? hooksView(it) : '') + captionView(it);
-  if (has && it.plan?.th?.style) h += talkView(it);
-  if (has) h += publishView(it);
-  if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it) + editorView(it);
-  h += `<div class="linkrow">${has && !reel ? `<a id="save" href="${it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
+  if (has) more += publishView(it);
+  if (!busy && it.kind !== 'concept' && (has || it.caption)) more += `<div class="sec"><h3>Copy separately</h3><div class="actions"><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
+  if (has && reel) more += hooksView(it) + reelPublishSound(it) + reelExportsView(it) + (it.check?.ok ? checkView(it) : '');
+  if (has && !reel && it.sound) more += itemSound(it);
+  if (has && it.plan?.th?.style) more += talkView(it);
+  if (!busy && it.plan && it.kind !== 'concept') more += editorView(it);
+  if (has && it.old_look) more += `<div class="state"><p>Created using an older brand look.</p><button class="btn small" id="relook">Apply brand look</button></div>`;
+  if (!busy && it.pillar_options?.length) more += `<label class="pillar-field"><span>Content pillar</span><select id="itemPillar" aria-label="Content pillar for this post">${pillarOptions(it.pillar_options, it.pillar, 'Unclassified')}</select></label>`;
+  if (src) more += `<div class="sec"><h3>${it.request?.talk ? 'Editing style from' : 'Original'}</h3><div class="box srcrow"><a href="${esc(src)}" target="_blank" rel="noopener">${esc(src.replace(/^https?:\/\/(www\.)?/, ''))}</a><button class="btn small" id="copySrc">Copy</button></div></div>`;
+  if (!busy && it.usage?.models && Object.keys(it.usage.models).length) {
+    const models=Object.values(it.usage.models);
+    const total=k=>models.reduce((n,row)=>n+(row[k]||0),0);
+    const usd=it.usage.estimated_model_usd;
+    more+=`<details class="more"><summary>AI usage for this post</summary><p class="hint">${total('calls')} requests · ${total('input_tokens')} input tokens · ${total('output_tokens')} output · ${total('minutes').toFixed(1)} min transcription</p><p class="hint">${usd==null?'Pricing or usage data is incomplete.':'Estimated model cost $'+usd.toFixed(4)} Excludes recording, reference analysis, media library, hosting and Instagram data.</p></details>`;
+  }
+  more += `<div class="linkrow">${has && !reel ? `<a id="save" href="${it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
+  h += has ? `<details class="more all" id="itMore"${MORE_OPEN === it.id ? ' open' : ''}><summary>More<small>Schedule, downloads, text and details</small></summary>${more}</details>` : more;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Create reel</button><button class="btn" data-make="carousel">Create carousel</button></div>`;
   b.innerHTML = h; bindItem(it); growAll(b);
 }
@@ -863,7 +951,7 @@ function reveal(it) {
   const toSheet = async () => { close(); if (OPEN !== it.id || $('#sheet').classList.contains('hidden')) await openItem(it.id); };
   $('#rvX').onclick = close; $('#rvMore').onclick = toSheet;
   $('#rvShare').onclick = () => shareNow(it, it.caption_full || [it.caption, (it.hashtags || []).join(' ')].filter(Boolean).join('\n\n'));
-  $('#rvPlan').onclick = async () => { await toSheet(); setTimeout(() => { const w = $('#when'); if (w) { w.scrollIntoView({behavior: 'smooth', block: 'center'}); w.focus(); } }, 350); };
+  $('#rvPlan').onclick = async () => { await toSheet(); setTimeout(() => { if ($('#itMore')) $('#itMore').open = true; const w = $('#when'); if (w) { w.scrollIntoView({behavior: 'smooth', block: 'center'}); w.focus(); } }, 350); };
   if ($('#rvEdit')) $('#rvEdit').onclick = async () => { await toSheet(); reel ? openEditor(it) : openCarousel(it); };
   if ($('#rvSnd')) $('#rvSnd').onclick = () => { const v = $('#rvV'); v.muted = !v.muted; $('#rvSnd').classList.toggle('on', !v.muted); if (v.paused) v.play().catch(() => {}); };
   const v = $('#rvV'); if (v) { v.onloadedmetadata = () => { $('#rvBadge').textContent = 'Ready · ' + mmss(v.duration); }; v.play().catch(() => {}); }
@@ -888,7 +976,7 @@ function conceptView(it) {
   <div class="sec"><h3>Caption</h3><div class="box"><p style="white-space:pre-wrap">${esc(c.caption)}</p><p class="kv">${esc((c.hashtags || []).join(' '))}</p></div></div>`;
 }
 function feedbackView(it) {
-  return `<details class="more" id="fbMore" style="margin-top:26px"><summary>Request an edit</summary>
+  return `<details class="more" id="fbMore" style="margin-top:26px"><summary>Ask Cue to change something</summary>
   <div class="fb"><textarea id="fb" class="auto" rows="2" placeholder="E.g. different clip in block 2, and faster at the end"></textarea><button class="mic sm" id="fbRec" type="button" aria-label="Record feedback">${MIC}</button></div>
   <button class="btn wide" id="sendFb" style="margin-top:10px" disabled>Apply changes</button></details>`;
 }
@@ -928,23 +1016,30 @@ function capCheckView(cap, tags) {
 function storyView(it) {
   const s = it.cap_story || {}, form = `<div class="fb"><textarea id="story" class="auto" rows="2" placeholder="Tell it like you would tell a friend. Dutch is fine." aria-label="What this post is about"></textarea><button class="mic sm" id="storyRec" type="button" aria-label="Record your story">${MIC}</button></div>
     <button class="btn small" id="storyGo" type="button" disabled>Write my caption</button><p class="hint err" id="storyErr" role="alert"></p>`;
-  if (s.core) return `<div class="cap-story"><p class="hint">Built on: ${esc(s.core)}</p><details class="more"><summary>Not what it is about? Tell me</summary>${form}</details></div>`;
+  if (s.core) return `<div class="cap-story"><p class="hint">Built on: ${esc(s.core)}</p><details class="more"><summary>Make it stronger</summary>${s.question ? `<p class="q">${esc(s.question)}</p>` : ''}${form}</details></div>`;
   return `<div class="box cap-story"><p class="q">${esc(s.question || 'What is this post really about for you? The choice, and why.')}</p><p class="hint">${s.question ? 'I don’t know your why behind this one yet, so I kept the caption short. ' : ''}Tell me and I will write the caption around it.</p>${form}</div>`;
 }
 function captionView(it) {
   return `<div class="sec"><h3>Caption</h3><div class="capbox"><textarea id="cap" class="auto" rows="4">${esc(it.caption || '')}</textarea>
   <input id="tags" value="${esc((it.hashtags || []).join(' '))}" placeholder="#hashtags (up to 5)"></div>
   <div class="capcheck" id="capCheck" aria-live="polite">${capCheckView(it.caption, it.hashtags)}</div>
-  ${it.plan ? storyView(it) : ''}
-  <div class="actions copyrow"><button class="btn primary" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
+  <div class="actions copyrow"><button class="btn" id="copyCap" type="button">${COPY_IC}<span>Copy all</span></button></div>
+  ${it.plan ? storyView(it) : ''}</div>`;
 }
 function publishView(it) {
   const p = it.publish;
   const local = p?.at ? new Date(p.at * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   let st = '';
+  if (p?.status === 'posted') return '';
   if (p?.status === 'planned') st = `<div class="state"><p>Scheduled for <b>${fmtTime(p.at)}</b></p><button class="btn small ghost" id="unsched">Remove</button></div>`;
-  else if (p?.status === 'posted') st = `<div class="state ok"><p>Posted${p.at_done ? ' on ' + fmtTime(p.at_done) : ''}</p></div>`;
-  return `<div class="sec"><h3>Schedule</h3>${st}${p?.status === 'posted' ? '' : `<div class="when"><input type="datetime-local" id="when" value="${local}" aria-label="When to post"><button class="btn" id="sched">${p?.status === 'planned' ? 'Change' : 'Schedule'}</button></div>`}</div>`;
+  return `<div class="sec"><h3>Schedule</h3>${st}<div class="when"><input type="datetime-local" id="when" value="${local}" aria-label="When to post"><button class="btn" id="sched">${p?.status === 'planned' ? 'Change' : 'Schedule'}</button></div>
+    <div class="actions"><button class="btn" id="posted" type="button">${CHECK_IC}Mark as posted</button></div></div>`;
+}
+/* where this post is on its way to Instagram, when there is something to say */
+function publishState(it) {
+  const p = it.publish;
+  if (p?.status === 'posted') return `<div class="state ok"><p>Posted${p.at_done ? ' on ' + fmtTime(p.at_done) : ''}</p><button class="btn small ghost" id="unposted" type="button">Not posted</button></div>`;
+  return p?.status === 'planned' ? `<p class="subtle">Scheduled for ${fmtTime(p.at)}</p>` : '';
 }
 function bindItem(it) {
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
@@ -1027,7 +1122,8 @@ function bindItem(it) {
     catch (e) { toast(e.message); }
   });
   on('#unsched', async () => { await post(`/api/items/${it.id}/unschedule`); refreshOpen(true); loadItems(); loadStrategy(); });
-  on('#posted', async () => { await post(`/api/items/${it.id}/posted`); toast('Marked as posted'); refreshOpen(true); loadItems(); loadStrategy(); });
+  on('#posted', () => setPosted(it, true)); on('#unposted', () => setPosted(it, false)); on('#swapSnd', () => swapSound(it));
+  $('#itMore')?.addEventListener('toggle', e => { if (e.target.id === 'itMore') MORE_OPEN = e.target.open ? it.id : null; });
   on('#share', () => shareNow(it, capText()));
   on('#itCopySnd', () => copySound(it.media?.music_details || it.sound || it.ref?.music));
   // Download: on a phone the share sheet with the real photo/video files offers "Save N afbeeldingen" / "Save video",
@@ -1044,12 +1140,19 @@ function bindItem(it) {
 }
 /* iOS only opens the share sheet straight from the tap. So no awaits before share():
    the files are fetched ahead (prepShare), and the caption copy runs alongside. */
+async function setPosted(it, on, msg) {
+  try { await post(`/api/items/${it.id}/${on ? 'posted' : 'unposted'}`); } catch (e) { return toast(e.message); }
+  it.publish = {...(it.publish || {}), status: on ? 'posted' : null};   // the full screen view still holds this item: sharing again must not count twice
+  toast(on ? msg || 'Marked as posted' : 'Not posted', on ? () => setPosted(it, false) : null);
+  if (OPEN === it.id) refreshOpen(true);
+  loadItems(); loadStrategy();
+}
 function shareNow(it, cap) {
   const ready = SHARE.key === shareKey(it) && SHARE.files;
   if (!ready) { prepShare(it); return toast('Preparing, tap again in a moment'); }
   navigator.clipboard?.writeText(cap || '').catch(() => {});
   if (!(navigator.canShare && navigator.canShare({files: SHARE.files}))) return toast('Sharing is unavailable here. Use Download.');
-  navigator.share({files: SHARE.files}).then(() => { haptic('success'); toast('Caption copied to your clipboard'); }).catch(e => { if (e.name !== 'AbortError') toast(e.message); });
+  navigator.share({files: SHARE.files}).then(() => { haptic('success'); if (it.publish?.status === 'posted') toast('Caption copied to your clipboard'); else setPosted(it, true, 'Caption copied. Counted as posted'); }).catch(e => { if (e.name !== 'AbortError') toast(e.message); });
 }
 const canShareFiles = () => { try { return !!(navigator.canShare && navigator.canShare({files: [new File([''], 'x.jpg', {type: 'image/jpeg'})]})); } catch (e) { return false; } };
 let SHARE = {key: null, files: null};
@@ -1263,7 +1366,8 @@ $('#pvDel').onclick = async () => {
 
 /* ---------- inspiratie: posts with traction, from accounts you follow and small accounts found via hashtags ---------- */
 let INSP = {posts: [], accounts: [], sounds: [], state: {}, discover: {}}, IN_ACC = null, IN_TAG = null, IN_SOUND = null, inPoll = null, IN_SUGG = [];
-let IN_SRC = localStorage.pmInSrc || 'disc';
+let IN_SRC = ['disc','trending','rising','mine','viral'].includes(localStorage.pmInSrc) ? localStorage.pmInSrc : 'disc';
+let IN_FORMAT = null;
 const nf = n => n == null ? '–' : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(',', '.') + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(',', '.') + 'K' : String(n);
 const ago = h => h < 1 ? 'now' : h < 24 ? Math.round(h) + ' h' : h < 24 * 14 ? Math.round(h / 24) + ' d' : Math.round(h / 168) + ' w';
 const agoLong = h => h < 1 ? 'just posted' : h < 24 ? Math.round(h) + ' hours ago' : Math.round(h / 24) === 1 ? 'yesterday' : Math.round(h / 24) + ' days ago';
@@ -1282,7 +1386,7 @@ async function loadInspo() {
   clearTimeout(inPoll); if (IN_SRC !== 'viral' && (INSP.state.status === 'working' || INSP.discover?.status === 'working')) inPoll = setTimeout(loadInspo, 6000);
 }
 function setSrc(v) {
-  IN_SRC = v; localStorage.pmInSrc = v; IN_SOUND = null;
+  IN_SRC = v; localStorage.pmInSrc = v; IN_SOUND = null; IN_FORMAT = null;
   $$('#inSrc button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   $$('#inSort button').forEach(b => b.classList.toggle('on', b.dataset.v === 'trend'));
   renderInspo();
@@ -1290,14 +1394,14 @@ function setSrc(v) {
 }
 function renderDisc() {
   const d = INSP.discover || {}, ts = d.terms || [];
-  const rule = `Small accounts (under ${nf(d.max_followers || 10000)} followers) with a reel that has at least ${xf(d.min_ratio || 2)} as many views as followers.`;
-  $('#inState').textContent = !ts.length ? rule + ' I search using hashtags from your niche. Add a few or ask me to suggest some.'
+  const rule = IN_SRC==='rising'?'Recent reach outliers or measured growth.':IN_SRC==='trending'?'Popular content with demonstrated reach.':'Recent high-performing reels from creators of all sizes, ranked by fit and real performance.';
+  $('#inState').textContent = !ts.length ? rule + ' Import Instagram saves to learn your interests automatically.'
     : d.status === 'working' ? `${d.step || 'Searching'}… (takes a few minutes)`
     : d.status === 'error' ? 'Searching failed: ' + (d.error || '')
     : rule + (d.at ? ` Updated ${sinceTxt(d.at)}. Refreshed daily.` : '');
   const fu = d.funnel;
   $('#inFunnel').innerHTML = fu && d.status !== 'working' ? (fu.relevant != null
-    ? `Last scan: ${fu.reels} reels from ${fu.owners} accounts matching your hashtags. ${fu.relevant} accounts match what you are looking for, ${fu.small} are small${fu.deep ? `, checked reels from ${fu.deep}` : ''}. <b>${fu.hits} reels from ${fu.accounts} accounts reached 2x their follower count</b> (and above their own baseline), ${fu.fit} match your niche. Showing up to 2 per account.`
+    ? `Last scan: ${fu.reels} reels from ${fu.owners} accounts matching your hashtags. ${fu.relevant} accounts match what you are looking for, ${fu.small} are small${fu.deep ? `, checked reels from ${fu.deep}` : ''}. <b>${fu.hits} reels from ${fu.accounts} accounts reached 2x their follower count</b> (and above their own baseline), ${fu.fit} match your niche. Showing a diverse mix of creators.`
     : `Last scan: ${fu.reels} reels matching your hashtags, ${fu.small} small accounts found, ${fu.scored} reels with views. <b>${fu.hits} reached 2x their follower count</b>, ${fu.fit} match your niche.`) : '';
   const look = d.taste || d.want;
   $('#inWant').innerHTML = `<div class="accinfo"><span>${look ? 'Looking for: <b>' + esc(look) + '</b>' : 'I search based on the accounts you follow. Tell me what you are looking for.'}</span><button id="inWantB" type="button">Edit</button></div>`;
@@ -1333,57 +1437,96 @@ function renderMine() {
     await api('/api/inspo/accounts/' + encodeURIComponent(a.username), {method: 'DELETE'}); IN_ACC = null; toast('Deleted'); loadInspo();
   };
 }
+function exploreStatus() {
+  const x=INSP.explore || {}, d=INSP.discover || {};
+  const count=x.saved_count||0, known=x.known_count||0;
+  $('#exploreImportSummary').textContent=count ? count+' saved posts in the last 60 days · '+known+' with known content metadata' : 'Import your saved posts from the last 60 days to personalize this feed.';
+  $('#exploreStatus').innerHTML='<div><b>'+ (count?'Your personal Explore':'Your inspiration feed')+'</b><p>'+esc(d.status==='working'?(d.step||'Updating recommendations')+'…':count?('Based on '+count+' recent saves'+(d.at?' · Updated '+sinceTxt(d.at):'')):'Import your Instagram saves to make this feed personal.')+'</p></div><button type="button" class="btn small ghost" id="explorePersonalize">'+(count?'Tune':'Connect saves')+'</button>';
+  $('#explorePersonalize').onclick=()=>{$('#inPrefs').open=true;$('#inPrefs').scrollIntoView({behavior:'smooth',block:'start'});};
+  const formats=(x.format_trends||[]);
+  if(IN_FORMAT && !formats.some(f=>f.id===IN_FORMAT)) IN_FORMAT=null;
+  $('#exploreTrends').innerHTML=formats.length?'<h3>Recurring high-performing formats</h3><div class="chips">'+formats.map(f=>'<button data-format="'+esc(f.id)+'" class="'+(IN_FORMAT===f.id?'on':'')+'">'+esc(f.label)+' · '+f.creators+' creators</button>').join('')+'</div>':'';
+  $$('#exploreTrends [data-format]').forEach(b=>b.onclick=()=>{IN_FORMAT=IN_FORMAT===b.dataset.format?null:b.dataset.format;renderInspo();});
+}
+async function exploreImport(raw,file) {
+  const el=$('#exploreImportResult'); el.textContent='Importing saved posts…';
+  try {
+    let r;
+    if(file){const form=new FormData();form.append('file',file);r=await api('/api/explore/import-file',{method:'POST',body:form});}
+    else r=await post('/api/explore/import',{content:raw});
+    el.textContent=r.added+' new saves · '+r.saved_count+' recent saves'+(r.older?' · '+r.older+' older items skipped':'')+(r.invalid?' · '+r.invalid+' unreadable items skipped':'')+'. Personalization updates during the next refresh.';
+    await loadInspo();
+  } catch(e){el.textContent=e.message;}
+}
+$('#exploreFile').onchange=async e=>{const file=e.target.files?.[0];if(file){await exploreImport(null,file);e.target.value='';}};
+$('#exploreAddLinks').onclick=async()=>{const t=$('#exploreLinks').value.trim();if(t){await exploreImport(t,null);$('#exploreLinks').value='';}};
+async function exploreFeedback(code,action) {
+  try {
+    await post('/api/explore/feedback',{code,action});
+    $('#inSheet').classList.add('hidden');
+    if(action==='dismiss')toast('Not interested',async()=>{await post('/api/explore/feedback',{code,action:'undo'});loadInspo();});
+    else if(action==='save')toast('Saved · more like this',async()=>{await post('/api/explore/feedback',{code,action:'unsave'});loadInspo();});
+    await loadInspo();
+  } catch(e){toast(e.message);}
+}
 function renderInspo() {
   const viral = IN_SRC === 'viral';
   $('#viralPanel').classList.toggle('hidden', !viral);
-  for (const id of ['inPrefs','inSounds','inSort','inGrid','inNote']) $('#'+id)?.classList.toggle('hidden',viral);
+  for (const id of ['inPrefs','inSounds','inSort','inGrid','inNote','exploreStatus','exploreTrends']) $('#'+id)?.classList.toggle('hidden',viral);
   if (viral) {
     $$('#inSrc button').forEach(b=>b.classList.toggle('on',b.dataset.v===IN_SRC));
     $('#inRefresh').classList.add('hidden'); $('#inKind').classList.add('hidden');
     clearTimeout(inPoll); showViral(); return;
   }
-  const disc = IN_SRC === 'disc';
+  const disc = IN_SRC !== 'mine';
+  exploreStatus();
+  $('#exploreTrends').classList.toggle('hidden',!disc);
   $$('#inSrc button').forEach(b => b.classList.toggle('on', b.dataset.v === IN_SRC));
-  $('#inDisc').classList.toggle('hidden', !disc); $('#inMine').classList.toggle('hidden', disc); $('#inKind').classList.toggle('hidden', disc);
+  $('#inDisc').classList.toggle('hidden', !disc); $('#inMine').classList.toggle('hidden', disc); $('#inKind').classList.remove('hidden');
   const working = disc ? INSP.discover?.status === 'working' : INSP.state?.status === 'working';
-  $('#inRefresh').classList.toggle('hidden', working || !(disc ? (INSP.discover?.terms || []).length : (INSP.accounts || []).length));
+  $('#inRefresh').classList.toggle('hidden', working || !(disc ? (INSP.discover?.active_terms || INSP.discover?.terms || []).length : (INSP.accounts || []).length));
   disc ? renderDisc() : renderMine();
   // posts in view
-  const sort = segVal('inSort'), kind = disc ? 'all' : segVal('inKind');
-  const pool = (INSP.posts || []).filter(p => disc ? p.tags.length && (!IN_TAG || p.tags.includes(IN_TAG)) : p.followed && (!IN_ACC || p.account === IN_ACC))
-    .filter(p => kind === 'all' || (kind === 'carousel' ? p.kind !== 'reel' : p.kind === kind));
+  const sort = segVal('inSort'), kind = segVal('inKind');
+  const mode=IN_SRC==='mine'?'following':IN_SRC==='trending'?'trending':IN_SRC==='rising'?'rising':'for_you';
+  const ranked=INSP.explore?.feeds?.[mode], ids=ranked?new Set(ranked):null;
+  const order=new Map((ranked||[]).map((code,i)=>[code,i]));
+  const pool = (INSP.posts || []).filter(p => ids ? ids.has(p.code) : disc ? p.tags.length || p.followed : p.followed)
+    .filter(p=> (!disc||!IN_TAG||p.tags.includes(IN_TAG)) && (disc||!IN_ACC||p.account===IN_ACC) && (!IN_FORMAT||p.format===IN_FORMAT))
+    .filter(p => kind === 'all' || (kind === 'carousel' ? p.kind === 'carousel' : p.kind === kind));
   // sounds that are going round in this view
   const used = {}; pool.forEach(p => { if (p.music) used[soundId(p.music)] = 1; });
   const snd = (INSP.sounds || []).filter(s => used[s.id]);
   if (IN_SOUND && !snd.some(s => s.id === IN_SOUND)) IN_SOUND = null;
-  $('#inSounds').innerHTML = snd.length ? `<h3>Trending sounds</h3><div class="sounds">${snd.map(s => `<button class="snd ${IN_SOUND === s.id ? 'on' : ''}" data-s="${esc(s.id)}">
+  $('#inSounds').innerHTML = snd.length ? `<h3>Sounds used in this feed</h3><div class="sounds">${snd.map(s => `<button class="snd ${IN_SOUND === s.id ? 'on' : ''}" data-s="${esc(s.id)}">
       <span class="sth" ${s.thumb ? `style="background-image:url('${s.thumb}')"` : ''}>${NOTE_IC}</span><span class="sm"><b>${esc(s.original ? 'Original audio' : s.song)}</b><span>${esc(s.artist || '')}</span>
       <span class="su">${s.uses}× used${s.accounts.length > 1 ? ` · ${s.accounts.length} accounts` : ''} · ${ago((Date.now() / 1000 - s.newest) / 3600)}</span></span></button>`).join('')}</div>` : '';
   $$('#inSounds [data-s]').forEach(b => b.onclick = () => { IN_SOUND = IN_SOUND === b.dataset.s ? null : b.dataset.s; renderInspo(); });
   let xs = pool.filter(p => !IN_SOUND || (p.music && soundId(p.music) === IN_SOUND));
-  const by = {vf: p => -(p.vf || 0), trend: p => -p.score, new: p => p.age_h, reach: p => -(reach(p) || 0), er: p => -(p.er || 0)}[sort];
+  const by = {vf: p => -(p.vf || 0), trend: p => order.has(p.code)?order.get(p.code):-p.score, new: p => p.age_h, reach: p => -(reach(p) || 0), er: p => -(p.er || 0)}[sort];
   xs = xs.slice().sort((a, b) => by(a) - by(b));
-  const none = disc ? !(INSP.discover?.terms || []).length : !(INSP.accounts || []).length;
-  if (none) { $('#inPrefs').open = true; $('#inGrid').innerHTML = ''; $('#inNote') && ($('#inNote').innerHTML = ''); return; }
+  if (!xs.length && !INSP.explore?.saved_count && disc && !(INSP.discover?.active_terms||[]).length) $('#inPrefs').open=true;
   const badge = p => p.small ? `<i class="xb">${xf(p.vf)} followers</i>` : p.hot ? `<i class="xb">${xf(p.x)}</i>` : '';
   const grid = $('#inGrid');
   let note = $('#inNote');
   if (!note) { note = document.createElement('div'); note.id = 'inNote'; grid.before(note); }
   note.innerHTML = IN_SOUND ? `<button class="filterpill" id="inClrSnd">Only this sound ✕</button>` : '';
   grid.classList.toggle('none', !xs.length); grid.scrollLeft = 0;
-  grid.innerHTML = (xs.length ? xs.map(p => `<button class="ipost" data-c="${esc(p.code)}">
+  grid.innerHTML = (xs.length ? xs.map(p => `<article class="explore-card"><button class="ipost" data-c="${esc(p.code)}">
       <span class="ith" ${p.thumb ? `style="background-image:url('${p.thumb}')"` : ''}>
         ${badge(p)}<i class="kd">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Photo'}</i>
         <i class="rc">${p.kind === 'reel' && p.views ? PLAY_IC + nf(p.views) : HEART_IC + nf(p.likes)}</i></span>
       <span class="im"><b>@${esc(p.owner)}</b> · ${disc && p.followers ? nf(p.followers) + ' followers · ' : ''}${ago(p.age_h)}${p.pinned ? ' · pinned' : ''}</span>
-      ${p.music && p.kind === 'reel' ? `<span class="isnd ${p.sound_hot ? 'hot' : ''}">${NOTE_IC}${esc(soundName(p.music))}</span>` : ''}</button>`).join('')
-    : `<div>${pimEmpty(working ? 'Searching…' : disc ? 'No small accounts outperforming their follower count yet. Try a more specific hashtag.' : 'Nothing here yet.')}</div>`);
+      ${p.music && p.kind === 'reel' ? `<span class="isnd ${p.sound_hot ? 'hot' : ''}">${NOTE_IC}${esc(soundName(p.music))}</span>` : ''}</button><div class="explore-actions"><button type="button" data-save="${esc(p.code)}" aria-label="Save inspiration">♡ Save</button><button type="button" data-hide="${esc(p.code)}" aria-label="Not interested">× Hide</button></div></article>`).join('')
+    : `<div>${pimEmpty(working ? 'Searching…' : disc ? 'No matching high-performing posts yet. Import saves or refresh your interests.' : 'Nothing here yet.')}</div>`);
   $('#inClrSnd') && ($('#inClrSnd').onclick = () => { IN_SOUND = null; renderInspo(); });
   $$('#inGrid .ipost').forEach(b => b.onclick = () => openInspo(b.dataset.c));
+  $$('#inGrid [data-save]').forEach(b=>b.onclick=()=>exploreFeedback(b.dataset.save,'save'));
+  $$('#inGrid [data-hide]').forEach(b=>b.onclick=()=>exploreFeedback(b.dataset.hide,'dismiss'));
 }
 $$('#inSrc button').forEach(b => b.onclick = () => setSrc(b.dataset.v));
 seg('inSort', () => renderInspo()); seg('inKind', () => renderInspo());
-$('#inRefresh').onclick = async () => { try { await post(IN_SRC === 'disc' ? '/api/inspo/discover' : '/api/inspo/refresh'); toast(IN_SRC === 'disc' ? 'Searching…' : 'Loading…'); loadInspo(); } catch (e) { toast(e.message); } };
+$('#inRefresh').onclick = async () => { try { await post(IN_SRC !== 'mine' ? '/api/inspo/discover' : '/api/inspo/refresh'); toast(IN_SRC !== 'mine' ? 'Searching…' : 'Loading…'); loadInspo(); } catch (e) { toast(e.message); } };
 async function addTerms(list) {
   try {
     const r = await post('/api/inspo/terms', {terms: list}); IN_SUGG = IN_SUGG.filter(t => !list.includes(t));
@@ -1421,7 +1564,7 @@ function openInspo(code) {
     <p class="kv" style="text-align:center;margin:10px 0 14px">${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Photo'}${p.dur ? ' · ' + Math.round(p.dur) + 's' : ''} · ${agoLong(p.age_h)}${p.pinned ? ' · pinned' : ''}${p.tags.length ? ' · ' + p.tags.map(t => '#' + esc(t)).join(' ') : ''}</p>
     ${why ? `<p class="why ${p.hot || p.small ? 'hot' : ''}">${why}</p>` : ''}
     ${p.why && !p.followed ? `<p class="kv" style="text-align:center;margin:-8px 0 14px">${esc(p.why)}</p>` : ''}
-    ${p.works ? `<div class="sec"><h3>Why it works</h3><div class="box"><p>${esc(p.works)}</p></div></div>` : ''}
+    ${p.works ? `<div class="sec"><h3>Why it may work</h3><div class="box"><p>${esc(p.works)}</p><p class="hint">Based on the available cover, caption and performance numbers.</p></div></div>` : ''}
     ${p.stale ? `<p class="hint" style="text-align:center">Already ${Math.round(p.age_h / 24 / 7)} weeks old. Check whether the format is becoming saturated.</p>` : ''}
     <div class="stats">${p.kind === 'reel' ? stat(nf(p.views), 'views') : ''}${stat(nf(p.likes), 'likes')}${stat(nf(p.comments), 'comments')}
       ${stat(p.followers ? nf(p.followers) : '–', 'followers')}${stat(p.vf != null ? xf(p.vf) : '–', 'views/followers')}${stat(p.er != null ? String(p.er).replace(',', '.') + '%' : '–', 'engagement')}
@@ -1430,12 +1573,14 @@ function openInspo(code) {
     ${!p.followed ? `<div class="row" style="margin:4px 0 6px"><button class="btn small" id="inFollow">Follow @${esc(p.owner)}</button><a class="btn small ghost" href="https://www.instagram.com/${esc(p.owner)}/" target="_blank" rel="noopener">Profile</a></div>` : ''}
     ${p.music ? `<div class="sec"><h3>Sound</h3><div class="box sndbox"><p><b>${esc(p.music.original ? 'Original audio' : p.music.song)}</b><br><span class="kv">${esc(p.music.artist || '')}${snd && snd.uses > 1 ? ` · ${snd.uses}× used across ${snd.accounts.length > 1 ? snd.accounts.length + ' accounts' : 'this account'}` : ''}</span></p>
       <div class="row"><button class="btn small" id="inCopySnd">Copy name</button>${snd?.link ? `<a class="btn small ghost" href="${snd.link}" target="_blank" rel="noopener">Open sound</a>` : ''}</div>
-      <p class="hint" style="margin-bottom:0">Postmade creates your reel without music. Add this sound in Instagram.</p></div></div>` : ''}
+      <p class="hint" style="margin-bottom:0">Add this sound in Instagram when you post.</p></div></div>` : ''}
     ${p.caption ? `<details class="more"><summary>Caption</summary><div class="box"><p style="white-space:pre-wrap">${esc(p.caption)}</p></div></details>` : ''}
-    <div class="sec"><h3>Use as inspiration</h3><div class="useacts">
+    <div class="sec"><h3>Use as inspiration</h3><div class="useacts">${window.poshOn?.() ? `
+      <button class="btn primary" data-use="cue">Make my own version<span>Same format, your story. Cue asks what it needs.</span></button>
+      <button class="btn" data-use="remake">Recreate exactly<span>Same timing and text, with your footage</span></button>` : `
       <button class="btn primary" data-use="remake">Recreate exactly<span>Same timing and text. Specify your changes.</span></button>
-      <button class="btn" data-use="make">Create my version<span>Same type of post, with your own twist</span></button>
-      <button class="btn" data-use="concept">Write a concept<span>Start with an idea and create it later</span></button></div></div>`;
+      <button class="btn" data-use="make">Apply this format<span>Make your own original version for your Brand DNA</span></button>
+      <button class="btn" data-use="concept">Write a concept<span>Start with an idea and create it later</span></button>`}</div></div>`;
   $('#inSheet').classList.remove('hidden'); $('#inSheet').scrollTop = 0;
   $('#inCopySnd') && ($('#inCopySnd').onclick = async () => { const t = p.music.original ? `${p.music.artist} original audio` : `${p.music.song} ${p.music.artist}`; try { await navigator.clipboard.writeText(t.trim()); toast('Sound copied'); } catch (e) { toast(t); } });
   $('#inFollow') && ($('#inFollow').onclick = async () => { try { await post('/api/inspo/accounts', {username: p.owner}); toast(`Now following @${p.owner} in My accounts`); $('#inFollow').disabled = true; loadInspo(); } catch (e) { toast(e.message); } });
@@ -1444,6 +1589,8 @@ function openInspo(code) {
 $('#inBack').onclick = () => $('#inSheet').classList.add('hidden');
 function useInspo(p, mode) {
   $('#inSheet').classList.add('hidden');
+  if (window.poshOn?.() && (mode === 'cue' || p.kind === 'reel'))   // everything starts at Cue. Only a carousel to copy slide by slide needs the options screen
+    return poshAsk(mode === 'cue' ? `Make my own version of this ${p.kind === 'carousel' ? 'carousel' : p.kind === 'reel' ? 'reel' : 'post'}: ${p.url}` : `Recreate this reel https://www.instagram.com/reel/${p.code}/`);
   tab('make');
   $(`#mkMode button[data-v=${mode}]`).click();
   if (mode === 'make') $(`#mkFmt button[data-v=${p.kind === 'reel' || p.kind === 'carousel' ? p.kind : 'auto'}]`).click();   // a photo post stays a post
@@ -1951,27 +2098,14 @@ function brandDirty(d) { const b = $('#brandSave'); b.disabled = !d; b.parentEle
 $('#brandSave').onclick = async () => { try { await saveBrand(); toast('Saved'); } catch (e) { toast(e.message); } };
 $('#keyWarn').onclick = () => { tab('brand'); openPage('keys'); };
 // own content font (Brand > Font): shown in the Brand row and used by the editor preview, like the render
+let FONTS = [], TY = {};
 async function loadFont() {
   const r = await api('/api/brand/font').catch(() => ({font: null}));
   $('#fontName').textContent = r.font || 'Noto Serif Condensed';
   $('#fontNote').textContent = r.font ? (r.missing ? `custom font, missing ${r.missing.length} characters (fallback to Noto)` : 'custom font') : 'default';
-  $('#svFont').textContent = r.font || 'Default';
-  const list = $('#fontChoices');
-  const fonts = r.fonts || [{id: 'default', name: 'Noto Serif Condensed'}];
-  list.replaceChildren();
-  fonts.forEach(f => {
-    const row = document.createElement('button'); row.type = 'button'; row.className = 'srow';
-    row.setAttribute('aria-pressed', String(f.id === r.active));
-    const name = document.createElement('span'); name.className = 'sl'; name.textContent = f.name; row.append(name);
-    if (f.id === r.active) { const active = document.createElement('span'); active.className = 'sv'; active.textContent = 'Active'; row.append(active); }
-    row.onclick = async () => {
-      if (f.id === r.active) return;
-      row.disabled = true;
-      try { await api('/api/brand/font', {method: 'PUT', body: JSON.stringify({id: f.id})}); await loadFont(); toast('Font selected. New renders will use it.'); }
-      catch (err) { row.disabled = false; toast(err.message); }
-    };
-    list.append(row);
-  });
+  
+  const fonts = FONTS = r.fonts || [{id: 'default', name: 'Noto Serif Condensed', group: 'serif'}];
+  pickFaces();
   let st = $('#pcFace'); if (!st) { st = document.createElement('style'); st.id = 'pcFace'; document.head.appendChild(st); }
   window.FONT_SUBST = r.subst || null;
   window.TYPOGRAPHY = r.typography || null;
@@ -1981,36 +2115,78 @@ async function loadFont() {
   const ls=window.TYPOGRAPHY?.letter_spacing; document.body.classList.toggle('brand-tracking',ls!=null);
   if(ls!=null) document.documentElement.style.setProperty('--brand-letter-spacing',ls+'em');
   updateCreative();
-  st.textContent = r.font ? `@font-face{font-family:PC;src:url(/api/brand/font/file?v=${r.v});font-display:swap}` : '';
-  document.body.classList.toggle('pc', !!r.font);
-  if(r.typography){
-    const options=fonts.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
-    $('#tyNormalFont').innerHTML=options; $('#tyHighlightFont').innerHTML='<option value="inherit">Same as standard text</option>'+options;
-    $('#tyNormalFont').value=r.typography.normal_font; $('#tyHighlightFont').value=r.typography.highlight_font;
-    $('#tyNormalColor').value=r.typography.normal_color; $('#tyHighlightColor').value=r.typography.highlight_color; $('#tyLineHeight').value=r.typography.line_height;
-    tyLetterAuto=r.typography.letter_spacing==null; $('#tyLetterSpacing').value=tyLetterAuto?(r.font?0:-2):r.typography.letter_spacing*100;
-    $('#tyStatus').textContent=''; typographyPreview();
+  const cfg = r.typography, headName = fontOf(r.typography?.heading_font)?.name;
+  $('#svFont').textContent = [headName, r.font || 'Default'].filter(Boolean).join(' + ');
+  const own = !!cfg && (cfg.heading_font || 'inherit') !== 'inherit';
+  // PC = body font, PH = heading font. size-adjust = how much larger the render sets this font (fontlib.scale).
+  const face = (fam, id) => { const f = fontOf(id); return f ? `@font-face{font-family:${fam};src:url("${fontUrl(f)}");size-adjust:${(f.scale || 1) * 100}%;font-display:swap}` : ''; };
+  st.textContent = (r.font ? face('PC', r.active) : '') + (own ? face('PH', cfg.heading_font) : '');
+  document.body.classList.toggle('pc', !!r.font); document.body.classList.toggle('ph', own);
+  if (own) document.documentElement.style.setProperty('--brand-heading-spacing', (cfg.heading_letter_spacing ?? (cfg.heading_font === 'default' ? -.02 : 0)) + 'em');
+  if (cfg) {
+    TY = {...cfg, heading_font: cfg.heading_font || 'inherit', heading_letter_spacing: cfg.heading_letter_spacing ?? null};
+    $('#tyNormalColor').value = cfg.normal_color; $('#tyHighlightColor').value = cfg.highlight_color; $('#tyLineHeight').value = cfg.line_height;
+    $('#tyStatus').textContent = ''; closeFontPick(); typographyPreview();
   }
-
 }
-let tyLetterAuto=true;   // no own letter spacing yet: every font keeps its default
-function typographyDraft(){return {normal_font:$('#tyNormalFont').value,highlight_font:$('#tyHighlightFont').value,normal_color:$('#tyNormalColor').value,highlight_color:$('#tyHighlightColor').value,line_height:+$('#tyLineHeight').value,letter_spacing:tyLetterAuto?null:+$('#tyLetterSpacing').value/100};}
-function typographyLabels(){
-  const v=+$('#tyLetterSpacing').value; $('#tyLetterOut').textContent=tyLetterAuto?'Default':(v>0?'+':'')+v+'%';
-  $('#tyLineOut').textContent=(+$('#tyLineHeight').value).toFixed(2);
+/* Brand > Font: a font for headings and one for body text (render.head_rows decides which text is which), picked from a
+   list that shows every name in its own font. TY = the settings on screen, saved with 'Save text style'. */
+const TY_ROWS = [['heading_font', 'tyHeadingFont'], ['normal_font', 'tyNormalFont'], ['highlight_font', 'tyHighlightFont']];
+const TY_SPACE = [['heading_letter_spacing', 'tyHeadSpacing', 'tyHeadOut'], ['letter_spacing', 'tyLetterSpacing', 'tyLetterOut']];
+const TY_SAME = {heading_font: 'Same as body text', highlight_font: 'Same as the text around it'};
+const FONT_GROUPS = [['own', 'Your uploads'], ['sans', 'Sans serif'], ['hand', 'Handwritten'], ['serif', 'Serif']];
+const fontOf = id => FONTS.find(f => f.id === id);
+const fontUrl = f => `/api/brand/font/file?id=${encodeURIComponent(f.id)}&v=${f.v || 1}`;
+const fontFam = f => 'pick-' + f.id;
+function pickFaces() {   // the names in their own font; the browser only downloads a font once a name in it is on screen
+  let st = $('#pickFaces'); if (!st) { st = document.createElement('style'); st.id = 'pickFaces'; document.head.appendChild(st); }
+  const css = FONTS.map(f => `@font-face{font-family:"${fontFam(f)}";src:url("${fontUrl(f)}");size-adjust:${(f.scale || 1) * 100}%;font-display:swap}`).join('');
+  if (st.textContent !== css) st.textContent = css;
+}
+function typographyLabels() {
+  for (const [key, id] of TY_ROWS) {
+    const f = fontOf(TY[key]), el = $('#' + id).querySelector('b');
+    el.textContent = f ? f.name : TY_SAME[key] || 'Noto Serif Condensed'; el.style.fontFamily = f ? `"${fontFam(f)}"` : '';
+  }
+  for (const [key, id, out] of TY_SPACE) {
+    const font = key === 'letter_spacing' ? TY.normal_font : TY.heading_font, v = TY[key] == null ? (font === 'default' ? -2 : 0) : TY[key] * 100;
+    $('#' + id).value = v; $('#' + out).textContent = TY[key] == null ? 'Default' : (v > 0 ? '+' : '') + +v.toFixed(1) + '%';
+  }
+  $('#tyHeadSpaceRow').classList.toggle('hidden', TY.heading_font === 'inherit');
+  $('#tyLineOut').textContent = (+$('#tyLineHeight').value).toFixed(2);
 }
 let tyTimer;
-function typographyPreview(){
-  const cfg=typographyDraft(); typographyLabels();
-  const q=encodeURIComponent(JSON.stringify({lines:['Building my','*own way.*'],size:72,w:.85,typography:cfg}));
-  $('#tyPreview').src='/api/textfx.png?v=roles-1&t='+q;
+function typographyPreview() {
+  Object.assign(TY, {normal_color: $('#tyNormalColor').value, highlight_color: $('#tyHighlightColor').value, line_height: +$('#tyLineHeight').value});
+  typographyLabels();
+  const q = encodeURIComponent(JSON.stringify({lines: ['Building my *own way.*', 'One post a day, even on the *busy* ones.'], size: 46, ls: [2, 1], head: [true, false], w: .85, typography: TY}));
+  $('#tyPreview').src = '/api/textfx.png?v=roles-2&t=' + q;
 }
-for(const id of ['tyNormalFont','tyHighlightFont','tyNormalColor','tyHighlightColor','tyLineHeight','tyLetterSpacing']) $('#'+id).addEventListener('input',()=>{if(id==='tyLetterSpacing')tyLetterAuto=false;typographyLabels();clearTimeout(tyTimer);tyTimer=setTimeout(typographyPreview,120);$('#tyStatus').textContent='Unsaved changes';});
-$('#tySave').onclick=async()=>{const btn=$('#tySave');btn.disabled=true;try{await api('/api/brand/typography',{method:'PUT',body:JSON.stringify(typographyDraft())});await loadFont();$('#tyStatus').textContent='Saved';toast('Text style saved. Render existing reels again to apply it.');}catch(e){$('#tyStatus').textContent=e.message;}finally{btn.disabled=false;}};
+function tyChanged() { typographyLabels(); clearTimeout(tyTimer); tyTimer = setTimeout(typographyPreview, 120); $('#tyStatus').textContent = 'Unsaved changes'; }
+function closeFontPick() { $('#fontPick').classList.add('hidden'); $('#fontPick').dataset.key = ''; TY_ROWS.forEach(([, id]) => $('#' + id).setAttribute('aria-expanded', 'false')); }
+function openFontPick(key, btn) {
+  const box = $('#fontPick'); if (box.dataset.key === key) return closeFontPick();
+  closeFontPick(); box.dataset.key = key; btn.setAttribute('aria-expanded', 'true');
+  const opt = (id, name, fam) => `<button type="button" class="fp ${TY[key] === id ? 'on' : ''}" aria-pressed="${TY[key] === id}" data-id="${esc(id)}"${fam ? ` style="font-family:&quot;${esc(fam)}&quot;"` : ''}>${esc(name)}</button>`;
+  box.innerHTML = (TY_SAME[key] ? `<div class="fpg">${opt('inherit', TY_SAME[key])}</div>` : '')
+    + FONT_GROUPS.map(([g, l]) => { const fs = FONTS.filter(f => (f.group || 'own') === g); return fs.length ? `<h4>${l}</h4><div class="fpg">${fs.map(f => opt(f.id, f.name, fontFam(f))).join('')}</div>` : ''; }).join('');
+  btn.closest('.scell').after(box); box.classList.remove('hidden');
+  box.querySelectorAll('.fp').forEach(b => b.onclick = () => {
+    const was = fontOf(TY[key]), now = fontOf(b.dataset.id), sp = key === 'normal_font' ? 'letter_spacing' : key === 'heading_font' ? 'heading_letter_spacing' : null;
+    TY[key] = b.dataset.id;
+    if (sp && (was?.group === 'hand' || now?.group === 'hand')) TY[sp] = null;   // spacing set for a sans pulls handwriting apart or into itself
+    box.querySelectorAll('.fp').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    tyChanged();
+  });
+}
+TY_ROWS.forEach(([key, id]) => { $('#' + id).onclick = e => openFontPick(key, e.currentTarget); });
+TY_SPACE.forEach(([key, id]) => $('#' + id).addEventListener('input', e => { TY[key] = +e.target.value / 100; tyChanged(); }));
+for (const id of ['tyNormalColor', 'tyHighlightColor', 'tyLineHeight']) $('#' + id).addEventListener('input', tyChanged);
+$('#tySave').onclick=async()=>{const btn=$('#tySave');btn.disabled=true;clearTimeout(tyTimer);typographyPreview();try{await api('/api/brand/typography',{method:'PUT',body:JSON.stringify(TY)});await loadFont();$('#tyStatus').textContent='Saved';toast('Text style saved. Render existing reels again to apply it.');}catch(e){$('#tyStatus').textContent=e.message;}finally{btn.disabled=false;}};
 $('#fontFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   const fd = new FormData(); fd.append('file', f);
-  try { await api('/api/brand/font', {method: 'POST', body: fd}); await loadFont(); toast('Font added. Select it from the list to use it.'); }
+  try { await api('/api/brand/font', {method: 'POST', body: fd}); await loadFont(); toast('Font added. Pick it for your headings or body text.'); }
   catch (err) { toast(err.message); }
 };
 

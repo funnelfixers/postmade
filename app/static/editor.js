@@ -41,6 +41,7 @@ function edLayout() { let t = 0; ED.shots.forEach(s => { s.t0 = t; t += s.len; s
 function shotAt(T) { for (let k = 0; k < ED.shots.length; k++) if (T < ED.shots[k].t1) return k; return ED.shots.length - 1; }
 function srcTime(k, T) {   // position inside the source clip, same maths as the render engine (linear speed ramp)
   const s = ED.shots[k], dt = Math.max(0, T - s.t0), sp = spd(s);
+  if (clipOf(s)?.kind === 'photo') return 0;
   if (!Array.isArray(sp)) return s.start + dt * sp;
   return s.start + sp[0] * dt + (sp[1] - sp[0]) * dt * dt / (2 * s.len);
 }
@@ -97,15 +98,16 @@ async function openEditor(it) {
   const token = (ED.openToken || 0) + 1;
   Object.assign(ED, {it, hist: [], fut: [], dirty: false, T: 0, sel: null, PX: 64, loading:true, saving:false, openToken:token});
   $('#editor').classList.remove('hidden'); document.body.classList.add('editing'); undoState(); closePanel();
-  try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
+  try { syncPickerLibrary(await api('/api/library', {cache: 'no-store'})); } catch (e) { toast(e.message); }
   if (ED.openToken !== token || $('#editor').classList.contains('hidden')) return;
   const p = it.plan, raw = [...(p.shots || [])].sort((a, b) => a.t0 - b.t0), dur = +p.dur;
   ED.shots = raw.map((s, i) => ({clip_id: s.clip_id, start: +s.start || 0, len: ((i === raw.length - 1 ? dur : +s.t1) - (i ? +s.t0 : 0)) || minShot(),
                                  speed: s.speed ?? null, zoom: s.zoom ?? null, ramp: Array.isArray(s.speed) ? s.speed : null,
                                  fit: s.fit ?? null, sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, flip: !!s.flip, adj: s.adj ?? null}));
-  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, layers: layerCopy(b.layers)}));
+  ED.blocks = (p.blocks || []).map(b => ({t0: +b.t0, t1: +b.t1, lines: [...(b.lines || [])], x: b.x ?? null, y: b.y ?? (it.edited ? 0.5 : (it.engine?.blocks || []).find(x => Math.abs(x.t0 - b.t0) < .002 && Math.abs(x.t1 - b.t1) < .002)?.y_used ?? 0.5), size: b.size ?? null, ls: b.ls ?? null, fx: b.fx ?? null, reveal: b.reveal ?? null, role: b.role ?? null, layers: layerCopy(b.layers)}));
   ED.size = p.text_size || 'medium';
   $('#edFrame').dataset.reelFont = p.caption_style==='cinematic-bold'?'brand':(p.reel_style?.font==='soft-bold'?'blur-medium':(p.reel_style?.font || 'brand'));
+  reelFace($('#edFrame').dataset.reelFont);
   $('#edFrame').classList.toggle('cinematic-bold', p.caption_style === 'cinematic-bold');
   $('#edFrame').classList.toggle('cinematic-film', p.caption_style === 'cinematic-film');
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
@@ -124,13 +126,19 @@ function edMusic() {
       if (ED.dirty) await put(`/api/items/${it.id}/timeline`, {timing_v: 2, render: false, text_size: ED.size,
         shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                     fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+        blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, role: b.role, layers: layersOut(b.layers)}))});
       await put(`/api/items/${it.id}/sound`, {sound});
       ED.dirty = false; closeEditor(true);
       toast(!sound ? 'Rendering without music…' : p.template === 'talkinghead' || p.narration ? `Adding ${soundName(sound)} under your voice…` : `Cutting your reel on the beat of ${soundName(sound)}…`); refreshOpen(true);
     } catch (e) { toast(e.message); }
     ED.saving = false; undoState();
   }, {go: 'Cut my reel to this sound', none: 'No music'});
+}
+/* a library font picked for this one reel: the invisible words under the preview need its widths too */
+function reelFace(id) {
+  let st = $('#reelFace'); if (!st) { st = document.createElement('style'); st.id = 'reelFace'; document.head.appendChild(st); }
+  const f = ['brand', 'serif', 'sans', 'blur-medium'].includes(id) ? null : fontOf(id);
+  st.textContent = f ? `@font-face{font-family:PR;src:url("${fontUrl(f)}");size-adjust:${(f.scale || 1) * 100}%}#edFrame .ed-blk{font-family:PR,Georgia,serif!important;letter-spacing:0!important}` : '';
 }
 async function warmCopies() {   // make sure every clip of this reel has its editor copy, in timeline order, before playback reaches it
   const seen = new Set();
@@ -155,7 +163,7 @@ async function saveEditor() {
     await put(`/api/items/${ED.it.id}/timeline`, {timing_v: 2, render: true, text_size: ED.size,
       shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                                   fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj})),
-      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, layers: layersOut(b.layers)}))});
+      blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, role: b.role, layers: layersOut(b.layers)}))});
     ED.dirty = false; closeEditor(true); toast('Saving and rendering…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   ED.saving = false; undoState();
@@ -191,31 +199,66 @@ const rowSc = b => { const L = b.lines.filter(l => l.trim()); return Array.isArr
 const curly = t => t.replace(/(^|[\s(])(\*?)'(?!\d{2}s?\b)/g, '$1$2‘').replace(/'/g, '’').replace(/(^|[\s(])(\*?)"/g, '$1$2“').replace(/"/g, '”');
 // characters the uploaded font lacks become their plain version, like render.fit_chars (window.FONT_SUBST from Brand's font info)
 const fontPlain = t => window.FONT_SUBST ? [...t].map(c => window.FONT_SUBST[c] ?? c).join('') : t;
-const rowsHtml = b => { const ls = rowSc(b); return b.lines.filter(l => l.trim()).map((l, k) => `<div${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(fontPlain(curly(l)))}</div>`).join(''); };
+/* heading or body, per row (render.head_rows): the choice made here (role), else the large rows of a text in different sizes,
+   else the opening text of the post. Only matters once headings have their own font (Brand > Font). */
+const HEAD_RATIO = 1.25;
+const isFirst = b => ED.blocks.includes(b) && !$('#editor').classList.contains('hidden') ? b === ED.blocks[0] && ED.it?.plan?.template !== 'talkinghead' : b === CS.slides[0];
+function headRows(b, first) {
+  const n = b.lines.filter(l => l.trim()).length, ls = rowSc(b), lo = ls ? Math.min(...ls) : 1;
+  if (b.role) return Array(n).fill(b.role === 'heading');
+  if (ls && Math.max(...ls) >= HEAD_RATIO * lo) return ls.map(x => x >= HEAD_RATIO * lo);
+  return Array(n).fill(!!first);
+}
+const hasHeadFont = () => (window.TYPOGRAPHY?.heading_font || 'inherit') !== 'inherit';
+/* the Heading / Body button of a text: shown when the choice changes something */
+const roleTool = (b, first) => hasHeadFont() && b?.lines?.length ? [['role', headRows(b, first).some(Boolean) ? 'Heading' : 'Body', IC.text]] : [];
+const flipRole = (b, first) => { b.role = headRows(b, first).some(Boolean) ? 'body' : 'heading'; };
+const rowsHtml = (b, first) => { const ls = rowSc(b), hd = headRows(b, first); return b.lines.filter(l => l.trim()).map((l, k) => `<div${hd[k] ? ' class="hd"' : ''}${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(fontPlain(curly(l)))}</div>`).join(''); };
 
 /* ---------- more texts: extra texts ("layers") anywhere on the frame, magnets, fisheye ----------
    A layer is {lines, x, y, size?, w?, fx?}: x/y = its centre as a share of the frame, w = wrap width (share of the width).
    The render draws it with the same layout (render.free_text), so where it sits here is where it sits in the post. */
 const layerCopy = ls => (ls || []).map(t => ({...t, lines: [...(t.lines || [])]}));
-const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null}));
+const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null, role: t.role || null}));
 /* fisheye is a look for ONE text on the image (Raoul, 2026-12-14): only on the main text, and only while there are no extra texts */
 const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim()));
 /* the words as HTML; with an effect (fisheye) the server's exact render of them lies on top of the invisible words (render.text_png) */
-function textInner(b, size, sc, w) {
+function textInner(b, size, sc, w, first) {
   const soft = !!window.TYPOGRAPHY;
-  if (!b.fx && !soft) return rowsHtml(b);
-  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), reel_font: $('#editor').classList.contains('hidden') ? null : $('#edFrame').dataset.reelFont, caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
-  return `<div class="fxw">${rowsHtml(b)}</div><img class="fx" src="/api/textfx.png?v=${window.TYPOGRAPHY_VERSION||'roles-1'}&t=${q}" style="width:${1080 * sc}px" alt="">`;
+  if (!b.fx && !soft) return rowsHtml(b, first);
+  const q = encodeURIComponent(JSON.stringify({lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), head: headRows(b, first), reel_font: $('#editor').classList.contains('hidden') ? null : $('#edFrame').dataset.reelFont, caption_style: $('#editor').classList.contains('hidden') ? null : ED.it?.plan?.caption_style}));
+  return `<div class="fxw">${rowsHtml(b, first)}</div><img class="fx" src="/api/textfx.png?v=${window.TYPOGRAPHY_VERSION||'roles-1'}&t=${q}" style="width:${1080 * sc}px" alt="">`;
 }
-function layerHtml(t, attrs, sc, size, sel) {
+function layerHtml(t, attrs, sc, size, sel, first) {
   const sz = t.size || size, w = t.w || 0.8;
-  return `<div class="ed-blk free ${t.fx ? 'fxon' : ''} ${sel ? 'sel' : ''}" ${attrs} data-fx="${t.x ?? 0.5}" data-fy="${t.y ?? 0.5}" style="left:${(t.x ?? 0.5) * 100}%;top:${(t.y ?? 0.5) * 100}%;max-width:${w * 100}%;font-size:${sz * sc}px">${textInner(t, sz, sc, w)}</div>`;
+  return `<div class="ed-blk free ${t.fx ? 'fxon' : ''} ${sel ? 'sel' : ''}" ${attrs} data-fx="${t.x ?? 0.5}" data-fy="${t.y ?? 0.5}" style="left:${(t.x ?? 0.5) * 100}%;top:${(t.y ?? 0.5) * 100}%;max-width:${w * 100}%;font-size:${sz * sc}px">${textInner(t, sz, sc, w, first)}</div>`;
 }
+const ED_W = 0.82, C_W = 0.8;   // wrap width of the main text on a reel and on a slide (render._render_reel, render._slide)
+function inkRect(el) {   // the words themselves: the box of a wrapped text is wider than its longest row, which kept it away from the sides
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange(); let b = null;
+  while (w.nextNode()) {
+    if (!w.currentNode.data.trim()) continue;
+    r.selectNodeContents(w.currentNode);
+    for (const q of r.getClientRects()) b = b ? {l: Math.min(b.l, q.left), t: Math.min(b.t, q.top), r: Math.max(b.r, q.right), b: Math.max(b.b, q.bottom)} : {l: q.left, t: q.top, r: q.right, b: q.bottom};
+  }
+  return b;
+}
+/* cinematic-bold: left-aligned rows that pop in one by one; x/y shift the block as a whole (render.bold_anchor). No transform: it would break the blend mode. */
+function placeBold(el, o) {
+  const box = el.parentElement.getBoundingClientRect(), m = box.width * 0.03; if (!box.width || !box.height) return;
+  const put = (x, y) => { el.style.left = 18.5 + (x - 0.5) * 100 + '%'; el.style.right = 12.5 - (x - 0.5) * 100 + '%'; el.style.top = y * 100 + '%'; el.dataset.cx = x; el.dataset.cy = y; };
+  const x = o.x ?? 0.5, y = o.y ?? 0.5; put(x, y);
+  const k = inkRect(el); if (!k) return;
+  const fix = (lo, hi, a, b) => lo < a ? a - lo : hi > b ? Math.max(a - lo, b - hi) : 0;
+  put(x + fix(k.l, k.r, box.left + m, box.right - m) / box.width, y + fix(k.t, k.b, box.top + m, box.bottom - m) / box.height);
+}
+/* remember where the text really is, not where the finger went past the edge: the next drag starts from what you see */
+function keepClamped(el, o) { if (el.dataset.cx) { o.x = +(+el.dataset.cx).toFixed(4); o.y = +(+el.dataset.cy).toFixed(4); } }
 function clampEl(el) {   // keep a free text inside the frame (3% margin), like render.free_text
-  const box = el.parentElement, W = box?.clientWidth, H = box?.clientHeight, m = W * 0.03, w = el.offsetWidth, h = el.offsetHeight;
+  const box = el.parentElement, W = box?.clientWidth, H = box?.clientHeight, m = W * 0.03, k = inkRect(el), w = k ? k.r - k.l : el.offsetWidth, h = el.offsetHeight;
   if (!W || !H) return;   // as a share of the frame, so a frame that still changes size (opening the editor) keeps it in place
-  el.style.left = clamp(+el.dataset.fx * W, m + w / 2, Math.max(m + w / 2, W - m - w / 2)) / W * 100 + '%';
-  el.style.top = clamp(+el.dataset.fy * H, m + h / 2, Math.max(m + h / 2, H - m - h / 2)) / H * 100 + '%';
+  const x = clamp(+el.dataset.fx * W, m + w / 2, Math.max(m + w / 2, W - m - w / 2)) / W, y = clamp(+el.dataset.fy * H, m + h / 2, Math.max(m + h / 2, H - m - h / 2)) / H;
+  el.style.left = x * 100 + '%'; el.style.top = y * 100 + '%'; el.dataset.cx = x; el.dataset.cy = y;
 }
 function freeClamp(box) { box.querySelectorAll('.ed-blk.free').forEach(clampEl); }
 /* during a drag or a pinch the text under the finger is changed in place, never rebuilt: on an iPhone a finger whose element
@@ -315,15 +358,16 @@ function drawText(T = ED.T, force) {
   const W = $('#edFrame').clientWidth, sc = W / 1080;
   const bold = ED.it?.plan?.caption_style === 'cinematic-bold';
   // only rebuild when what is on screen changes: rebuilding the text (shadow, balanced lines, serif) on every frame made playback stutter
-  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.y, b.size, b.ls, b.fx, b.layers, bold ? boldCount(b,T) : null] : 0)]);
+  const key = JSON.stringify([W, ED.size, ED.sel, ED.blocks.map((b, i) => T >= b.t0 && T < b.t1 ? [i, b.lines, b.x, b.y, b.size, b.ls, b.fx, b.role, b.layers, bold ? boldCount(b,T) : null] : 0)]);
   if (!force && key === ED.textKey) return; ED.textKey = key;
   $('#edText').innerHTML = ED.blocks.map((b, i) => {
     if (!(T >= b.t0 && T < b.t1)) return '';
     const sz = b.size || (bold ? 96 : ED_SIZE[ED.size]);
-    return `<div class="ed-blk ${bold ? 'cb-main' : ''} ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${bold ? boldHtml(b, boldCount(b,T), sz * sc) : textInner(b, sz, sc, 0.82)}</div>`
-      + (b.layers || []).map((t, j) => layerHtml(t, `data-b="${i}" data-l="${j}"`, sc, ED_SIZE[ED.size], ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j)).join('');
+    const main = !bold && b.x != null ? layerHtml({...b, w: ED_W}, `data-b="${i}"`, sc, sz, isSel('block', i), isFirst(b)) : `<div class="ed-blk ${bold ? 'cb-main' : ''} ${b.fx ? 'fxon' : ''} ${isSel('block', i) ? 'sel' : ''}" data-b="${i}" data-fx="${b.x ?? ''}" data-fy="${b.y ?? 0.5}" style="top:${(b.y ?? 0.5) * 100}%;font-size:${sz * sc}px">${bold ? boldHtml(b, boldCount(b,T), sz * sc) : textInner(b, sz, sc, ED_W, isFirst(b))}</div>`;
+    return main + (b.layers || []).map((t, j) => layerHtml(t, `data-b="${i}" data-l="${j}"`, sc, ED_SIZE[ED.size], ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j)).join('');
   }).join('');
   freeClamp($('#edText'));
+  $('#edText').querySelectorAll('.cb-main').forEach(el => { if (el.dataset.fx !== '') placeBold(el, {x: +el.dataset.fx, y: +el.dataset.fy}); });
 }
 function edSeek(T, fromScroll) {
   ED.T = clamp(T, 0, Math.max(0, ED.dur - 0.01));
@@ -337,7 +381,7 @@ function edPlay() {
   if (!ED.shots.length) return;
   if (ED.T >= ED.dur - 0.05) edSeek(0);
   ED.playing = true; $('#editor').classList.add('playing');
-  const k = shotAt(ED.T), v = front(k, ED.T); loadInto(v, k, srcTime(k, ED.T)); setRate(v, rateAt(k, ED.T)); v.play().catch(() => {});
+  const k = shotAt(ED.T), v = front(k, ED.T); loadInto(v, k, srcTime(k, ED.T)); playShot(v, k, ED.T);
   ED.playK = k; ED.seekAt = 0; preloadNext(k);
   const au = $('#edAudio'); if (au.getAttribute('src') && !au.muted) { au.currentTime = ED.T; au.play().catch(() => {}); }
   ED.t0 = performance.now() - ED.T * 1000; ED.last = performance.now(); cancelAnimationFrame(ED.raf); ED.raf = requestAnimationFrame(edTick);
@@ -351,6 +395,10 @@ function preloadNext(k) {
   if (k + 1 >= ED.shots.length) return;
   const back = VIDS().find(v => !v.classList.contains('on')); loadInto(back, k + 1, ED.shots[k + 1].start); back.pause();
 }
+function playShot(v, k, T) {
+  if (clipOf(ED.shots[k])?.kind === 'photo') { v.pause(); return; }
+  setRate(v, rateAt(k, T)); v.play().catch(() => {});
+}
 const setRate = (v, r) => { r = clamp(r, 0.25, 4); if (Math.abs(v.playbackRate - r) > 0.001) v.playbackRate = r; };   // setting it, even to the same value, can hiccup in Safari
 /* One clock drives the preview. With sound: the audio element (smooth, and it never has to be seeked back).
    Without: the wall clock, but it waits while the visible video is still loading or seeking, so the
@@ -359,7 +407,8 @@ function edTick(now) {
   if (!ED.playing) return;
   const au = $('#edAudio'), cur = VIDS().find(x => x.classList.contains('on'));
   const auOn = au.getAttribute('src') && !au.muted && !au.paused && !au.seeking && au.readyState > 2 && au.currentTime < ED.dur;
-  let waiting = cur && cur.dataset.url && !cur.ended && (cur.seeking || cur.readyState < 3);
+  const still = clipOf(ED.shots[ED.playK] || {})?.kind === 'photo';
+  let waiting = cur && cur.dataset.url && !cur.ended && (cur.seeking || cur.readyState < (still ? 2 : 3));
   if (waiting) { ED.waitFrom = ED.waitFrom || now; if (now - ED.waitFrom > 1500) waiting = false; } else ED.waitFrom = 0;   // never hang on a clip that won't load
   let T;
   if (auOn) { T = au.currentTime; ED.t0 = now - T * 1000; }
@@ -368,10 +417,10 @@ function edTick(now) {
   if (T >= ED.dur - 0.005) { T = 0; ED.t0 = now; if (au.getAttribute('src')) au.currentTime = 0; }   // loop, like Instagram
   ED.T = T; const k = shotAt(T);
   if (k !== ED.playK) {   // a cut: the next shot is already waiting (preloadNext) in the hidden element, so only seek if it is clearly off
-    const v = front(k, T); loadInto(v, k, srcTime(k, T), 0.2); setRate(v, rateAt(k, T)); v.play().catch(() => {}); ED.playK = k; ED.seekAt = now; preloadNext(k);
+    const v = front(k, T); loadInto(v, k, srcTime(k, T), 0.2); playShot(v, k, T); ED.playK = k; ED.seekAt = now; preloadNext(k);
   }
   const v = VIDS().find(x => x.classList.contains('on'));
-  if (v) {
+  if (v && clipOf(ED.shots[k])?.kind !== 'photo') {
     setRate(v, rateAt(k, T));
     if (v.paused && v.readyState > 1) v.play().catch(() => {});
     // drift: only correct a clear offset, and not again within a second (each seek on a phone is a short freeze)
@@ -402,7 +451,8 @@ function posTimeline() {   // positions only, so elements (and a running drag) s
     const s = ED.shots[+el.dataset.s], c = clipOf(s), a = avgSpeed(s);
     el.style.left = s.t0 * P + 'px'; el.style.width = s.len * P + 'px';
     const fs = el.querySelector('.fs');
-    if (c?.strip) {
+    if (c?.kind === 'photo' && c.thumb) { fs.style.backgroundImage = `url('${c.thumb}')`; fs.style.backgroundSize = 'auto 100%'; }
+    else if (c?.strip) {
       const n = Math.max(1, Math.ceil((c.dur || 1) * STRIP_FPS));
       fs.style.backgroundImage = `url('${c.strip}')`; fs.style.backgroundSize = `${n / STRIP_FPS * P / a}px 100%`; fs.style.backgroundPosition = `${-s.start * P / a}px 0`;
     } else if (c?.thumb) fs.style.backgroundImage = `url('${c.thumb}')`;
@@ -441,13 +491,13 @@ function drag(e, move, end) {
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
 function trimShot(e, i, side) {
-  const s = ED.shots[i], c = clipOf(s), a = avgSpeed(s), cd = c?.dur || 60, st0 = s.start, len0 = s.len, t0 = s.t0, old = ED.dur, el = e.target.closest('.ed-shot');
+  const s = ED.shots[i], c = clipOf(s), still = c?.kind === 'photo', a = avgSpeed(s), cd = still ? 30.04 : (c?.dur || 60), st0 = s.start, len0 = s.len, t0 = s.t0, old = ED.dur, el = e.target.closest('.ed-shot');
   drag(e, d => {
     if (side === 'r') {
       s.len = clamp(len0 + d, minShot(), Math.max(minShot(), (cd - s.start) / a - 0.04));
       fitBlocks(old); posTimeline(); showAt(s.t0 + s.len - 0.03);
     } else {   // the left edge follows the finger; the gap closes when you let go
-      const dd = clamp(d, -st0 / a, len0 - minShot()); s.start = st0 + dd * a; s.len = len0 - dd;
+      const dd = clamp(d, still ? len0 - 30 : -st0 / a, len0 - minShot()); s.start = still ? 0 : st0 + dd * a; s.len = len0 - dd;
       el.style.left = (t0 + dd) * ED.PX + 'px'; el.style.width = s.len * ED.PX + 'px';
       el.querySelector('.fs').style.backgroundPosition = `${-s.start * ED.PX / a}px 0`; showAt(t0 + 0.01);
     }
@@ -551,7 +601,8 @@ function drawTools() {
   $('#edContext').textContent = kind === 'shot' ? `Clip ${ED.sel.i + 1} · ${n1(ED.shots[ED.sel.i]?.len || 0)} s` : kind === 'block' ? `Text ${ED.sel.i + 1}` : kind === 'layer' ? 'Extra text' : 'Tap a clip or text in the timeline to edit';
   const fxOn = (selLayer() || (kind === 'block' && ED.blocks[ED.sel.i]) || {}).fx;
   const blk = kind === 'block' ? ED.blocks[ED.sel.i] : null;
-  const items = TOOLS[kind].filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
+  const txt = blk || selLayer(), rl = txt && !ED.it?.plan?.caption_style && $('#edFrame').dataset.reelFont === 'brand' ? roleTool(txt, blk && isFirst(blk)) : [];
+  const items = TOOLS[kind].flatMap(t => t[0] === 'edit' ? [t, ...rl] : [t]).filter(([k]) => k !== 'moment' || (ED.it?.plan?.template !== 'talkinghead' && !!momentRange(ED.shots[ED.sel.i], clipOf(ED.shots[ED.sel.i])))).filter(([k]) => k !== 'speed' || clipOf(ED.shots[ED.sel.i])?.kind !== 'photo').filter(([k]) => !blk || (k !== 'fx' || fishOk(blk)) && (k !== 'addl' || !blk.fx)).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && fxOn ? 'on' : ''}">${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[ED.size] : l}</span></button>`).join('');
   $('#edTools').innerHTML = (ED.sel ? `<button class="bk" data-tool="back" aria-label="Back">${svg(IC.back)}</button>` : '') + items;
   $$('#edTools [data-tool]').forEach(b => b.onclick = () => tool(b.dataset.tool));
 }
@@ -564,6 +615,7 @@ function tool(k) {
     if (k === 'edit') return openLayerEd(i, sel.j);
     edPush();
     if (k === 'bsmall' || k === 'bbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || ED_SIZE[ED.size]) * (k === 'bbig' ? 1.15 : 1 / 1.15))));
+    if (k === 'role') flipRole(L);
     if (k === 'center') { L.x = 0.5; L.y = 0.5; }
     if (k === 'del') { ED.blocks[i].layers.splice(sel.j, 1); ED.sel = null; return redraw(); }
     drawTools(); return drawText(ED.T, true);
@@ -587,7 +639,12 @@ function tool(k) {
     if (k === 'speed') return speedPanel(i);
     if (k === 'frame') return framePanel(i);
     if (k === 'adjust') return adjustPanel(i);
-    if (k === 'replace') return pickClip(c => { edPush(); s.clip_id = c.id; s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s))); redraw(); edSeek(s.t0 + 0.01); }, s.clip_id, {multi: false, title: 'Replace with', video: true});
+    if (k === 'replace') return pickClip(c => {
+      edPush(); s.clip_id = c.id;
+      if (c.kind === 'photo') { s.start = 0; s.speed = null; s.ramp = null; s.zoom = null; }
+      else s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s)));
+      redraw(); edSeek(s.t0 + 0.01);
+    }, s.clip_id, {multi: false, title: 'Replace with', video: ED.it?.plan?.template === 'talkinghead'});
     if (k === 'dup') { edPush(); const old = ED.dur; ED.shots.splice(i + 1, 0, {...s}); fitBlocks(old); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(ED.shots[i + 1].t0 + 0.01); }
     if (k === 'del') {
       if (ED.shots.length === 1) return toast('A reel needs at least one clip');
@@ -596,7 +653,8 @@ function tool(k) {
   }
   if (b) {
     if (k === 'edit') return openTextEd(i);
-    if (k === 'center') { edPush(); b.y = 0.5; return drawText(); }
+    if (k === 'role') { edPush(); flipRole(b, isFirst(b)); drawTools(); return drawText(ED.T, true); }
+    if (k === 'center') { edPush(); b.x = null; b.y = 0.5; return drawText(); }
     if (k === 'fx') { if (!fishOk(b)) return toast('Fisheye works with one text layer. Remove extra text layers first.'); edPush(); b.fx = b.fx ? null : 'fish'; drawTools(); return drawText(ED.T, true); }
     if (k === 'addl') return b.fx ? toast('Fisheye supports one text layer. Turn it off to add more text.') : askText('', lines => {   // one more text at the same moment, free to drag anywhere
       if (!lines.length) return;
@@ -756,12 +814,12 @@ $('#edFrame').addEventListener('pointerdown', e => {
 function addClip() {
   pickClip(c => {
     edPush(); const i = ED.sel?.type === 'shot' ? ED.sel.i + 1 : ED.shots.length, old = ED.dur;
-    ED.shots.splice(i, 0, {clip_id: c.id, start: c.best?.s || 0, len: Math.min(1.5, c.dur || 1.5), speed: null, zoom: null});
+    ED.shots.splice(i, 0, {clip_id: c.id, start: c.kind === 'photo' ? 0 : (c.best?.s || 0), len: Math.min(1.5, c.dur || 1.5), speed: null, zoom: null});
     fitBlocks(old); ED.sel = {type: 'shot', i}; redraw(); edSeek(ED.shots[i].t0 + 0.01);
-  }, null, {video: true});
+  }, null, {video: ED.it?.plan?.template === 'talkinghead'});
 }
 
-/* ---------- text on the preview: drag up/down, tap to edit ---------- */
+/* ---------- text on the preview: drag anywhere, tap to edit ---------- */
 $('#edFrame').addEventListener('click', e => { if (!e.target.closest('.ed-blk') && !ED.justDragged) togglePlay(); });
 /* a tap on empty space (stage, around the frame, controls row) clears the selection, like the empty timeline does */
 $('#editor').addEventListener('click', e => {
@@ -774,32 +832,21 @@ $('#edText').addEventListener('pointerdown', e => {
   e.preventDefault(); e.stopPropagation(); edPause();
   const i = +el.dataset.b, b = ED.blocks[i], j = el.dataset.l != null ? +el.dataset.l : null, L = j != null ? b.layers[j] : null, o = L || b;
   const sc = () => $('#edFrame').clientWidth / 1080;
-  textPinch(e, () => o.size || ED_SIZE[ED.size], v => { o.size = v; ED.dirty = true; el.style.fontSize = v * sc() + 'px'; if (L) clampEl(el); },
+  textPinch(e, () => o.size || ED_SIZE[ED.size], v => { o.size = v; ED.dirty = true; el.style.fontSize = v * sc() + 'px'; if (el.classList.contains('free')) clampEl(el); },
     edPush, () => { afterDrag(); drawText(ED.T, true); });
   // select without rebuilding the text (see liveFree)
   const was = L ? ED.sel?.type === 'layer' && ED.sel.i === i && ED.sel.j === j : isSel('block', i);
   if (!was) { ED.sel = L ? {type: 'layer', i, j} : {type: 'block', i}; closePanel(); drawTimeline(); drawTools(); selIn($('#edText'), el); ED.textKey = null; }
   if (L) {   // an extra text: drag anywhere, magnets at the centre; tap it again to type
     return freeDrag(e, $('#edFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, {xs: [0.5], ys: [0.5]}, edPush,
-      p => { L.x = p.x; L.y = p.y; liveFree(el, L); },
+      p => { L.x = p.x; L.y = p.y; liveFree(el, L); keepClamped(el, L); },
       moved => { if (moved) { afterDrag(); drawText(ED.T, true); } else if (was) openLayerEd(i, j); else drawText(ED.T, true); });
   }
-  const fr = $('#edFrame').getBoundingClientRect(), y0 = e.clientY, by0 = b.y ?? 0.5;
-  let moved = false;
-  const mv = ev => {
-    if (TPZ.pinched || ev.pointerId !== e.pointerId) return;
-    if (!moved && Math.abs(ev.clientY - y0) < 5) return;
-    if (!moved) { moved = true; edPush(); }
-    const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;   // snaps to the fixed centre
-    b.y = snapped ? 0.5 : +clamp(y, 0.12, 0.88).toFixed(3); $('#edFrame').classList.toggle('snap', snapped); el.style.top = (b.y ?? 0.5) * 100 + '%';
-  };
-  const up = ev => {
-    if (ev.pointerId !== e.pointerId) return;
-    removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-    $('#edFrame').classList.remove('snap');
-    if (moved || TPZ.pinched) { afterDrag(); drawText(ED.T, true); } else if (was) openTextEd(i); else drawText(ED.T, true);
-  };
-  addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  // the block's own text: anywhere on the video too, same magnets
+  const cb = el.classList.contains('cb-main');
+  return freeDrag(e, $('#edFrame'), {x: b.x ?? 0.5, y: b.y ?? 0.5}, {xs: [0.5], ys: [0.5]}, edPush,
+    p => { b.x = p.x; b.y = p.y; if (cb) placeBold(el, b); else liveFree(el, {...b, w: ED_W}); keepClamped(el, b); },
+    moved => { if (moved) { afterDrag(); drawText(ED.T, true); } else if (was) openTextEd(i); else drawText(ED.T, true); });
 });
 /* full-screen text input, shared by the reel and carousel editors */
 let TXCB = null;
@@ -834,18 +881,45 @@ function openTextEd(i) {
 
 /* ---------- clip picker: library, or straight from the phone ---------- */
 const USABLE = ['analysing', 'ready'];   // jobs.USABLE: usable once converted, the AI description may still be coming
-let PICK = null;
-function pickClip(cb, cur, opts = {}) {
-  edPause(); PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Choose a clip', ups: [], token: {}, video: !!opts.video,
-    selectMany: !!opts.selectMany, selected: new Set(opts.selected || []), clips: opts.clips, max: opts.max || 20};
-  $('#edPickTitle').textContent = PICK.title; $('#edPick').classList.remove('hidden'); drawPick(true);
+let PICK = null, PICKF = 'all';
+const pickUsable = c => !!c && USABLE.includes(c.status) && !!c.url;
+function syncPickerLibrary(clips) {
+  LIB = clips; ED.lib = Object.fromEntries(clips.map(c => [c.id, c]));
 }
-let PICKF = 'all';
+async function refreshPicker(P, first = false) {
+  if (P.token.cancel) return;
+  try {
+    const clips = await api('/api/library', {cache: 'no-store'});
+    if (P.token.cancel || PICK !== P) return;
+    const fingerprint = JSON.stringify(clips.map(c => [c.id, c.status, c.kind, c.url, c.thumb, c.dur, c.created]));
+    const changed = fingerprint !== P.fingerprint;
+    P.fingerprint = fingerprint; syncPickerLibrary(clips);
+    if (P.selectMany) {
+      const valid = new Set(clips.filter(c => c.kind === 'video' && pickUsable(c)).map(c => c.id));
+      P.selected = new Set([...P.selected].filter(id => valid.has(id)));
+    }
+    const redraw = first || changed || P.error || P.loading;
+    P.error = false; P.loading = false; if (redraw) drawPick(first);
+  } catch (e) {
+    if (P.token.cancel || PICK !== P) return;
+    P.error = true; P.loading = false; drawPick(false);
+  }
+  // New uploads and clips being converted must appear without reopening the editor.
+  P.timer = setTimeout(() => refreshPicker(P), 4000);
+}
+function pickClip(cb, cur, opts = {}) {
+  edPause(); if (PICK) closePick(); PICKF = 'all';
+  PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Choose a clip', ups: [], token: {}, video: !!opts.video,
+    selectMany: !!opts.selectMany, selected: new Set(opts.selected || []), max: opts.max || 20, loading: true};
+  $('#edPickTitle').textContent = PICK.title; $('#edPick').classList.remove('hidden'); drawPick(false); refreshPicker(PICK, true);
+}
 function drawPick(toEnd) {
   const P = PICK, body = $('#edPickBody');
-  const all = (P.clips || Object.values(ED.lib)).filter(c => USABLE.includes(c.status) && c.url && !(P.video && c.kind === 'photo')), xs = P.video ? all : libFilter(all, PICKF);   // reels: video only, never a photo
+  const all = Object.values(ED.lib).filter(c => !P.video || c.kind !== 'photo');
+  const xs = libFilter(all, P.video ? 'all' : PICKF);
   const ups = P.ups.map(upTile).join('');
   $('#pkFiles').multiple = P.multi;
+  $('#pkFiles').accept = P.video ? 'video/*' : 'image/*,video/*';
   $('#pkFiles').closest('label').classList.toggle('hidden', P.selectMany);
   $('#edPick').classList.toggle('multi-footage', P.selectMany);
   $('#pkFootageActions').classList.toggle('hidden', !P.selectMany);
@@ -853,18 +927,23 @@ function drawPick(toEnd) {
     const n = P.selected.size;
     $('#pkFootageCount').textContent = `${n} selected / ${P.max} max`;
     $('#pkFootageClear').disabled = !n;
+    $('#pkFootageDone').disabled = P.loading;
     $('#pkFootageDone').textContent = n ? `Use ${n} ${n === 1 ? 'video' : 'videos'}` : 'Use automatic';
   }
   const busy = P.ups.filter(u => !u.err && !u.done), pct = busy.length ? Math.round(busy.reduce((a, u) => a + u.pct, 0) / busy.length) : 0;
   $('#pkBtn').textContent = busy.length ? (busy.some(u => u.pct < 100) ? pct + '%' : 'Processing') : '';
   $('#pkSeg').innerHTML = libSeg(PICKF); $('#pkSeg').classList.toggle('hidden', !all.length || P.video);
   body.innerHTML = (xs.length || ups ? `<div class="pgrid">${xs.map(c => libTile(c, P.selectMany ? P.selected.has(c.id) : c.id === P.cur)).join('')}${ups}</div>`
-    : `<div class="pempty">${pimEmpty(all.length ? (PICKF === 'photo' ? "No photos yet." : "No videos yet.") : P.selectMany ? 'No videos ready yet. Upload videos in Library first.' : 'No visuals yet. Tap + to choose something from your phone.')}</div>`) +
-    `<p class="pcount">${busy.some(u => u.pct >= 100) ? 'Converting to the right format. If another render is running, this may take a moment.' : ''}</p>`;
+    : `<div class="pempty">${pimEmpty(P.loading ? 'Loading your library…' : all.length ? (PICKF === 'photo' ? "No photos yet." : "No videos yet.") : P.selectMany ? 'No videos ready yet. Upload videos in Library first.' : 'No visuals yet. Tap + to choose something from your phone.')}</div>`) +
+    `<p class="pcount">${P.loading ? 'Loading your library…' : P.error ? 'Could not refresh the library. Retrying…' : `${xs.length} ${xs.length === 1 ? 'visual' : 'visuals'}`}${busy.some(u => u.pct >= 100) ? ' · Converting to the right format…' : ''}</p>`;
   $$('#edPickBody [data-id]').forEach(b => {
     if (P.selectMany) b.setAttribute('aria-pressed', String(P.selected.has(b.dataset.id)));
+    const c = ED.lib[b.dataset.id];
+    if (P.loading || !pickUsable(c)) { b.setAttribute('aria-disabled', 'true'); b.title = c?.status === 'error' ? 'Processing failed' : 'Processing'; }
     b.onclick = () => {
-      if (!P.selectMany) { closePick(); P.cb(ED.lib[b.dataset.id]); return; }
+      if (P.loading) return toast('Refreshing your library…');
+      if (!pickUsable(c)) return toast(c?.status === 'error' ? 'This file could not be processed. Re-upload it in Media Library.' : 'This visual is still processing. Try again shortly.');
+      if (!P.selectMany) { const latest = ED.lib[b.dataset.id]; if (!pickUsable(latest)) return toast('This visual is no longer available.'); closePick(); P.cb(latest); return; }
       const id = b.dataset.id;
       if (P.selected.has(id)) P.selected.delete(id);
       else if (P.selected.size >= P.max) { toast(`Choose up to ${P.max} videos`); return; }
@@ -878,9 +957,11 @@ function drawPick(toEnd) {
   if (toEnd) requestAnimationFrame(() => { $('#edPick').scrollTop = P.selectMany ? 0 : $('#edPick').scrollHeight; });
 }
 $('#pkFiles').onchange = e => { const f = [...e.target.files]; e.target.value = ''; uploadToPick(f); };
-function closePick() { $('#edPick').classList.add('hidden'); if (PICK) { PICK.token.cancel = true; PICK.ups.forEach(u => URL.revokeObjectURL(u.vid || u.img)); } }
+function closePick() { $('#edPick').classList.add('hidden'); if (PICK) { PICK.token.cancel = true; clearTimeout(PICK.timer); PICK.ups.forEach(u => URL.revokeObjectURL(u.vid || u.img)); } PICK = null; }
 async function uploadToPick(files) {
-  const P = PICK, tok = P.token; if (!files.length) return;
+  const P = PICK; if (!P || !files.length) return;
+  if (P.video) { files = files.filter(f => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(f.name)); if (!files.length) return toast('Choose a video'); }
+  const tok = P.token;
   const ups = files.map(f => { const url = URL.createObjectURL(f); return f.type.startsWith('video') ? {vid: url, pct: 0} : {img: url, pct: 0}; });
   P.ups.push(...ups); drawPick(true);
   const ids = [];
@@ -894,7 +975,7 @@ async function uploadToPick(files) {
     if (!ids[i]) continue;
     for (let n = 0; n < 300; n++) {
       let c = null; try { c = await api('/api/library/' + ids[i]); } catch (e) {}
-      if (c && USABLE.includes(c.status) && c.url) { ED.lib[c.id] = c; ups[i].done = 1; got.push(c); break; }
+      if (pickUsable(c)) { ED.lib[c.id] = c; ups[i].done = 1; if (!P.video || c.kind === 'video') got.push(c); break; }
       if (c && c.status === 'error') { ups[i].err = 1; toast('Could not process this file'); break; }
       await new Promise(r => setTimeout(r, 2000));
     }
@@ -918,9 +999,121 @@ addEventListener('resize', () => { if (!$('#editor').classList.contains('hidden'
 /* ---------- carousel editor: slides in a row, add from the library or the phone ---------- */
 const C_SIZE = {small: 30, medium: 34, large: 52, xl: 72, xxl: 96};   // jobs.SIZES['carousel']
 const CS = {it: null, slides: [], size: 'medium', i: 0, hist: [], fut: [], dirty: false};
+// Same 65-point sRGB transfer and colour matrix as engine/slide_adjust.py.
+const C_ADJ = [...ADJ, ['sh', 'Shadows'], ['hi', 'Highlights']];
+function cAdjValues(raw) {
+  return Object.fromEntries(C_ADJ.map(([k]) => [k, Number(raw?.[k])]).filter(([, v]) => Number.isFinite(v) && v !== 0).map(([k, v]) => [k, clamp(v, -1, 1)]));
+}
+function cAdjCurve(a) {
+  return Array.from({length: 65}, (_, i) => {
+    const y = (i / 64) ** (2 ** (-(a.b || 0) * .8));
+    const z = y + (a.sh || 0) * .7 * y * (1 - y) ** 3 + (a.hi || 0) * .7 * y ** 3 * (1 - y);
+    return clamp(.5 + (z - .5) * (1 + (a.c || 0) * .45), 0, 1);
+  });
+}
+function cAdjMatrix(a) {
+  const sat = 1 + (a.s || 0) * .9, y = [.2126, .7152, .0722];
+  return [ .13, .015, -.15 ].flatMap((g, i) => [...y.map((v, j) => ((1 - sat) * v + (i === j ? sat : 0)) * (1 + (a.w || 0) * g)), 0, 0]).concat([0, 0, 0, 1, 0]);
+}
+const cHasAdj = s => Object.keys(cAdjValues(s?.adj)).length > 0;
+// Safari/iOS can ignore URL-based SVG filters on an HTML image, in particular
+// when the referenced filter is changed during a range gesture. Draw the same
+// RGB transfer/matrix into a real canvas instead. Read the original once and
+// always start from that immutable buffer, never from a previous adjustment.
+function cGradePixels(src, dst, a) {
+  const curve = cAdjCurve(a), m = cAdjMatrix(a), lut = new Float32Array(256);
+  for (let k = 0; k < 256; k++) {
+    const x = k * 64 / 255, j = Math.min(63, Math.floor(x));
+    lut[k] = (curve[j] + (curve[j + 1] - curve[j]) * (x - j)) * 255;
+  }
+  for (let i = 0; i < src.length; i += 4) {
+    const r = lut[src[i]], g = lut[src[i + 1]], b = lut[src[i + 2]];
+    dst[i] = m[0] * r + m[1] * g + m[2] * b;
+    dst[i + 1] = m[5] * r + m[6] * g + m[7] * b;
+    dst[i + 2] = m[10] * r + m[11] * g + m[12] * b;
+    dst[i + 3] = src[i + 3];
+  }
+  return dst;
+}
+// Immediate native-CSS fallback for a frame still loading, restricted canvas
+// readback or a moving video during Moment scrubbing. Exact canvas wins when
+// available, including the independent shadow/highlight curves.
+function cGradeFallback(a) {
+  if (!Object.keys(a).length) return '';
+  const b = a.b || 0, c = a.c || 0, s = a.s || 0, w = a.w || 0, sh = a.sh || 0, hi = a.hi || 0;
+  return `brightness(${Math.max(.15, 2 ** (b * .7 + sh * .17 + hi * .13))}) contrast(${Math.max(.25, 1 + c * .45 - sh * .10 + hi * .10)}) saturate(${1 + s * .9})` +
+    (w > 0 ? ` sepia(${w * .25})` : w < 0 ? ` hue-rotate(${w * 12}deg) saturate(${1 + w * .15})` : '');
+}
+const cGradeCache = new WeakMap();
+function cReleaseGrade(root) {
+  for (const canvas of root.querySelectorAll('canvas.c-grade')) {
+    cGradeCache.delete(canvas); canvas.classList.remove('on'); canvas.width = canvas.height = 1;
+  }
+}
+function cGradeMedia(img, canvas, raw, maxSide = 960) {
+  if (!img || !canvas) return;
+  const a = cAdjValues(raw), key = JSON.stringify(a), url = img.currentSrc || img.src;
+  if (!Object.keys(a).length) {
+    canvas.classList.remove('on'); img.style.filter = ''; return;
+  }
+  // Avoid showing pixels from a different slide while the replacement loads.
+  let st = cGradeCache.get(canvas);
+  if (!img.complete || !img.naturalWidth || !img.naturalHeight) {
+    canvas.classList.remove('on'); img.style.filter = cGradeFallback(a); return;
+  }
+  if (st?.url === url && st.key === key && !st.failed) {
+    canvas.classList.add('on'); img.style.filter = ''; return;
+  }
+  try {
+    if (!st || st.url !== url) {
+      canvas.classList.remove('on');
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d', {willReadFrequently: true});
+      if (!ctx) throw new Error('Canvas 2D not available');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      st = {url, ctx, base: ctx.getImageData(0, 0, canvas.width, canvas.height), out: ctx.createImageData(canvas.width, canvas.height)};
+      cGradeCache.set(canvas, st);
+    }
+    if (st.failed) throw new Error('Canvas readback not available');
+    cGradePixels(st.base.data, st.out.data, a);
+    st.ctx.putImageData(st.out, 0, 0); st.key = key;
+    canvas.classList.add('on'); img.style.filter = '';
+  } catch (e) {
+    // Never leave an unchanged or blank preview if the browser blocks canvas.
+    cGradeCache.set(canvas, {url, failed: true});
+    canvas.classList.remove('on'); img.style.filter = cGradeFallback(a);
+  }
+}
+let cGradeRaf = 0;
+function cApplyGrade() {
+  // Coalesce fast thumb movement into one paint per screen frame. CSS stays
+  // independent of SVG support; image loading calls this again when ready.
+  if (cGradeRaf) return;
+  cGradeRaf = requestAnimationFrame(() => {
+    cGradeRaf = 0;
+    if ($('#carEd').classList.contains('hidden')) return;
+    const s = CS.slides[CS.i], a = cAdjValues(s?.adj), lk = $('#cLook'), canvas = $('#cGrade');
+    $('#cV').style.filter = cGradeFallback(a);
+    if (s && !s.grid && !CS.scrub && lk.classList.contains('on')) cGradeMedia(lk, canvas, a);
+    else canvas.classList.remove('on');
+    $$('#cGrid [data-k]').forEach(sp => cGradeMedia(sp.querySelector('img'), sp.querySelector('canvas'), a, 720));
+    $$('#cStrip [data-i]').forEach(b => cGradeMedia(b.querySelector('img'), b.querySelector('canvas'), CS.slides[+b.dataset.i]?.adj, 160));
+  });
+}
+function cGradeSource(img, canvas, url) {
+  if (!img || !canvas) return;
+  if (img.dataset.u === url) return;
+  canvas.classList.remove('on'); img.style.filter = ''; img.dataset.u = url || '';
+  if (!url) { img.removeAttribute('src'); return; }
+  img.onload = () => cApplyGrade(); img.onerror = () => { canvas.classList.remove('on'); };
+  img.src = url;
+}
+
 const cSnap = () => JSON.stringify({slides: CS.slides, size: CS.size, i: CS.i});
 function cPush() { CS.hist.push(cSnap()); if (CS.hist.length > 80) CS.hist.shift(); CS.fut = []; CS.dirty = true; cUndoState(); }
-function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); CS.lsel = null; CS.tile = null; CS.tsel = false; }
+function cRestore(h) { const o = JSON.parse(h); CS.slides = o.slides; CS.size = o.size; CS.i = Math.min(o.i, CS.slides.length - 1); CS.lsel = null; CS.tile = null; CS.tsel = false; CS.scrub = false; if ($('#cPanel').dataset.mode !== 'adjust') $('#cPanel').classList.add('hidden'); }
 function cUndoState() {
   const locked = CS.loading || CS.saving;
   $('#cUndo').disabled = !!locked || !CS.hist.length; $('#cRedo').disabled = !!locked || !CS.fut.length;
@@ -953,15 +1146,27 @@ function gTextTile(s) {
   return null;   // not rendered yet: the render picks the calmest tile and stores it in tt
 }
 
+/* a slide with a sentence per photo (before / after): the editor did not show those sentences. They become free texts on
+   exactly the same spot, so they can be moved and typed like any other. */
+function tileTexts(s) {
+  if (!s.grid || s.layout) return;
+  const [gc, gr] = gShape(s), own = s.grid.map((g, k) => [g, k]).filter(([g, k]) => k < gc * gr && g.lines.some(l => l.trim()));
+  if (!own.length || own.length + s.layers.length > 8) return;   // the server keeps 8 extra texts
+  own.forEach(([g, k]) => { s.layers.push({lines: g.lines, x: +((k % gc + 0.5) / gc).toFixed(4), y: +((Math.floor(k / gc) + 0.5) / gr).toFixed(4), w: +(0.85 / gc).toFixed(4), size: s.size}); g.lines = []; });
+  if (s.lines.length && gMulti(s)) Object.assign(s, {tt: -1, x: 0.5, y: s.y ?? 0.5, w: null});   // stays in the middle, not in a photo
+}
+
 async function openCarousel(it) {
   const token = (CS.openToken || 0) + 1;
-  Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium', group:'text', loading:true, saving:false, openToken:token});
+  Object.assign(CS, {it, i: 0, tile: null, lsel: null, tsel: false, hist: [], fut: [], dirty: false, size: it.plan.text_size || 'medium', group:'text', scrub:false, loading:true, saving:false, openToken:token});
   CS.tp = it.plan.template === 'textpost' ? {handle: (typeof BRAND !== 'undefined' && BRAND.ig_handle) || it.plan.handle || '', name: it.plan.name || '', avatar: '/media/brand/avatar.jpg?v=' + Math.floor(Date.now() / 60000)} : null;
   CS.slides = (it.plan.slides || []).map(s => ({clip_id: s.clip_id, t: +s.t || 0, lines: [...(s.lines || [])], y: s.y ?? null, x: s.x ?? null, size: s.size ?? null, ls: s.ls ?? null,
-                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, layers: layerCopy(s.layers),
+                                             sc: s.sc ?? null, px: s.px ?? null, py: s.py ?? null, adj: cAdjValues(s.adj), grid: s.grid ? s.grid.map(g => ({clip_id: g.clip_id, t: +g.t || 0, sc: g.sc ?? null, px: g.px ?? null, py: g.py ?? null, lines: [...(g.lines || [])]})) : null, cols: s.cols || null, rows: s.rows || null, tt: Number.isInteger(s.tt) ? s.tt : null, w: s.w ?? null, fx: s.fx ?? null, role: s.role ?? null, layers: layerCopy(s.layers),
                                              layout: s.layout, topic: s.topic, title: s.title, meta: s.meta}));   // layout..meta: Behind The Build
+  CS.slides.forEach(tileTexts);
+  $('#cGrade').classList.remove('on'); $('#cLook').classList.remove('on');
   $('#carEd').classList.remove('hidden'); document.body.classList.add('editing'); cUndoState(); $('#cPanel').classList.add('hidden');
-  try { (await api('/api/library')).forEach(c => ED.lib[c.id] = c); } catch (e) { toast(e.message); }
+  try { syncPickerLibrary(await api('/api/library', {cache: 'no-store'})); } catch (e) { toast(e.message); }
   if (CS.openToken !== token || $('#carEd').classList.contains('hidden')) return;
   CS.loading = false; cUndoState(); cDraw();
 }
@@ -970,18 +1175,20 @@ function closeCarousel(force) {
   if (!force && CS.dirty && !confirm('Discard your changes?')) return;
   $('#carEd').classList.add('hidden'); document.body.classList.remove('editing'); CS.loading = false; CS.openToken++;
   const v = $('#cV'); v.pause(); v.src = ''; v.dataset.url = '';
+  cReleaseGrade($('#carEd')); if (cGradeRaf) cancelAnimationFrame(cGradeRaf); cGradeRaf = 0;
 }
-function cDraw() { cPreview(); cStripDraw(); cToolsDraw(); }
+function cDraw() { cPreview(); cStripDraw(); cToolsDraw(); if (!$('#cPanel').classList.contains('hidden') && $('#cPanel').dataset.mode === 'adjust') cAdjustPanel(false); }
 function cPreview() {
   const s = CS.slides[CS.i], v = $('#cV'), g = $('#cGrid');
   if (s?.grid && CS.tile != null && !s.grid[CS.tile]) CS.tile = null;
   $('#cCount').textContent = !CS.slides.length ? '' : `Slide ${CS.i + 1} of ${CS.slides.length}` + (s?.grid && CS.tile != null ? ` · Tile ${CS.tile + 1} of ${s.grid.length}` : '');
-  if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cText').innerHTML = ''; return; }
+  cReleaseGrade(g);
+  if (!s) { v.style.opacity = 0; g.innerHTML = ''; $('#cLook').classList.remove('on'); $('#cGrade').classList.remove('on'); $('#cText').innerHTML = ''; return; }
   const lk = $('#cLook');
   if (s.grid) { const [gc, gr] = gShape(s);
     g.style.gridTemplateColumns = `repeat(${gc},1fr)`; g.style.gridTemplateRows = `repeat(${gr},1fr)`;
     g.style.gap = gc * gr > 1 ? `${6 * $('#cFrame').clientWidth / 1080}px` : '0';   /* render.C_GAP */
-    v.style.opacity = 0; lk.classList.remove('on'); g.innerHTML = s.grid.map((x, k) => `<span data-k="${k}" class="${CS.tile === k ? 'sel' : ''} ${ED.lib[x.clip_id] ? '' : 'gone'}"></span>`).join('');
+    v.style.opacity = 0; lk.classList.remove('on'); $('#cGrade').classList.remove('on'); g.innerHTML = s.grid.map((x, k) => `<span data-k="${k}" class="${CS.tile === k ? 'sel' : ''} ${ED.lib[x.clip_id] ? '' : 'gone'}"><img class="c-tile-img" alt=""><canvas class="c-tile-grade c-grade" aria-hidden="true"></canvas></span>`).join('');
     g.querySelectorAll('[data-k]').forEach(sp => tilePaint(sp, s.grid[+sp.dataset.k], gMulti(s))); }
   else {
     g.innerHTML = ''; const c = ED.lib[s.clip_id];
@@ -990,21 +1197,28 @@ function cPreview() {
     v.style.opacity = CS.scrub ? 1 : 0;
     if (!CS.scrub && c) {   // the finished-slide look (photo LUT + film finish), rendered by the server
       const [lw, lh] = cLookSize(c), u = lookUrl(c.id, s.t, lw, lh);
-      if (lk.dataset.u !== u) { lk.classList.remove('on'); lk.dataset.u = u; lk.onload = () => { if (lk.dataset.u === u) lk.classList.add('on'); }; lk.src = u; }
-      else lk.classList.add('on');
-    } else lk.classList.remove('on');
+      if (lk.dataset.u !== u) {
+        lk.classList.remove('on'); $('#cGrade').classList.remove('on'); lk.style.filter = ''; lk.dataset.u = u;
+        lk.onload = () => { if (lk.dataset.u === u && !CS.slides[CS.i]?.grid && !CS.scrub) { lk.classList.add('on'); cApplyGrade(); } };
+        lk.onerror = () => { lk.classList.remove('on'); $('#cGrade').classList.remove('on'); };
+        lk.src = u;
+      } else if (lk.complete && lk.naturalWidth) lk.classList.add('on');
+    } else { lk.classList.remove('on'); $('#cGrade').classList.remove('on'); }
   }
-  if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); }
+  if (!s.grid) { const c = ED.lib[s.clip_id]; cPlace(s, lk, c); cPlace(s, v, c); cPlace(s, $('#cGrade'), c); }
+  cApplyGrade();
   const W = $('#cFrame').clientWidth, sc = W / 1080, sz = s.size || C_SIZE[CS.size], px = sz * sc;
   const lay = () => { $('#cText').insertAdjacentHTML('beforeend', (s.layers || []).map((t, j) => layerHtml(t, `data-l="${j}"`, sc, C_SIZE[CS.size], CS.lsel === j)).join('')); freeClamp($('#cText')); };
   if (CS.tp) { tpPreview(s, W); return lay(); }
   const tt = s.grid ? gTextTile(s) : null, fxc = s.fx ? 'fxon' : '';
   if (tt != null) {   // collage: the text in the middle of its own tile, on a soft dark patch (render: text in tbox + text_scrim)
     const [gc, gr] = gShape(s), c = tt % gc, r = Math.floor(tt / gc);
-    $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk tile ${fxc} ${CS.tsel ? 'sel' : ''}" style="left:${(c + 0.5) / gc * 100}%;top:${(r + 0.5) / gr * 100}%;width:${84 / gc}%;font-size:${px}px">${textInner(s, sz, sc, 0.84 / gc)}</div>` : '';
+    $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk tile ${fxc} ${CS.tsel ? 'sel' : ''}" style="left:${(c + 0.5) / gc * 100}%;top:${(r + 0.5) / gr * 100}%;width:${84 / gc}%;font-size:${px}px">${textInner(s, sz, sc, 0.84 / gc, isFirst(s))}</div>` : '';
   } else if (s.grid && s.tt === -1) {   // collage text dragged off the tiles (the collage centre, or anywhere): free, like a layer
-    $('#cText').innerHTML = s.lines.length ? layerHtml({...s, size: sz}, 'data-m="1"', sc, sz, CS.tsel) : '';
-  } else $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${fxc} ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${textInner(s, sz, sc, 0.8)}</div>` : '';
+    $('#cText').innerHTML = s.lines.length ? layerHtml({...s, size: sz}, 'data-m="1"', sc, sz, CS.tsel, isFirst(s)) : '';
+  } else if (s.x != null && !s.layout) {   // dragged: anywhere on the photo
+    $('#cText').innerHTML = s.lines.length ? layerHtml({...s, w: C_W}, 'data-m="1"', sc, sz, CS.tsel, isFirst(s)) : '';
+  } else $('#cText').innerHTML = s.lines.length ? `<div class="ed-blk ${fxc} ${CS.tsel ? 'sel' : ''}" style="top:${(s.y ?? 0.5) * 100}%;font-size:${px}px">${textInner(s, sz, sc, C_W, isFirst(s))}</div>` : '';
   lay();
 }
 /* Text post: the Threads card as it will be rendered (textpost.py: 71% wide, same proportions), dragged anywhere on the photo */
@@ -1040,16 +1254,17 @@ function cGeom(s, c, FW = $('#cFrame').clientWidth, FH = $('#cFrame').clientHeig
   const px = s.px ?? 0.5, py = s.py ?? 0.5;
   return {FW, FH, sw, sh, kmin, x: sw > FW ? -(sw - FW) * px : (FW - sw) * px, y: sh > FH ? -(sh - FH) * py : (FH - sh) * py};
 }
-/* a collage tile: same cover/zoom/position maths, painted as the tile's background */
+/* A collage tile uses the identical cover/zoom/position for source and canvas. */
 function tilePaint(sp, g, col = gMulti(CS.slides[CS.i] || {grid: [g]})) {
-  const c = ED.lib[g.clip_id]; if (!c) { sp.style.backgroundImage = ''; return; }
-  const r = sp.getBoundingClientRect(), G = cGeom(g, c, r.width, r.height), [lw, lh] = cLookSize(c);
-  Object.assign(sp.style, {backgroundImage: `url('${lookUrl(c.id, g.t, Math.round(lw / 2), Math.round(lh / 2), col)}')`,
-    backgroundSize: `${G.sw}px ${G.sh}px`, backgroundPosition: `${G.x}px ${G.y}px`});
+  const img = sp.querySelector('img'), canvas = sp.querySelector('canvas'), c = ED.lib[g.clip_id];
+  if (!c) { cGradeSource(img, canvas, null); return; }
+  const r = sp.getBoundingClientRect(), [lw, lh] = cLookSize(c);
+  cPlace(g, img, c, r.width, r.height); cPlace(g, canvas, c, r.width, r.height);
+  cGradeSource(img, canvas, lookUrl(c.id, g.t, Math.round(lw / 2), Math.round(lh / 2), col));
 }
 const cTgt = () => { const s = CS.slides[CS.i]; return !s ? null : s.grid ? (CS.tile != null ? s.grid[CS.tile] : null) : s; };
-function cPlace(s, el, c) {
-  const g = cGeom(s, c);
+function cPlace(s, el, c, W, H) {
+  const g = cGeom(s, c, W, H);
   Object.assign(el.style, {left: g.x + 'px', top: g.y + 'px', width: g.sw + 'px', height: g.sh + 'px', right: 'auto', bottom: 'auto', objectFit: 'fill'});
 }
 const CP = new Map(); let CF = null;
@@ -1092,7 +1307,7 @@ $('#cFrame').addEventListener('pointerdown', e => {
       if (Math.abs(g.sh - g.FH) > 2) s.py = +clamp(CF.py + (g.sh > g.FH ? -dy : dy) / Math.abs(g.sh - g.FH), 0, 1).toFixed(4);
     }
     if (box) { if (CS.tile !== +box.dataset.k) { CS.tile = +box.dataset.k; $$('#cGrid [data-k]').forEach(x => x.classList.toggle('sel', x === box)); } tilePaint(box, s); }
-    else { cPlace(s, $('#cLook'), c); cPlace(s, $('#cV'), c); }
+    else { cPlace(s, $('#cLook'), c); cPlace(s, $('#cV'), c); cPlace(s, $('#cGrade'), c); }
   };
   const up = ev => {
     CP.delete(ev.pointerId);
@@ -1113,15 +1328,18 @@ $('#cFrame').addEventListener('pointerdown', e => {
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
 function cStripDraw() {
+  cReleaseGrade($('#cStrip'));
   $('#cStrip').innerHTML = CS.slides.map((s, i) => { const c = cClip(s);
     const u = c && (s.grid ? lookUrl(s.grid[0].clip_id, s.grid[0].t, 104, 138) : lookUrl(s.clip_id, s.t, 104, 138));
-    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" aria-label="Slide ${i+1}" ${i === CS.i ? 'aria-current="true"' : ''} style="${u ? `background-image:url('${u}')` : ''}"><i>${i + 1}</i></button>`; }).join('')
+    return `<button class="c-th ${i === CS.i ? 'sel' : ''} ${c ? '' : 'gone'}" data-i="${i}" aria-label="Slide ${i+1}" ${i === CS.i ? 'aria-current="true"' : ''}><img class="c-thumb-img" alt=""${u ? ` data-look="${esc(u)}"` : ''}><canvas class="c-thumb-grade c-grade" aria-hidden="true"></canvas><i>${i + 1}</i></button>`; }).join('')
     + (CS.slides.length < 20 ? `<button class="c-th c-plus" id="cPlus" aria-label="Add slide">${svg(IC.plus)}</button>` : '');
-  $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; CS.tile = null; CS.lsel = null; CS.tsel = false; $('#cPanel').classList.add('hidden'); cDraw(); });
+  $$('#cStrip [data-i]').forEach(b => b.onclick = () => { CS.i = +b.dataset.i; CS.tile = null; CS.lsel = null; CS.tsel = false; CS.scrub = false; if ($('#cPanel').dataset.mode !== 'adjust') $('#cPanel').classList.add('hidden'); cDraw(); });
+  $$('#cStrip [data-i]').forEach(b => { const img = b.querySelector('img'); cGradeSource(img, b.querySelector('canvas'), img.dataset.look || null); });
+  cApplyGrade();
   if ($('#cPlus')) $('#cPlus').onclick = cAdd;
   $('#cStrip .sel')?.scrollIntoView({inline: 'center', block: 'nearest'});
 }
-const C_TOOLS = [['text', 'Text', IC.text], ['fill', 'Fill', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l-2-2M15 8l2-2M9 16l-2 2M15 16l2 2"/>'], ['moment', 'Moment', IC.speed], ['replace', 'Replace', IC.swap], ['left', 'Earlier', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Size', IC.size], ['del', 'Delete', IC.del]];
+const C_TOOLS = [['text', 'Text', IC.text], ['adjust', 'Adjust', IC.adjust], ['fill', 'Fill', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l-2-2M15 8l2-2M9 16l-2 2M15 16l2 2"/>'], ['moment', 'Moment', IC.speed], ['replace', 'Replace', IC.swap], ['left', 'Earlier', IC.back], ['right', 'Later', '<path d="M9 5l7 7-7 7"/>'], ['size', 'Size', IC.size], ['del', 'Delete', IC.del]];
 const L_TOOLS = [['ledit', 'Edit', IC.edit], ['lsmall', 'Smaller', IC.size], ['lbig', 'Larger', IC.size], ['lcenter', 'Center', IC.center], ['ldel', 'Delete', IC.del]];
 const cLayer = () => CS.lsel == null ? null : CS.slides[CS.i]?.layers?.[CS.lsel] || null;
 function cToolsDraw() {
@@ -1131,29 +1349,66 @@ function cToolsDraw() {
   $$('#cGroups button').forEach(b => {
     const active=b.dataset.group===group; b.classList.toggle('on',active); b.setAttribute('aria-pressed',String(active));
   });
-  $('#cContext').textContent = L ? 'Extra text' : s?.grid && group === 'media' && CS.tile == null ? 'Tap a tile to edit the visual' : s?.grid && CS.tile != null ? `Tile ${CS.tile + 1} selected` : group === 'slide' ? 'Move or delete this slide' : group === 'media' ? 'Adjust this slide visual' : 'Edit this slide text';
+  $('#cContext').textContent = L ? 'Extra text' : s?.grid && group === 'media' && CS.tile == null ? 'Adjust the slide or tap a tile' : s?.grid && CS.tile != null ? `Tile ${CS.tile + 1} selected` : group === 'slide' ? 'Move or delete this slide' : group === 'media' ? 'Adjust this slide visual' : 'Edit this slide text';
   if (L) {   // an extra text is selected: its own tools
-    $('#cTools').innerHTML = `<button class="bk" data-tool="lback" aria-label="Back">${svg(IC.back)}</button>` + L_TOOLS.map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'lfx' && L.fx ? 'on' : ''}">${svg(ic)}<span>${l}</span></button>`).join('');
+    $('#cTools').innerHTML = `<button class="bk" data-tool="lback" aria-label="Back">${svg(IC.back)}</button>` + L_TOOLS.flatMap(t => t[0] === 'ledit' ? [t, ...roleTool(L).map(([, l, ic]) => ['lrole', l, ic])] : [t]).map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'lfx' && L.fx ? 'on' : ''}">${svg(ic)}<span>${l}</span></button>`).join('');
     $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
     return;
   }
   const fxOk = s && s.lines.length && !CS.tp && !s.layout && fishOk(s);   // the fisheye on the slide's own text (not on the Threads card or a magazine layout)
-  $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ...(s?.fx ? [] : [['addl', 'Text +', IC.addt]]), ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
+  $('#cTools').innerHTML = C_TOOLS.flatMap(t => t[0] === 'text' ? [t, ...(CS.tp || s?.layout ? [] : roleTool(s, isFirst(s))), ...(s?.fx ? [] : [['addl', 'Text +', IC.addt]]), ...(fxOk ? [['fx', 'Fisheye', IC.fish]] : [])] : [t]).filter(([k]) => s || k === 'size').filter(([k]) => k !== 'moment' || (c && c.kind !== 'photo' && c.dur > 0.6))
     .filter(([k]) => k !== 'fill' || (c && (tg.sc || tg.px != null || tg.py != null)))
     .filter(([k]) => !(s?.grid && CS.tile == null && k === 'replace'))
-    .filter(([k]) => ({text:['text','addl','fx','size'],media:['replace','fill','moment'],slide:['left','right','del']})[group].includes(k))
-    .map(([k, l, ic]) => `<button data-tool="${k}" class="${k === 'fx' && s?.fx ? 'on' : ''}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
+    .filter(([k]) => ({text:['text','role','addl','fx','size'],media:['adjust','replace','fill','moment'],slide:['left','right','del']})[group].includes(k))
+    .map(([k, l, ic]) => `<button data-tool="${k}" class="${(k === 'fx' && s?.fx) || (k === 'adjust' && cHasAdj(s)) ? 'on' : ''}" ${(k === 'left' && CS.i === 0) || (k === 'right' && CS.i >= CS.slides.length - 1) ? 'disabled' : ''}>${svg(ic)}<span>${k === 'size' ? ED_SIZE_L[CS.size] : l}</span></button>`).join('');
   $$('#cTools [data-tool]').forEach(b => b.onclick = () => cTool(b.dataset.tool));
 }
 $$('#cGroups [data-group]').forEach(b => b.onclick = () => { CS.group = b.dataset.group; $('#cPanel').classList.add('hidden'); cToolsDraw(); });
 function cAdd() {
   pickClip(c => { cPush(); const at = Math.min(CS.slides.length, CS.i + 1);
-    CS.slides.splice(at, 0, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), lines: [], y: null, size: null, grid: null}); CS.i = at; CS.tile = null; CS.lsel = null; CS.tsel = false; CS.group = 'text'; cDraw(); },
+    CS.slides.splice(at, 0, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), lines: [], y: null, size: null, grid: null}); CS.i = at; CS.tile = null; CS.lsel = null; CS.tsel = false; CS.group = 'text'; $('#cPanel').classList.add('hidden'); cDraw(); },
     null, {title: 'Add slide'});
+}
+function cAdjustPanel(toggle = true) {
+  const s = CS.slides[CS.i], panel = $('#cPanel'); if (!s) return;
+  if (toggle && panel.dataset.mode === 'adjust' && !panel.classList.contains('hidden')) return panel.classList.add('hidden');
+  panel.dataset.mode = 'adjust'; panel.classList.remove('hidden');
+  let cur = CS.adjKey || 'b';
+  const draw = () => {
+    const a = cAdjValues(s.adj), v = Math.round((a[cur] || 0) * 100);
+    panel.innerHTML = `<div class="chips c-adj-chips">${C_ADJ.map(([k, l]) => `<button type="button" data-k="${k}" class="${k === cur ? 'on' : ''}" aria-pressed="${k === cur}">${l}${a[k] ? ' •' : ''}</button>`).join('')}</div>
+      <label class="ed-sl c-adj-slider"><span>${C_ADJ.find(x => x[0] === cur)[1]}</span><input type="range" min="-100" max="100" step="1" value="${v}" id="cAdj"><b>${v > 0 ? '+' : ''}${v}</b></label>
+      <div class="chips"><button type="button" data-x="all">Apply to all slides</button><button type="button" data-x="reset">Reset</button></div>
+      <p class="ed-tip">Fine-tune the images on this slide. Text and original media stay unchanged.</p>`;
+    panel.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { cur = CS.adjKey = b.dataset.k; draw(); });
+    const r = $('#cAdj'); let pushed = false;
+    const update = () => {
+      const val = +r.value / 100;
+      if (val === (s.adj?.[cur] || 0)) return;
+      if (!pushed) { cPush(); pushed = true; }
+      s.adj = cAdjValues({...s.adj, [cur]: val});
+      r.nextElementSibling.textContent = (+r.value > 0 ? '+' : '') + r.value;
+      cApplyGrade();
+    };
+    r.oninput = update;
+    r.onchange = () => { update(); pushed = false; draw(); cToolsDraw(); };
+    // A final change event is enough even on browsers that coalesce input events.
+    r.onblur = () => { pushed = false; };
+    panel.querySelectorAll('[data-x]').forEach(b => b.onclick = () => {
+      const val = b.dataset.x === 'reset' ? {} : cAdjValues(s.adj);
+      if (b.dataset.x === 'reset' ? !cHasAdj(s) : CS.slides.every(x => JSON.stringify(cAdjValues(x.adj)) === JSON.stringify(val))) return;
+      cPush();
+      if (b.dataset.x === 'reset') s.adj = {};
+      else { CS.slides.forEach(x => { x.adj = {...val}; }); toast('Applied to all slides'); }
+      cDraw();
+    });
+  };
+  draw();
 }
 function cTool(k) {
   const s = CS.slides[CS.i], i = CS.i;
-  if (k !== 'moment') $('#cPanel').classList.add('hidden');
+  if (k === 'adjust') return cAdjustPanel();
+  if (k !== 'moment' || $('#cPanel').dataset.mode !== 'moment') $('#cPanel').classList.add('hidden');
   if (k === 'size') {   // slides with their own size (remakes, the cover) scale along: otherwise the button did nothing on them
     cPush(); const was = CS.size; CS.size = SIZE_NEXT[was] || 'medium';
     CS.slides.forEach(x => { if (x.size) x.size = Math.round(x.size * C_SIZE[CS.size] / C_SIZE[was]); (x.layers || []).forEach(t => { if (t.size) t.size = Math.round(t.size * C_SIZE[CS.size] / C_SIZE[was]); }); });
@@ -1165,6 +1420,7 @@ function cTool(k) {
     if (k === 'ledit') return askText(L.lines.join('\n'), lines => { cPush(); if (!lines.length) { s.layers.splice(CS.lsel, 1); CS.lsel = null; } else L.lines = lines; cDraw(); });
     cPush();
     if (k === 'lsmall' || k === 'lbig') L.size = Math.max(16, Math.min(200, Math.round((L.size || C_SIZE[CS.size]) * (k === 'lbig' ? 1.15 : 1 / 1.15))));
+    if (k === 'lrole') flipRole(L);
     if (k === 'lcenter') { L.x = 0.5; L.y = 0.5; L.w = null; }
     if (k === 'ldel') { s.layers.splice(CS.lsel, 1); CS.lsel = null; }
     return cDraw();
@@ -1175,6 +1431,7 @@ function cTool(k) {
     cPush(); s.layers = s.layers || []; s.layers.push({lines, x: 0.5, y: (s.y ?? 0.5) > 0.4 ? 0.25 : 0.75}); CS.lsel = s.layers.length - 1; CS.tsel = false; cDraw();
   });
   if (k === 'fx') { if (!fishOk(s)) return toast('Fisheye works with one text layer. Remove extra text layers first.'); cPush(); s.fx = s.fx ? null : 'fish'; return cDraw(); }
+  if (k === 'role') { cPush(); flipRole(s, isFirst(s)); return cDraw(); }
   const tg = cTgt();
   if (k === 'fill') { if (!tg) return; cPush(); tg.sc = tg.px = tg.py = null; return cDraw(); }
   if (k === 'text') return askText(s.lines.join('\n'), lines => { cPush(); s.lines = lines; cDraw(); });
@@ -1189,13 +1446,14 @@ function cTool(k) {
     if (!$('#cPanel').classList.contains('hidden')) return $('#cPanel').classList.add('hidden');
     if (!tg) return;
     const c = ED.lib[tg.clip_id], max = Math.max(0, (c.dur || 0) - 0.1);
+    $('#cPanel').dataset.mode = 'moment';
     $('#cPanel').innerHTML = `<label class="c-moment"><span>Choose the frame</span><input type="range" id="cT" min="0" max="${max.toFixed(2)}" step="0.04" value="${tg.t}"></label>`;
     $('#cPanel').classList.remove('hidden'); let pushed = false;
     $('#cT').oninput = e => { if (!pushed) { cPush(); pushed = true; } tg.t = +e.target.value; if (!s.grid) { CS.scrub = true; cPreview(); } };
     $('#cT').onchange = () => { pushed = false; CS.scrub = false; cPreview(); cStripDraw(); };
   }
 }
-/* drag the text up or down on the slide, tap it to type */
+/* drag the text anywhere on the slide, tap it to type */
 $('#cText').addEventListener('pointerdown', e => {
   const el = e.target.closest('.ed-blk'); if (!el) return;
   if (pinchJoin(e)) return;   // second finger: resize the text the first finger holds
@@ -1213,13 +1471,13 @@ $('#cText').addEventListener('pointerdown', e => {
     cPreview(); if (mv) { cToolsDraw(); cStripDraw(); } };
   if (!CS.tp) textPinch(e, () => o.size || C_SIZE[CS.size], v => {   // the Threads card keeps its size
     freeUp(); o.size = v; CS.dirty = true;
-    if (L || collage) liveFree(el, o, v * sc); else el.style.fontSize = v * sc + 'px';
+    if (L || collage) liveFree(el, o, v * sc); else if (el.classList.contains('free')) liveFree(el, {...o, w: C_W}, v * sc); else el.style.fontSize = v * sc + 'px';
   }, cPush, () => done(true));
   // select without rebuilding the text (see liveFree)
   if (L) {   // an extra text: drag anywhere; on a collage it snaps to the middle of each photo and of the whole collage
     const j = +el.dataset.l, was = CS.lsel === j;
     if (!was) { CS.lsel = j; CS.tsel = false; CS.tile = null; selIn($('#cText'), el); cToolsDraw(); }
-    return freeDrag(e, $('#cFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, cTargets(s), cPush, p => { L.x = p.x; L.y = p.y; L.w = null; liveFree(el, L); },
+    return freeDrag(e, $('#cFrame'), {x: L.x ?? 0.5, y: L.y ?? 0.5}, cTargets(s), cPush, p => { L.x = p.x; L.y = p.y; L.w = null; liveFree(el, L); keepClamped(el, L); },
       mv => { if (!mv && was) { CS.moved = Date.now(); cTool('ledit'); } else done(mv); });
   }
   const wasSel = CS.tsel;
@@ -1227,22 +1485,24 @@ $('#cText').addEventListener('pointerdown', e => {
   if (collage) {   // collage text: free, with magnets in the middle of every photo and of the collage
     const [gc, gr] = gShape(s), tt = gTextTile(s);
     const start = tt != null ? {x: (tt % gc + 0.5) / gc, y: (Math.floor(tt / gc) + 0.5) / gr} : s.tt === -1 ? {x: s.x ?? 0.5, y: s.y ?? 0.5} : {x: 0.5, y: s.y ?? 0.5};
-    return freeDrag(e, $('#cFrame'), start, cTargets(s), cPush, p => { freeUp(); Object.assign(s, {x: p.x, y: p.y}); liveFree(el, s); },
+    return freeDrag(e, $('#cFrame'), start, cTargets(s), cPush, p => { freeUp(); Object.assign(s, {x: p.x, y: p.y}); liveFree(el, s); keepClamped(el, s); },
+      mv => { if (!mv) { CS.moved = Date.now(); cTool('text'); } else done(mv); });
+  }
+  if (!CS.tp && !s.layout) {   // the slide's own text: anywhere on the photo, same magnets
+    return freeDrag(e, $('#cFrame'), {x: s.x ?? 0.5, y: s.y ?? 0.5}, cTargets(s), cPush, p => { s.x = p.x; s.y = p.y; liveFree(el, {...s, w: C_W}); keepClamped(el, s); },
       mv => { if (!mv) { CS.moved = Date.now(); cTool('text'); } else done(mv); });
   }
   const mv = ev => {
     if (TPZ.pinched || ev.pointerId !== e.pointerId) return;
     if (!moved && Math.abs(ev.clientY - y0) < 5 && Math.abs(ev.clientX - x0) < 5) return;
+    if (s.layout) { if (!moved) { moved = true; toast('This layout places its own text. Use Text + for text you can move.'); } return; }
     if (!moved) { moved = true; cPush(); }
-    if (CS.tp) {   // Text post: the card goes anywhere; the render keeps it inside the frame the same way
-      const hw = el.offsetWidth / 2 / fr.width, hh = el.offsetHeight / 2 / fr.height, m = 0.03 * fr.width / fr.height;
-      s.x = +clamp(bx0 + (ev.clientX - x0) / fr.width, 0.03 + hw, 0.97 - hw).toFixed(3); s.y = +clamp(by0 + (ev.clientY - y0) / fr.height, m + hh, 1 - m - hh).toFixed(3);
-      el.style.left = s.x * 100 + '%'; el.style.top = s.y * 100 + '%'; return;
-    }
-    const y = by0 + (ev.clientY - y0) / fr.height, snapped = Math.abs(y - 0.5) < 0.025;
-    s.y = snapped ? 0.5 : +clamp(y, 0.12, 0.88).toFixed(3); $('#cFrame').classList.toggle('snap', snapped); el.style.top = (s.y ?? 0.5) * 100 + '%';
+    // Text post: the card goes anywhere; the render keeps it inside the frame the same way
+    const hw = el.offsetWidth / 2 / fr.width, hh = el.offsetHeight / 2 / fr.height, m = 0.03 * fr.width / fr.height;
+    s.x = +clamp(bx0 + (ev.clientX - x0) / fr.width, 0.03 + hw, 0.97 - hw).toFixed(3); s.y = +clamp(by0 + (ev.clientY - y0) / fr.height, m + hh, 1 - m - hh).toFixed(3);
+    el.style.left = s.x * 100 + '%'; el.style.top = s.y * 100 + '%';
   };
-  const up = ev => { if (ev.pointerId !== e.pointerId) return; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); $('#cFrame').classList.remove('snap');
+  const up = ev => { if (ev.pointerId !== e.pointerId) return; removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     if (TPZ.pinched || moved) done(true); else { CS.moved = Date.now(); cTool('text'); } };
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 });
@@ -1261,8 +1521,8 @@ $('#cDone').onclick = async () => {
   CS.saving = true; cUndoState();
   try {
     await put(`/api/items/${CS.it.id}/slides`, {render: true, text_size: CS.size,
-      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, layers: layersOut(s.layers),
-        ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, x: s.x, y: s.y, w: s.w, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
+      slides: CS.slides.map(s => ({layout: s.layout, topic: s.topic, title: s.title, meta: s.meta, fx: s.fx, role: s.role, adj: cAdjValues(s.adj), layers: layersOut(s.layers),
+        ...(s.grid ? {grid: s.grid.map(g => ({clip_id: g.clip_id, t: g.t, sc: g.sc, px: g.px, py: g.py, lines: g.lines})), cols: s.cols, rows: s.rows, tt: s.tt, lines: s.lines, x: s.x, y: s.y, w: s.w, size: s.size, ls: rowSc(s)} : {clip_id: s.clip_id, t: s.t, lines: s.lines, y: s.y, x: s.x, size: s.size, ls: rowSc(s), sc: s.sc, px: s.px, py: s.py})}))});
     CS.dirty = false; closeCarousel(true); toast('Save and render again…'); refreshOpen(true);
   } catch (e) { toast(e.message); }
   CS.saving = false; cUndoState();

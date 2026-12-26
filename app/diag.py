@@ -61,7 +61,7 @@ def measure(path, it, ep, version):
             baseline = min((np.median(x) for x in sides if len(x)), default=0.)
             if not (d[a] >= max(3., baseline * 1.65) and (area[a] >= .32 or d[a] >= 16)):
                 unseen.append(a)
-        if b-a < 4: continue
+        if b-a < 4 or shots[i].get('still'): continue   # a manually chosen photo is intentional, not a frozen video
         seg = d[a:b].copy()
         seg[0] = 255
         held = render._dups(seg, 1.) | (seg < .12)

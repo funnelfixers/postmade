@@ -1,6 +1,6 @@
 """Background worker: one job at a time (rendering is CPU heavy)."""
 import copy, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports
+from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy
 from .engine import render
 
 Q = queue.Queue()
@@ -225,7 +225,9 @@ def _ref_blocks(p, ref):
     timing), only adding his lime accent on the words the plan marked. The planner tends to merge 8 quick reveals into 4 blocks,
     and then the words no longer change on the beat."""
     src = (ref.get('analysis') or {}).get('text_blocks') or []; blocks = p.get('blocks') or []
-    if not src or not blocks or not studio.matches([l for b in blocks for l in b.get('lines') or []], [l for b in src for l in b.get('lines') or []]):
+    if (ref.get('analysis') or {}).get('text_local') and not any(re.search(r'\w', str(l)) for b in blocks for l in b.get('lines') or []):
+        blocks = []   # placeholders: the plan never saw the words, they come from the picture
+    elif not src or not blocks or not studio.matches([l for b in blocks for l in b.get('lines') or []], [l for b in src for l in b.get('lines') or []]):
         return
     lime = [w.lower() for b in blocks for l in b.get('lines') or [] for w in re.findall(r'\*([^*]+)\*', l)][::-1]   # newest first: in 'in this / lifetime' the new word wins
     out = []
@@ -259,9 +261,10 @@ def _ref_timing(p, ref):
         bands.append((y - half, y + half))
     try: ch = media.band_changes(ref['video'], bands)
     except Exception: traceback.print_exc(); return
+    tol = 0.25 if a.get('text_local') else 0.6   # read from 5 frames a second: already close, and quick reveals sit nearer than 0.6s
     for b, c in zip(blocks, ch):
         cand = sorted(set(cuts) | set(c) | {0.0, dur})
-        b['t0'] = round(_snap(float(b['t0']), cand, 0.6), 3); b['t1'] = round(_snap(float(b['t1']), cand, 0.6), 3)
+        b['t0'] = round(_snap(float(b['t0']), cand, tol), 3); b['t1'] = round(_snap(float(b['t1']), cand, tol), 3)
         if b['t1'] - b['t0'] < 0.2: b['t1'] = round(min(dur, b['t0'] + 0.2), 3)
     blocks.sort(key=lambda b: b['t0'])
     for x, y in zip(blocks, blocks[1:]):   # back to back in the original: no gap or overlap of a few frames
@@ -574,7 +577,21 @@ def create(item_id, **_):
         if cinematic and req.get('source') == 'voiceover':
             log(item_id, 'Creating AI voice-over and timing words')
             narr = narration.prepare(item_id, req.get('text',''), req.get('narration_voice','cedar'))
+        story_text = plan_text = req.get('text', '')
+        if req.get('effect') == 'ownvoice':   # his recording leads: the plan and the caption follow what he says in it
+            narr = ownvoice.prepare(item_id, req.get('recording'), req.get('text'), b, log=lambda m: log(item_id, m))
+            story_text = narr['text']; plan_text = ownvoice.brief(narr)
+            if not (req.get('text') or '').strip(): db.update('items', item_id, said=story_text[:4000])   # told without a script: this is how he talks
         snd, sinfo = None, None
+        if req.get('sound_auto') and not req.get('sound') and kind == 'reel' and not ref:
+            try:
+                log(item_id, 'Picking a sound that fits')
+                pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), log=lambda m: print(m, flush=True))
+                if pick:
+                    req = {**req, 'sound': pick}; db.update('items', item_id, request=req, sound=pick)
+                    log(item_id, f'Sound: {pick.get("song") or "original audio"}')
+                else: log(item_id, 'No fitting sound available now: pick one on the finished reel')
+            except Exception as e: traceback.print_exc(); log(item_id, 'Sound not picked: ' + str(e)[:160])
         if req.get('sound') and kind == 'reel' and not ref:   # a trending sound he picked on Maak: the reel is cut on that music
             try:
                 log(item_id, f'Fetching sound: {req["sound"].get("song") or "trending sound"}')
@@ -583,8 +600,18 @@ def create(item_id, **_):
                 else: log(item_id, 'Sound not found: reel has no music timing (choose the sound in Instagram)')
             except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
         log(item_id, f'Creating plan ({kind})')
-        p = planner.plan(b, kind, req.get('text', ''), ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
+        p = planner.plan(b, kind, plan_text, ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, narration_duration=narr['dur'] if narr else None, footage_ids=req.get('footage_ids'), reel_options=(req.get('reel_style') if not exact else None))
+        locked = req.get('locked_text')
+        if locked and kind == 'reel' and len(p.get('blocks') or []) != len(locked):
+            p = planner.plan(b, kind, plan_text + f'\nReturn exactly {len(locked)} text blocks in the approved order.', ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, footage_ids=req.get('footage_ids'), reel_options=req.get('reel_style'))
+        wanted_slides = req.get('carousel_slide_count') if kind == 'carousel' else None
+        if wanted_slides and len(p.get('slides') or []) != wanted_slides:
+            log(item_id, f'Correcting carousel slide count to {wanted_slides}')
+            p = planner.plan(b, kind, plan_text + f'\nReturn exactly {wanted_slides} slides, in the approved outline order.', ref, exact=exact, post=post, footage_ids=req.get('footage_ids'))
+            if len(p.get('slides') or []) != wanted_slides:
+                raise ai.AIError(f'Carousel plan did not contain all {wanted_slides} approved slides. Please retry.')
         if narr: narration.fit_plan(p, narr, cinematic)
+        if narr and narr['voice'] == ownvoice.VOICE: ownvoice.snap(p, narr)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if req.get('sound'):
             nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
@@ -594,6 +621,7 @@ def create(item_id, **_):
         if exact and ref and kind == 'reel':
             try: _ref_blocks(p, ref)
             except Exception: traceback.print_exc()
+        if exact and kind == 'reel' and any('…' == str(l).strip() for b_ in p.get('blocks') or [] for l in b_.get('lines') or []): raise ai.AIError(planner.TEXT_UNREADABLE)
         if exact and ref: _ref_text_form(p, kind, ref)
         if exact and ref and kind == 'reel':
             try: _ref_timing(p, ref)
@@ -625,16 +653,20 @@ def create(item_id, **_):
         if kind == 'reel':   # the footage does not depend on the words: render it while the words are being polished
             try: ep = engine_plan({'plan': p, 'kind': kind, 'ref': ref, 'request': req}); pre = threading.Thread(target=_base_quiet, args=(item_id, ep), daemon=True); pre.start()
             except Exception: traceback.print_exc()
-        if not exact and not narr:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
+        if not exact and not narr and not locked:   # an exact remake keeps the example's own words (the plan only rewrites them when he asked)
             if voice.has_voice(b): log(item_id, 'Matching your voice' + (' (rendering visuals in parallel)' if pre else ''))
             # three opening lines for a reel. The opening he approved in chat or in a concept stays; cinematic phrases run on, so no separate hook there
             approved = (req.get('session') or {}).get('hook') or it.get('from_concept')
             p = voice.polish(b, kind, p, req.get('text', ''), hooks=None if kind != 'reel' or cinematic else 'offer' if approved else 'pick')
+        if wanted_slides and len(p.get('slides') or []) != wanted_slides:
+            raise ai.AIError(f'Carousel plan did not preserve all {wanted_slides} approved slides. Please retry.')
+        if locked: reference_copy.apply(p, kind, locked)
         hooks = p.pop('hooks', None)
-        cap_story = _caption(item_id, b, kind, p, req.get('text', ''))   # also for a remake: the words on screen may be someone else's, the caption is his
-        p = voice.tidy(b, kind, p, req.get('text', ''), words=not exact and not narr)
+        cap_story = _caption(item_id, b, kind, p, story_text, note='he tells this in the reel. The caption adds to it, it is not a transcript.' if req.get('effect') == 'ownvoice' else '')   # also for a remake: the words on screen may be someone else's, the caption is his
+        p = voice.tidy(b, kind, p, story_text, words=not exact and not narr and not locked)
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if kind == 'reel' and not exact: reel_style.apply(p, req.get('reel_style'))
+        if locked: reference_copy.apply(p, kind, locked)
         if pre: pre.join()
         p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
         voice.remember_draft(item_id, kind, p)
@@ -728,6 +760,7 @@ def _create_talkinghead(item_id, b, req):
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'), style=style,
                               images=bool(talk.get('images')), logos=bool(talk.get('logos')), sounds=bool(talk.get('sounds')))
     said = ' '.join(w['w'] for w in tr['words']) + '\n' + note
+    db.update('items', item_id, said=said[:4000])   # how he talks: caption.spoken learns from it
     cap_story = _caption(item_id, b, 'reel', p, said, note='he tells this in the video. The caption adds to it, it is not a transcript.')
     voice.tidy(b, 'reel', p, said, words=False)   # the captions are what he said
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
@@ -764,6 +797,22 @@ def layers_of(x):
     """Extra texts of a slide or reel block (editor 'Tekst +'): [{lines, x, y, size?, w?}], only the ones with words."""
     return [t for t in (x.get('layers') or []) if isinstance(t, dict) and any(l.strip() for l in t.get('lines') or [])]
 
+def keep_places(old, p):
+    """AI edit: Claude's plan often leaves out where a text was dragged (x, y) and the extra texts. What it does not mention stays."""
+    for key in ('blocks', 'slides'):
+        a, b = old.get(key) or [], p.get(key) or []
+        if len(a) != len(b): continue   # texts added or removed: no telling which is which
+        for o, n in zip(a, b):
+            if not isinstance(n, dict): continue
+            if o.get('x') is not None and 'x' not in n:
+                n['x'] = o['x']
+                if n.get('y') is None: n['y'] = o.get('y')
+                for k in ('tt', 'w'):   # a collage text dragged off its tile
+                    if k in o: n.setdefault(k, o[k])
+            if o.get('layers') and 'layers' not in n: n['layers'] = o['layers']
+            if o.get('role') and 'role' not in n: n['role'] = o['role']   # heading or body, picked in the editor
+    return p
+
 def engine_plan(it):
     p = it['plan']; kind = it['kind']; size = SIZES[kind].get(p.get('text_size', 'medium'), SIZES[kind]['medium'])
     if kind == 'reel':
@@ -774,7 +823,8 @@ def engine_plan(it):
             raise RuntimeError('The reel plan does not match your selected footage. Create the reel again.')
         for i, s in enumerate(raw):
             c = _clip(s.get('clip_id'))
-            if c and c.get('kind') == 'photo': c = None   # a reel shows video only, never a photo (also edited and older plans)
+            if c and c.get('kind') == 'photo' and (not it.get('edited') or p.get('template') == 'talkinghead'):
+                c = None   # automatic reels and talking heads still use moving video; manual editor choices may be stills
             if not c and manual:
                 raise RuntimeError('A selected video is unavailable. Select your footage again and create a new reel.')
             if not c:   # clip deleted since the plan was made: other footage in its place, never a hole (the shot before it would stretch over the cut)
@@ -795,9 +845,11 @@ def engine_plan(it):
             if s.get('sync'): start = max(0.0, float(s.get('start', 0)))   # talking head: picture and voice stay in step, never shifted
             else: start = max(0.0, min(float(s.get('start', 0)), max(0.0, c['dur'] - (t1 - t0) * fac * 1.3 - 0.2)))   # room for the frames a 24 fps clip skips
             e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}
+            if c.get('kind') == 'photo':
+                e.update(still=True, start=0.0); sp = None
             if s.get('sync') and s.get('clip_id') == c['id']: e['sync'] = True; e['th'] = s.get('th') or [0.5, 0.4]
             if sp: e['speed'] = sp
-            if s.get('zoom'): e['zoom'] = s['zoom']
+            if s.get('zoom') and not e.get('still'): e['zoom'] = s['zoom']
             if (p.get('reel_style') or {}).get('grade') == 'original': e['original_color'] = True
             for k in FRAMING:
                 if s.get(k) is not None: e[k] = s[k]
@@ -806,8 +858,11 @@ def engine_plan(it):
             shots.append(e)
         if not shots: raise RuntimeError('No usable clips in the plan')
         shots[-1]['t1'] = dur
-        blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': 0.5 if it.get('edited') and b.get('y') is None else b.get('y'),
+        blocks = [{'t0': max(0, float(b['t0'])), 't1': min(dur, float(b['t1'])), 'lines': b.get('lines', []), 'size': b.get('size') or size, 'y': 0.5 if it.get('edited') and b.get('y') is None else b.get('y'), 'x': b.get('x'),
                    'ls': row_scales(b), 'layers': layers_of(b), 'fx': b.get('fx'), 'reveal': b.get('reveal')} for b in p.get('blocks', []) if b.get('lines')]
+        # the hook is the heading; a talking head's first caption is just his first words
+        hook = min((x['t0'] for x in blocks), default=0) if p.get('template') != 'talkinghead' else None
+        for x, b in zip(blocks, [b for b in p.get('blocks', []) if b.get('lines')]): x['head'] = render.head_rows({**x, 'role': b.get('role')}, x['t0'] == hook)
         fps = render.reel_fps(shots)
         # A reel cut on an example's cuts plays at the example's frame rate, so every cut lands on its own frame. At 24 fps the
         # 3-frame shots of a 30 fps example came out as 2, 3, 2, 3 frames: an uneven rhythm against the music.
@@ -840,7 +895,7 @@ def engine_plan(it):
     if p.get('template') == 'textpost':   # one photo with his words, profile picture and @handle
         s = (p.get('slides') or [{}])[0]; c = _clip(s.get('clip_id'))
         if not c: raise RuntimeError('The background photo is no longer in your library')
-        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
+        sl = {'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, float(c.get('dur') or 0) - 0.1)), 'lines': s.get('lines') or [], **{k: s[k] for k in ('sc', 'px', 'py', 'x', 'y', 'adj') if s.get(k) is not None}, 'layers': layers_of(s), 'size': size}
         out = {'template': 'textpost', 'slides': [sl], **{k: p.get(k) for k in ('name', 'handle', 'avatar')}}
         prof = instagram.own_profile(brand().get('ig_handle') or '')   # his Instagram name from Merk wins, also for posts made before he filled it in (cached)
         if prof.get('handle'): out.update(handle='@' + prof['handle'], name=prof.get('name') or out.get('name'), avatar=prof.get('avatar') or out.get('avatar'))
@@ -850,7 +905,7 @@ def engine_plan(it):
         for s in p['slides'][:20]:
             g = [{'clip': c['file'], 't': min(float(x.get('t', 0)), max(0, c['dur'] - 0.1)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py')}
                  for x in (s.get('grid') or ([{'clip_id': s['clip_id'], 't': s.get('t', 0)}] if s.get('clip_id') else [])) for c in [_clip(x.get('clip_id'))] if c]
-            if g: slides.append({'grid': g, 'lines': s.get('lines') or [], 'layers': layers_of(s), 'size': size, **{k: s[k] for k in BTB_KEYS if s.get(k)}})
+            if g: slides.append({'grid': g, 'lines': s.get('lines') or [], 'layers': layers_of(s), 'size': size, 'adj': s.get('adj'), **{k: s[k] for k in BTB_KEYS if s.get(k)}})
         if not slides: raise RuntimeError('No usable photos in the plan')
         return {'template': 'btb', 'slides': slides, **{k: p[k] for k in ('week', 'year', 'handle', 'issue_title') if p.get(k)}}
     slides = []
@@ -859,10 +914,10 @@ def engine_plan(it):
             g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or []}
                  for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
-                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi})
+                                 'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi, 'adj': s.get('adj'), 'head': render.head_rows({**s, 'ls': row_scales(s)}, pi == 0)})
         else:
             c = _clip(s.get('clip_id'))
-            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'),
+            if c: slides.append({'clip': c['file'], 't': min(float(s.get('t', 0)), max(0, c['dur'] - 0.1)), 'lines': s.get('lines', []), 'size': s.get('size') or size, 'x': s.get('x'), 'y': s.get('y'), 'ls': row_scales(s), 'layers': layers_of(s), 'fx': s.get('fx'), 'head': render.head_rows({**s, 'ls': row_scales(s)}, pi == 0),
                                  **{k: s[k] for k in FRAMING if s.get(k) is not None}})
     if not slides: raise RuntimeError('No usable photos in the plan')
     return {'slides': slides}
@@ -876,7 +931,8 @@ def ensure_base(item_id, ep):
             os.makedirs(folder, exist_ok=True)
             render.render_base(ep, path)
             for f in os.listdir(folder):   # keep only the newest base per item (they are large)
-                if (f.startswith('base-') and f != os.path.basename(path)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:]):
+                if (f.startswith('base-') and f != os.path.basename(path)) or (f.startswith('cut-') and f != 'cut-' + os.path.basename(path)[5:]) or \
+                        (f.startswith('shot-') and time.time() - os.path.getmtime(os.path.join(folder, f)) > render.SHOT_KEEP):
                     try: os.remove(os.path.join(folder, f))
                     except OSError: pass
     maintenance.touch(path)
@@ -913,12 +969,12 @@ def _replace_repeat(it, ep, shot, count):
     already in the plan. Explicit selections and unique shots are protected.
     """
     shots = it['plan']['shots']
-    if (it.get('request') or {}).get('footage_ids'): return False
+    if it.get('edited') or (it.get('request') or {}).get('footage_ids'): return False
     if sum(s['clip_id'] == shot['clip_id'] for s in shots) < 2: return False
     i = shots.index(shot)
     nearby = {s['clip_id'] for s in shots[max(0,i-1):i+2]}
     for alt, eng in zip(shots, ep['shots']):
-        if alt['clip_id'] in nearby or alt.get('sync'): continue
+        if alt['clip_id'] in nearby or alt.get('sync') or eng.get('still'): continue
         c = _clip(alt['clip_id'])
         if not c: continue
         other = dict(eng, speed=shot.get('speed'))
@@ -975,6 +1031,7 @@ def _replace_frozen(it, ep, shot, count, used):
             it['request'] = {**it['request'], 'footage_fixed': sorted(_his_clips(it)),
                              'footage_ids': list(dict.fromkeys(s['clip_id'] for s in it['plan']['shots']))}
         used.add(c['id'])
+        if was.get('id'): db.update('library', was['id'], calm=True)   # the planner keeps it for short shots from now on
         return True
     return False
 
@@ -988,7 +1045,7 @@ def _repair_moments(it, ep, check, attempt, tried, used):
     endings = {round(t*fps) for t in check['unseen']}
     for s, e in zip(it['plan']['shots'], ep['shots']):
         a, b = round(e['t0']*fps), round(e['t1']*fps)
-        if e.get('sync') or (b not in endings and not any(a <= f < b for f in faults)): continue
+        if e.get('sync') or e.get('still') or (b not in endings and not any(a <= f < b for f in faults)): continue
         c = _clip(s.get('clip_id'))
         if not c: continue
         last = max(0., float(c['dur']) - render._src_need(e, b-a)/24 - .25)
@@ -1005,7 +1062,7 @@ def _repair_moments(it, ep, check, attempt, tried, used):
         if abs(target-start) < .04: continue
         s['start'] = round(target, 3)
         changed = True
-    if attempt == 2 and endings and not (it.get('request') or {}).get('footage_ids'):
+    if attempt == 2 and endings and not it.get('edited') and not (it.get('request') or {}).get('footage_ids'):
         # Look-alike shots that remain indistinguishable after a slip edit:
         # exchange two short, equally long inserts, retaining both clips.
         shots = it['plan']['shots']
@@ -1123,7 +1180,7 @@ def do_render(item_id, relook=False, beat_prefix=None, **_):
             mus = None if th else music_of(it if not ref.get('audio') else dict(it, ref=ref))
             used_music = None
             if voice_snd:
-                out['preview'] = silent; out['voice'] = True; out['ai_voice'] = bool(it['plan'].get('narration'))
+                out['preview'] = silent; out['voice'] = True; out['ai_voice'] = (it['plan'].get('narration') or {}).get('voice', ownvoice.VOICE) != ownvoice.VOICE
                 if it.get('sound'):
                     try:
                         chosen = sounds.audio_for(it['sound'], log=lambda m: L(str(m)[:160]))
@@ -1208,7 +1265,7 @@ def do_revise(item_id, feedback='', **_):
     try:
         db.update('items', item_id, status='working'); log(item_id, 'Processing feedback: ' + feedback[:120])
         p = planner.revise(brand(), it, feedback)
-        old = it.get('plan') or {}
+        old = it.get('plan') or {}; keep_places(old, p)
         if old.get('template') == 'textpost':   # the template, profile picture and @handle are not Claude's to drop
             p.update({k: old[k] for k in ('template', 'name', 'handle', 'avatar') if k in old}); p['slides'] = (p.get('slides') or old.get('slides') or [])[:1]
         if old.get('template') == 'talkinghead':   # the cuts follow his voice: only caption words and the caption may change
@@ -1362,5 +1419,6 @@ def grade_backlog():
         if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f) and os.path.exists(render.edit_name(f)) and maintenance.cache_has_room():
             try: render.edit_copy(f)
             except Exception: traceback.print_exc()
+
 
 

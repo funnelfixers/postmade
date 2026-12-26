@@ -273,6 +273,7 @@ def render_btb(plan, out_dir, W=1080, H=1440, log=print, clean=None):
             key = (k, w, h)
             if key not in cache:
                 a = render.photo(g['clip'], g.get('t', 0), w, h, {'cover': True, 'sc': g.get('sc'), 'px': g.get('px'), 'py': g.get('py')})
+                a = render.slide_adjust.apply(a, s.get('adj'))
                 cache[key] = Image.fromarray(np.clip(render.retro_np(a * 255), 0, 255).astype(np.uint8))
             c.paste(cache[key], (x0, y0, x0 + w, y0 + h))
         files = []
