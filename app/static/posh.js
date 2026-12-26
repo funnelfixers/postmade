@@ -33,6 +33,8 @@ const PICK_IC = {
   snd: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', foot: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9l5 3-5 3z"/>'};
 const P_STATE = {queued: 'Queued', working: 'Writing…', rendering: 'Editing…', ready: 'Ready', error: 'Something went wrong'};
 
+/* the server is still working on his last message: reading the Instagram post, or answering after the connection dropped */
+const poshWaiting = () => !!(POSH.t?.reference_processing || POSH.t?.answering);
 function poshOn() { return !!STATUS.posh; }
 function poshGreeting() { const h = new Date().getHours(); return h < 5 ? 'Still up' : h < 12 ? 'Morning' : h < 18 ? 'Afternoon' : 'Evening'; }
 const turnId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -232,7 +234,7 @@ function poshStart(text, fx = '', voice = 'mine') {
 function poshComposer() {
   if (!POSH.ready) return;
   const s = POSH.rec?.state() || {};
-  $('#poshSend').disabled = POSH.busy || POSH.t?.reference_processing || !$('#poshText').value.trim() || s.recording || s.busy || !!(POSH.t && POSH.t.pending && !POSH.err);
+  $('#poshSend').disabled = POSH.busy || poshWaiting() || !$('#poshText').value.trim() || s.recording || s.busy || !!(POSH.t && POSH.t.pending && !POSH.err);
   const start = !(POSH.t?.messages || []).length; $('#poshCreateGo').classList.toggle('hidden', !start); $('#poshPicks').classList.toggle('hidden', !start);
   const d = start && DIRECT[POSH.pick.fx], said = $('#poshText').value.trim();
   $('#poshSetup').classList.toggle('hidden', !d); $('#tab-posh').classList.toggle('posh-setting', !!d);
@@ -272,32 +274,32 @@ async function poshLoad(first) {
   try {
     const t = await api('/api/posh/threads/' + id);
     if (id !== POSH.id) return;
-    const completedReference = POSH.t?.reference_processing && !t.pending;
+    const completedReference = poshWaiting() && !t.pending;
     POSH.t = t;
     if (completedReference) pim('done');
   } catch (e) {
     if (id !== POSH.id) return;
-    // A transient poll failure must not discard an active reel analysis.
-    if (POSH.t?.reference_processing && e.message !== 'login') { poshSchedule(); return; }
+    // Only a chat that is really gone is let go. When the server cannot be reached for a moment the chat stays and is asked again.
+    if (e.status !== 404) { if (e.message !== 'login') { clearTimeout(POSH.poll); POSH.poll = setTimeout(() => { if (id === POSH.id && !POSH.busy) poshLoad(first); }, 4000); } return; }
     POSH.id = null; POSH.t = null; localStorage.removeItem('poshThread');
   }
   if (first && POSH.t && !POSH.t.pending && Date.now() / 1000 - POSH.t.updated > 3 * 3600) { POSH.id = null; POSH.t = null; localStorage.removeItem('poshThread'); }   // an old chat: open on Home, it stays under Conversations
-  if (POSH.t?.reference_processing || !POSH.t?.pending) POSH.err = null;
+  if (poshWaiting() || !POSH.t?.pending) POSH.err = null;
   else if (POSH.t?.pending) POSH.err = POSH.err || 'Cue did not answer this one.';
   poshRender(); poshSchedule(); poshMakeNow();
 }
 
 function poshSchedule() {
   clearTimeout(POSH.poll);
-  const busy = POSH.t?.reference_processing || (POSH.t?.messages || []).some(m => (m.cards || []).some(c => (c.item && BUSY.includes(c.item.status)) || (c.status === 'proposed' && (c.coverage || []).some(s => s.clip_id && !s.ready && ['queued','working','analysing','processing','converting','uploading'].includes(s.status)))));
+  const busy = poshWaiting() || (POSH.t?.messages || []).some(m => (m.cards || []).some(c => (c.item && BUSY.includes(c.item.status)) || (c.status === 'proposed' && (c.coverage || []).some(s => s.clip_id && !s.ready && ['queued','working','analysing','processing','converting','uploading'].includes(s.status)))));
   if (busy) POSH.poll = setTimeout(() => { if (!$('#tab-posh').classList.contains('hidden') && !POSH.busy) poshLoad(); else poshSchedule(); }, 5000);
 }
 
 async function poshSend(text, make) {
   const t = $('#poshText');
-  text = (text ?? t.value).trim();
+  text = (text ?? t.value).trim(); const typed = text;
   if (!text || POSH.busy) return;
-  if (POSH.t?.reference_processing) return toast('Cue is analyzing the Instagram post…');
+  if (poshWaiting()) return toast(POSH.t.reference_processing ? 'Cue is analyzing the Instagram post…' : 'Cue is still answering.');
   if (POSH.t?.pending) return toast('Retry or cancel the last message first.');
   const pick = {...POSH.pick}; poshMenu();
   if (make && pick.n > 1) text += `\n(Make ${pick.n} different posts${pick.fmt ? pick.fmt === 'reel' ? ', all reels' : ', all carousels' : ''}.)`;
@@ -308,9 +310,9 @@ async function poshSend(text, make) {
   POSH.lastTurn = turn;
   t.value = ''; grow(t); localStorage.removeItem('poshDraft');
   try {
-    if (!POSH.id) { const n = await post('/api/posh/threads', {}); POSH.id = n.id; localStorage.poshThread = n.id; POSH.t = {...n, messages: []}; }
+    if (!POSH.id || !POSH.t) { const n = await post('/api/posh/threads', {}); POSH.id = n.id; localStorage.poshThread = n.id; POSH.t = {...n, messages: []}; }
     if (make) try { localStorage['poshMake:' + POSH.id] = JSON.stringify(pick); } catch (_) {}
-    POSH.t.messages = [...POSH.t.messages, {role: 'user', text, turn_id: turn.turn_id}];
+    POSH.t.messages = [...POSH.t.messages, {role: 'user', ...turn}];
     poshRender(true);
     POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, turn);
     if (POSH.t.messages.at(-1)?.cards?.some(c => c.item_id)) loadItems();
@@ -319,7 +321,10 @@ async function poshSend(text, make) {
   } catch (e) {
     if (e.message === 'login') return;
     POSH.err = e.message; pim('error');
-    try { POSH.t = await api('/api/posh/threads/' + POSH.id); } catch (_) {}
+    if (POSH.t) try { POSH.t = await api('/api/posh/threads/' + POSH.id); } catch (_) { POSH.t = {...POSH.t, pending: true}; }   // unknown whether it arrived: Try again sends the same turn, never twice
+    if (!(POSH.t?.messages || []).some(m => m.turn_id === turn.turn_id)) {   // it never arrived: his words go back where he typed them
+      POSH.err = null; t.value = typed; try { localStorage.poshDraft = typed; } catch (_) {} toast(e.message);
+    } else if (poshWaiting()) POSH.err = null;
   } finally { POSH.busy = false; poshRender(true); poshSchedule(); poshChats(); poshMakeNow(); }
 }
 
@@ -510,8 +515,8 @@ function poshRender(scroll) {
     log.innerHTML = msgs.map(m => m.role === 'user'
       ? `<div class="pm-me">${esc(m.text.replace(/\n\((Make it a (reel|carousel)|Make \d different posts(, all (reels|carousels))?|Create it now)\.\)/g, '')).replace(/\n/g, '<br>')}</div>`
       : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${cueAvatar(cueMessageState(m))}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}${poshBatch(m, m !== lastPosh)}</div></div>`).join('')
-      + (POSH.busy || POSH.t?.reference_processing ? `<div class="pm-posh"><span class="pm-av">${cueAvatar('scan')}</span><div>${POSH.t?.reference_processing ? '<p>Analyzing the Instagram post…</p>' : ''}<p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
-      + (!POSH.busy && POSH.t?.pending && !POSH.t?.reference_processing ? `<div class="pm-err"><p class="cue-error-line">${cueAvatar('error')}<span>${esc(POSH.err || 'Cue did not answer this one.')}</span></p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
+      + (POSH.busy || poshWaiting() ? `<div class="pm-posh"><span class="pm-av">${cueAvatar('scan')}</span><div>${POSH.t?.reference_processing ? '<p>Analyzing the Instagram post…</p>' : ''}<p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
+      + (!POSH.busy && POSH.t?.pending && !poshWaiting() ? `<div class="pm-err"><p class="cue-error-line">${cueAvatar('error')}<span>${esc(POSH.err || 'Cue did not answer this one.')}</span></p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
       + (POSH.t?.usage?.estimated_model_usd ? `<p class="pm-cost">This conversation ≈ $${POSH.t.usage.estimated_model_usd.toFixed(2)} in AI</p>` : '');
   }
   log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshCreate(b.dataset.create, b));

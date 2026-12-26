@@ -687,7 +687,7 @@ def create(item_id, **_):
             if narr and narr['voice'] == ownvoice.VOICE: ownvoice.snap(p, narr)
             if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
             if req.get('sound'):
-                nm = req['sound'].get('song') or 'origineel geluid'; ar = req['sound'].get('artist')
+                nm = req['sound'].get('song') or 'Original audio'; ar = req['sound'].get('artist')
                 p['sound'] = nm + (f' · {ar}' if ar else '')
             if post: p['slides'] = (p.get('slides') or [])[:1]
             if not selected: _prog(item_id, p)

@@ -1162,7 +1162,7 @@ async def change_sound(iid: str, req: Request):
     if b.get('sound') and not snd: raise HTTPException(400, 'Unknown sound')
     p = it['plan']
     if snd:
-        nm = snd.get('song') or 'origineel geluid'; ar = snd.get('artist'); p['sound'] = nm + (f' · {ar}' if ar else '')
+        nm = snd.get('song') or 'Original audio'; ar = snd.get('artist'); p['sound'] = nm + (f' · {ar}' if ar else '')
     else: p.pop('sound', None)
     rq = dict(it.get('request') or {}); rq['sound'] = snd
     # edited: the reel is now timed on this sound; the automatic re-plans of an untouched reel (example cuts) leave it alone
@@ -1484,7 +1484,9 @@ async def posh_new(req: Request):
 
 @app.get('/api/posh/threads/{tid}')
 def posh_get(tid: str):
-    _posh_on(); return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+    _posh_on(); lock = _posh_locks.get(tid); answering = bool(lock and lock.locked())   # before reading the chat: once the lock is free the answer is in it
+    v = _posh_view(_posh_thread(tid))
+    return JSONResponse({**v, 'answering': answering and v['pending']}, headers=NO_STORE)
 
 @app.delete('/api/posh/threads/{tid}')
 def posh_delete(tid: str):

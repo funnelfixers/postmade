@@ -183,7 +183,7 @@ textarea.auto{resize:none;overflow:hidden;min-height:0}
 .mic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .mic.on{background:var(--live);color:#fff;animation:pulse 1.4s infinite}
 .mic.busy{opacity:.5}
-.mic.sm{width:40px;height:40px}.mic.sm svg{width:19px;height:19px}
+.mic.sm{width:40px;height:40px;display:grid}.mic.sm svg{width:19px;height:19px}
 .addlink{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:15px;font-weight:500;padding:14px 2px}
 .addlink span{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);color:var(--acc);font-weight:700;display:grid;place-items:center;font-size:16px;line-height:1}
 #urlWrap,#mkIgW{margin-top:14px}
