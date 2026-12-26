@@ -282,3 +282,53 @@ body.editing #sndSheet{z-index:12!important}
 /* headings have their own font (Brand > Font): same rows as render.head_rows; a caption preset or a font picked for one reel wins */
 body.ph .ed-frame:not(.cinematic-bold):not(.cinematic-film):not([data-reel-font]) .ed-blk:not(.tp) .hd,
 body.ph .ed-frame:not(.cinematic-bold):not(.cinematic-film)[data-reel-font=brand] .ed-blk:not(.tp) .hd{font-family:PH,PC,NSC,Georgia,serif;letter-spacing:var(--brand-heading-spacing,0)}
+
+/* ---------- editor-extra.js: tools after Instagram's Edits ---------- */
+.ed-frame video.on{z-index:1}
+.ed-frame video.under{opacity:1!important;z-index:0}
+.ed-flash{position:absolute;inset:0;z-index:2;background:#fff;opacity:0;pointer-events:none}
+.ed-vig,#edText{z-index:2}
+.ed-blk .an.inv .fxw,.ed-blk .an.inv .fxw .lime{color:transparent!important;text-shadow:none!important}
+.ed-blk img.fx[hidden]{display:none}
+.ed-cut{position:absolute;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:6px;background:#fff;color:#141414;display:grid;place-items:center;z-index:2}
+.ed-cut[hidden]{display:none}
+.ed-cut::before{content:'';position:absolute;inset:-11px -6px}   /* a finger needs more than 22px */
+.ed-cut svg{width:14px;height:14px;stroke-width:2.4}
+.ed-cut.on{background:var(--acc)}
+.ed-addt{height:100%;padding:0 12px;border:1px dashed var(--line);border-radius:6px;font-size:12px;color:var(--mute);display:flex;align-items:center;gap:4px;white-space:nowrap}
+.ed-addt svg{width:14px;height:14px}
+.ed-track.snd{height:30px;margin-top:6px;border-radius:6px;background:#64b5ff1a}
+.ed-track.snd canvas{position:absolute;left:0;top:0;height:30px}
+.ed-track.snd .ed-music{position:sticky;left:8px;max-width:170px;min-height:22px;height:22px;margin:2px 0 0 4px;padding:0 8px;border:0;background:#0d1a26d9;font-size:11px}
+.ed-track.snd .ed-music::before{content:'';position:absolute;inset:-6px 0 -8px}
+.ed-track.snd .ed-music svg{width:12px;height:12px}
+.ed-ic.on{color:var(--acc)}
+.ed-right{gap:0}
+.ed-sws{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;padding:10px 4px}
+.ed-sws::-webkit-scrollbar{display:none}
+.ed-sw{flex:none;position:relative;width:34px;height:34px;border-radius:50%;border:1px solid #fff4}
+.ed-sw.on{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--acc)}
+.ed-sw.no{background:linear-gradient(to top right,transparent 47%,#FF453A 47% 53%,transparent 53%)}
+.ed-sw.own{background:conic-gradient(#ff453a,#ffd60a,#4cd787,#64b5ff,#b79cff,#ff453a);overflow:hidden}
+.ed-sw.own input{position:absolute;inset:0;width:100%;height:100%;opacity:0;padding:0;border:0}
+#edPanel .chips+.chips,#cPanel .chips+.chips{margin-top:6px}
+/* full screen */
+.ed.full:not(.hidden){display:flex}
+.ed.full .ed-top,.ed.full .ed-tlw,.ed.full .ed-sidebar,.ed.full .ed-panel,.ed.full .ed-tools,.ed.full .ed-context{display:none}
+.ed.full .ed-stage{padding:calc(env(safe-area-inset-top) + 4px) 0 0;background:#000}
+.ed.full .ed-ctl{background:#000;border:0;padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
+/* what Instagram puts over a reel */
+.ed-guides{position:absolute;inset:0;z-index:3;pointer-events:none;color:#fff;container-type:inline-size}
+.ed-guides .g-t,.ed-guides .g-b{position:absolute;left:0;right:0;height:0;border-top:1px dashed #ffffff80}
+.ed-guides .g-t{top:12.5%}.ed-guides .g-b{bottom:12.5%}
+.g-side{position:absolute;right:3cqw;bottom:14cqw;display:flex;flex-direction:column;gap:7cqw}
+.g-side svg{width:8cqw;height:8cqw;opacity:.8}
+.g-cap{position:absolute;left:4cqw;right:18cqw;bottom:6cqw;display:grid;gap:2.4cqw}
+.g-cap b{width:34cqw;height:3.4cqw;border-radius:9px;background:#fffc}
+.g-cap span{height:2.8cqw;border-radius:9px;background:#fff8}.g-cap span:last-child{width:60%}
+@media(max-width:599px){
+  .ed-context{display:none}   /* the back button and the tools already say what is selected; the room goes to the picture */
+  /* height, not display: the timeline keeps its scroll position */
+  .ed[data-panel=style] .ed-tlw,.ed[data-panel=anim] .ed-tlw,.ed[data-panel=trans] .ed-tlw,.ed[data-panel=motion] .ed-tlw,.ed[data-panel=adjust] .ed-tlw,.ed[data-panel=frame] .ed-tlw{height:0;overflow:hidden}
+  .ed[data-panel=speed] .ed-track:not(#edShots),.ed[data-panel=moment] .ed-track:not(#edShots){display:none}
+}
