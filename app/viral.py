@@ -15,7 +15,7 @@ from datetime import datetime
 from urllib.parse import urlparse, urljoin
 
 import httpx
-from . import ai, config, db, instagram, media, planner, story, strategy
+from . import ai, config, db, inspo, instagram, media, planner, story, strategy
 
 ACTOR = 'https://api.apify.com/v2/acts/deepmine~instagram-reels-search/runs'
 SEARCH_COLL = 'viral_searches'
@@ -291,6 +291,8 @@ def _regional_results(rows):
 
 def _baseline(owner,code,now):
     """Only an already observed creator baseline. A follower ratio is not a median outlier."""
+    med,count = inspo.baseline(owner,code)   # measured by Discover from the maker's own profile
+    if med: return med,count
     recent = [p for p in db.all('inspo') if (p.get('owner') or '').lower()==owner.lower()
               and p.get('kind')=='reel' and p.get('code')!=code and not p.get('pinned')
               and isinstance(p.get('ts'),(int,float)) and now-DAY*90<=p['ts']<=now]
