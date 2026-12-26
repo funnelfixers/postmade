@@ -5,7 +5,7 @@ Create draft (see main.posh_create)."""
 import json
 import re
 import time
-from . import ai, config, copycheck, db, planner, posh, strategy, knowledge, reference_copy, trends
+from . import ai, config, copycheck, db, planner, posh, strategy, knowledge, reference_copy, studio, trends
 
 MAX_CARDS = 5
 # added by the Create button on the start screen (posh.js)
@@ -116,7 +116,7 @@ def library(now=None, only=None):
 
 
 def recent_posts(items, n=10):
-    live = [i for i in items if not i.get('archived') and i.get('title')]
+    live = [i for i in items if not i.get('archived') and i.get('title') and not studio.extra_version(i)]
     live.sort(key=lambda i: i.get('created') or 0, reverse=True)
     return [{'title': i['title'], 'kind': i.get('kind'), 'status': i.get('status'), 'posted': (i.get('publish') or {}).get('status') == 'posted'} for i in live[:n]]
 

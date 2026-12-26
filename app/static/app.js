@@ -690,7 +690,7 @@ function card(it) {
   const kind = (it.post ? 'Post' : KIND[it.kind]) || 'New';
   const pub = it.publish?.status === 'planned' ? ` · scheduled ${fmtTime(it.publish.at)}` : it.publish?.status === 'posted' ? ' · posted' : '';
   const pill = BUSY.includes(it.status) ? `<span class="pill busy">${ST[it.status]}</span>` : it.status === 'error' ? '<span class="pill error">Failed</span>' : '';
-  return `<button class="card" data-id="${it.id}">${thumb(it)}<div class="meta"><div class="t">${esc(it.title || 'Untitled')}</div><div class="s">${kind}${pub}</div>${pill}</div></button>`;
+  return `<button class="card" data-id="${it.id}">${thumb(it)}<div class="meta"><div class="t">${esc(it.title || 'Untitled')}</div><div class="s">${kind}${it.test ? ` · opening ${'ABC'[it.test.n]}` : ''}${pub}</div>${pill}</div></button>`;
 }
 const live = () => ITEMS.filter(i => !i.archived);
 /* Content as your Instagram grid (3 columns, 3:4), or the old list with swipe-to-archive */
@@ -705,7 +705,7 @@ function tile(it) {
   if (busy) return `<button class="ft busy" data-id="${it.id}"><span class="fring"></span>${PIM(it.status === 'rendering' ? 'edit' : 'scan')}<i class="fb">${STEPW[it.status]}</i></button>`;
   if (it.status === 'error') return `<button class="ft err" data-id="${it.id}">${PIM('error')}<b>${esc(it.title || 'Failed')}</b><i class="fb bad">Failed</i></button>`;
   if (it.kind === 'concept' || !img) return `<button class="ft txt" data-id="${it.id}"><b>${lime(it.concept?.hook || it.title || 'Untitled')}</b><i class="fb">${it.kind === 'concept' ? 'Concept' : KIND[it.kind] || ''}</i></button>`;
-  return `<button class="ft" data-id="${it.id}" style="background-image:url('${img}')">${kind}${pub}</button>`;
+  return `<button class="ft" data-id="${it.id}" style="background-image:url('${img}')">${kind}${pub || (it.test ? `<i class="fb">Opening ${'ABC'[it.test.n]}</i>` : '')}</button>`;
 }
 let DRAG = false, LIST_PENDING = false;
 function renderList(force) {
@@ -871,6 +871,7 @@ function renderItem(it) {
     h += `<div class="actions sharerow"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button>${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}</div>
     <p class="subtle">Choose Instagram, then ${reel ? 'Reel' : 'Post'}. Your caption is copied, so you can paste it${it.media?.music_details || it.sound ? ', and add the sound there' : ''}.</p>`;
   }
+  if (has && reel) h += openingsView(it);
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
   if (!busy && it.plan && it.kind !== 'concept') h += feedbackView(it);
   // everything he does not need every time sits behind one button
@@ -878,7 +879,7 @@ function renderItem(it) {
   const src = it.ref?.url || it.request?.urls?.[0];
   if (has) more += publishView(it);
   if (!busy && it.kind !== 'concept' && (has || it.caption)) more += `<div class="sec"><h3>Copy separately</h3><div class="actions"><button class="btn" id="copyText" type="button"><span>Caption</span></button><button class="btn" id="copyTags" type="button"><span>Hashtags</span></button></div></div>`;
-  if (has && reel) more += hooksView(it) + reelPublishSound(it) + reelExportsView(it) + (it.check?.ok ? checkView(it) : '');
+  if (has && reel) more += hooksView(it) + openingsStart(it) + reelPublishSound(it) + reelExportsView(it) + (it.check?.ok ? checkView(it) : '');
   if (has && !reel && it.sound) more += itemSound(it);
   if (has && it.plan?.th?.style) more += talkView(it);
   if (!busy && it.plan && it.kind !== 'concept') more += editorView(it);
@@ -1007,6 +1008,60 @@ function hooksView(it) {
     return `<button type="button" class="hook${on ? ' on' : ''}" data-hook="${i}" aria-pressed="${on}"><b>${esc(flat(h.lines))}</b><small>${esc(h.name)}${on ? ' · in use' : ''}</small></button>`; }).join('')}</div>
     ${it.kind === 'concept' ? '' : '<p class="subtle">Tap another line to use it. The reel renders again.</p>'}</div>`;
 }
+/* one reel, three openings: post them as trial reels, fill in what Insights says, and Cue learns what holds his audience */
+const OP_SAY = {
+  waiting: 'Post all three, one a day, and turn on Trial before you share. After 24 hours, copy Views and Skip rate from Insights into the fields here.',
+  early: 'Under 100 views says nothing yet. Fill in the numbers again later.',
+  close: 'No real difference yet. Cue will not draw a conclusion from this one.',
+};
+function openingsSay(o) {
+  const v = o.verdict, best = o.rows.find(r => r.item === v.best);
+  if (!best) return OP_SAY[v.state] || '';
+  return v.state === 'clear' ? `Opening ${best.letter} works best: the fewest people swiped it away. Cue uses this in your next reels. One test is a hint, so keep testing.`
+    : `Opening ${best.letter} got the most views. That can be luck: fill in Skip rate for every version to be sure.`;
+}
+function openingsRow(r, id) {
+  const here = r.item === id, st = r.gone ? 'Deleted' : BUSY.includes(r.status) ? ST[r.status] : r.status === 'error' ? 'Failed' : here ? 'You are looking at this one' : r.posted ? 'Posted' : 'Not posted yet';
+  return `<div class="op${here ? ' here' : ''}"><button type="button" class="op-go" data-op="${r.item}"${here || r.gone ? ' disabled' : ''}>
+      <span class="op-th"${r.thumb ? ` style="background-image:url('${r.thumb}')"` : ''}>${r.letter}</span><span><b>${esc(r.text)}</b><small>${st}</small></span></button>
+    ${BUSY.includes(r.status) ? '' : `<div class="op-nums"><label>Views<input type="text" inputmode="numeric" data-ov="${r.item}" value="${r.views ?? ''}" autocomplete="off"></label><label>Skip rate %<input type="text" inputmode="decimal" data-os="${r.item}" value="${r.skip ?? ''}" autocomplete="off"></label></div>`}</div>`;
+}
+function openingsView(it) {
+  const o = it.openings;
+  return o ? `<div class="sec" id="ops"><h3>Opening test</h3><p class="hint" id="opSay" role="status">${esc(openingsSay(o))}</p><div class="ops">${o.rows.map(r => openingsRow(r, it.id)).join('')}</div></div>` : '';
+}
+const openingsStart = it => it.can_test ? `<div class="sec"><h3>Test openings</h3><p class="hint">Cue makes two more versions of this reel, each with another first line and another first shot. Post them as trial reels to see which one people keep watching.</p><button class="btn wide" id="opMake" type="button">Make 2 other openings</button></div>` : '';
+/* 1.234 and 1,234 are thousands; 12,5 is a skip rate */
+const opViews = s => { s = s.trim(); if (!s) return null; const k = s.match(/^(\d+(?:[.,]\d+)?)\s*([km])$/i); return k ? Math.round(+k[1].replace(',', '.') * (/k/i.test(k[2]) ? 1e3 : 1e6)) : /^\d+$|^\d{1,3}([., ]\d{3})+$/.test(s) ? +s.replace(/\D/g, '') : NaN; };
+const opSkip = s => { s = s.trim().replace('%', '').trim().replace(',', '.'); return s ? +s : null; };
+function bindOpenings(it) {
+  const make = $('#opMake');
+  if (make) make.onclick = async () => {
+    make.disabled = true; make.textContent = 'Writing the openings…';
+    try { await post(`/api/items/${it.id}/openings`); toast('Making 2 other openings'); loadItems(); if (OPEN === it.id) await refreshOpen(true); $('#ops')?.scrollIntoView({block: 'center'}); }
+    catch (e) { toast(e.message); make.disabled = false; make.textContent = 'Make 2 other openings'; }
+  };
+  $$('[data-op]').forEach(b => b.onclick = () => openItem(b.dataset.op));
+  $$('[data-ov],[data-os]').forEach(f => f.onchange = async () => {
+    const id = f.dataset.ov || f.dataset.os, views = opViews($(`[data-ov="${id}"]`).value), skip = opSkip($(`[data-os="${id}"]`).value);
+    const bad = Number.isNaN(views) || Number.isNaN(skip) || skip > 100 || skip < 0; f.setAttribute('aria-invalid', bad);
+    if (bad) return toast('Fill in a normal number');
+    $$('[data-ov],[data-os]').forEach(x => x.removeAttribute('aria-invalid'));
+    try { it.openings = await put('/api/openings/' + it.openings.id, {item: id, views, skip}); if ($('#opSay')) $('#opSay').textContent = openingsSay(it.openings); toast('Saved'); }
+    catch (e) { toast(e.message); }
+  });
+  clearTimeout(opPoll);
+  if (it.openings?.rows.some(r => r.item !== it.id && BUSY.includes(r.status)) && !BUSY.includes(it.status)) opPoll = setTimeout(() => openingsPoll(it.id), 8000);
+}
+let opPoll;
+async function openingsPoll(id) {   // the other versions are still rendering: only their rows change, never what he is typing
+  if (OPEN !== id || !$('#ops')) return;
+  try {
+    const it = await api('/api/items/' + id); if (OPEN !== id || !$('#ops') || !it.openings) return;
+    if (!$('#ops').contains(document.activeElement)) { $('#ops').outerHTML = openingsView(it); }
+    bindOpenings(it);
+  } catch (e) { opPoll = setTimeout(() => openingsPoll(id), 15000); }
+}
 /* a talking head with an editing style: its extras can go off (or back on) without making the reel again */
 function talkView(it) {
   const th = it.plan.th;
@@ -1104,6 +1159,7 @@ function bindItem(it) {
     try { await saveCap(true); await put(`/api/items/${it.id}/talk`, {[b.dataset.talk]: b.checked}); toast('Rendering again…'); refreshOpen(true); }
     catch (e) { b.checked = !b.checked; toast(e.message); $$('[data-talk]').forEach(x => x.disabled = false); }
   });
+  bindOpenings(it);
   $$('[data-hook]').forEach(b => b.onclick = async () => {
     if (b.classList.contains('on')) return;
     $$('[data-hook]').forEach(x => x.disabled = true);

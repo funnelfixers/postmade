@@ -223,3 +223,13 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
 .cap-story{margin-top:12px}.cap-story p{margin:0}.cap-story .q{font-size:16px;font-weight:600;line-height:1.35}.cap-story .hint{margin-top:4px}
 .cap-story .fb{margin:12px 0 8px}.cap-story .err:empty{display:none}.cap-story .err{color:var(--red)}
 .mk-rec audio{width:100%;margin:8px 0}.mk-rec #mkRec{min-height:48px}.mk-rec #mkRec.on{background:var(--live);color:#fff}.mk-rec label.addlink{cursor:pointer}
+
+/* item sheet: one reel with three openings and what each did as a trial reel */
+.ops{display:grid;gap:8px;margin-top:10px}
+.op{border-radius:14px;padding:10px;background:var(--card);box-shadow:var(--lift)}
+.op-go{display:flex;align-items:center;gap:12px;width:100%;border:0;padding:0;background:none;color:var(--text);font:inherit;text-align:left}.op-go:disabled{opacity:1}
+.op-th{flex:none;width:44px;height:60px;border-radius:9px;background:var(--card2) center/cover;display:grid;place-items:end start;padding:4px 6px;font-size:13px;font-weight:700;color:var(--text)}
+.op-th[style]{color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.8)}
+.op-go b{display:block;font-weight:600;letter-spacing:-.01em;line-height:1.3}.op-go small{display:block;margin-top:3px;font-size:13px;color:var(--mute)}
+.op-nums{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.op-nums label{font-size:13px;color:var(--mute)}
+.op-nums input{display:block;width:100%;min-height:44px;margin-top:4px;font-variant-numeric:tabular-nums}.op-nums [aria-invalid=true]{box-shadow:0 0 0 1.5px var(--red)}

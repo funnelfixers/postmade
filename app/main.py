@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats
+from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, openings
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -262,7 +262,7 @@ def _feed_tiles():
     """(clip file, time) of the cover shot of the last 9 posts, newest first, like the Instagram grid."""
     out = []
     for it in sorted(db.all('items'), key=lambda x: -(x.get('created') or 0)):
-        if it.get('status') != 'ready' or not it.get('plan'): continue
+        if it.get('status') != 'ready' or not it.get('plan') or studio.extra_version(it): continue
         p = it['plan']; cid, t = None, 0.0
         if it.get('kind') == 'reel' and p.get('shots'):
             s0 = p['shots'][0]; cid, t = s0.get('clip_id'), float(s0.get('start') or 0) + 0.3
@@ -655,7 +655,8 @@ def item(iid: str):
     it = db.get('items', iid)
     if not it: raise HTTPException(404)
     if it.get('status') == 'ready': jobs.ref_music_later(iid, it)
-    return {**_item_view(it), 'usage':studio.costs(iid), 'pillar_options': strategy.pillars(jobs.brand())}
+    return {**_item_view(it), 'usage':studio.costs(iid), 'pillar_options': strategy.pillars(jobs.brand()),
+            'openings': openings.view(it), 'can_test': it.get('status') == 'ready' and openings.why_not(it) is None}
 
 @app.post('/api/items')
 async def new_items(req: Request):
@@ -830,7 +831,7 @@ async def partner_today(new: bool = False):
         if have.get('day') == day and have.get('ideas') and have.get('strategy_key') == key and not new:
             return have
         items = db.all('items')
-        recent = [it['title'] for it in items if it.get('title') and not it.get('archived') and it.get('status') != 'error'][:15]
+        recent = [it['title'] for it in items if it.get('title') and not it.get('archived') and it.get('status') != 'error' and not studio.extra_version(it)][:15]
         previous = [x['title'] for x in have.get('ideas', []) if x.get('title')] if have.get('strategy_key') == key else []
         slots = strategy.next_pillars(strategy.summary(brand, items))
         try: ideas = await asyncio.to_thread(partner.today, brand, recent, slots, previous)
@@ -980,6 +981,32 @@ async def pick_hook(iid: str, req: Request):
         voice.learn(db.update('items', iid, plan=p)); jobs.enqueue('render', iid)
     else: raise HTTPException(409, 'This post has no opening line to change.')
     return _item_view(db.get('items', iid))
+
+@app.post('/api/items/{iid}/openings')
+async def openings_make(iid: str):
+    """Two more versions of this reel, each with another opening line on another shot, to post as trial reels."""
+    it = db.get('items', iid)
+    if not it: raise HTTPException(404)
+    if it.get('status') != 'ready': raise HTTPException(409, 'Wait until the reel is ready.')
+    if iid in _opening: raise HTTPException(409, 'The openings are already being made.')
+    _opening.add(iid)
+    try: await asyncio.to_thread(openings.start, iid, jobs.brand())
+    except ValueError as e: raise HTTPException(409, str(e))
+    except ai.AIError as e: raise HTTPException(502, str(e))
+    finally: _opening.discard(iid)
+    return openings.view(db.get('items', iid))
+
+_opening = set()   # reels whose openings are being written now: a second tap does not make them twice
+
+@app.put('/api/openings/{tid}')
+async def openings_numbers(tid: str, req: Request):
+    """{item, views, skip}: what Instagram's Insights say about one version. null clears a number."""
+    b = await req.json()
+    if not isinstance(b, dict): raise HTTPException(422, 'Fill in a normal number.')
+    try: openings.save(tid, b.get('item'), b.get('views'), b.get('skip'))
+    except KeyError: raise HTTPException(404)
+    except ValueError as e: raise HTTPException(422, str(e))
+    return openings.view({'test': {'id': tid}})
 
 @app.put('/api/items/{iid}/talk')
 async def talk_extras(iid: str, req: Request):
