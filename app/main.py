@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, openings, prompter
+from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, openings, igapi, prompter
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -896,6 +896,22 @@ def results_get():
 async def results_refresh():
     try: return await asyncio.to_thread(results.refresh, jobs.brand())
     except ai.AIError as e: raise HTTPException(400, str(e))
+
+# ---------- his own Instagram, read with his token (igapi.py). The token never leaves the server again ----------
+@app.get('/api/instagram')
+def instagram_status():
+    return igapi.status()
+
+@app.put('/api/instagram')
+async def instagram_connect(req: Request):
+    b = await req.json()
+    try: s = await asyncio.to_thread(igapi.connect, b.get('token') if isinstance(b, dict) else None)
+    except ai.AIError as e: raise HTTPException(400, str(e))
+    igapi.sync_soon(); return s
+
+@app.delete('/api/instagram')
+def instagram_disconnect():
+    igapi.disconnect(); return igapi.status()
 
 # ---------- Personal Knowledge Bank: consented, dated source material ----------
 @app.get('/api/knowledge')
@@ -1824,7 +1840,7 @@ def _start():
             except OSError: pass
     import threading
     threading.Thread(target=storage.check_bucket, daemon=True).start()
-    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); inspo.schedule_explore(); results.schedule(); daily.start()
+    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); inspo.schedule_explore(); results.schedule(); igapi.schedule(); daily.start()
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
         from .engine import look
         for st in [look.style_key()] + [k for k in look.STYLES if k != look.style_key()]:   # every style, the saved one first

@@ -1,9 +1,9 @@
 """Testing openings: one reel, three beginnings. He posts them as trial reels (Instagram shows those to people who do not follow
 him), fills in what Instagram says about each, and Cue learns which openings hold his audience.
 The reel he has is version A. B and C are copies that open with another line on another shot; the rest stays the same, so the
-opening is what makes the difference. Trial reels are not on his public profile, so their numbers cannot be read automatically:
-he types them in from Insights. One test is a hint, not proof, and both the verdict and the text for the writer say so."""
-import copy, math, os, time
+opening is what makes the difference. Trial reels are not on his public profile. Their numbers come from Instagram itself once he
+connected it (igapi.py); without that he can type them in from Insights. One test is a hint, not proof, and both the verdict and the text for the writer say so."""
+import copy, math, os, threading, time
 from . import ai, config, db, planner, voice
 from .engine import render
 
@@ -135,7 +135,23 @@ def number(v, top=None, whole=True):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 or (top is not None and v > top): raise ValueError('Fill in a normal number.')
     return int(v) if whole else round(float(v), 1)
 
+_saving = threading.Lock()   # his typing and the hourly look at Instagram write the same document
+
+def fill(tid, item, found):
+    """What Instagram itself says about one version. Marks it as posted: it is on his account."""
+    with _saving:
+        t = db.get(COLL, tid); row = next((r for r in (t or {}).get('rows') or [] if r['item'] == item), None)
+        if not row: return
+        row.update(found, at=time.time(), **({'auto': True} if 'views' in found else {}))
+        db.put(COLL, tid, t)
+    it = db.get('items', item)
+    if it and (it.get('publish') or {}).get('status') != 'posted':
+        db.update('items', item, publish={**(it.get('publish') or {}), 'status': 'posted', 'at_done': found.get('posted_at') or time.time(), 'url': found.get('url')})
+
 def save(tid, item, views, skip):
+    with _saving: return _save(tid, item, views, skip)
+
+def _save(tid, item, views, skip):
     t = db.get(COLL, tid)
     row = next((r for r in (t or {}).get('rows') or [] if r['item'] == item), None)
     if not row: raise KeyError(item)
@@ -170,7 +186,12 @@ def view(it):
         now = flat((((x or {}).get('plan') or {}).get('blocks') or [{}])[0].get('lines')) if x else ''
         rows.append({**r, 'text': now or r['text'], 'gone': x is None, 'status': (x or {}).get('status'), 'posted': ((x or {}).get('publish') or {}).get('status') == 'posted',
                      'thumb': f"/api/items/{r['item']}/thumb.jpg?v={x.get('version', 0)}&s=480" if x and x.get('version') else None})
-    return {'id': t['id'], 'rows': rows, 'verdict': verdict(t)}
+    from . import igapi
+    con = igapi.status()
+    for r in rows:   # shared more than a day ago and still not among his posts: say so instead of waiting for ever
+        x = db.get('items', r['item']) or {}; done = (x.get('publish') or {}).get('at_done')
+        r['missing'] = bool(con['connected'] and not con['error'] and not r.get('auto') and done and (con['at'] or 0) > done + 86400)
+    return {'id': t['id'], 'rows': rows, 'verdict': verdict(t), 'connected': con['connected'], 'error': con['error']}
 
 # ---------- what Cue learns ----------
 def text_for_writer(limit=8):
