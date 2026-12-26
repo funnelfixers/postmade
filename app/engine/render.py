@@ -846,13 +846,24 @@ def grade(clip):
 # The base can also start while the words are still being written (jobs.create runs both at once).
 _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging), so a text-only change skips the face detection
 
+@lru_cache(maxsize=8)
+def _file_sha(path, size, mtime_ns):
+    import hashlib
+    return hashlib.sha1(open(path, 'rb').read()).hexdigest()[:12]
+
+def lut_id():
+    """The LUT by its content. Its file date changes with every deploy, and that threw away every rendered shot of every reel:
+    the first small edit after an update rendered all of them again (2026-12-26, five deploys in one evening)."""
+    st = os.stat(LUT_VIDEO)
+    return _file_sha(LUT_VIDEO, st.st_size, st.st_mtime_ns)
+
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
     for shot in sh:
         rec = storage.original_record(shot['clip'])
         if rec: shot['master_sha'] = rec['sha256']
-    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect'), any(x.get('th') for x in plan['shots']) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, lut_id(), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect'), any(x.get('th') for x in plan['shots']) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 SHOT_KEEP = 6 * 3600   # a rendered shot that no version of this reel used for this long is thrown away
 _PICKS = {}            # shot key -> the frames _moving_frames chose, so a reused shot is not measured again
@@ -863,7 +874,7 @@ def shot_key(s, n, W, H, fps):
     import hashlib
     sh = {k: v for k, v in s.items() if k not in ('gamma', 't0', 't1')}
     rec = storage.original_record(s['clip'])
-    return hashlib.sha1(json.dumps([sh, n, fps, W, H, BASE_V, rec and rec['sha256'], os.path.getmtime(s['clip']), os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V,
+    return hashlib.sha1(json.dumps([sh, n, fps, W, H, BASE_V, rec and rec['sha256'], os.path.getmtime(s['clip']), lut_id(), light.ON and light.LIGHT_V,
         look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), bool(s.get('th')) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def _reserve(s, n):
@@ -897,6 +908,12 @@ def _moving_frames(part, n):
     return set(indices[:n].tolist()) if indices[n-1] >= n else None
 
 
+def shot_workers(masters):
+    """How many shots render at the same time. A 4K original takes about 0.6 GB, three of them fit the server easily (it sat at
+    3.5 of 8 GB with one, 2026-12-26). HDR is tone mapped in floating point at full size, which takes several times that: one by one."""
+    from ..media import HDR_TRC
+    return 1 if any(m and m[1].get('color_transfer') in HDR_TRC for m in masters) else 3
+
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
     shots = plan['shots']; dur = float(plan['dur']); fps = plan.get('fps') or FPS
@@ -909,11 +926,12 @@ def render_base(plan, out, W=1080, H=1920):
         if ok: os.utime(p)
         return p, ok
     keeps = [kept(s) for s in shots]
-    for s, (_, ok) in zip(shots, keeps):   # exposure guard for people in shot
-        if ok or 'gamma' in s: continue
+    def expose(s):   # exposure guard for people in shot
         fr = shot_frames(s, 1, W, H, probe=True)[0]
         g = safezone.lift_gamma(safezone.subject_luma(cv2.cvtColor(np.ascontiguousarray(fr), cv2.COLOR_RGB2BGR)))
         if g < 1: s['gamma'] = round(1 / g, 2)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as ex: list(ex.map(expose, [s for s, (_, ok) in zip(shots, keeps) if not ok and 'gamma' not in s]))
     # Every shot is its own small ffmpeg run, the pieces are joined without re-encoding. One graph with every shot as an input
     # held ~130 MB per shot: a remake with 35 quick cuts needed ~4.7 GB and ffmpeg was killed without a word ("ffmpeg render:").
     jobs = []
@@ -921,14 +939,13 @@ def render_base(plan, out, W=1080, H=1920):
         n = int(round(s['t1'] * fps)) - int(round(s['t0'] * fps))
         if n > 0: jobs.append((len(jobs), s, n, keep))
     if not jobs: raise RuntimeError('Geen shots om te renderen')
-    from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as td, ExitStack() as stack:
         need = list({j[1]['clip'] for j in jobs if not j[3][1]}); masters = {}
         if need:   # originals in the bucket are downloaded a few at a time instead of one after the other
             with ThreadPoolExecutor(3) as ex:
                 masters = dict(zip(need, ex.map(lambda clip: stack.enter_context(storage.original(clip)), need)))
-        workers = 1 if any(masters.values()) else 3  # high-resolution decoding costs considerably more memory
+        workers = shot_workers(masters.values())
         def part(job):
             i, shot, count, (path, ok) = job
             key = path and os.path.basename(path)
@@ -1059,19 +1076,21 @@ def _render_shot(s, n, W, H, fps, path, master=None):
 
 def _shot_faces(s, W, H):
     import json
-    key = json.dumps([s.get(k) for k in ('clip', 'start', 't0', 't1', 'fit', 'sc', 'px', 'py', 'flip')] + [W, H], default=str)
+    d = s['t1'] - s['t0']; face = None
+    key = json.dumps([s.get(k) for k in ('clip', 'start', 'fit', 'sc', 'px', 'py', 'flip')] + [round(d, 2), W, H], default=str)
     if key not in _FACES:
-        d = s['t1'] - s['t0']; face = None
         for k in (0.1, 0.5, 0.9):
             c = safezone.cost_map(frame_at(s['clip'], s.get('start', 0) + d * k, W, H, s)); face = c if face is None else np.maximum(face, c)
         if len(_FACES) > 300: _FACES.pop(next(iter(_FACES)))
-        _FACES[key] = face
+        _FACES[key] = face.astype(np.uint8)   # whole numbers up to 10; as floats 300 of these maps held 2.4 GB
     return _FACES[key]
 
 def warm_faces(plan, W=1080, H=1920):
     """Face/head maps of every shot, several shots at once (ffmpeg seeks + DNN). Can run while the words are still being written."""
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(4) as ex: list(ex.map(lambda s: _shot_faces(s, W, H), plan['shots']))
+    blocks = [b for b in plan.get('blocks') or [] if b.get('y') is None]   # words with their own height do not look at faces
+    shots = [s for s in plan['shots'] if any(min(s['t1'], b['t1']) > max(s['t0'], b['t0']) for b in blocks)]
+    with ThreadPoolExecutor(4) as ex: list(ex.map(lambda s: _shot_faces(s, W, H), shots))
 
 def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
     prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None); previous_type = getattr(_CAPTION, 'typography', None)

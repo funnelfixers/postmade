@@ -888,7 +888,7 @@ function renderItem(it) {
     const usd=it.usage.estimated_model_usd;
     more+=`<details class="more"><summary>AI usage for this post</summary><p class="hint">${total('calls')} requests · ${total('input_tokens')} input tokens · ${total('output_tokens')} output · ${total('minutes').toFixed(1)} min transcription</p><p class="hint">${usd==null?'Pricing or usage data is incomplete.':'Estimated model cost $'+usd.toFixed(4)} Excludes recording, reference analysis, media library, hosting and Instagram data.</p></details>`;
   }
-  more += `<div class="linkrow">${has && !reel ? `<a id="save" href="${it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
+  more += `<div class="linkrow">${has && !reel ? `<a id="save" href="${it.media.zip}" download>Save to Photos</a>` : ''}${has && it.media.clean ? `<a id="saveClean" href="${it.media.clean}" download>Without text</a>` : has && it.media.clean_soon ? '<button id="cleanSoon">Without text</button>' : ''}<button id="archItem">${it.archived ? 'Restore' : 'Archive'}</button><button class="danger" id="delItem">Delete</button></div>`;
   h += has ? `<details class="more all" id="itMore"${MORE_OPEN === it.id ? ' open' : ''}><summary>More<small>Schedule, downloads, text and details</small></summary>${more}</details>` : more;
   if (it.kind === 'concept' && it.concept && !busy) h += `<div class="stickybar"><button class="btn primary" data-make="reel">Create reel</button><button class="btn" data-make="carousel">Create carousel</button></div>`;
   b.innerHTML = h; bindItem(it); growAll(b);
@@ -1138,6 +1138,7 @@ function bindItem(it) {
     if (!c?.files) { prepFiles(it, clean); return toast(c ? 'Still loading, tap again in a moment' : 'Preparing, tap again in a moment'); }
     navigator.share({files: c.files}).catch(err => { if (err.name !== 'AbortError') toast(err.message); });
   });
+  on('#cleanSoon', async () => { toast('Still being made, try again in a moment'); refreshOpen(true); });
   saveTap('#save', false); saveTap('#saveClean', true); saveTap('#saveFull', 'full');
   if ($('#share')) prepShare(it);
 }

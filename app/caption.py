@@ -139,6 +139,7 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
              'HOW HE TALKS (his own words about other posts, transcribed, mostly Dutch: learn the voice, use none of the facts):\n' + (spoken(item_id) or '-'),
              'HIS LAST CAPTIONS (do not reuse their opening, details, phrasing or ending):\n' + ('\n---\n'.join(_recent(item_id)) or '-')]
     if note: parts.append('FOR THIS FORMAT: ' + note)
+    parts.append(ai.CACHE)   # the second look reads all of this again
     try:
         r = ai.claude_json(sysp, parts + [RETURN], max_tokens=2500, model=config.WRITER_MODEL)
         bad = _check(r, screen, source, own)

@@ -47,7 +47,7 @@ def check():
                     if kind=='carousel': report('slides',[Image.open(f).size for f in out['slides']])
                     else:
                         v=subprocess.check_output(['ffprobe','-v','error','-select_streams','v','-show_entries','stream=width,height,nb_frames,duration','-of','json',out['video']])
-                        report('video',json.loads(v)['streams'],os.stat(out['clean']).st_nlink)
+                        report('video',json.loads(v)['streams'],os.stat(out['video']).st_nlink)
                         frames=subprocess.check_output(['ffmpeg','-v','error','-i',out['video'],'-vf','scale=54:96,format=gray','-f','rawvideo','-'])
                         import numpy as np
                         diffs=np.abs(np.diff(np.frombuffer(frames,dtype=np.uint8).reshape(-1,54*96).astype(float),axis=0)).mean(axis=1)
