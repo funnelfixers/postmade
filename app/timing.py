@@ -69,7 +69,7 @@ def conform(plan, ref, split, preserve=False):
     for s, a, b in zip(raw, times, times[1:]):
         s.update(t0=a, t1=b)
     plan.update(shots=raw, dur=times[-1])
-    for block in plan.get('blocks') or []:
+    for block in (plan.get('blocks') or []) + (plan.get('texts') or []):
         if float(block['t1']) >= old - .05:
             block['t1'] = times[-1]
         else:
@@ -149,5 +149,5 @@ def restore_prefix(plan, prefix):
         s.update(t0=prev, t1=end)
         prev = end
     plan['dur'] = prev
-    for b in plan.get('blocks') or []:
+    for b in (plan.get('blocks') or []) + (plan.get('texts') or []):
         b['t1'] = min(b['t1'], prev)

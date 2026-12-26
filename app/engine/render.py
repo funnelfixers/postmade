@@ -1377,6 +1377,11 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         # text block positions: centre, dodge faces of every shot under the block
         if any(b.get('y') is None for b in blocks): warm_faces(plan, W, H)
         laid = []
+        def extra(t, size, t0, t1):
+            lines = [l for l in (t.get('lines') or []) if l.strip()]
+            if not lines: return
+            its, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), ls=t.get('ls'), head=head_rows({**t, 'lines': lines}))
+            laid.append(({**text_style(t), 't0': t0, 't1': t1}, paint(its, t), anc, None))
         for b in blocks:
             size = int(b.get('size') or plan.get('text_size') or 42)
             if bold:
@@ -1402,11 +1407,9 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                 laid.extend((state, shown, pos, None) for state, shown in bold_states(b, items, fps))
             else:
                 laid.append((b, paint(items, b), pos, b.get('fx')))
-            for t in b.get('layers') or []:   # extra texts at the same moment, each where it was dragged
-                lines = [l for l in (t.get('lines') or []) if l.strip()]
-                if lines:
-                    it_, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), head=head_rows({**t, 'lines': lines})); laid.append(({**text_style(t), 't0': b['t0'], 't1': b['t1']}, paint(it_, t), anc, None))
+            for t in b.get('layers') or []: extra(t, size, b['t0'], b['t1'])   # extra texts at the same moment, each where it was dragged
             log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y} +{len(b.get("layers") or [])} layers')
+        for t in plan.get('texts') or []: extra(t, 42, t['t0'], t['t1'])   # texts on their own row, over the others
         N = int(round(dur * fps))
         cmd = ['ffmpeg', '-v', 'error', '-y', '-i', base]; graph = []; k = 1
         # vignette + text: one overlay stream, each image converted once and repeated for its stretch of frames

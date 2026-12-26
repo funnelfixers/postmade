@@ -45,6 +45,26 @@ class TextStyle(unittest.TestCase):
         self.assertEqual((p['blocks'][0]['bg'], p['blocks'][0]['anim']), ('#FFFFFF', 'pop')); self.assertEqual(p['shots'][1]['tr']['k'], 'fade')
 
 
+class OwnRow(unittest.TestCase):
+    def test_time_inside_the_reel(self):
+        self.assertEqual(jobs.text_span({'t0': 1, 't1': 9}, 4), {'t0': 1, 't1': 4})
+        self.assertEqual(jobs.text_span({'t0': 5, 't1': 7}, 4), {'t0': 3.5, 't1': 4})   # the reel got shorter: still seen
+        self.assertIsNone(jobs.text_span({'t0': float('nan'), 't1': 2}, 4))
+
+    def test_ai_edit_keeps_them_and_can_remove_them(self):
+        old = {'texts': [{'lines': ['a'], 't0': 0, 't1': 1}]}
+        self.assertEqual(jobs.keep_places(old, {})['texts'], old['texts']); self.assertEqual(jobs.keep_places(old, {'texts': []})['texts'], [])
+
+    def test_both_texts_are_in_the_picture_at_the_same_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = os.path.join(d, 'b.mp4'); out = os.path.join(d, 'o.mp4')
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x404040:s=360x640:r=30:d=2', '-pix_fmt', 'yuv420p', base], check=True)
+            st = {'col': '#FFFFFF', 'bg': '#FFFFFF', 'size': 60}
+            render.render_reel({'dur': 2.0, 'fps': 30, 'shots': [], 'blocks': [{**st, 't0': 0, 't1': 1.0, 'lines': ['main'], 'y': .3}], 'texts': [{**st, 't0': .5, 't1': 1.5, 'lines': ['under'], 'x': .5, 'y': .7}]}, out, base=base, W=360, H=640, log=lambda m: None)
+            f = frames(out, 360, 640).astype(int); on = lambda k: (bool(f[k, 172:212, 150:210].max() > 200), bool(f[k, 428:468, 150:210].max() > 200))
+            self.assertEqual(len(f), 60); self.assertEqual([on(k) for k in (5, 22, 40, 55)], [(True, False), (True, True), (False, True), (False, False)])
+
+
 class Entrances(unittest.TestCase):
     def test_still_words_equal_the_normal_path_and_moving_words_arrive(self):
         W, H, N = 270, 480, 30
@@ -128,6 +148,16 @@ class SaveTimeline(unittest.TestCase):
         self.assertNotIn('tr', p['shots'][0]); self.assertEqual(p['shots'][0]['zoom'], [1.0, 2.0])
         self.assertEqual(p['shots'][1]['tr'], {'k': 'slide', 'd': .4}); self.assertNotIn('tr', p['shots'][2])
         b = p['blocks'][0]; self.assertEqual((b['col'], b.get('bg'), b['anim'], b['layers'][0]['bg']), ('#FFFFFF', None, 'pop', '#000000'))
+
+    def test_texts_on_their_own_row_may_overlap(self):
+        sh = {'clip_id': 'ed-clip', 'start': 0, 'len': 2.0}
+        r = self.c.put('/api/items/ed-it/timeline', json={'timing_v': 2, 'render': False, 'shots': [sh], 'blocks': [{'t0': 0, 't1': 1, 'lines': ['Main']}],
+            'texts': [{'t0': .5, 't1': 9, 'lines': ['under it'], 'x': .5, 'y': .7, 'col': '#ffffff'}, {'t0': .2, 't1': 1.5, 'lines': ['and one more'], 'y': 3}, {'t0': 'x', 'lines': ['no']}, {'t0': 0, 't1': 1, 'lines': [' ']}]})
+        self.assertEqual(r.status_code, 200, r.text); p = db.get('items', 'ed-it')['plan']
+        self.assertEqual([(t['t0'], t['t1'], t['lines'][0], t['y']) for t in p['texts']], [(.5, 2.0, 'under it', .7), (.2, 1.5, 'and one more', 1.0)])
+        self.assertEqual([(b['t0'], b['t1']) for b in p['blocks']], [(0, 1)])
+        self.c.put('/api/items/ed-it/timeline', json={'timing_v': 2, 'render': False, 'shots': [sh], 'blocks': []})   # an old tab does not know them: they stay
+        self.assertEqual(len(db.get('items', 'ed-it')['plan']['texts']), 2)
 
     def test_wave_without_sound(self):
         self.assertEqual(self.c.get('/api/items/ed-it/wave').json()['peaks'], [])
