@@ -1756,15 +1756,16 @@ def _posh_make_card(t, cid, b):
     if any(not s['ready'] for s in coverage):
         raise HTTPException(409, 'Attach a ready video for each required shot first.')
     clip_ids = list(dict.fromkeys([s['clip_id'] for s in coverage] + (p.get('footage_ids') or [])))
-    try: selected = footage.validate(clip_ids or None, lambda c: db.get('library', c)) if fmt == 'reel' else []
+    up = p.get('uploads') if fmt == 'reel' else None   # all videos of that moment: gathered when the reel is made, some may still be processing now
+    try: selected = footage.validate(clip_ids or None, lambda c: db.get('library', c)) if fmt == 'reel' and not up else []
     except ValueError: raise HTTPException(409, 'One of the proposed clips is no longer available. Ask Cue for other clips.')
     source_turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
     said = []
     for m in posh.content_messages(tid):
         if m['role'] == 'user': said.append(posh_ai.CREATE_NOW.sub('', m['text']))
         if m['turn_id'] == source_turn and m['role'] == 'assistant': break
-    snd = sounds.chosen(b.get('sound')) if fmt == 'reel' else None
-    auto = fmt == 'reel' and 'sound' not in b and p.get('music') is not False
+    snd = sounds.chosen(b['sound'] if 'sound' in b else p.get('sound')) if fmt == 'reel' else None   # his pick on the screen, else the one he asked Cue for
+    auto = fmt == 'reel' and 'sound' not in b and not snd and p.get('music') is not False
     ride = (p.get('trend') or {}).get('sound')
     fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
     if not (fmt == 'reel' and (cinematic or fx == 'silhouette')): fx, cinematic = None, False   # a style only fits its own format; a Text post is his own words and goes straight to /api/items
@@ -1773,9 +1774,10 @@ def _posh_make_card(t, cid, b):
                           'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
                                       'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                       **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
+                                      **({'uploads': up} if up else {}), **({'chrono': True} if fmt == 'reel' and p.get('chrono') else {}),
                                       **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
                                       **({'locked_text': p['locked_text']} if p.get('locked_text') else {}),
-                                      **({'sound_auto': True, **({'trend_sound': ride} if ride else {})} if auto else {}),
+                                      **({'sound_auto': True, **({'trend_sound': ride} if ride else {}), **({'sound_pool': p['sound_pool']} if p.get('sound_pool') else {})} if auto else {}),
                                       **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
     posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
     jobs.enqueue('create', iid)
