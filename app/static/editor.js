@@ -141,7 +141,7 @@ function edMusic() {
 /* a library font picked for this one reel: the invisible words under the preview need its widths too */
 function reelFace(id) {
   let st = $('#reelFace'); if (!st) { st = document.createElement('style'); st.id = 'reelFace'; document.head.appendChild(st); }
-  const f = ['brand', 'serif', 'sans', 'blur-medium'].includes(id) ? null : fontOf(id);
+  const f = ['brand', 'serif', 'sans', 'blur-medium', 'daylife'].includes(id) ? null : fontOf(id);
   st.textContent = f ? `@font-face{font-family:PR;src:url("${fontUrl(f)}");size-adjust:${(f.scale || 1) * 100}%}#edFrame .ed-blk{font-family:PR,Georgia,serif!important;letter-spacing:0!important}` : '';
 }
 async function warmCopies() {   // make sure every clip of this reel has its editor copy, in timeline order, before playback reaches it
@@ -219,7 +219,7 @@ function headRows(b, first) {
 }
 const hasHeadFont = () => (window.TYPOGRAPHY?.heading_font || 'inherit') !== 'inherit';
 /* the Heading / Body button of a text: shown when the choice changes something */
-const roleTool = (b, first) => hasHeadFont() && b?.lines?.length ? [['role', headRows(b, first).some(Boolean) ? 'Heading' : 'Body', IC.text]] : [];
+const roleTool = (b, first) => (hasHeadFont() || $('#edFrame').dataset.reelFont === 'daylife') && b?.lines?.length ? [['role', headRows(b, first).some(Boolean) ? 'Heading' : 'Body', IC.text]] : [];
 const flipRole = (b, first) => { b.role = headRows(b, first).some(Boolean) ? 'body' : 'heading'; };
 const rowsHtml = (b, first) => { const ls = rowSc(b), hd = headRows(b, first); return b.lines.filter(l => l.trim()).map((l, k) => `<div${hd[k] ? ' class="hd"' : ''}${ls ? ` style="font-size:${ls[k]}em"` : ''}>${lime(fontPlain(curly(l)))}</div>`).join(''); };
 

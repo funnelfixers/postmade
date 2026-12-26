@@ -1,0 +1,208 @@
+"""Day in my life: a montage of one day, after a reel Raoul sent (2026-12-26). It opens with every clip for a tenth of a second under a
+big title, then runs through the day in filming order, cut on the beat, with a small label per moment: what, and at what time.
+The times come from the videos themselves (when they were filmed), never from the AI. Claude only groups the clips and names them."""
+import json
+import math
+import re
+from collections import Counter
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from . import ai, config, footage, planner, reel_style, strategy
+
+MIN_CLIPS = 4
+TITLE = ['day', 'in my', 'life']
+FLASH = 0.1        # every clip this long in the opening
+INTRO = 1.7        # the opening lasts at least this long, then until the next beat
+STEP = 13 / 30     # one cut without music (whole frames at 30 fps), as fast as the example
+READ = 1.2         # a label is on screen at least this long
+TARGET, LONGEST = 12.0, 20.0
+MAX_STEPS = 3      # beats that one clip stays
+NEEDS = f'A day in my life needs at least {MIN_CLIPS} videos of your day. Upload them, or choose them yourself.'
+
+
+def _tz(): return ZoneInfo(config.TZ)
+
+
+def _day(ts):
+    """The day he lived it: what he films after midnight still belongs to the evening before."""
+    return (datetime.fromtimestamp(ts, _tz()) - timedelta(hours=4)).date()
+
+
+def window(clips, now):
+    """Without a choice of his own: what he uploaded today, or else his last batch of uploads."""
+    today = footage.uploads(footage.local_day(now).isoformat(), clips, now)
+    return today if today['n'] >= MIN_CLIPS else footage.uploads('last', clips, now)
+
+
+def one_day(clips):
+    """Uploads can hold more than one day: keep the day with the most videos, when that is enough for a reel."""
+    days = Counter(_day(c['filmed']) for c in clips if c.get('filmed'))
+    if len(days) < 2: return clips
+    day, n = max(days.items(), key=lambda x: (x[1], x[0]))
+    return [c for c in clips if c.get('filmed') and _day(c['filmed']) == day] if n >= MIN_CLIPS else clips
+
+
+def spread(clips, n=footage.MAX_CLIPS):
+    """At most n videos, evenly over the day."""
+    return clips if len(clips) <= n else [clips[round(i * (len(clips) - 1) / (n - 1))] for i in range(n)]
+
+
+def clock(ts):
+    """5:30am, to the nearest five minutes."""
+    d = datetime.fromtimestamp(round(ts / 300) * 300, _tz())
+    return f'{d.hour % 12 or 12}:{d.minute:02d}{"am" if d.hour < 12 else "pm"}'
+
+
+def _said_time(value, text):
+    """A time from Claude counts only when its hour is in what he wrote himself."""
+    m = re.fullmatch(r'\s*(\d{1,2}):(\d{2})\s*([ap]m)\s*', str(value or '').lower())
+    if not m or not 1 <= int(m[1]) <= 12 or int(m[2]) > 59: return None
+    h = int(m[1]); full = h % 12 + (12 if m[3] == 'pm' else 0)
+    return f'{h}:{m[2]}{m[3]}' if re.search(rf'(?<!\d)0?({h}|{full})(?!\d)', text or '') else None
+
+
+PROMPT = """You label a "day in my life" reel: a fast montage of one day of Raoul. The clips are in the order he filmed them.
+Divide the day into 4 to 8 moments, each a run of clips that follow each other, and name each moment.
+- name: 1 to 3 plain lowercase English words, what he is doing, the way he would write it in a diary: "good morning", "deep work", "school run", "gym", "dinner".
+  Only what the clip shows or what he says. No jokes, no feelings, no lesson, no emoji, no asterisks.
+- Clips between two moments (the street, a drive, the sky) get their own entry with name "".
+- "good morning" only for a first clip in the morning, "good night" only for a last clip late in the evening.
+- time: leave it "". Only when he names a time for this moment himself, write it like "5:30am".
+- as_a: one line under the title that says whose day it is, at most 5 words, starting with "as a": from what he says or from FACTS. "" if you are not sure."""
+
+
+def ask(brand, request, clips):
+    rows = [{'id': c['id'], 'filmed': clock(c['filmed']) if c.get('filmed') else None,
+             **{k: c.get(k) for k in ('desc', 'tags', 'people', 'note') if c.get(k)}} for c in clips]
+    return ai.claude_json(PROMPT + '\n\n' + planner.writer(brand, request), [
+        f'WHAT HE SAYS (may be Dutch):\n{request or "-"}', 'CLIPS, first filmed first:\n' + json.dumps(rows, ensure_ascii=False),
+        'Return {"as_a": "as a ...", "moments": [{"name", "time": "", "clips": [ids]}] with every clip once, in this order, "caption": "", "hashtags": ["#.."]}.',
+        strategy.label_instruction(brand)], max_tokens=3000)
+
+
+def _word(v, n):
+    v = re.sub(r'[*\s]+', ' ', str(v or '')).strip().strip('.,').lower()
+    return v if len(v) <= n else ''
+
+
+def moments(clips, raw, request=''):
+    """[{'name', 'time', 'clips'}] in filming order. What Claude leaves out or mixes up is still shown, without a label."""
+    of = {}
+    for m in raw if isinstance(raw, list) else []:
+        if isinstance(m, dict):
+            for i in m.get('clips') or []: of.setdefault(i, m) if isinstance(i, str) else None
+    timed = len({_day(c['filmed']) for c in clips if c.get('filmed')}) == 1   # over several days the clock would jump back
+    out, last = [], object()
+    for c in clips:
+        m = of.get(c['id'])
+        if out and m is last: out[-1]['clips'].append(c); continue
+        last = m; name = _word((m or {}).get('name'), 24)
+        at = _said_time((m or {}).get('time'), request) or (clock(c['filmed']) if timed and c.get('filmed') else None)
+        out.append({'name': name, 'time': at if name else None, 'clips': [c]})
+    return out
+
+
+def grid(sound, end):
+    """(step, cut times) up to end: on the beats of the sound, or an even rhythm without one."""
+    spb = float((sound or {}).get('spb') or 0); beats = sorted(set((sound or {}).get('beats') or []))
+    if spb and beats:
+        k = 1
+        while spb * k < .36: k += 1
+        step = spb * k; pts = beats[::k]
+    else: step, pts = STEP, [0.0]
+    while pts[-1] + step <= end + .001: pts.append(pts[-1] + step)
+    return step, [round(t, 3) for t in pts if t <= end + .001]
+
+
+def _room(c): return max(0.0, (float(c.get('dur') or 0) - .2) / 1.3)   # see jobs._start_for: a 24 fps clip uses more than its screen time
+
+
+def _steps(groups, step, most):
+    """How many beats every clip stays: labels readable, clips not longer than they are, the whole near TARGET and never over `most`."""
+    cap = lambda c: max(1, min(MAX_STEPS, int(_room(c) / step + .001)))
+    size = lambda: sum(map(sum, n))
+    for read in (READ, .8, 0):
+        n = [[1] * len(g['clips']) for g in groups]
+        def grow(i):
+            """One beat more for the clip of this moment that is on screen the shortest."""
+            open_ = [j for j, c in enumerate(groups[i]['clips']) if n[i][j] < cap(c)]
+            if not open_: return False
+            n[i][min(open_, key=lambda j: n[i][j])] += 1; return True
+        for i, g in enumerate(groups):
+            while g['name'] and sum(n[i]) * step < read and grow(i): pass
+        if size() <= most: break
+    want = min(most, math.ceil((TARGET - INTRO) / step)); going = set(range(len(groups)))
+    while going and size() < want:
+        i = min(going, key=lambda i: (sum(n[i]) / len(n[i]), not groups[i]['name'], i))
+        if not grow(i): going.discard(i)
+    return n
+
+
+def build(groups, as_a, sound, choose_start):
+    """The edit plan of the reel, for groups from moments()."""
+    end = min(LONGEST, float((sound or {}).get('dur') or LONGEST)); step, pts = grid(sound, end)
+    first = next((i for i, t in enumerate(pts) if t >= INTRO), None)
+    room = len(pts) - 1 - first if first is not None else 0
+    groups = [dict(g, clips=list(g['clips'])) for g in groups]
+    while sum(len(g['clips']) for g in groups) > room:   # a very short sound: fewer clips, from the fullest moments first
+        g = max(groups, key=lambda g: len(g['clips'])); g['clips'].pop()
+        groups = [g for g in groups if g['clips']]
+        if sum(len(g['clips']) for g in groups) < MIN_CLIPS: raise ai.AIError('This sound is too short for a day in my life. Choose a longer one.')
+    counts = _steps(groups, step, room); intro = pts[first]
+    shots, blocks, shown, k = [], [], {}, first
+    for g, ns in zip(groups, counts):
+        t = pts[k]
+        for c, n in zip(g['clips'], ns):
+            t0, t1 = pts[k], pts[k + n]; k += n
+            at = choose_start(c, t1 - t0, []); shown[c['id']] = [at]
+            shots.append({'t0': t0, 't1': t1, 'clip_id': c['id'], 'start': at})
+        if g['name']:
+            lines = [g['name']] + ([g['time']] if g['time'] else [])
+            blocks.append({'t0': t, 't1': pts[k], 'lines': lines, 'size': 48, 'y': None, 'y0': .38,
+                           **({'ls': [1.54, 1.0]} if g['time'] else {'role': 'heading', 'size': 74})})
+    clips = [c for g in groups for c in g['clips']]; n = int(intro / FLASH + .001); order = [clips[i % len(clips)] for i in range(n)]
+    if order[-1] is clips[0]: order[-1] = clips[len(clips) // 2]   # the reel goes on with the first clip: that cut has to show
+    flash = []
+    for i, c in enumerate(order):
+        at = choose_start(c, FLASH, shown[c['id']]); shown[c['id']].append(at)
+        flash.append({'t0': round(i * FLASH, 3), 't1': round((i + 1) * FLASH, 3) if i + 1 < n else intro, 'clip_id': c['id'], 'start': at})
+    times = [g['time'] for g in groups if g['time']]
+    under = ([as_a] if as_a else []) + ([f'{times[0]} - {times[-1]}'] if len(times) > 1 else [])
+    title = {'t0': 0.0, 't1': intro, 'lines': TITLE + under, 'size': 72, 'y': .5, 'ls': [3.68] * 3 + ([.62, .5] if len(under) == 2 else [.62] * len(under))}
+    return {'template': 'daylife', 'kind': 'reel', 'title': 'Day in my life', 'dur': pts[k], 'shots': flash + shots, 'blocks': [title] + blocks,
+            'day': {'intro': intro, 'step': round(step, 4)}, 'reel_style': {**reel_style.DEFAULTS, 'font': 'daylife'}}
+
+
+def retime(p, sound):
+    """Another sound: the same clips and words, every cut on the beat of the new one. The quick opening keeps its own speed."""
+    day = p.get('day') or {}; old = float(day.get('step') or STEP); intro = float(day.get('intro') or 0)
+    end = min(LONGEST * 1.5, float((sound or {}).get('dur') or LONGEST * 1.5)); step, pts = grid(sound, end)
+    first = next((i for i, t in enumerate(pts) if t >= INTRO), None)
+    shots = sorted(p['shots'], key=lambda s: float(s['t0'])); head = [s for s in shots if float(s['t1']) <= intro + .02]; body = shots[len(head):]
+    if first is None or not head or not body: return False   # edited so far that it no longer has this form
+    n = [max(1, round((float(s['t1']) - float(s['t0'])) / old)) for s in body]
+    room = len(pts) - 1 - first
+    while sum(n) > room and max(n) > 1: n[n.index(max(n))] -= 1
+    if sum(n) > room: return False
+    was, now, k = [0.0], [0.0], first
+    for i, s in enumerate(head):
+        t1 = pts[first] if i + 1 == len(head) else min(float(s['t1']), pts[first] - .05 * (len(head) - 1 - i))
+        was.append(float(s['t1'])); s['t0'], s['t1'] = now[-1], round(t1, 3); now.append(s['t1'])
+    for s, m in zip(body, n):
+        was.append(float(s['t1'])); s['t0'], s['t1'] = pts[k], pts[k + m]; k += m; now.append(s['t1'])
+    def move(t):
+        i = next((i for i in range(1, len(was)) if t <= was[i] + .001), len(was) - 1); a, b = was[i - 1], was[i]
+        return round(now[i - 1] + (now[i] - now[i - 1]) * min(1.0, max(0.0, (t - a) / max(.001, b - a))), 3)
+    for b in (p.get('blocks') or []) + (p.get('texts') or []): b['t0'], b['t1'] = move(float(b['t0'])), move(float(b['t1']))
+    p.update(shots=shots, dur=now[-1], day={'intro': pts[first], 'step': round(step, 4)})
+    return True
+
+
+def revised(old, new):
+    """His feedback through Cue: other words and other clips, in the same edit."""
+    out = {**old, **{k: new[k] for k in ('caption', 'hashtags', 'title') if new.get(k)}}
+    a, b = old.get('blocks') or [], new.get('blocks') or []
+    if len(a) == len(b): out['blocks'] = [dict(o, lines=n['lines']) if len(n.get('lines') or []) == len(o['lines']) else o for o, n in zip(a, b)]
+    a, b = old.get('shots') or [], new.get('shots') or []
+    if len(a) == len(b): out['shots'] = [dict(o, **{k: n[k] for k in ('clip_id', 'start') if n.get(k) is not None}) for o, n in zip(a, b)]
+    return out

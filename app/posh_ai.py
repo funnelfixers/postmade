@@ -5,7 +5,9 @@ Create draft (see main.posh_create)."""
 import json
 import re
 import time
-from . import ai, config, copycheck, db, planner, posh, strategy, knowledge, reference_copy, trends
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+from . import ai, config, copycheck, daylife, db, footage, planner, posh, strategy, knowledge, reference_copy, sounds, trends
 
 MAX_CARDS = 5
 # added by the Create button on the start screen (posh.js)
@@ -34,6 +36,10 @@ How you work:
   moment, angle or lesson from what he told and what is saved (FACTS, MEMORY, notes, TODAY'S IDEAS), its own opening and its own form;
   never the same point in other words. "all reels" or "all carousels" fixes the format, otherwise mix. When there is honestly not enough true
   material for N, give the number that is, and say in one sentence what he could tell you for the rest.
+- "Make a reel with the footage I uploaded today / just now" is a complete request: his footage is the moment. Set "uploads" (see there), take the
+  subject from what he says and from what his videos of that day show, and answer with the card right away, without a question about the moment or the why.
+  He names a subject ("about the feature I built today") and a sound in the same sentence: use both. Wanting a reel about what he built is a post, never a project card.
+  Say only what he said or what the videos show; never guess what happened that day.
 - With more than one reel, give every reel its own clips: no clip on two cards, unless he asks for that. Leave footage_ids [] when
   fewer than 3 fitting clips are left for it.
 - When you know enough, propose 1 post card (up to 5 when he asks for several posts or options; give the number he asks for). He taps
@@ -90,6 +96,15 @@ Post cards (type "post"):
   what he said or saved. "" when he has not told it.
 - trend, trend_note: see TRENDS; "" when the post follows no trend.
 - music: false only when he asks for no music. Otherwise leave it out; a fitting sound is picked for him and he can change it.
+- sound: the music he asks for. "trending" when he wants a trending sound, "mine" when he wants one from his own sounds or sound library without saying
+  trending, the exact name (song, artist) when he names one. Otherwise "".
+- uploads: set it when the reel must be made from what he uploaded in one go: "last" for "just uploaded" / "zojuist" / "net", or the date YYYY-MM-DD for the
+  footage of a day ("today", "yesterday"; see "added" in LIBRARY and NOW). The app then takes ALL his videos from that moment, also the ones still being
+  processed, so leave footage_ids []. Otherwise "". When he wants only some of that day's videos, leave it "" and give those footage_ids.
+- chronological: true for a reel made from one day's or one batch of footage: the videos play in the order he filmed them. false when he asks for another order, and for every other reel.
+- style: "daylife" when he asks for a "day in my life" / "day in the life" / "dag uit mijn leven" reel: a quick montage of one day with the time per moment on
+  screen. That is a complete request too: give one card, with "uploads" for the day he means ("last" when he names none) or the footage_ids he asks for (at least 4),
+  and in the brief only what he told about that day, with the times he named. The app makes the title and the labels. Otherwise "".
 - footage_ids: for a reel, 0-8 ids from LIBRARY (videos only) that fit the moment, or [] to let the editor choose.
   Prefer clips with low "used" counts unless he asks for specific ones. "Yesterday's clips" means the "added" day.
 - why: one short sentence in his language: why this post, now."""
@@ -98,8 +113,9 @@ LIB_FIELDS = ('desc', 'tags', 'people', 'framing', 'light')
 
 
 def _ago(ts, now):
-    d = (now - (ts or now)) / 86400
-    return 'today' if d < 1 else 'yesterday' if d < 2 else f'{int(d)} days ago'
+    """By the calendar in his time zone: a clip of last night is from yesterday."""
+    d = (footage.local_day(now) - footage.local_day(ts or now)).days
+    return 'today' if d < 1 else 'yesterday' if d < 2 else f'{d} days ago'
 
 
 def library(now=None, only=None):
@@ -111,6 +127,7 @@ def library(now=None, only=None):
     out = []
     for c in rows[:LIB_ROWS]:
         row = {'id': c['id'], 'added': _ago(c.get('created'), now), 'dur': round(float(c.get('dur') or 0), 1), 'used': used.get(c['id'], 0)}
+        if c.get('filmed'): row['filmed'] = datetime.fromtimestamp(c['filmed'], ZoneInfo(config.TZ)).strftime('%Y-%m-%d %H:%M')
         for k in LIB_FIELDS:
             v = c.get(k)
             if v:
@@ -184,6 +201,14 @@ def clean_cards(raw, brand, valid_clip):
             t = trends.ride(x['trend'], x.get('trend_note'))
             if t: payload['trend'] = t
         if x.get('music') is False: payload['music'] = False
+        elif fmt == 'reel' and isinstance(x.get('sound'), str) and x['sound'].strip(): payload['sound'] = x['sound'].strip()[:120]
+        if fmt == 'reel':
+            up = footage.uploads(x.get('uploads'), db.all('library')) if x.get('uploads') else None
+            if up: payload['uploads'] = up
+            if x.get('chronological') is True or up and x.get('chronological') is not False: payload['chrono'] = True
+        if fmt == 'reel' and x.get('style') == 'daylife':   # the day itself is the footage: nothing to film first
+            payload.update(style='daylife', chrono=True); shots = []
+            if not payload.get('uploads') and len(payload['footage_ids']) < daylife.MIN_CLIPS: payload['uploads'] = daylife.window(db.all('library'), time.time())
         payload['project'] = str(x.get('project') or '').strip()[:100]
         payload['shotlist'] = shots
         outline = x.get('slide_outline')
@@ -207,6 +232,39 @@ def _use_own(cards, own):
     for p in reels: p.update(footage_ids=p['footage_ids'] if len(reels) > 1 and p['footage_ids'] else list(own), shotlist=[])
 
 
+def _use_uploads(cards):
+    """He asked for the footage of a day, or what he just uploaded: that is what the reel is made from, all of it and nothing else.
+    Returns (cards, what to add to the answer). A card without any such video is dropped: better no reel than one with other footage."""
+    out, notes = [], []
+    asked = [c for c in cards if (c.get('payload') or {}).get('uploads')]
+    for c in cards:
+        p = c.get('payload') or {}; up = p.get('uploads')
+        if up:
+            if not up['n']:
+                when = 'net' if up['label'] == 'last' else 'vandaag' if up['label'] == footage.local_day(time.time()).isoformat() else 'op ' + date.fromisoformat(up['label']).strftime('%d-%m')
+                notes.append(f'Ik zie geen video\'s die je {when} hebt geüpload. Zet ze in je Library en vraag het me opnieuw, dan maak ik de reel.')
+                continue
+            mine = footage.within(up, db.all('library')); p['shotlist'] = []   # his footage is there: no extra shot to film first
+            picked = [i for i in p['footage_ids'] if any(m['id'] == i for m in mine)]
+            if len(asked) > 1 and picked: p['footage_ids'] = picked; del p['uploads']   # several reels from one day: each its own part of it
+            else: p['footage_ids'] = [m['id'] for m in footage.by_time(mine) if _valid_clip(m['id'])][:MAX_CARD_CLIPS]
+        out.append(c)
+    return out, list(dict.fromkeys(notes))
+
+
+def _use_sound(cards):
+    """The sound he asked for, looked up in his sound library. Returns what to add to the answer when a name is not in there."""
+    notes = []
+    for c in cards:
+        p = c.get('payload') or {}; want = p.pop('sound', None)
+        if not want: continue
+        if want.lower() in ('trending', 'mine'): p['sound_pool'] = want.lower(); continue
+        s = sounds.named(want)
+        if s: p['sound'] = sounds.chosen(sounds.view(s))
+        else: p['sound_pool'] = 'trending'; notes.append(f'"{want}" vind ik niet in je sound library, dus ik kies een trending sound die past. Je kunt hem op de reel nog wisselen.')
+    return list(dict.fromkeys(notes))
+
+
 def _for_model(reference):
     if not reference.get('text_local'): return reference
     return dict(planner.without_words(reference), text_note='The app read the on-screen words itself and copies them exactly in a remake. Do not quote or guess them.')
@@ -220,7 +278,7 @@ def reply(brand, thread_id, reference=None, known=None):
     today = db.get('settings', 'today') or {}
     own = posh.chosen_footage(thread_id)
     parts = [
-        f'NOW: {time.strftime("%A %d %B %Y, %H:%M")}',
+        f'NOW: {datetime.now(ZoneInfo(config.TZ)).strftime("%A %d %B %Y (%Y-%m-%d), %H:%M")}',
         'LIBRARY (' + ('ONLY the videos he picked for this post; build the post on what they show and ask for no other shots' if own else 'his ready videos, newest first') + '):\n' + json.dumps(library(only=own), ensure_ascii=False),
         'RECENT POSTS:\n' + json.dumps(recent_posts(items), ensure_ascii=False),
     ]
@@ -247,7 +305,7 @@ def reply(brand, thread_id, reference=None, known=None):
         parts.append('EXPLICIT TEXT COPY MODE: the latest user asked to preserve the visible source text. If the ordinary on-screen wording can be reused, give one post card matching the source format with copy_reference_text: true. Do not rewrite, translate, shorten, or generate replacement copy. The server will lock the source lines to the card. If there is a specific limitation, explain it briefly and produce no alternative card. This is text-only; use Raoul’s own media.')
     parts.append('CONVERSATION (the last RAOUL message is the one to answer):\n' + convo)
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", "core", "trend", "trend_note", '
-                 '"footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
+                 '"sound": "", "uploads": "", "chronological": false, "style": "", "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
                  'or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
     r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'] + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply')
     text = str(r.get('reply') or '').strip()
@@ -260,7 +318,13 @@ def reply(brand, thread_id, reference=None, known=None):
             if fmt == 'carousel':
                 raw_cards[0]['slide_outline'] = ['\n'.join(lines) for lines in locked]
     cards = clean_cards(raw_cards, brand, (lambda c: c in own and _valid_clip(c)) if own else _valid_clip)
-    if own: _use_own(cards, own)
+    if own:
+        _use_own(cards, own)
+        for c in cards: (c.get('payload') or {}).pop('uploads', None)   # his own selection says it more precisely
+    cards, notes = _use_uploads(cards)
+    if notes and not cards: text = ''   # the answer announced a reel that cannot be made
+    notes += _use_sound(cards)
+    text = '\n\n'.join([text] * bool(text) + notes)
     if copy_requested and cards:
         p = cards[0]['payload']
         p['locked_text'] = locked
