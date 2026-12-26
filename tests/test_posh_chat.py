@@ -109,6 +109,40 @@ class Api(unittest.TestCase):
         with self.answer(cards=[]):
             self.assertEqual(self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x2', 'text': 'Nog iets'}).status_code, 200)
 
+    def test_five_posts_in_one_go(self):
+        for i in range(1, 7): _clip(f'many{i}')
+        cards = [{'title': f'Post {i}', 'format': 'reel' if i < 3 else 'carousel', 'hook': f'Line *{i}*.', 'brief': f'Angle {i}.',
+                  'footage_ids': ['many1', 'many2', 'many3', f'many{i + 3}'] if i < 3 else []} for i in range(1, 7)]
+        with self.answer(cards=cards):
+            v = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'Mijn week\n(Make 5 different posts.)\n(Create it now.)'}).json()
+        self.assertEqual(v['title'], 'Mijn week')
+        cs = v['messages'][1]['cards']; ids = [c['id'] for c in cs]
+        self.assertEqual(len(cs), 5)
+        self.assertEqual([c['payload']['footage_ids'] for c in cs[:2]], [['many1', 'many2', 'many3', 'many4'], []])   # one clip left of its own: the editor picks
+        with patch.object(self.main.jobs, 'enqueue') as q, patch.object(self.main.memory, 'suggest_later') as mem:
+            for _ in range(2): r = self.c.post(f'/api/posh/threads/{self.tid}/create-all', json={'cards': ids})
+        self.assertEqual(r.status_code, 200)
+        made = [c['item_id'] for c in r.json()['messages'][1]['cards']]
+        try:
+            self.assertEqual(q.call_count, 5); self.assertEqual(len(set(made)), 5)
+            self.assertEqual(mem.call_count, 1)
+            self.assertNotIn('different posts', db.get('items', made[0])['request']['text'])
+        finally:
+            for i in made: db.delete('items', i)
+            for i in range(1, 7): db.delete('library', f'many{i}')
+
+    def test_make_all_leaves_a_post_that_needs_a_shot(self):
+        cards = [{'title': 'A', 'format': 'carousel', 'brief': 'One.'}, {'title': 'B', 'format': 'reel', 'brief': 'Two.', 'shotlist': ['Record the app']}]
+        with self.answer(cards=cards):
+            v = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'Twee'}).json()
+        ids = [c['id'] for c in v['messages'][1]['cards']]
+        with patch.object(self.main.jobs, 'enqueue') as q, patch.object(self.main.memory, 'suggest_later'):
+            r = self.c.post(f'/api/posh/threads/{self.tid}/create-all', json={'cards': ids})
+            self.assertEqual([c['status'] for c in r.json()['messages'][1]['cards']], ['created', 'proposed'])
+            self.assertEqual(self.c.post(f'/api/posh/threads/{self.tid}/create-all', json={'cards': ids[1:]}).status_code, 409)
+        self.assertEqual(q.call_count, 1)
+        db.delete('items', r.json()['messages'][1]['cards'][0]['item_id'])
+
     def test_create_draft_once(self):
         with self.answer():
             v = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': 'x1', 'text': 'De queue hing vast'}).json()

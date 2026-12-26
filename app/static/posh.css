@@ -164,3 +164,5 @@
 .pm-posh>.pm-av{display:none}
 .pm-posh:last-of-type>.pm-av{display:grid}
 .pm-posh p{font-size:17px;line-height:1.5}
+/* several posts from one answer */
+[data-create-all]{margin-top:14px}.posh-count{margin-top:10px!important}
