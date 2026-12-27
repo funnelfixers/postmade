@@ -109,7 +109,7 @@ Post cards (type "post"):
   processed, so leave footage_ids []. Otherwise "". When he wants only some of that day's videos, leave it "" and give those footage_ids.
 - chronological: true for a reel made from one day's or one batch of footage: the videos play in the order he filmed them. false when he asks for another order, and for every other reel.
 - style: "daylife" when he asks for a "day in my life" / "day in the life" / "dag uit mijn leven" reel: a quick montage of one day with the time per moment on
-  screen. That is a complete request too: give one card, with "uploads" for the day he means ("last" when he names none) or the footage_ids he asks for (at least 4),
+  screen. That is a complete request too: give one card, with "uploads" for the day he means ("last" when he names none) or the footage_ids he asks for (at least 4, different days are fine: they become one day by the clock),
   and in the brief only what he told about that day, with the times he named. The app makes the title and the labels. Otherwise "".
 - footage_ids: for a reel, 0-8 ids from LIBRARY (videos only) that fit the moment, or [] to let the editor choose.
   Prefer clips with a low count in TIMES USED unless he asks for specific ones. "Yesterday's clips" means the "added" day.
