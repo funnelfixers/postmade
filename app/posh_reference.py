@@ -86,7 +86,9 @@ def failure(error):
             return 'Ik kan deze Instagram-post nu niet ophalen: het Apify-tegoed is op. Na aanvullen kan ik deze alsnog analyseren.'
         if 'share link' in msg:
             return 'Instagram geeft de share-link niet vrij. Stuur de directe link van de openbare post of reel.'
-        if 'not found or private' in msg or 'no reel video' in msg or 'no public post media' in msg:
+        if isinstance(error, instagram.PostMediaUnavailable) or 'no public post media' in msg:
+            return 'Ik heb de Instagram-post gevonden, maar ook na meerdere pogingen kon ik de beelden niet laden. Probeer het straks opnieuw met dezelfde link.'
+        if 'not found or private' in msg or 'no reel video' in msg:
             return 'Instagram geeft geen bruikbare openbare media terug voor deze link. Controleer of de post openbaar is en probeer de directe post- of reel-link.'
         if 'apify' in msg and ('token' in msg or 'key' in msg):
             return 'De Instagram-koppeling werkt nu niet: de Apify-sleutel moet worden gecontroleerd.'

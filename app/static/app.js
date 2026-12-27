@@ -1559,7 +1559,7 @@ function renderDisc() {
   $('#inState').textContent = !ts.length ? rule + ' Import Instagram saves to learn your interests automatically.'
     : d.status === 'working' ? `${d.step || 'Searching'}… (takes a few minutes)`
     : d.status === 'error' ? 'Searching failed: ' + (d.error || '')
-    : rule + (d.at ? ` Updated ${sinceTxt(d.at)}. Refreshed daily.` : '');
+    : rule + (d.at ? ` Updated ${sinceTxt(d.at)}. Refreshed every 3 days.` : '');
   const fu = d.funnel;
   $('#inFunnel').innerHTML = fu && d.status !== 'working' ? (fu.relevant != null
     ? `Last scan: ${fu.reels} reels from ${fu.owners} accounts matching your hashtags. ${fu.relevant} accounts match what you are looking for${fu.deep ? `, measured what is normal for ${fu.deep}` : ''}. <b>${fu.hits} outliers from ${fu.accounts} accounts</b>${fu.measured != null ? ` (${fu.measured} checked against the maker's own normal)` : ''}, ${fu.fit} match your niche. Showing a diverse mix of creators.`

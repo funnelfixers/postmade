@@ -56,6 +56,13 @@ class Outliers(unittest.TestCase):
         inspo.discover(); inspo.discover()
         self.assertEqual([k for k, _ in self.calls].count('posts'), 1)
 
+    def test_searches_by_itself_every_three_days_and_a_day_after_a_failure(self):
+        for hours, status, due in ((71, 'idle', False), (73, 'idle', True), (23, 'error', False), (25, 'error', True)):
+            with self.subTest(hours=hours, status=status), patch.object(inspo, 'discover_bg') as run, patch.object(sounds, 'maybe_trending'), patch.object(inspo, 'retune_bg'):
+                db.put('settings', 'discover_state', {'status': status, 'tried': time.time() - hours * 3600})
+                inspo.maybe_refresh()
+                self.assertEqual(run.called, due)
+
     def test_old_discoveries_are_measured_and_non_outliers_leave(self):
         now = time.time()
         for code, o in (('big5', 'always_big'), ('hit', 'mid_size')):

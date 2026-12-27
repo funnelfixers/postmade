@@ -182,13 +182,14 @@ def off_topic(r, post):
 def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=False, instead=''):
     """Puts caption and hashtags in plan and returns {'core', 'question'} for the item. When the answer cannot be used the draft
     caption stays and None comes back; strict raises instead (he is waiting for exactly this). instead: the caption he wants replaced."""
-    from .planner import brand_text
+    from .planner import shared
     screen = '\n'.join(' '.join(t).replace('*', '') for t in voice.texts_of(kind, plan))
     told = (told or '').strip()[:MAX_TOLD]
     mine = ledger.own(request); fresh = '\n'.join([told, mine]); source = sources(brand, mine, told) + '\n' + note; own = voice.own_words(brand, request + '\n' + told)
-    sysp = '\n\n'.join(x for x in [GUIDE, story.HOUSE, story.skill('storytelling'), voice.voice_text(brand), brand_text(brand, knowledge_query=f'{told} {request} {screen}'),
+    sysp = '\n\n'.join(x for x in [GUIDE, story.HOUSE, story.skill('storytelling'),
         'LANGUAGE: write the caption in the BRAND LANGUAGE, also when his words are Dutch: translate what people said naturally. '
         'Max 3 hashtags, prefer his own. No em dashes, no hype, no guru tone, no lists of three for rhythm.\n' + copycheck.avoid_text()] if x)
+    head = shared(brand); notes = knowledge.text_for_writer(f'{told} {request} {screen}')
     mine_known = bool(told or (brand.get('story') or '').strip())   # he told enough to join a piece of his life to any post
     post = content(kind, plan); heard = str((plan.get('narration') or {}).get('text') or '')[:4000]
     if heard: post.append('SPOKEN in the reel: ' + heard)
@@ -198,6 +199,7 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
              'HOW HE TALKS (his own words about other posts, transcribed, mostly Dutch: learn the voice, use none of the facts):\n' + (spoken(item_id) or '-'),
              ledger.text(item_id) or 'ALREADY TOLD: -',
              'HIS LAST CAPTIONS (do not reuse their opening, details, phrasing or ending):\n' + ('\n---\n'.join(_recent(item_id)) or '-')]
+    if notes: parts.append(notes)
     if note: parts.append('FOR THIS FORMAT: ' + note)
     if instead.strip(): parts.append('HE WANTS ANOTHER CAPTION THAN THIS ONE. Take another part of his story or of the post, and another opening:\n' + instead.strip()[:3000])
     used = ledger.recent_forms(item_id)
@@ -205,14 +207,14 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
     check = lambda r: _check(r, screen + '\n' + heard, source, own) + ledger.repeats(r['caption'], r['evidence'], fresh, item_id) + off_topic(r, post) + ([] if r['evidence'] or not mine_known else [NO_STORY])
     parts.append(ai.CACHE)   # the second look reads all of this again
     try:
-        r = ai.claude_json(sysp, parts + [RETURN], max_tokens=2500, model=config.WRITER_MODEL)
+        r = ai.claude_json(sysp, parts + [RETURN], max_tokens=2500, model=config.WRITER_MODEL, shared=head)
         bad = check(r)
         try:   # always a second look at the finished text: what still sounds written by a machine is easier to hear than to avoid
             r2 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', 'Now be his strictest reader. Put the draft next to what he said himself and read it out loud. '
                 'Where would a friend say "you did not write this"? Could ten other creators have posted it? Could it stand under another post of his? Then find the line only he would write and lead with it. '
                 'Go through the skill below as the final pass (full pass, this is a caption), and look for:\n' + TELLS + '\n\n' + story.skill('anti-ai-writing') + '\n' + ('\nAlso wrong, fix these for sure:\n' + '\n'.join('- ' + b for b in bad) if bad else '')
                 + '\nRewrite those places in the plain words he would use, closer to what he said. Do not replace a slick line with another slick line: usually it can just go. '
-                'Add no facts. Leave what already sounds like him.', RETURN], max_tokens=2500, model=config.WRITER_MODEL)
+                'Add no facts. Leave what already sounds like him.', RETURN], max_tokens=2500, model=config.WRITER_MODEL, shared=head)
             bad2 = check(r2)
             if not _made_up(bad2): r, bad = r2, bad2
         except Exception as e: print('caption: no second look,', str(e)[:200], flush=True)
@@ -221,7 +223,7 @@ def write(brand, kind, plan, request='', told='', item_id=None, note='', strict=
                 r3 = ai.claude_json(sysp, parts + [f'YOUR DRAFT:\n{json.dumps(r, ensure_ascii=False)}', ('This draft claims things he never said. Write a new caption from what he did say. Copy "evidence" letter for letter '
                     'from one place in WHAT HE TOLD, REQUEST, MY STORY, FACTS or MEMORY, 5 to 12 words in a row, untranslated and without "...".' if _made_up(bad) else
                     'This tells a story his followers already read. Write a new caption: keep the point of THE POST, and join it with ANOTHER part of his life, one that is not in ALREADY TOLD.')
-                    + ' Also wrong:\n' + '\n'.join('- ' + b for b in bad) + '\nOnly when no other part honestly fits: step 3.', RETURN], max_tokens=2500, model=config.WRITER_MODEL)
+                    + ' Also wrong:\n' + '\n'.join('- ' + b for b in bad) + '\nOnly when no other part honestly fits: step 3.', RETURN], max_tokens=2500, model=config.WRITER_MODEL, shared=head)
                 bad3 = check(r3)
                 if not _made_up(bad3) and (_made_up(bad) or not _again(bad3)): r, bad = r3, bad3
             except Exception as e: print('caption: third try failed,', str(e)[:200], flush=True)

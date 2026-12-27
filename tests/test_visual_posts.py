@@ -43,6 +43,7 @@ class VisualPosts(unittest.TestCase):
             self.assertEqual(visual_posts.analyze(URL,'TestCarousel',10),result)
             fetch.assert_called_once_with(URL)
 
+    @patch('app.visual_posts.time.sleep', new=lambda _: None)
     def test_missing_and_video_cover_are_not_complete(self):
         p=post(3)
         p['childPosts'][1]['type']='Video'
@@ -61,3 +62,95 @@ class VisualPosts(unittest.TestCase):
         self.assertEqual(total,10)
         self.assertFalse(entries[9]['image'])
         self.assertEqual(entries[9]['index'],10)
+
+
+@patch('app.visual_posts.time.sleep', new=lambda _: None)
+class SlideRecovery(unittest.TestCase):
+    def setUp(self):
+        import io
+        import httpx
+        from app import viral
+        out = io.BytesIO()
+        Image.new('RGB', (350, 350), 'blue').save(out, format='JPEG')
+        self.requests = []
+        self.fail = set()
+        def serve(req):
+            self.requests.append(req.url.path)
+            if req.url.path in self.fail:
+                return httpx.Response(403)
+            return httpx.Response(200, content=out.getvalue())
+        client = self.enterContext(httpx.Client(transport=httpx.MockTransport(serve)))
+        self.enterContext(patch.object(viral.httpx, 'stream', side_effect=client.stream))
+        def analyze(group, total, selected):
+            return {v['index']: {'visual':'slide'} for v in group}
+        self.batch = self.enterContext(patch.object(visual_posts, '_batch', side_effect=analyze))
+        self.addCleanup(db.delete, visual_posts.COLLECTION, 'TestCarousel-0')
+
+    def test_nine_expired_links_new_host_then_only_one_slide_missing(self):
+        import io
+        from contextlib import redirect_stdout
+        from app import posh_reference
+        def links(prefix):
+            p = post(9)
+            for i, child in enumerate(p['childPosts'], 1):
+                child.update(id=str(i), displayUrl=f'https://{prefix}.fbcdn.net/{prefix}{i}?sig=secret')
+            return p
+        a, b, c = map(links, 'abc')
+        c['childPosts'].reverse()
+        self.fail = {f'/a{i}' for i in range(1,10)} | {'/b3'}
+        log = io.StringIO()
+        with patch.object(instagram, 'fetch', side_effect=[a,b,c]) as fetch, redirect_stdout(log):
+            result = posh_reference.analyze(URL)
+        self.assertTrue(result['complete'])
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(self.batch.call_count, 2)
+        self.assertEqual([s['index'] for s in result['slides']], list(range(1,10)))
+        self.assertEqual(len(self.requests), 19)
+        self.assertEqual(self.requests[-1], '/c3')
+        self.assertIn('http=403', log.getvalue())
+        self.assertNotIn('secret', log.getvalue())
+
+    def test_three_retries_exhausted_does_not_blame_privacy(self):
+        from app import posh_reference
+        self.fail = {'/slide1'}
+        with patch.object(instagram,'fetch',return_value=post(1)) as fetch:
+            with self.assertRaises(instagram.PostMediaUnavailable) as err:
+                posh_reference.analyze(URL)
+        self.assertEqual(fetch.call_count, 4)
+        self.assertEqual(len(self.requests), 4)
+        self.batch.assert_not_called()
+        message = posh_reference.failure(err.exception)
+        self.assertIn('gevonden', message)
+        self.assertNotIn('openbaar', message)
+
+    def test_transient_refresh_failure_preserves_work(self):
+        import httpx
+        self.fail = {'/slide2'}
+        with patch.object(instagram,'fetch',side_effect=[post(2), httpx.ReadTimeout('timeout'), post(2), post(2)]):
+            r = visual_posts.analyze(URL, 'TestCarousel')
+        self.assertEqual(self.requests.count('/slide1'), 1)
+        self.assertEqual([s['status'] for s in r['slides']], ['image','unavailable'])
+        self.assertIsNone(db.get(visual_posts.COLLECTION,'TestCarousel-0'))
+
+    def test_stop_on_billing_failure(self):
+        self.fail = {'/slide1'}
+        with patch.object(instagram,'fetch',side_effect=[post(1), instagram.apify_error(402,'')]) as fetch:
+            with self.assertRaises(instagram.ApifyAccessError):
+                visual_posts.analyze(URL,'TestCarousel')
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_video_retries_only_frames_without_redownloading_cover(self):
+        p = post(2)
+        p['childPosts'][1].update(type='Video',videoUrl=CDN+'-video')
+        refreshed = post(2)
+        refreshed['childPosts'][1].update(type='Video',videoUrl=CDN+'-fresh')
+        self.fail = {'/slide-video'}
+        def sheet(src, dst, **kwargs):
+            Image.new('RGB',(90,140),'green').save(dst)
+        with patch.object(instagram,'fetch',side_effect=[p,refreshed]), \
+             patch.object(visual_posts.media,'duration',return_value=3), \
+             patch.object(visual_posts.media,'sheet',side_effect=sheet):
+            r = visual_posts.analyze(URL,'TestCarousel')
+        self.assertCountEqual(self.requests, ['/slide1','/slide2','/slide-video','/slide-fresh'])
+        self.assertEqual([s['status'] for s in r['slides']], ['image','video_frames'])
+        self.assertTrue(r['complete'])

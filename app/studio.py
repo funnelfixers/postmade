@@ -52,10 +52,12 @@ def meter(model, counts):
     """Provider usage only. Optional USD rates per million tokens or per minute."""
     iid = getattr(local, 'item', None)
     if not iid: return
+    hour = (counts.get('cache_creation') or {}).get('ephemeral_1h_input_tokens') or 0   # kept for an hour: a higher price than five minutes
+    if hour: counts = {**counts, 'cache_creation_input_tokens': (counts.get('cache_creation_input_tokens') or 0) - hour, 'cache_creation_1h_input_tokens': hour}
     try:
         usage = db.get('usage', iid) or {}
         row = usage.setdefault('models', {}).setdefault(model, {})
-        for key in ('input_tokens','output_tokens','cache_creation_input_tokens','cache_read_input_tokens','minutes','audio_input_tokens','audio_output_tokens','characters'):
+        for key in ('input_tokens','output_tokens','cache_creation_input_tokens','cache_creation_1h_input_tokens','cache_read_input_tokens','minutes','audio_input_tokens','audio_output_tokens','characters'):
             if counts.get(key): row[key] = row.get(key, 0) + counts[key]
         row['calls'] = row.get('calls', 0) + 1
         db.put('usage', iid, usage)
@@ -66,12 +68,14 @@ def costs(iid):
     models = (db.get('usage', iid) or {}).get('models', {})
     try:
         # Standard public rates checked 2026-12-15. Overrides may include contract rates.
-        rates = {'claude-sonnet-5-5': {'input_tokens':2, 'output_tokens':10, 'cache_creation_input_tokens':2.5, 'cache_read_input_tokens':0.1},
-                 'claude-opus-5-5': {'input_tokens':4, 'output_tokens':20, 'cache_creation_input_tokens':5, 'cache_read_input_tokens':0.2},
-                 'claude-opus-5-5-fast': {'input_tokens':8, 'output_tokens':40, 'cache_creation_input_tokens':10, 'cache_read_input_tokens':0.4},
+        rates = {'claude-sonnet-5-5': {'input_tokens':2, 'output_tokens':10, 'cache_creation_input_tokens':2.5, 'cache_creation_1h_input_tokens':4, 'cache_read_input_tokens':0.1},
+                 'claude-opus-5-5': {'input_tokens':4, 'output_tokens':20, 'cache_creation_input_tokens':5, 'cache_creation_1h_input_tokens':8, 'cache_read_input_tokens':0.2},
+                 'claude-opus-5-5-fast': {'input_tokens':8, 'output_tokens':40, 'cache_creation_input_tokens':10, 'cache_creation_1h_input_tokens':16, 'cache_read_input_tokens':0.4},
                  'whisper-1': {'minutes':0.006},
                  'gpt-realtime-2.1-mini': {'input_tokens':0.60, 'output_tokens':2.40,'audio_input_tokens':10.0,'audio_output_tokens':20.0}}
         rates.update(json.loads(os.getenv('MODEL_USD_RATES','{}')))
+        for r in rates.values():   # an override from before the hour cache has no rate for it: always twice the input price
+            if 'input_tokens' in r: r.setdefault('cache_creation_1h_input_tokens', 2*r['input_tokens'])
         usd = sum(n*rates[m][k]/(1 if k=='minutes' else 1e6)
                   for m,row in models.items() for k,n in row.items() if k != 'calls')
         if not models or any(len(row)==1 for row in models.values()): usd = None

@@ -91,11 +91,11 @@ def polish(brand, kind, plan, request='', hooks=None):
     if not has_voice(brand) and not hooks: return plan
     texts = texts_of(kind, plan)
     if not any(any(l.strip() for l in t) for t in texts) and not plan.get('caption'): return plan
-    from .planner import RULES, brand_text
+    from .planner import RULES, brand_text, shared
     from . import story, told
     sysp = ('You are Raoul\'s ghostwriter. A planner drafted the words for one Instagram post. Your only job: make every word sound like '
             'Raoul wrote it himself on a normal day. Read his real posts first, then read the draft out loud in his voice.\n\n'
-            + voice_text(brand) + '\n\n' + brand_text(brand) + '\n\n' + RULES + '\n\n' + story.SCREEN
+            + RULES + '\n\n' + story.SCREEN
             + ('\n\n' + copycheck.hooks_text() + told.openings() if hooks else ''))
     n = _hook_words(kind, plan)
     ask = HOOKS.format(first='concept' if kind == 'concept' else 'reel', n=n) if hooks else ''
@@ -111,7 +111,7 @@ def polish(brand, kind, plan, request='', hooks=None):
             'Then check every line against his real posts: would he have written it like this? If not, fix it. '
             + ask + 'Return {"texts": [[lines], ...], "caption": "...", "hashtags": ["#.."], ' + ('"hooks": [{"formula": id, "lines": [lines]}], ' if hooks else '')
             + '"why": one short sentence on what you changed}'],
-            max_tokens=3000, model=config.WRITER_MODEL)
+            max_tokens=3000, model=config.WRITER_MODEL, shared=shared(brand))   # the caption, written right after this, starts with it too
     except Exception as e:
         print('voice polish failed:', e); return plan
     new = r.get('texts')
@@ -125,13 +125,13 @@ def polish(brand, kind, plan, request='', hooks=None):
 
 def more_hooks(brand, plan, request=''):
     """Three other opening lines for a finished reel: [{'name', 'lines'}]. The rest of its words stay."""
-    from .planner import RULES, brand_text
+    from .planner import RULES, brand_text, shared
     from . import story, told
     n = _hook_words('reel', plan); texts = texts_of('reel', plan)
-    r = ai.claude_json('You are Raoul\'s ghostwriter. The reel is finished; you only write other opening lines for it.\n\n' + voice_text(brand) + '\n\n' + brand_text(brand)
-                       + '\n\n' + RULES + '\n\n' + story.SCREEN + '\n\n' + copycheck.hooks_text() + told.openings(), [
+    r = ai.claude_json('You are Raoul\'s ghostwriter. The reel is finished; you only write other opening lines for it.\n\n'
+                       + RULES + '\n\n' + story.SCREEN + '\n\n' + copycheck.hooks_text() + told.openings(), [
         f'REQUEST (what this post is about, may be Dutch):\n{request or "-"}', 'ON-SCREEN TEXT NOW (one entry per block, the first is the opening):\n' + json.dumps(texts, ensure_ascii=False),
-        HOOKS.format(first='reel', n=n) + 'None may say the same as the opening it has now. Return {"hooks": [{"formula": id, "lines": [lines]}]}'], max_tokens=1200, model=config.WRITER_MODEL)
+        HOOKS.format(first='reel', n=n) + 'None may say the same as the opening it has now. Return {"hooks": [{"formula": id, "lines": [lines]}]}'], max_tokens=1200, model=config.WRITER_MODEL, shared=shared(brand))
     source = '\n'.join([request or '', brand_text(brand, tests=False)] + [' '.join(t) for t in texts])
     return _hooks(r.get('hooks'), source, own_words(brand, request), n)
 

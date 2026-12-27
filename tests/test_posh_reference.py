@@ -105,8 +105,8 @@ class Chat(unittest.TestCase):
             self.assertEqual(len(final['messages']), 2)
             fetch.assert_called_once_with(REEL)
             model.assert_called_once()
-            self.assertIn('source evidence only', '\n'.join(model.call_args.args[1]))
-            self.assertIn('Design your work', '\n'.join(model.call_args.args[1]))
+            self.assertIn('source evidence only', '\n'.join(map(str, model.call_args.args[1])))
+            self.assertIn('Design your work', '\n'.join(map(str, model.call_args.args[1])))
             self.assertEqual(self.send(cmd, 'rew')['messages'], final['messages'])
             fetch.assert_called_once_with(REEL)
         self.queue.assert_not_called()
@@ -120,7 +120,7 @@ class Chat(unittest.TestCase):
             final = self.wait()
             self.assertEqual(final['messages'][-1]['text'], 'Ik zie nu de visuele opbouw.')
             fetch.assert_called_once_with(REEL)
-            self.assertIn('Herschrijf deze post', '\n'.join(model.call_args.args[1]))
+            self.assertIn('Herschrijf deze post', '\n'.join(map(str, model.call_args.args[1])))
         self.queue.assert_not_called()
 
     def test_real_provider_failure_is_actionable_without_hallucinating(self):
@@ -153,7 +153,7 @@ class Chat(unittest.TestCase):
             r = self.wait()
             self.assertEqual(r['messages'][-1]['cards'][0]['payload']['slide_outline'],outline)
             fetch.assert_called_once_with(reference['url'],'TestCarousel',10)
-            self.assertIn('Test slide 12','\n'.join(model.call_args.args[1]))
+            self.assertIn('Test slide 12','\n'.join(map(str, model.call_args.args[1])))
         card = r['messages'][-1]['cards'][0]
         self.assertEqual(self.c.post(self.path + '/cards/' + card['id'] + '/create',json={}).status_code,200)
         item_id = self.c.get(self.path).json()['messages'][-1]['cards'][0]['item_id']

@@ -42,6 +42,18 @@ DARK_CINEMATIC = """DARK CINEMATIC FOOTAGE (active house look overrides older re
 def cinematic_selection():
     return DARK_CINEMATIC if look.ON and look.style_key() == 'dark' else ''
 
+def shared(b):
+    """Who he is and how he writes, the same for every call until he changes it: pass it as ai.claude_json(shared=...), so calls after each
+    other read it from the cache. Nothing that depends on the request, the time or his last posts may go in here: that goes in task()."""
+    v = voice.voice_text(b)
+    return brand_text(b) + ('\n\n' + v if v else '')
+
+def task(query='', new=False):
+    """What writer() adds to shared(): the rules, and what differs per post. new: see writer()."""
+    return '\n\n'.join(x for x in [RULES, knowledge.text_for_writer(query or ''), told.text() if new else ''] if x)
+
+SHARED_TTL = '1h'   # for the planning model: he comes back to Cue after 1 to 20 minutes, so five minutes is mostly too short
+
 def brand_text(b, knowledge_query=None, tests=True):
     keys = ['concept', 'audience', 'values', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
     out = [f'BRAND LANGUAGE: {b.get("lang") or "English"}']
@@ -314,7 +326,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
            ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + story.SCREEN + '\n' + HOUSE + '\n' + cinematic_selection())
-    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand, request, new=not exact and 'LOCKED ON-SCREEN TEXT' not in (request or ''))
+    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + task(request, new=not exact and 'LOCKED ON-SCREEN TEXT' not in (request or ''))
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})
         dur = a.get('duration')
@@ -365,12 +377,12 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
     elif footage_ids:
         mode += '\nMANUAL FOOTAGE OVERRIDE: the library below is the exact set the user selected. Use EVERY listed video at least once. Never choose an unlisted ID. Manual selection overrides freshness, variety and other preferences. Arrange them meaningfully; use extra shots only if necessary.'
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
-                                 f'LIBRARY (his footage):\n{lib_txt}', ask, strategy.label_instruction(brand)], max_tokens=8000, temperature=0.5)
+                                 f'LIBRARY (his footage):\n{lib_txt}', ask, strategy.label_instruction(brand)], max_tokens=8000, temperature=0.5, shared=shared(brand), ttl=SHARED_TTL)
 
 def revise(brand, item, feedback):
     selected_ids = (item.get('request') or {}).get('footage_ids') if not item.get('edited') else None
     lib_txt = json.dumps([c for c in catalog(selected_ids) if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)   # reels: video only
-    sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + writer(brand, feedback)
+    sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + task(feedback)
     if (item.get('plan') or {}).get('template') == 'btb':   # keep the magazine: layouts, photo counts, cover first and outro last
         sysp += '\n\n' + BTB
     if (item.get('plan') or {}).get('template') == 'textpost':
@@ -380,7 +392,7 @@ def revise(brand, item, feedback):
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
                                  f'FEEDBACK (may be Dutch):\n{feedback}', f'LIBRARY:\n{lib_txt}',
                                  'Return the full updated plan in the same JSON schema, including "caption" and "hashtags". '
-                                 'He placed texts himself: keep "x", "y", "layers" and "texts" (extra texts) as they are unless the feedback asks; to remove all extra texts return "layers": [] and "texts": [].'], max_tokens=8000, temperature=0.4)
+                                 'He placed texts himself: keep "x", "y", "layers" and "texts" (extra texts) as they are unless the feedback asks; to remove all extra texts return "layers": [] and "texts": [].'], max_tokens=8000, temperature=0.4, shared=shared(brand), ttl=SHARED_TTL)
 
 # ---------- template: Behind The Build (weekly magazine carousel) ----------
 BTB = """FORMAT: "BEHIND THE BUILD", Raoul's weekly recap carousel, laid out like a magazine issue (one issue per week).
