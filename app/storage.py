@@ -76,6 +76,58 @@ def original_record(clip):
     return (row or {}).get('original') if (row or {}).get('kind') == 'video' else None
 
 
+MASTERS = os.path.join(tempfile.gettempdir(), 'postmade-masters')   # the container's own disk, not the volume
+MASTERS_MAX = int(os.getenv('MASTER_CACHE_MAX_MB', '2048')) * 1024 * 1024
+_masters_guard = threading.Lock()
+_master_locks, _masters_used = {}, {}
+
+
+def _master_path(rec):
+    return os.path.join(MASTERS, rec['sha256'] + os.path.splitext(rec['key'])[1])
+
+
+def _master_room(need=0):
+    """Drop the originals used longest ago, never one a render is reading. Call with _masters_guard held."""
+    files = []
+    for name in os.listdir(MASTERS):
+        path = os.path.join(MASTERS, name)
+        if _masters_used.get(path) or name.endswith('.part'): continue
+        st = os.stat(path); files.append((st.st_mtime, st.st_size, path))
+    total = need + sum(f[1] for f in files)
+    for _, size, path in sorted(files):
+        if total <= MASTERS_MAX: break
+        os.remove(path); total -= size
+
+
+@contextmanager
+def _bucket_master(rec):
+    """The original from the bucket, kept for the next render: every edit and every repair of a reel downloaded its 4K videos again."""
+    path = _master_path(rec)
+    os.makedirs(MASTERS, exist_ok=True)
+    with _masters_guard:
+        _masters_used[path] = _masters_used.get(path, 0) + 1
+        lock = _master_locks.setdefault(path, threading.Lock())
+    try:
+        with lock:
+            if not os.path.isfile(path) or os.path.getsize(path) != rec['bytes']:
+                with _masters_guard: _master_room(rec['bytes'])
+                part = path + '.part'
+                try:
+                    client().download_file(BUCKET, rec['key'], part)
+                    if os.path.getsize(part) != rec['bytes'] or digest(part) != rec['sha256']:
+                        raise RuntimeError('Downloaded original failed verification')
+                    os.replace(part, path)
+                finally:
+                    if os.path.exists(part): os.remove(part)
+            os.utime(path)
+        yield path
+    finally:
+        with _masters_guard:
+            _masters_used[path] -= 1
+            if not _masters_used[path]: _masters_used.pop(path)
+            _master_room()
+
+
 @contextmanager
 def original(clip):
     rec = original_record(clip)
@@ -90,11 +142,7 @@ def original(clip):
         return
     if not enabled():
         raise RuntimeError('Original video is in the media bucket, but that storage is not configured')
-    with tempfile.TemporaryDirectory(prefix='postmade-master-') as td:
-        path = os.path.join(td, os.path.basename(rec['key']))
-        client().download_file(BUCKET, rec['key'], path)
-        if os.path.getsize(path) != rec['bytes'] or digest(path) != rec['sha256']:
-            raise RuntimeError('Downloaded original failed verification')
+    with _bucket_master(rec) as path:
         yield path, rec['info']
 
 
@@ -103,6 +151,8 @@ def remove_original(rec):
         return
     if rec['backend'] == 'bucket':
         client().delete_object(Bucket=BUCKET, Key=rec['key'])
+        try: os.remove(_master_path(rec))
+        except OSError: pass
     elif os.path.isfile(rec['path']):
         os.remove(rec['path'])
 

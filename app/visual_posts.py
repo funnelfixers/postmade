@@ -7,13 +7,18 @@ Never present an inaccessible slide as analyzed.
 import os
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
+
+import httpx
 from . import ai, config, db, instagram, media, refs, viral
 
 COLLECTION = 'cue_visual_posts'
 TEXT_SCHEMA = 2
 MAX_SLIDES = 50
 BATCH = 8
+RETRY_DELAYS = (1, 2, 4)
 _slots = threading.Semaphore(2)
 _locks = {}
 _locks_guard = threading.Lock()
@@ -37,15 +42,26 @@ def _entries(post, selected):
         image = images[i] if i < len(images) else None
         if isinstance(image, dict): image = image.get('displayUrl') or image.get('url')
         entries.append({'index': i + 1, 'video': viral._cdn_url(child.get('videoUrl')),
-                        'image': viral._cdn_url(child.get('displayUrl') or image or (post.get('displayUrl') if i == 0 else None)),
+                        'image': viral._cdn_url(child.get('displayUrl')) or viral._cdn_url(image) or (viral._cdn_url(post.get('displayUrl')) if i == 0 else ''),
+                        'media_id': str(child.get('id') or child.get('shortCode') or ''),
                         'is_video': bool(child.get('videoUrl') or child.get('type') == 'Video')})
     return entries, total
 
 
+def _log_failure(entry, kind, exc):
+    # Never log signed URLs, request headers, or third-party exception strings.
+    host = urlsplit(entry[kind]).hostname
+    cause = exc.__cause__ or exc
+    status = getattr(exc, 'status_code', None)
+    print(f'Cue slide {entry["index"]} {kind} failed host={host} '
+          f'error={type(cause).__name__} http={status} errno={getattr(cause, "errno", None)}', flush=True)
+
+
 def _visual(entry, folder):
     """Return one independently inspectable visual for every accessible slide."""
-    i = entry['index']; dst = os.path.join(folder, f'{i:02d}.jpg')
+    i = entry['index']
     if entry['video']:
+        dst = os.path.join(folder, f'{i:02d}-frames.jpg')
         try:
             video = viral._download(entry['video'], os.path.join(folder, f'{i:02d}.mp4'), viral.MAX_VIDEO)
             d = media.duration(video)
@@ -53,9 +69,10 @@ def _visual(entry, folder):
             media.sheet(video, dst, times=[d*(j+.5)/8 for j in range(8)], cols=4, w=220, h=390)
             if not os.path.isfile(dst): raise ValueError('No video frames')
             return {'index': i, 'status': 'video_frames', 'duration': round(d, 2), 'path': dst}
-        except Exception:
-            pass  # Only the cover may be available; the result will say so.
+        except Exception as exc:
+            _log_failure(entry, 'video', exc)
     if entry['image']:
+        dst = os.path.join(folder, f'{i:02d}.jpg')
         try:
             from PIL import Image, ImageOps
             src = viral._download(entry['image'], os.path.join(folder, f'{i:02d}.img'), 16*1024*1024)
@@ -64,9 +81,69 @@ def _visual(entry, folder):
                 img.thumbnail((1150,1150))
                 img.save(dst,'JPEG',quality=90)
             return {'index': i, 'status': 'cover_only' if entry['is_video'] else 'image', 'path': dst}
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_failure(entry, 'image', exc)
+    if not entry['video'] and not entry['image']:
+        print(f'Cue slide {i}: no supported media URL', flush=True)
     return {'index': i, 'status': 'unavailable'}
+
+
+def _missing_rows(entries, visuals, rows):
+    """Match refreshed links by stable ID where possible, retaining original order."""
+    pending = []
+    by_id = {r['media_id']: r for r in rows if r['media_id']}
+    for original in entries:
+        i = original['index']
+        status = visuals[i]['status']
+        if status not in ('unavailable', 'cover_only'):
+            continue
+        row = by_id.get(original['media_id'])
+        if not row and i <= len(rows):
+            row = rows[i-1]
+            if original['media_id'] and row['media_id'] and original['media_id'] != row['media_id']:
+                continue
+        if not row:
+            continue
+        row = dict(row, index=i, is_video=original['is_video'] or row['is_video'])
+        if status == 'cover_only':
+            if not row['video']:
+                continue
+            row['image'] = ''  # Never redownload an existing cover.
+        pending.append(row)
+    return pending
+
+
+def _load_slides(url, code, entries, folder):
+    """Keep good files by slide number. Refresh the post once per retry, not per slide."""
+    visuals = {e['index']: {'index': e['index'], 'status': 'unavailable'} for e in entries}
+    pending = entries
+    with ThreadPoolExecutor(4) as pool:
+        for attempt, delay in enumerate((0, *RETRY_DELAYS)):
+            if attempt:
+                time.sleep(delay)
+                try:
+                    fresh = instagram.fetch(url, timeout=30)
+                except instagram.ApifyAccessError:
+                    if not any(v.get('path') for v in visuals.values()):
+                        raise
+                    print(f'Cue {code} stopped refreshing slides: Apify access unavailable', flush=True)
+                    break
+                except (instagram.IGError, httpx.HTTPError, ValueError) as exc:
+                    print(f'Cue {code} refresh {attempt} failed: {type(exc).__name__}', flush=True)
+                    continue
+                rows, _ = _entries(fresh, None)
+                if fresh.get('shortCode') and fresh['shortCode'] != code:
+                    print(f'Cue {code} refresh {attempt}: unexpected post', flush=True)
+                    continue
+                pending = _missing_rows(entries, visuals, rows)
+            for v in pool.map(lambda row: _visual(row, folder), pending):
+                if v.get('path'):
+                    visuals[v['index']] = v
+            missing = [i for i, v in visuals.items() if v['status'] in ('unavailable', 'cover_only')]
+            if not missing:
+                break
+            print(f'Cue {code} media attempt {attempt+1}: incomplete slides={missing}', flush=True)
+    return list(visuals.values())
 
 
 def _batch(visuals, total, selected):
@@ -102,13 +179,11 @@ def _analyze(url, code, selected, dbkey):
         return refs.visual_reel(url, post=post)
     entries,total = _entries(post, selected)
     kind = 'carousel' if total > 1 or post.get('type') == 'Sidecar' else 'photo'
-    if not entries: raise instagram.IGError('No public post media found.')
     with tempfile.TemporaryDirectory(prefix='cue-slides-', dir=config.UP) as folder:
-        with ThreadPoolExecutor(4) as pool:
-            visuals = list(pool.map(lambda row: _visual(row,folder),entries))
+        visuals = _load_slides(url, code, entries, folder)
         ready = [v for v in visuals if v.get('path')]
         if not ready:
-            raise instagram.IGError('No public post media found.')
+            raise instagram.PostMediaUnavailable('Post found but visual media could not be loaded.')
         analyses={}
         for i in range(0,len(ready),BATCH):
             group=ready[i:i+BATCH]

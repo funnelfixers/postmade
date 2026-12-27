@@ -15,7 +15,7 @@ from datetime import datetime
 from urllib.parse import urlparse, urljoin
 
 import httpx
-from . import ai, config, db, instagram, media, planner, story, strategy
+from . import ai, config, db, inspo, instagram, media, planner, story, strategy
 
 ACTOR = 'https://api.apify.com/v2/acts/deepmine~instagram-reels-search/runs'
 SEARCH_COLL = 'viral_searches'
@@ -291,6 +291,8 @@ def _regional_results(rows):
 
 def _baseline(owner,code,now):
     """Only an already observed creator baseline. A follower ratio is not a median outlier."""
+    med,count = inspo.baseline(owner,code)   # measured by Discover from the maker's own profile
+    if med: return med,count
     recent = [p for p in db.all('inspo') if (p.get('owner') or '').lower()==owner.lower()
               and p.get('kind')=='reel' and p.get('code')!=code and not p.get('pinned')
               and isinstance(p.get('ts'),(int,float)) and now-DAY*90<=p['ts']<=now]
@@ -402,7 +404,10 @@ def _download(url,path,limit):
     if not _cdn_url(url): raise ViralError('Media file unavailable.')
     try:
         with httpx.stream('GET',url,timeout=45,follow_redirects=False) as r:
-            if r.status_code!=200: raise ViralError('Reel media unavailable.')
+            if r.status_code!=200:
+                error = ViralError('Reel media unavailable.')
+                error.status_code = r.status_code
+                raise error
             size=0
             with open(path,'wb') as f:
                 for chunk in r.iter_bytes(chunk_size=65536):
@@ -531,7 +536,7 @@ def _analysis_worker(code,p):
 
 
 def generate_script(brand,analysis,angle):
-    prompt=planner.writer(brand,angle)
+    prompt=planner.writer(brand,angle,new=True)
     # Only the analysis blueprint, not the original creator's transcript, reaches the script model.
     data={k:analysis.get(k,'') for k in ('hook','storytelling','editing','sound','format')}
     r=ai.claude_json('You craft ORIGINAL scripts for Raoul. Use the abstract storytelling mechanism only; never reproduce another creator’s '

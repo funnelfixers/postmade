@@ -183,7 +183,7 @@ textarea.auto{resize:none;overflow:hidden;min-height:0}
 .mic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .mic.on{background:var(--live);color:#fff;animation:pulse 1.4s infinite}
 .mic.busy{opacity:.5}
-.mic.sm{width:40px;height:40px}.mic.sm svg{width:19px;height:19px}
+.mic.sm{width:40px;height:40px;display:grid}.mic.sm svg{width:19px;height:19px}
 .addlink{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:15px;font-weight:500;padding:14px 2px}
 .addlink span{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);color:var(--acc);font-weight:700;display:grid;place-items:center;font-size:16px;line-height:1}
 #urlWrap,#mkIgW{margin-top:14px}
@@ -339,6 +339,11 @@ details.more>.hint:first-of-type{margin-top:0}
 .pgrid i.ck{right:6px;top:6px;width:20px;height:20px;border-radius:50%;background:var(--text);box-shadow:0 0 0 1.5px #fff}
 .pgrid i.ck::after{content:'';position:absolute;left:7px;top:3.5px;width:4px;height:9px;border:solid var(--on);border-width:0 2px 2px 0;transform:rotate(45deg)}
 #edPick .sheet-top .addbtn{flex:none}
+#edPick .sheet-top{flex-wrap:wrap}
+#pkQ{flex:1 0 100%;width:100%;min-height:42px;padding:9px 14px;font-size:16px;border-radius:999px}
+.pkhead{grid-column:1/-1;margin:14px 10px 6px;font-size:13px;font-weight:600;color:var(--mute)}
+.pkhead:first-child{margin-top:0}
+.pgrid i.use{left:5px;top:5px;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;color:#fff;background:rgba(0,0,0,.55)}
 #edPick .pcount{margin-bottom:90px}
 .srcrow{display:flex;align-items:center;gap:12px}
 .srcrow a{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft,#C9C0B4)}
@@ -559,7 +564,7 @@ a.scell.mem{text-decoration:none}
 @keyframes frameSignal{from{opacity:.55}to{opacity:1}}
 @media(min-width:900px){#app>.brand #pimTop{left:18px;top:24px}#app>.brand>b{left:60px;top:31px}}
 
-/* Cue — a fluid, brand-coloured voice orb. The recorder supplies --lvl, .on and .busy. */
+/* Pim — a fluid, brand-coloured voice orb. The recorder supplies --lvl, .on and .busy. */
 #recBtn.hero.voice-orb{
   --lvl:0;--orb-speed:14s;--orb-inner-speed:11s;
   position:relative;isolation:isolate;width:148px;height:136px;flex:none;
@@ -783,6 +788,13 @@ h4,h5,h6,.ed-heading b{font-family:var(--hf)}
 .fprow{flex:1;min-width:0;min-height:44px;display:flex;flex-direction:column;justify-content:center;gap:2px;text-align:left}
 .fprow small{font-size:13px;color:var(--mute)}
 .fprow b{font-weight:400;font-size:21px;line-height:1.25;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tyglow{cursor:pointer;font-size:15px}
+.sgroup .tyglow input{appearance:none;-webkit-appearance:none;flex:none;width:50px;height:30px;padding:0;margin:0;border-radius:999px;background:var(--line);position:relative;cursor:pointer;transition:background .18s}
+.tyglow input::before{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .18s}
+.sgroup .tyglow input:checked{background:var(--text)}
+.tyglow input:checked::before{transform:translateX(20px)}
+.sgroup .tyglow input:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.tyglow input,.tyglow input::before{transition:none}}
 .fprow[aria-expanded=true] small::after{content:" · tap to close"}
 .fontpick{padding:4px 14px 14px;background:var(--card2)}
 .fontpick h4{margin:14px 0 8px;font-size:13px;font-weight:500;color:var(--mute)}
@@ -796,12 +808,14 @@ h4,h5,h6,.ed-heading b{font-family:var(--hf)}
 .typrev img{aspect-ratio:2.9;object-fit:cover}
 
 /* ready screen: the music with one swap button, and everything extra behind More */
-.sndrow{display:flex;align-items:center;gap:12px;margin:12px 0 0;padding:10px 10px 10px 14px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+.sndrow{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:12px 0 0;padding:10px 10px 10px 14px;background:var(--card);border:1px solid var(--line);border-radius:16px}
 .sndrow>svg{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--mute)}
 .sndrow span{flex:1;min-width:0;display:flex;flex-direction:column}
-.sndrow b,.sndrow small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sndrow small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sndrow b{overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
 .sndrow b{font-size:15px;font-weight:600}.sndrow small{font-size:13px;color:var(--mute)}
 .sndrow .btn{flex:none}
+.sndrow .sndat{flex:0 0 100%;margin:0;padding-left:32px;font-size:14px}
+.sndrow .sndacts{flex:0 0 100%;display:flex;gap:8px}.sndrow .sndacts .btn{flex:1;min-width:0;min-height:44px;padding:8px 6px;display:flex;align-items:center;justify-content:center;white-space:nowrap;background:var(--card2);box-shadow:none}
 details.more.all{margin-top:18px}
 details.more.all>summary{font-size:16px;font-weight:600;color:var(--text);min-height:56px;gap:10px}
 details.more.all>summary small{flex:1;font-weight:400;font-size:13px;color:var(--mute);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

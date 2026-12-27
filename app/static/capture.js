@@ -125,5 +125,5 @@ const capture = (() => {
       return true;
     }};
   }
-  return {bind};
+  return {bind, store: audio};   // store: the same place on this device, for a teleprompter take (prompter.js)
 })();

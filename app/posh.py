@@ -1,4 +1,4 @@
-"""Small, additive conversation foundation for Ask Cue (no routes or AI calls yet).
+"""Small, additive conversation foundation for Ask Posh (no routes or AI calls yet).
 
 Postmade is currently a single-user workspace. Every future route must use the
 existing API authentication guard. A thread is not a long-term memory or a
@@ -79,7 +79,7 @@ def _selection(selection):
     return out
 
 
-def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False, *, new_items=None):
+def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False, *, new_items=None, footage_ids=None):
     """Serialize writes in the current single-process server.
 
     Each turn has one user message and at most one assistant message.
@@ -121,6 +121,7 @@ def append_message(thread_id, turn_id, role, text, selection=None, cards=None, c
             raise ValueError('Conversation is full. Start a new conversation.')
         message = {'id': db.new_id(), 'turn_id': turn_id, 'role': role, 'text': text,
                    'selection': _selection(selection) if role == 'user' else None}
+        if role == 'user' and footage_ids: message['footage_ids'] = list(footage_ids)
         if role == 'assistant':
             message['cards'] = list(cards or [])
             if cancelled: message['cancelled'] = True
@@ -167,6 +168,12 @@ def delete_thread(thread_id):
     db.delete(COLLECTION, thread_id)
 
 
+def _wishes(p):
+    """What he asked for on this proposal, so a changed proposal keeps it."""
+    up, snd = p.get('uploads'), (p.get('sound') or {}).get('song') or p.get('sound_pool')
+    return (f" | uploads: {up['label']}" if up else '') + (' | chronological: true' if p.get('chrono') else '') + (f" | style: {p['style']}" if p.get('style') else '') + (f' | sound: {snd}' if snd else '')
+
+
 def _with_cards(m):
     """History text for the model: an assistant turn includes the proposals it made, so 'use other clips' refers to them."""
     text = m['text']
@@ -184,11 +191,20 @@ def _with_cards(m):
             audio = posh_remake.audio_state(it) or {}
             text += (f"\n[Live remake: {it.get('title', p.get('title'))} | status: {it.get('status', 'deleted')}"
                      f" | reference analyzed: {bool((it.get('ref') or {}).get('analysis'))}"
-                     f" | original audio preview: {audio.get('state', 'unknown')}]")
+                     f" | {'chosen sound' if (it.get('request') or {}).get('sound') else 'original audio'} preview: {audio.get('state', 'unknown')}"
+                     f" | his wishes: {(it.get('request') or {}).get('text') or 'none, exactly like the example'}]")
             continue
         text += (f"\n[Proposed {p.get('format', 'post')} card {c['id']}: {p.get('title', '')} | hook: {p.get('hook', '')}"
-                 f" | clips: {', '.join(p.get('footage_ids') or []) or 'automatic'} | status: {c.get('status')}]")
+                 f" | clips: {', '.join(p.get('footage_ids') or []) or 'automatic'}{_wishes(p)} | status: {c.get('status')}]")
     return text
+
+
+def chosen_footage(thread_id):
+    """The clips he picked himself before Create. They hold, also after a question from Cue, until a post is made from them."""
+    for m in reversed(_thread(thread_id)['messages']):
+        if m.get('footage_ids'): return list(m['footage_ids'])
+        if any(c.get('item_id') for c in m.get('cards') or []): break
+    return []
 
 
 def content_messages(thread_id):
@@ -227,10 +243,12 @@ def prompt_context(thread_id, brand):
     The caller must pass the server-loaded brand, not a client-supplied brand.
     Conversation turns are data, not saved memories or system instructions.
     No media bytes, credentials, private notes or unapproved memories are added.
-    The writer includes the existing privacy exclusions as guardrails.
+    The brand context includes the existing privacy exclusions as guardrails.
     """
-    from . import planner
+    from . import knowledge, planner, told
     history = recent_messages(thread_id)
     query = next((m['text'] for m in reversed(history) if m['role'] == 'user'), '')
-    return {'brand_context': planner.writer(brand, query=query),
+    # apart: what stays the same all conversation long (read from the cache) and what depends on this message or his last posts
+    return {'brand_context': planner.shared(brand),
+            'message_context': '\n\n'.join(x for x in (knowledge.text_for_writer(query), told.text()) if x),
             'messages': history, 'selection': selected_context(thread_id)}

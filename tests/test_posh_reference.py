@@ -105,8 +105,8 @@ class Chat(unittest.TestCase):
             self.assertEqual(len(final['messages']), 2)
             fetch.assert_called_once_with(REEL)
             model.assert_called_once()
-            self.assertIn('source evidence only', '\n'.join(model.call_args.args[1]))
-            self.assertIn('Design your work', '\n'.join(model.call_args.args[1]))
+            self.assertIn('source evidence only', '\n'.join(map(str, model.call_args.args[1])))
+            self.assertIn('Design your work', '\n'.join(map(str, model.call_args.args[1])))
             self.assertEqual(self.send(cmd, 'rew')['messages'], final['messages'])
             fetch.assert_called_once_with(REEL)
         self.queue.assert_not_called()
@@ -120,7 +120,7 @@ class Chat(unittest.TestCase):
             final = self.wait()
             self.assertEqual(final['messages'][-1]['text'], 'Ik zie nu de visuele opbouw.')
             fetch.assert_called_once_with(REEL)
-            self.assertIn('Herschrijf deze post', '\n'.join(model.call_args.args[1]))
+            self.assertIn('Herschrijf deze post', '\n'.join(map(str, model.call_args.args[1])))
         self.queue.assert_not_called()
 
     def test_real_provider_failure_is_actionable_without_hallucinating(self):
@@ -153,7 +153,7 @@ class Chat(unittest.TestCase):
             r = self.wait()
             self.assertEqual(r['messages'][-1]['cards'][0]['payload']['slide_outline'],outline)
             fetch.assert_called_once_with(reference['url'],'TestCarousel',10)
-            self.assertIn('Test slide 12','\n'.join(model.call_args.args[1]))
+            self.assertIn('Test slide 12','\n'.join(map(str, model.call_args.args[1])))
         card = r['messages'][-1]['cards'][0]
         self.assertEqual(self.c.post(self.path + '/cards/' + card['id'] + '/create',json={}).status_code,200)
         item_id = self.c.get(self.path).json()['messages'][-1]['cards'][0]['item_id']
@@ -190,9 +190,9 @@ class Chat(unittest.TestCase):
         self.assertEqual(item['request']['carousel_slide_count'],2)
         self.queue.assert_called_once_with('create',iid)
 
-    def test_copy_request_does_not_silently_create_rewrite(self):
-        with patch.object(refs,'visual_reel',return_value=REF), patch.object(ai,'claude_json',return_value={'reply':'Niet beschikbaar.','cards':[{'type':'post','title':'Rewrite','brief':'Different'}]}):
-            self.send(REEL+' Neem de tekst letterlijk over','copy')
-            final=self.wait()
-        self.assertFalse(final['messages'][-1]['cards'])
-        self.queue.assert_not_called()
+    def test_copy_request_for_a_reel_is_a_remake_and_never_a_rewrite(self):
+        with patch.object(ai,'claude_json') as model:
+            card = self.send(REEL+' Neem de tekst letterlijk over','copy')['messages'][-1]['cards'][0]
+        self.addCleanup(db.delete,'items',card['item_id'])
+        self.assertEqual(card['payload']['mode'],'remake')
+        model.assert_not_called()

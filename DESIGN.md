@@ -62,15 +62,18 @@ One family, Inter Tight. Hierarchy comes from size and from ink against muted in
 
 ## Layout
 - Home is Cue's chat, still empty: a greeting, the composer at the bottom and one quiet "No idea yet?". No blocks with ideas, trends, numbers or steps: Cue brings those up in the conversation. Daily Reel lives in Planning.
-- Phone: no tab bar. Media and Planning stay one tap away top right. The menu button top left opens a panel with New chat, the screens, recent chats and Brand & settings at the bottom; a dot on the button means something is being made. From 900 px the same panel is a fixed sidebar.
+- Phone: no tab bar. Media and Planning stay one tap away top right. The menu button top left opens a panel with New chat, the screens, the chats and Brand & settings at the bottom. A chat has the name and picture of its post, sorted under Pinned, Today, This week and Earlier; holding it gives Pin, Rename and Delete. No folders; a dot on the button means something is being made. From 900 px the same panel is a fixed sidebar.
 - 18 px side margins on the phone. Rows that scroll sideways run to the screen edge.
 
 ## Elevation
 No outlines. `lift` for cards and chips, `float` for the composer and the navigation. Dark mode swaps shadows for a 1 px ring.
 
 ## Components
-- **Composer**: on Home text on top, then the choices (Format, Style, Sound, More), then microphone and a black Create. A choice shows its value on the chip; nothing chosen means Cue decides. In a conversation only text and microphone or send.
-- **Ready screen**: the result, Share (the one black button) and Edit, the sound Cue picked with Change, the caption, one line to ask Cue for a change. Everything else goes under More, which starts closed.
+- **Composer**: on Home text on top, then the choices (Format, Style, Footage, Sound, number of posts), then microphone and a black Create. A choice shows its value on the chip; nothing chosen means Cue decides. A style that needs something from him (his video, his voice, a photo) asks for it right there, above the choices; there is no separate options screen. In a conversation only text and microphone or send.
+- **Day in my life** (Style): no card in between. Create takes the videos uploaded today (or the last batch), unless he picked clips under Footage. Its on-screen type is fixed: serif headings in the brand accent, bold sans rows in white.
+- **Teleprompter** (Style > Talking head): full screen and dark like the editors. The script step has one quiet row for a reel to follow, a microphone, and after writing three first sentences to pick from. The words sit at the top, right under the camera, white on a dark fade; the line to read is the second one. While recording only the pace, the text size and stop are on screen.
+- **Ready screen**: the result, Share (the one black button) and Edit, the sound Cue picked with Change, the caption with three buttons (Copy, Rewrite, Speak) and nothing under it unless something is wrong, one line to ask Cue for a change. Everything else goes under More, which starts closed.
+- **Clip picker**: search on top (what the clips show, Dutch or English). When replacing a clip, Best matches come first, then everything, newest first; clips already in the post say In use. Everywhere else the order is that of Photos: newest at the bottom.
 - **Selected chip**: black fill. **Segmented control**: grey track, white thumb.
 - **Settings**: short grouped rows that open their own screen.
 

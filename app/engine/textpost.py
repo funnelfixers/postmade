@@ -8,7 +8,8 @@ the words. Measured on the example: card 71% of the width, radius ~3%, avatar 7%
 
 Plan (template 'textpost'):
   {"template": "textpost", "name": "Raoul", "handle": "@raoul", "avatar": "/data/brand/avatar.jpg"?,
-   "slides": [{"clip": "/data/library/x.jpg", "t": 0, "lines": ["First paragraph.", "Second *paragraph*."], "sc"?, "px"?, "py"?}]}
+   "slides": [{"clip": "/data/library/x.jpg", "t": 0, "lines": ["First paragraph.", "Second *paragraph*."], "sc"?, "px"?, "py"?,
+               "x"?, "y"?: centre of the card (0..1), "cs"?: its size}]}
 """
 import os
 import numpy as np
@@ -110,8 +111,13 @@ def _insights(d, x1, y, u):
     for i, hgt in enumerate((0.35, 0.6, 0.45)):
         bx = x1 - u + u * (0.3 + 0.2 * i); d.line([(bx, y + r * 0.45), (bx, y + r * 0.45 - u * hgt)], fill=ICON, width=w)
 
-def card(plan, lines, W):
-    """The Threads card as RGBA at 1x, width 71% of W; the height follows the text."""
+def card_scale(v):
+    """Size of the card as set in the editor: 1 = 71% of the width, from 0.45 (small) to 1.3 (nearly the full width)."""
+    v = float(v) if v is not None else 1.0
+    return max(0.45, min(1.3, v)) if v == v else 1.0
+
+def card(plan, lines, W, scale=1.0, maxh=None):
+    """The Threads card as RGBA, width 71% of W times scale; the height follows the text (at most maxh: then the whole card shrinks)."""
     cw = round(W * 0.712); pad = W * 0.018 * S; av = round(W * 0.069 * S)
     fs = W * 0.0265 * S; hs = W * 0.0275 * S; maxw = cw * S - 2 * pad - W * 0.01 * S
     paras = [p.strip() for p in lines if p and p.strip()]
@@ -136,7 +142,8 @@ def card(plan, lines, W):
     u = W * 0.032 * S
     _icons(d, pad + W * 0.002 * S, row_y, u, u * 1.25, plan.get('likes', 1))
     _insights(d, cw * S - pad - W * 0.004 * S, row_y, u)
-    return im.resize((cw, round(ch / S)), Image.LANCZOS)
+    if maxh and ch / S * scale > maxh: scale = maxh * S / ch
+    return im.resize((round(cw * scale), round(ch / S * scale)), Image.LANCZOS)   # scaled from the 3x drawing: same line breaks, always sharp
 
 def render_textpost(plan, out_dir, W=1080, H=1440, log=print, clean=None):
     """slide-01.jpg: the photo with the Threads card in the middle; clean/slide-01.jpg: the photo alone."""
@@ -147,9 +154,7 @@ def render_textpost(plan, out_dir, W=1080, H=1440, log=print, clean=None):
     bg = Image.fromarray(np.clip(render.retro_np(a * 255), 0, 255).astype(np.uint8))
     if clean:
         os.makedirs(clean, exist_ok=True); bg.save(os.path.join(clean, 'slide-01.jpg'), quality=93)
-    c = card(plan, s.get('lines') or [], W)
-    if c.height > H * 0.9:   # very long text: smaller card text would be unreadable, so the card is scaled to fit
-        k = H * 0.9 / c.height; c = c.resize((round(c.width * k), round(c.height * k)), Image.LANCZOS)
+    c = card(plan, s.get('lines') or [], W, card_scale(s.get('cs')), H * 0.9)
     # where he dragged it in the editor (centre, 0..1), kept inside the frame; default dead centre
     cx = float(s['x']) if s.get('x') is not None else 0.5; cy = float(s['y']) if s.get('y') is not None else 0.5
     m = round(W * 0.03)

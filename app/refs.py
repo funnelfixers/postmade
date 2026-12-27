@@ -1,7 +1,7 @@
 """Example posts: fetched and analysed once per post, and already while Raoul is still talking.
 The analysis only depends on the post itself, so it is kept per shortcode and reused by every item that uses that link."""
 import os, subprocess, tempfile, threading, traceback
-from . import config, db, instagram, media, planner
+from . import config, db, example, instagram, media, planner
 
 _lock = threading.Lock()
 _running = {}                      # shortcode -> Event, set when that fetch is done (ok or not)
@@ -36,7 +36,7 @@ def _build(url, code):
         return ref
 
 def visual_reel(url, post=None):
-    """Worker-only: resolve the share link and analyse video, without fetching a soundtrack."""
+    """Worker-only: resolve the share link and analyse video, without keeping a soundtrack."""
     url, code = instagram.clean_url(url)
     saved = db.get('visual_refs', code)
     if _complete(saved):
@@ -60,6 +60,8 @@ def visual_reel(url, post=None):
         with tempfile.TemporaryDirectory() as tmp:
             if not src:
                 src = instagram.download(post['videoUrl'], os.path.join(tmp, 'video.mp4'))
+                try: example.hear(url, post, src)   # what is said in it, while the links of this fetch still work
+                except Exception as e: print(f'example speech not read: {type(e).__name__}: {str(e)[:200]}', flush=True)
             subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-c:v', 'copy',
                             '-an', ref['video']], check=True, timeout=120, capture_output=True)
         if (ref.get('analysis') or {}).get('v', 1) < 3:

@@ -1,9 +1,9 @@
 """Postmade Studio: Raoul's content app. FastAPI + one background worker."""
-import asyncio, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
+import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends
+from . import clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, prompter, example, daylife
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -403,11 +403,12 @@ async def textfx(t: str):
         fx = o.get('fx') if o.get('fx') in render.FX else None
         ls = o.get('ls') if isinstance(o.get('ls'), list) and len(o['ls']) == len(lines) else None
         head = o.get('head') if isinstance(o.get('head'), list) else None
+        words = int(o['words']) if o.get('words') is not None else None
     except (ValueError, TypeError, AttributeError): raise HTTPException(400)
     if not lines: raise HTTPException(400)
     import io
     def make():
-        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style'), reel_font=o.get('reel_font'), typography=o.get('typography'), head=head).save(b, 'PNG', compress_level=1); return b.getvalue()
+        b = io.BytesIO(); render.text_png(lines, size, w, fx, ls, caption_style=o.get('caption_style'), reel_font=o.get('reel_font'), typography=o.get('typography'), head=head, style=o, words=words).save(b, 'PNG', compress_level=1); return b.getvalue()
     return Response(await asyncio.to_thread(make), media_type='image/png', headers={'Cache-Control': 'private, max-age=600'})
 
 @app.get('/api/library/{lid}/look.jpg')
@@ -451,6 +452,12 @@ def lib_light(lid: str, t: float = 1, w: int = 540):
 @app.get('/api/library')
 def library():
     return [_lib_view(c) for c in db.all('library')]
+
+@app.post('/api/library/search')
+async def library_search(req: Request):
+    q = (await req.json()).get('q')
+    try: return {'things': await asyncio.to_thread(clipsearch.meaning, q)}
+    except ai.AIError as e: raise HTTPException(502, str(e))
 
 @app.post('/api/library')
 async def upload(files: list[UploadFile] = File(...), note: str = Form('')):
@@ -586,6 +593,25 @@ def item_thumb(iid: str):
         return storage.pinned_file(out, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=31536000, immutable'})
 
 
+@app.get('/api/items/{iid}/voice.m4a')
+def voice_export(iid: str, version: int):
+    """Only the voice of a talking head or voice-over reel. The base video never holds the music, so its sound is the voice."""
+    import tempfile
+    with storage.item_lock(iid):
+        it = db.get('items', iid) or {}
+        o = it.get('outputs') or {}
+        if it.get('kind') != 'reel' or it.get('version') != version or not o.get('voice') or not o.get('video'):
+            raise HTTPException(404, 'Voice export unavailable')
+        try:
+            with storage.output_local(o['video']) as source, tempfile.TemporaryDirectory(prefix='postmade-voice-') as td:
+                dst = os.path.join(td, 'voice.m4a')
+                if not reel_exports.extract_rendered_audio(source, dst):
+                    raise HTTPException(503, 'Voice export unavailable')
+                return storage.pinned_file(dst, media_type='audio/mp4', filename='voice.m4a', headers={'Cache-Control': 'private, no-store'})
+        except FileNotFoundError:
+            raise HTTPException(404, 'Voice export unavailable')
+
+
 def _clean_slides(o):
     """the carousel slides without text, as single images (the zip sits next to their folder)"""
     d = os.path.join(os.path.dirname(o['clean']), 'zonder-tekst') if o.get('clean') else None
@@ -615,13 +641,14 @@ def legacy_music_export(iid: str, version: int):
 
 def _item_view(it):
     it = dict(it); it.pop('pending', None); it.pop('picked', None); o = it.get('outputs') or {}
-    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'ai_voice': bool(o.get('ai_voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')),
+    it['media'] = {'video': media_url(o.get('video')), 'thumb': f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else None, 'preview': media_url(o.get('preview')), 'voice': bool(o.get('voice')), 'ai_voice': bool(o.get('ai_voice')), 'zip': media_url(o.get('zip')), 'clean': media_url(o.get('clean')), 'clean_soon': bool(o.get('clean_todo')),
                    'slides': [media_url(s) for s in o.get('slides', [])], 'clean_slides': _clean_slides(o)}
     if it.get('kind') == 'reel' and o.get('video'):
         full = o.get('preview') or o['video']
         has_music = full != o['video']
         it['media'].update(full=media_url(full), music_free=media_url(o['video']), has_music=has_music,
-                           music_file=media_url(o.get('music_file')) or (f"/api/items/{it['id']}/music.m4a?version={it.get('version', 0)}" if has_music and not o.get('voice') else None))
+                           music_file=media_url(o.get('music_file')) or (f"/api/items/{it['id']}/music.m4a?version={it.get('version', 0)}" if has_music and not o.get('voice') else None),
+                           voice_file=f"/api/items/{it['id']}/voice.m4a?version={it.get('version', 0)}" if o.get('voice') else None)
         if has_music or it.get('sound') or (it.get('ref') or {}).get('music'):
             r = it.get('ref') or {}
             selected = it.get('sound')
@@ -661,7 +688,7 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
-    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'ownvoice', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
+    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'ownvoice', 'daylife', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
     talk = None
     if fx == 'talkinghead':   # a link is the example of the editing style, never of the content
         try: talk = talkstyle.options(b.get('talk'))
@@ -671,6 +698,13 @@ async def new_items(req: Request):
     if fx in ('textpost','btb','cinematic-bold','cinematic-film') and urls:
         raise HTTPException(400, 'This template does not support reference links.')
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
+    day = None
+    if fx == 'daylife':   # his videos of one day: the ones he chose, else what he uploaded today or last
+        fmt, mode, urls = 'reel', 'make', []
+        if not b.get('footage_ids'):
+            day = daylife.window(db.all('library'), time.time())
+            if day['n'] < daylife.MIN_CLIPS: raise HTTPException(400, daylife.NEEDS)
+        elif isinstance(b['footage_ids'], list) and len(b['footage_ids']) < daylife.MIN_CLIPS: raise HTTPException(400, daylife.NEEDS)
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
     if fx == 'textpost':   # Tekstpost: his words on one photo, with profile picture and @handle
         fmt, mode, urls = 'carousel', 'make', []
@@ -703,11 +737,11 @@ async def new_items(req: Request):
         try: await asyncio.to_thread(instagram.clean_url, u)
         except instagram.IGError as e: raise HTTPException(400, str(e))
     if mode == 'remake' and not urls: raise HTTPException(400, 'Paste at least one Instagram link to recreate')
-    if not text.strip() and not urls and not own: raise HTTPException(400, 'Record an idea or paste a link')
+    if not text.strip() and not urls and not own and fx != 'daylife': raise HTTPException(400, 'Record an idea or paste a link')
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Choose one reference, or Recreate for one post per link.')
-    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette') or cinematic or own) and fmt != 'carousel' else None
-    auto = b.get('sound_auto') is True and not snd and mode == 'make' and not urls and not own and not speech and not vo and fmt != 'carousel' and (fx in (None, 'silhouette') or cinematic)
+    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette', 'daylife') or cinematic or own) and fmt != 'carousel' else None
+    auto = b.get('sound_auto') is True and not snd and mode == 'make' and not urls and not own and not speech and not vo and fmt != 'carousel' and (fx in (None, 'silhouette', 'daylife') or cinematic)
     try: creative = reel_style.normalize(b.get('reel_style')) if mode == 'make' and fmt != 'carousel' and not speech else None
     except ValueError as e: raise HTTPException(400, str(e))
     pillar = strategy.normalize(jobs.brand(), b.get('pillar'))
@@ -715,16 +749,17 @@ async def new_items(req: Request):
     ids = []
     for bu in batches:
         iid = db.new_id()
-        db.put('items', iid, {'title': (text[:60] or ('My voice' if own else 'Nieuw')), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
+        db.put('items', iid, {'title': (text[:60] or ('My voice' if own else 'Day in my life' if fx == 'daylife' else 'Nieuw')), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
-                                          **({'clip': {'clip_id': str(b['clip']['clip_id'])}} if speech else {}),
+                                          **({'clip': {'clip_id': str(b['clip']['clip_id']), **{k: b['clip'][k].strip()[:4000] for k in ('script', 'idea') if isinstance(b['clip'].get(k), str) and b['clip'][k].strip()}}} if speech else {}),
                                           **({'talk': talk} if talk else {}),
                                           **({'source': 'speech' if speech else 'voiceover' if vo else 'library'} if cinematic else {}),
                                           **({'source': 'recording', 'recording': b['recording']} if own else {}),
                                           **({'narration_voice': b.get('narration_voice','cedar')} if vo else {}),
                                           **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
                                           **({'reel_style': creative} if creative else {}),
+                                          **({'uploads': day} if day else {}),
                                           **({'sound_auto': True} if auto else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
@@ -803,6 +838,25 @@ async def partner_ask(req: Request):
     try: return await asyncio.to_thread(partner.ask, jobs.brand(), t)
     except ai.AIError as e: raise HTTPException(502, str(e))
 
+@app.post('/api/partner/script')
+async def partner_script(req: Request):
+    """{text: his idea, script?: what is on the prompter now, change?: what to change, example?: code of the reel whose structure to follow}: the words he reads aloud."""
+    b = await req.json(); t, cur, change = (str(b.get(k) or '').strip()[:n] for k, n in (('text', 12000), ('script', 4000), ('change', 1000)))
+    if not t and not cur: raise HTTPException(400, 'Tell Cue what you want to talk about first')
+    code = str(b.get('example') or ''); form = example.ready(code)
+    if code and not form: raise HTTPException(409, 'The example reel is not ready yet. Wait a moment, or remove it')
+    try: return await asyncio.to_thread(prompter.script, jobs.brand(), t, cur, change, form)
+    except ai.AIError as e: raise HTTPException(502, str(e))
+
+@app.post('/api/partner/example')
+async def partner_example(req: Request):
+    """{url}: listen to this reel in the background and find out how it is built up."""
+    try: return await asyncio.to_thread(example.start, str((await req.json()).get('url') or '')[:600])
+    except (instagram.IGError, example.ExampleError) as e: raise HTTPException(422, str(e))
+
+@app.get('/api/partner/example/{code}')
+def partner_example_status(code: str): return example.get(code)
+
 @app.post('/api/partner/ideas')
 async def partner_ideas(req: Request):
     t = _partner_text(await req.json())
@@ -856,14 +910,14 @@ async def partner_make(req: Request):
 
 @app.post('/api/items/{iid}/story')
 async def caption_story(iid: str, req: Request):
-    """{text}: what this post is about for him (the choice, the why, a moment), spoken or typed. Only the caption is written again; the reel stays as it is."""
-    t = _partner_text(await req.json()); it = db.get('items', iid)
+    """{text}: what this post is about for him, spoken or typed, or {again: true}: another caption from what is known. Only the caption is written again; the reel stays as it is."""
+    body = await req.json(); again = body.get('again') is True; t = '' if again else _partner_text(body); it = db.get('items', iid)
     if not it: raise HTTPException(404)
     if not it.get('plan') or it.get('status') in ('queued', 'working'): raise HTTPException(409, 'Wait until the post is ready.')
     r = it.get('request') or {}; b = jobs.brand(); p = {**it['plan'], 'caption': it.get('caption') or '', 'hashtags': it.get('hashtags') or []}
     told = '\n'.join(x for x in [it.get('told'), t] if x)[-caption.MAX_TOLD:]
     def work():
-        s = caption.write(b, it['kind'], p, r.get('text') or '', told=told, item_id=iid, strict=True)
+        s = caption.write(b, it['kind'], p, r.get('text') or '', told=told, item_id=iid, strict=True, instead=it.get('caption') or '' if again else '')
         voice.tidy(b, it['kind'], p, (r.get('text') or '') + '\n' + told, words=False)
         return s
     try: s = await asyncio.to_thread(work)
@@ -872,9 +926,10 @@ async def caption_story(iid: str, req: Request):
     now = db.get('items', iid)
     if not now: raise HTTPException(404)
     if now.get('status') in ('queued', 'working'): raise HTTPException(409, 'Wait until the post is ready.')
-    upd = {'caption': cap, 'hashtags': tags, 'cap_story': s, 'told': told}
+    upd = {'caption': cap, 'hashtags': tags, 'cap_story': s, 'told': told, 'cap_at': time.time()}
     if now.get('ai_draft'): upd['ai_draft'] = {**now['ai_draft'], 'caption': cap}   # only his own typing after this counts as a correction
-    db.update('items', iid, **upd); memory.suggest_later(t, iid)
+    db.update('items', iid, **upd)
+    if t: memory.suggest_later(t, iid)
     return _item_view(db.get('items', iid))
 
 # ---------- what works for him: his own Instagram results (Merk > Wat werkt) ----------
@@ -982,15 +1037,16 @@ async def pick_hook(iid: str, req: Request):
 
 @app.put('/api/items/{iid}/talk')
 async def talk_extras(iid: str, req: Request):
-    """{images?, logos?, sounds?}: pop-up pictures, logos or sound effects of a talking head on or off. The reel is rendered again."""
+    """{images?, logos?, screens?, sounds?}: pop-up pictures, logos, screenshots or sound effects of a talking head on or off. The reel is rendered again."""
     b = await req.json(); it = db.get('items', iid)
     p = (it or {}).get('plan') or {}; th = p.get('th') or {}
     if p.get('template') != 'talkinghead' or not th.get('style'): raise HTTPException(404)
     if it.get('status') in ('queued', 'working', 'rendering'): raise HTTPException(409, 'Wait until the post is ready.')
-    new = {k: b[k] for k in ('images', 'logos', 'sounds') if isinstance(b, dict) and k in b}
+    new = {k: b[k] for k in ('images', 'logos', 'screens', 'sounds') if isinstance(b, dict) and k in b}
     if not new or not all(isinstance(v, bool) for v in new.values()): raise HTTPException(422, 'Choose what to turn on or off.')
-    has = {'logos' if 'logos' in x else 'images' for x in th.get('pops') or []}
+    has = {talkstyle.kind(x) for x in th.get('pops') or []}
     if new.get('logos') and 'logos' not in has: raise HTTPException(409, 'There are no logos for what you say in this video.')
+    if new.get('screens') and 'screens' not in has: raise HTTPException(409, 'There are no screenshots in this video.')
     if new.get('images') and 'images' not in has: raise HTTPException(409, 'No picture in your library fits what you say in this video.')
     p['th'] = {**th, **new}; db.update('items', iid, plan=p); jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
@@ -1053,7 +1109,9 @@ def _layers(x):
             L = {'lines': lines, 'x': round(max(0.0, min(1.0, float(t.get('x', 0.5)))), 4), 'y': round(max(0.0, min(1.0, float(t.get('y', 0.5)))), 4)}
             if t.get('size'): L['size'] = int(max(12, min(240, float(t['size']))))
             if t.get('role') in render.ROLES: L['role'] = t['role']   # heading or body font
+            if isinstance(t.get('ls'), list) and len(t['ls']) == len(lines): L['ls'] = t['ls']
             if t.get('w'): L['w'] = round(max(0.15, min(0.94, float(t['w']))), 4)
+            L.update(render.text_style(t))
         except (TypeError, ValueError): continue
         out.append(L)
     return out
@@ -1061,7 +1119,7 @@ def _layers(x):
 @app.put('/api/items/{iid}/timeline')
 async def edit_timeline(iid: str, req: Request):
     """Video editor save: {shots: [{clip_id, start, len, speed?, zoom?}] in play order,
-    blocks: [{t0, t1, lines[], x?, y?, size?}], text_size?, render: bool}. Shots run back to back."""
+    blocks: [{t0, t1, lines[], x?, y?, size?}], texts?: [{t0, t1, lines[], x, y, size?, w?}], text_size?, render: bool}. Shots run back to back."""
     b = await req.json(); it = db.get('items', iid)
     if not it or it.get('kind') != 'reel' or not it.get('plan'): raise HTTPException(404)
     if it.get('status') in ('queued', 'working', 'rendering'):
@@ -1077,7 +1135,13 @@ async def edit_timeline(iid: str, req: Request):
         sp = s.get('speed')
         if isinstance(sp, list) and len(sp) == 2: sh['speed'] = [max(0.25, min(4.0, float(v))) for v in sp]
         elif sp not in (None, 1, 1.0): sh['speed'] = max(0.25, min(4.0, float(sp)))
-        if s.get('zoom'): sh['zoom'] = s['zoom']
+        z = s.get('zoom')   # slow zoom over the clip: [start, end]
+        try:
+            if isinstance(z, list) and len(z) == 2: sh['zoom'] = [round(max(1.0, min(2.0, float(v))), 3) for v in z]
+            elif z: sh['zoom'] = round(max(1.0, min(2.0, float(z))), 3)
+        except (TypeError, ValueError): pass
+        tr = s.get('tr')   # transition on the cut before this clip
+        if shots and isinstance(tr, dict) and tr.get('k') in render.TRANSITIONS: sh['tr'] = {'k': tr['k'], 'd': round(render._f(tr.get('d'), .4, .1, 1.5), 2)}
         if s.get('fit') in ('fill', 'fit'): sh['fit'] = s['fit']
         for k, lo, hi in (('sc', 1, 4), ('px', 0, 1), ('py', 0, 1)):
             if s.get(k) is not None: sh[k] = round(max(lo, min(hi, float(s[k]))), 4)
@@ -1104,6 +1168,7 @@ async def edit_timeline(iid: str, req: Request):
         if isinstance(x.get('reveal'), list) and len(x['reveal']) <= 100 and all(isinstance(v, (int, float)) and 0 <= v < 1 for v in x['reveal']): bl['reveal'] = sorted(x['reveal'])
         if isinstance(x.get('ls'), list) and len(x['ls']) == len(lines): bl['ls'] = x['ls']   # words in different sizes (remake)
         if _layers(x): bl['layers'] = _layers(x)
+        bl.update(render.text_style(x))
         if x.get('fx') in render.FX: bl['fx'] = x['fx']   # more texts at the same moment, each where it was dragged
         blocks.append(bl)
     blocks.sort(key=lambda x: x['t0']); flat = []
@@ -1112,12 +1177,35 @@ async def edit_timeline(iid: str, req: Request):
         if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
     custom = bool(it.get('custom_timing') or timing.changed(it, shots))
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
+    if isinstance(b.get('texts'), list):   # texts on their own rows, with their own begin and end: these may overlap
+        p['texts'] = [{**x, **at} for t in b['texts'][:40] if isinstance(t, dict) for at in [jobs.text_span(t, dur)] for x in _layers({'layers': [t]}) if at]
     if th: p['th'] = th
     if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True, custom_timing=custom, timing_v=2))
     if b.get('render'):
         jobs.enqueue('render', iid)
     return _item_view(db.get('items', iid))
+
+@functools.lru_cache(maxsize=64)
+def _sound_wave(path, mtime, music):
+    """Loudness (20 values a second, 0..1) of the sound under a reel, and its beats, for the editor's timeline."""
+    import numpy as np
+    from . import media
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-vn', '-ac', '1', '-ar', '8000', '-t', '180', '-f', 'f32le', '-'], capture_output=True)
+    x = np.abs(np.frombuffer(r.stdout, np.float32)); n = len(x) // 400
+    pk = x[:n * 400].reshape(n, 400).max(axis=1) if n else np.zeros(0)
+    pk = pk / max(float(pk.max(initial=0)), 1e-4)
+    bt, _, hits = media.beats(path) if music else ([], 0, [])
+    return {'rate': 20, 'peaks': [round(float(v), 2) for v in pk], 'beats': bt or hits}
+
+@app.get('/api/items/{iid}/wave')
+def item_wave(iid: str):
+    it = db.get('items', iid)
+    if not it or it.get('kind') != 'reel': raise HTTPException(404)
+    o = it.get('outputs') or {}; music = None if o.get('voice') else jobs.music_of(it)
+    path = music or o.get('preview')
+    if not path or not os.path.exists(path): return {'rate': 20, 'peaks': [], 'beats': []}
+    return _sound_wave(path, os.path.getmtime(path), bool(music))
 
 @app.put('/api/items/{iid}/sound')
 async def change_sound(iid: str, req: Request):
@@ -1129,7 +1217,7 @@ async def change_sound(iid: str, req: Request):
     if b.get('sound') and not snd: raise HTTPException(400, 'Unknown sound')
     p = it['plan']
     if snd:
-        nm = snd.get('song') or 'origineel geluid'; ar = snd.get('artist'); p['sound'] = nm + (f' · {ar}' if ar else '')
+        nm = snd.get('song') or 'Original audio'; ar = snd.get('artist'); p['sound'] = nm + (f' · {ar}' if ar else '')
     else: p.pop('sound', None)
     rq = dict(it.get('request') or {}); rq['sound'] = snd
     # edited: the reel is now timed on this sound; the automatic re-plans of an untouched reel (example cuts) leave it alone
@@ -1153,9 +1241,15 @@ async def edit_slides(iid: str, req: Request):
         if adj: sl['adj'] = adj
         if _share(s.get('x')) is not None: sl['x'] = _share(s['x'])   # where the text (Tekstpost: the card) sits across, its centre
         if s.get('size'): sl['size'] = s['size']
+        try:   # Tekstpost: size of the card (1 = 71% of the width)
+            if s.get('cs') is not None:
+                from .engine import textpost
+                sl['cs'] = round(textpost.card_scale(s['cs']), 3)
+        except (TypeError, ValueError): pass
         if s.get('role') in render.ROLES: sl['role'] = s['role']
         if isinstance(s.get('ls'), list) and len(s['ls']) == len(sl['lines']): sl['ls'] = s['ls']   # words in different sizes (remake)
         if _layers(s): sl['layers'] = _layers(s)
+        sl.update(render.text_style(s))
         if s.get('fx') in render.FX: sl['fx'] = s['fx']   # more texts on this slide, each where it was dragged
         for k in ('sc', 'px', 'py'):   # framing: zoom and which part of the photo shows
             try:
@@ -1420,8 +1514,21 @@ def _posh_view(t):
             'usage': studio.costs('posh:' + t['id'])}
 
 @app.get('/api/posh/threads')
-def posh_threads():
-    _posh_on(); return JSONResponse(posh.list_threads()[:50], headers=NO_STORE)
+def posh_threads(q: str = ''):
+    """The menu's chats, each named after its post. {q}: words from the name or the conversation."""
+    _posh_on()
+    def thumb(it):
+        o = (it or {}).get('outputs') or {}
+        return f"/api/items/{it['id']}/thumb.jpg?v={it.get('version', 0)}&s=480" if o.get('video') else media_url((o.get('slides') or [None])[0])
+    return JSONResponse([{**c, 'item': None, 'thumb': thumb(c['item']), 'kind': (c['item'] or {}).get('kind'), 'busy': (c['item'] or {}).get('status') in ('queued', 'working', 'rendering')}
+                         for c in chats.listing(q[:200])], headers=NO_STORE)
+
+@app.put('/api/posh/threads/{tid}')
+async def posh_change(tid: str, req: Request):
+    _posh_on(); _posh_thread(tid)
+    try: chats.change(tid, await req.json())
+    except ValueError as e: raise HTTPException(422, str(e))
+    return {'ok': True}
 
 @app.post('/api/posh/threads', status_code=201)
 async def posh_new(req: Request):
@@ -1432,23 +1539,31 @@ async def posh_new(req: Request):
 
 @app.get('/api/posh/threads/{tid}')
 def posh_get(tid: str):
-    _posh_on(); return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+    _posh_on(); lock = _posh_locks.get(tid); answering = bool(lock and lock.locked())   # before reading the chat: once the lock is free the answer is in it
+    v = _posh_view(_posh_thread(tid))
+    return JSONResponse({**v, 'answering': answering and v['pending']}, headers=NO_STORE)
 
 @app.delete('/api/posh/threads/{tid}')
 def posh_delete(tid: str):
-    _posh_on(); _posh_thread(tid); posh.delete_thread(tid); return {'ok': True}
+    _posh_on(); _posh_thread(tid); posh.delete_thread(tid); chats.forget(tid); return {'ok': True}
 
 def _posh_answer(tid):
     studio.local.item = 'posh:' + tid   # per-conversation model spend, shown in the chat
     try: return posh_ai.reply(jobs.brand(), tid)
     finally: studio.local.item = None
 
-def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
+def _posh_remake_from(tid, r, url):
+    """Cue understood a follow-up as 'make the example again, but …': start that remake of the link he sent."""
+    wish = r['remake']['wish']; opts, note = posh_remake.options(r['remake']['sound'], footage_ids=posh.chosen_footage(tid), wish=wish)
+    card, item = posh_remake.draft(tid, url, wish, opts)
+    return {**r, 'text': r['text'] + note, 'cards': [card], 'item': item}
+
+def _posh_reference_worker(tid, turn_id, url, remake=None, wish='', opts=None):
     """remake: what Cue answers when he asked to remake this post; a reel then goes straight to the maker."""
     # A slow Instagram fetch/vision call must not hold an HTTP connection open.
     def start(link):
-        card, item = posh_remake.draft(tid, link, wish)
-        return {'text': remake or posh_remake.STARTED, 'cards': [card], 'item': item}
+        card, item = posh_remake.draft(tid, link, wish, opts)
+        return {'text': remake or posh_remake.started(), 'cards': [card], 'item': item}
     with _posh_reference_slots:
         studio.local.item = 'posh:' + tid
         try:
@@ -1465,7 +1580,12 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
                 print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
                 copy = wants_copy and evidence.get('text_local')   # only the maker can place words the AI will not repeat
                 if (remake or copy) and evidence.get('kind') == 'reel': r = start(link or evidence.get('url') or url)   # a video behind a /p/ link
-                else: r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
+                else:
+                    try: r = posh_ai.reply(jobs.brand(), tid, reference=evidence)
+                    except ai.AIBlocked:   # sung or quoted words the AI will not work with: the picture alone still gives an answer
+                        if not evidence.get('speech'): raise
+                        r = posh_ai.reply(jobs.brand(), tid, reference={k: v for k, v in evidence.items() if k not in ('speech', 'speech_note')} | {'audio_analyzed': False})
+                    if r.get('remake') and evidence.get('kind') == 'reel': r = _posh_remake_from(tid, r, evidence.get('url') or url)
         except Exception as e:
             print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}' +
                   (f': {str(e)[:300]}' if isinstance(e, (ai.AIError, instagram.IGError)) else ''), flush=True)
@@ -1489,8 +1609,12 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish=''):
 
 @app.post('/api/posh/threads/{tid}/turns')
 async def posh_turn(tid: str, req: Request):
-    """{turn_id, text, selection?}: store his message, answer it. A retry with the same turn_id never answers twice."""
+    """{turn_id, text, selection?, footage_ids?}: store his message, answer it. A retry with the same turn_id never answers twice.
+    footage_ids: the clips he picked himself; the reel Cue proposes uses only those. sound?, effect?: picked at the start too; a remake that starts
+    right away takes them along (for a proposal they come with create)."""
     _posh_on(); _posh_thread(tid); b = await req.json()
+    try: own = [c['id'] for c in footage.validate(b.get('footage_ids'), lambda c: db.get('library', c))]
+    except ValueError as e: raise HTTPException(422, str(e))
     lock = _posh_locks.setdefault(tid, asyncio.Lock())
     if lock.locked(): raise HTTPException(409, 'Cue is still answering')
     active = _posh_reference_active.get(tid)
@@ -1502,20 +1626,27 @@ async def posh_turn(tid: str, req: Request):
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
     async with lock:
         try:
-            user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'))
+            user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'), footage_ids=own)
         except ValueError as e: raise HTTPException(422, str(e))
         t = _posh_thread(tid)
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
         if not done:
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make (?:it a|\d)|Create it now)', user['text'])[0][:60])
             r = posh_remake.answer(t['messages'])
+            if r and r.get('default') and (b.get('effect') in render.CAPTION_STYLES or b.get('effect') == 'daylife'): r = None   # that style is a form of its own: Cue makes a proposal in it
+            opts = {}
+            if r and (r.get('urls') or r.get('reference_url')):
+                picked = (sounds.chosen(b['sound']),) if 'sound' in b else None
+                opts, note = posh_remake.options(r.get('sound'), picked, own, b.get('effect'), r.get('request') or '')
+                r['text'] += note
+                if picked: r['text'] = posh_remake.started(r.get('request') or '', len(r.get('urls') or [1]), 'own' if picked[0] else 'none')
             made = []
             if r is None or r.get('reference_url'):
                 target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid))
                 if target and target.get('url'):
                     _posh_reference_active[tid] = user['turn_id']
                     try:
-                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url'], r and r.get('text'), (r or {}).get('request') or ''), daemon=True).start()
+                        threading.Thread(target=_posh_reference_worker, args=(tid, user['turn_id'], target['url'], r and r.get('text'), (r or {}).get('request') or '', opts), daemon=True).start()
                     except Exception:
                         _posh_reference_active.pop(tid, None)
                         raise
@@ -1525,8 +1656,10 @@ async def posh_turn(tid: str, req: Request):
                 else:
                     try: r = await asyncio.to_thread(_posh_answer, tid)
                     except ai.AIError as e: raise HTTPException(502, str(e))
+                    link = posh_remake.example_link(posh.content_messages(tid)) if r.get('remake') else None
+                    if link: r = _posh_remake_from(tid, r, link); made = [r['item']]
             elif r.get('urls'):   # one remake per link, all started together
-                drafts = [posh_remake.draft(tid, u, r.get('request') or '') for u in r['urls']]
+                drafts = [posh_remake.draft(tid, u, r.get('request') or '', opts) for u in r['urls']]
                 r['cards'], made = [c for c, _ in drafts], [i for _, i in drafts]
             posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_items=made)
             for item in made: jobs.enqueue('create', item['id'])
@@ -1654,26 +1787,28 @@ def _posh_make_card(t, cid, b):
     if any(not s['ready'] for s in coverage):
         raise HTTPException(409, 'Attach a ready video for each required shot first.')
     clip_ids = list(dict.fromkeys([s['clip_id'] for s in coverage] + (p.get('footage_ids') or [])))
-    try: selected = footage.validate(clip_ids or None, lambda c: db.get('library', c)) if fmt == 'reel' else []
+    up = p.get('uploads') if fmt == 'reel' else None   # all videos of that moment: gathered when the reel is made, some may still be processing now
+    try: selected = footage.validate(clip_ids or None, lambda c: db.get('library', c)) if fmt == 'reel' and not up else []
     except ValueError: raise HTTPException(409, 'One of the proposed clips is no longer available. Ask Cue for other clips.')
     source_turn = next(m['turn_id'] for m in t['messages'] if any(c['id'] == cid for c in m.get('cards') or []))
     said = []
     for m in posh.content_messages(tid):
         if m['role'] == 'user': said.append(posh_ai.CREATE_NOW.sub('', m['text']))
         if m['turn_id'] == source_turn and m['role'] == 'assistant': break
-    snd = sounds.chosen(b.get('sound')) if fmt == 'reel' else None
-    auto = fmt == 'reel' and 'sound' not in b and p.get('music') is not False
+    snd = sounds.chosen(b['sound'] if 'sound' in b else p.get('sound')) if fmt == 'reel' else None   # his pick on the screen, else the one he asked Cue for
+    auto = fmt == 'reel' and 'sound' not in b and not snd and p.get('music') is not False
     ride = (p.get('trend') or {}).get('sound')
-    fx = b.get('effect'); cinematic = fx in render.CAPTION_STYLES
-    if not ((fmt == 'reel' and (cinematic or fx == 'silhouette')) or (fmt == 'carousel' and fx == 'textpost')): fx, cinematic = None, False   # a style only fits its own format
+    fx = b.get('effect') or p.get('style'); cinematic = fx in render.CAPTION_STYLES
+    if not (fmt == 'reel' and (cinematic or fx in ('silhouette', 'daylife'))): fx, cinematic = None, False   # a style only fits its own format; a Text post is his own words and goes straight to /api/items
     iid = db.new_id()
     db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
                           'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
                                       'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                       **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
+                                      **({'uploads': up} if up else {}), **({'chrono': True} if fmt == 'reel' and p.get('chrono') else {}),
                                       **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
                                       **({'locked_text': p['locked_text']} if p.get('locked_text') else {}),
-                                      **({'sound_auto': True, **({'trend_sound': ride} if ride else {})} if auto else {}),
+                                      **({'sound_auto': True, **({'trend_sound': ride} if ride else {}), **({'sound_pool': p['sound_pool']} if p.get('sound_pool') else {})} if auto else {}),
                                       **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
     posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)
     jobs.enqueue('create', iid)

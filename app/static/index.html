@@ -12,16 +12,17 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
 <link rel="manifest" href="/static/manifest.json?v=4">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=48">
+<link rel="stylesheet" href="/static/app.css?v=52">
 <style>
 @font-face{font-family:PMReelSerif;src:url('/static/fonts/NotoSerifCondensed-Medium.woff2');font-display:swap}
 @font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
 #mkCreative{margin:12px 0} #mkCreative summary{cursor:pointer} .mk-style-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px} .mk-style-grid .field{margin:0;min-width:0} .mk-style-grid select{width:100%} .mk-style-check{display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0} .mk-style-check input{width:auto} .mk-style-preview{width:min(190px,100%);aspect-ratio:9/16;position:relative;overflow:hidden;border-radius:12px;background:#282c2c;margin:12px auto 4px;container-type:inline-size} #mkStyleStill{position:absolute;inset:0;background-size:cover;background-position:center;background-color:#292b2e} #mkStyleStill.push{transform:scale(1.06);transition:transform 2s ease-out} #mkStyleCaption{position:absolute;left:50%;top:50%;width:82%;transform:translate(-50%,-50%);text-align:center;color:#fff;text-shadow:0 1px 5px #000;line-height:1.28;font-family:PC,PMReelSerif,Georgia,serif;overflow-wrap:anywhere} #mkStyleCaption em{font-style:normal;color:#e8fe84} #mkStyleCaption[data-font=serif],#edFrame[data-reel-font=serif] .ed-blk,#edFrame[data-reel-font=serif] .ed-layer{font-family:PMReelSerif,Georgia,serif!important} #mkStyleCaption[data-font=sans],#edFrame[data-reel-font=sans] .ed-blk,#edFrame[data-reel-font=sans] .ed-layer{font-family:PMReelSans,Arial,sans-serif!important}
 </style>
-<link rel="stylesheet" href="/static/editor.css?v=27">
-<link rel="stylesheet" href="/static/feel.css?v=3">
-<link rel="stylesheet" href="/static/posh.css?v=6">
-<link rel="stylesheet" href="/static/look.css?v=7">
+<link rel="stylesheet" href="/static/editor.css?v=31">
+<link rel="stylesheet" href="/static/feel.css?v=5">
+<link rel="stylesheet" href="/static/posh.css?v=9">
+<link rel="stylesheet" href="/static/look.css?v=10">
+<link rel="stylesheet" href="/static/prompter.css?v=2">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -39,7 +40,6 @@
   <!-- MAAK -->
   <section id="tab-make" class="tab">
     <p id="stageNote" class="hidden hint"></p>
-    <button id="backPosh" class="posh-back hidden" type="button">‹ Ask Cue</button>
     <header class="top"><h1>What do you want to create?</h1><p class="home-sub">Turn a rough idea into your next post.</p></header>
     <div class="home-layout">
     <div class="home-create">
@@ -60,14 +60,14 @@
     <p class="hint" id="modeHint">Create a reel or carousel right away. Add a link as a reference.</p>
     <details id="options"><summary>Format and style <span id="formatSummary">Automatic</span></summary>
     <div class="tplw" id="mkFx"><p class="lbl2">Choose a format</p><div class="tpl">
-      <button data-v="" class="on"><i class="tim" data-fx=""></i><span>Freeform</span></button><button data-v="silhouette"><i class="tim" data-fx="silhouette"></i><span>Silhouette</span></button><button data-v="btb"><i class="tim" data-fx="btb"></i><span>Behind the build</span></button><button data-v="textpost"><i class="tim" data-fx="textpost"></i><span>Text post</span></button><button data-v="talkinghead"><i class="tim" data-fx="talkinghead"></i><span>Talking head</span></button><button data-v="ownvoice"><i class="tim" data-fx="ownvoice"></i><span>My voice</span></button><button data-v="cinematic-bold"><i class="tim" data-fx="cinematic-bold"></i><span>Cinematic Bold</span></button><button data-v="cinematic-film"><i class="tim" data-fx="cinematic-film"></i><span>Cinematic Film</span></button>
+      <button data-v="" class="on"><i class="tim" data-fx=""></i><span>Freeform</span></button><button data-v="silhouette"><i class="tim" data-fx="silhouette"></i><span>Silhouette</span></button><button data-v="btb"><i class="tim" data-fx="btb"></i><span>Behind the build</span></button><button data-v="textpost"><i class="tim" data-fx="textpost"></i><span>Text post</span></button><button data-v="talkinghead"><i class="tim" data-fx="talkinghead"></i><span>Talking head</span></button><button data-v="ownvoice"><i class="tim" data-fx="ownvoice"></i><span>My voice</span></button><button data-v="daylife"><i class="tim" data-fx="daylife"></i><span>Day in my life</span></button><button data-v="cinematic-bold"><i class="tim" data-fx="cinematic-bold"></i><span>Cinematic Bold</span></button><button data-v="cinematic-film"><i class="tim" data-fx="cinematic-film"></i><span>Cinematic Film</span></button>
     </div></div>
     <div class="chips small" id="mkFmt"><button data-v="auto" class="on">Choose for me</button><button data-v="reel">Reel</button><button data-v="carousel">Carousel</button></div>
     </details>
     <label class="field hidden" id="mkIgW"><span>Your Instagram username · for your profile photo and @handle</span><input id="mkIg" placeholder="@yourname" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
     <button id="mkBg" class="bgpick hidden" type="button"><i id="mkBgTh"></i><span id="mkBgLbl">Choose background photo</span></button>
     <div id="mkSourceWrap" class="hidden"><p class="lbl2">Visuals and voice</p><div class="chips" id="mkSource"><button data-v="library" class="on">Automatically from library</button><button data-v="speech">Talking video</button><button data-v="voiceover">AI-voice-over</button></div></div>
-    <div id="mkVoiceWrap" class="hidden"><label class="field"><span>Cinematic AI voice</span><select id="mkNarrationVoice"><option value="cedar">Cedar — wise narrator</option><option value="ash">Ash — calm narrator</option><option value="my-voice" disabled>My voice — ElevenLabs (not connected)</option></select></label><button id="mkVoicePreview" class="btn small ghost" type="button">Preview voice</button><audio id="mkVoiceAudio" controls preload="none" class="hidden"></audio><p id="mkVoiceErr" class="err" aria-live="polite"></p><p class="hint">Choose an AI voice or your connected ElevenLabs voice. Your text stays in its original language. The download includes the voice-over; add music in Instagram.</p></div>
+    <div id="mkVoiceWrap" class="hidden"><label class="field"><span>AI voice</span><select id="mkNarrationVoice"><option value="my-voice" disabled>My own voice (ElevenLabs not connected)</option><option value="cedar" selected>Cedar — wise narrator</option><option value="ash">Ash — calm narrator</option></select></label><button id="mkVoicePreview" class="btn small ghost" type="button">Preview voice</button><audio id="mkVoiceAudio" controls preload="none" class="hidden"></audio><p id="mkVoiceErr" class="err" aria-live="polite"></p><p class="hint">The voice reads your text exactly as you wrote it.</p></div>
     <div id="mkRecWrap" class="mk-talk mk-rec hidden"><p class="lbl2">Your voice</p>
       <button id="mkRec" class="btn wide" type="button">Record my voice</button>
       <p class="hint" id="mkRecHint" role="status">Make a mistake? Say the sentence again. I cut out pauses and earlier takes.</p>
@@ -94,11 +94,13 @@
       <p class="hint" style="text-align:center">Layout preview · exact cuts and color are applied at render.</p>
     </details>
     <button id="mkVid" class="bgpick hidden" type="button"><i id="mkVidTh"></i><span id="mkVidLbl">Choose your talking video</span></button>
+    <button id="mkPrompt" class="bgpick hidden" type="button"><span>Record yourself with a script on screen</span><span class="footage-arrow" aria-hidden="true">›</span></button>
     <div id="mkTalkWrap" class="mk-talk hidden"><p class="lbl2">Editing style</p>
       <div class="seg" id="mkTalk"><button data-v="clean" class="on" type="button">Clean</button><button data-v="big" type="button">Big words</button><button data-v="reel" type="button">Like a reel</button></div>
       <p class="hint" id="mkTalkHint"></p>
       <div id="mkTalkExtras" class="hidden">
         <label class="mk-style-check"><input type="checkbox" id="mkTalkLogos" checked> Logos of the apps and brands you talk about</label>
+        <label class="mk-style-check"><input type="checkbox" id="mkTalkScreens" checked> Screenshots you ask for in the text field</label>
         <label class="mk-style-check"><input type="checkbox" id="mkTalkImages" checked> Pictures from your library above your head</label>
         <label class="mk-style-check"><input type="checkbox" id="mkTalkSounds" checked> Sound effects</label>
       </div></div>
@@ -150,7 +152,7 @@
   <section id="tab-discover" class="tab hidden">
     <div class="insp" id="insp">
       <header class="top"><h1>Discover</h1><button id="inRefresh" class="refresh" type="button">Refresh</button></header>
-      <div class="seg insrc explore-tabs" id="inSrc"><button data-v="disc" class="on">For you</button><button data-v="trending">Trending</button><button data-v="rising">Rising</button><button data-v="mine">Following</button><button data-v="viral">Search</button></div>
+      <div class="seg insrc explore-tabs" id="inSrc"><button data-v="disc" class="on">For you</button><button data-v="trending">Trending</button><button data-v="rising">Outliers</button><button data-v="mine">Following</button><button data-v="viral">Search</button></div>
       <div id="exploreStatus" class="explore-status"></div>
       <div id="exploreTrends" class="explore-trends"></div>
       <div id="viralPanel" class="hidden">
@@ -176,7 +178,7 @@
           <button type="button" id="vrBack" class="sback vr-back"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Search results</button>
           <div id="vrSource"></div>
           <div class="vr-block"><h2>Reel analysis</h2><p class="hint">Speech, hook, storyline, editing and sound. Only this reel is analyzed (max. 3 min.).</p>
-            <button id="vrAnalyze" type="button" class="btn primary wide">Analyze this reel</button><p id="vrAnalysisState" class="hint" role="status"></p><div id="vrAnalysis"></div>
+            <button id="vrSay" type="button" class="btn wide">Say it yourself, with this structure</button><button id="vrAnalyze" type="button" class="btn primary wide">Analyze this reel</button><p id="vrAnalysisState" class="hint" role="status"></p><div id="vrAnalysis"></div>
           </div>
           <div id="vrWriting" class="vr-block hidden"><h2>Create your version</h2><p class="hint">An original script based on the format, your Brand DNA and approved Knowledge Bank notes.</p>
             <label class="field"><span>Your own angle (optional)</span><textarea rows="3" maxlength="3000" id="vrAngle" placeholder="What have you experienced or learned about this?"></textarea></label>
@@ -191,7 +193,7 @@
       <div id="exploreImport" class="explore-import">
         <p id="exploreImportSummary" class="hint">Learn from your Instagram saves from the last 60 days.</p>
         <label class="btn small wide explore-upload">Import Instagram saves <input id="exploreFile" type="file" accept=".json,.zip,application/json,application/zip"></label>
-        <p class="hint">Export only Saved in Instagram Accounts Center, select JSON, then upload the ZIP or saved posts JSON. Daily discovery uses Apify; saved-post metadata lookup is capped at $0.10/day separately.</p>
+        <p class="hint">Export only Saved in Instagram Accounts Center, select JSON, then upload the ZIP or saved posts JSON. Discovery runs every 3 days and uses Apify; saved-post metadata lookup is capped at $0.10/day separately.</p>
         <details><summary>Or paste post links</summary><textarea id="exploreLinks" rows="3" placeholder="Instagram reel or post links"></textarea><button class="btn small" id="exploreAddLinks" type="button">Import links</button></details>
         <p id="exploreImportResult" class="hint" role="status"></p>
       </div>
@@ -307,7 +309,9 @@
         <div class="typrev"><img id="tyPreview" alt="Preview of a heading with body text and highlighted words"></div>
         <div class="scell"><button class="fprow" id="tyHeadingFont" type="button" aria-expanded="false" aria-controls="fontPick"><small>Heading</small><b></b></button></div>
         <div class="scell"><button class="fprow" id="tyNormalFont" type="button" aria-expanded="false" aria-controls="fontPick"><small>Body text</small><b></b></button><input id="tyNormalColor" type="color" aria-label="Text color" value="#ffffff"></div>
+        <label class="scell tyglow"><span class="sl">Glow on text</span><input id="tyNormalGlow" type="checkbox" role="switch"></label>
         <div class="scell"><button class="fprow" id="tyHighlightFont" type="button" aria-expanded="false" aria-controls="fontPick"><small>Highlighted · *words*</small><b></b></button><input id="tyHighlightColor" type="color" aria-label="Highlighted text color" value="#fff0b3"></div>
+        <label class="scell tyglow"><span class="sl">Glow on highlighted words</span><input id="tyHighlightGlow" type="checkbox" role="switch"></label>
         <div class="fontpick hidden" id="fontPick"></div>
         <div class="scell hidden" id="tyHeadSpaceRow"><label class="field" style="width:100%"><span class="tyrow">Heading letter spacing<output id="tyHeadOut" for="tyHeadSpacing"></output></span><input id="tyHeadSpacing" type="range" min="-12" max="12" step="0.5" value="0"></label></div>
         <div class="scell"><label class="field" style="width:100%"><span class="tyrow">Letter spacing<output id="tyLetterOut" for="tyLetterSpacing"></output></span><input id="tyLetterSpacing" type="range" min="-12" max="12" step="0.5" value="0"></label></div>
@@ -338,6 +342,7 @@
       <p id="recHintPosh" class="hint posh-rechint hidden"></p>
       <div class="posh-composer">
         <textarea id="poshText" class="auto" rows="1" aria-label="Message Cue" placeholder="Tell Cue what happened…"></textarea>
+        <div class="posh-setup hidden" id="poshSetup"><div class="seg hidden" id="poshVoice" role="group" aria-label="Whose voice"><button data-v="mine" class="on" type="button">My voice</button><button data-v="ai" type="button">AI voice</button></div><p class="hint hidden" id="poshSetHint"></p><p class="err" id="poshSetErr" aria-live="polite"></p></div>
         <div class="posh-picks" id="poshPicks" role="group" aria-label="Your choices"></div>
         <button id="poshMic" class="posh-mic" type="button" aria-label="Speak to Cue"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
         <button id="poshCreateGo" class="posh-make" type="button" disabled>Create</button>
@@ -357,7 +362,7 @@
     <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Planning</button>
     <button data-tab="lib"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 012 2v12"/><path d="M3 16l4-4 4 4 2-2 4 4"/></svg>Media</button>
     <button class="dk" data-tab="knowledge"><svg viewBox="0 0 24 24"><path d="M4 5h10a3 3 0 0 1 3 3v12H7a3 3 0 0 1-3-3zM7 16h10M20 5v15"/></svg>Knowledge</button>
-    <div class="nav-chats"><p>Recent chats<button id="poshHist" type="button">Manage</button></p><div id="navChats"></div></div>
+    <div class="nav-chats"><p>Chats<button id="chatFind" type="button" aria-label="Search chats" aria-expanded="false" aria-controls="chatQ"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button></p><input id="chatQ" class="hidden" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off"><div id="navChats"></div></div>
     <button class="dk know" data-tab="brand"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg>Brand &amp; settings<em id="navKnows"></em></button>
   </nav>
 </main>
@@ -396,11 +401,11 @@
     <button id="edRedo" class="ed-ic" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
     <button id="edDone" class="btn small primary">Save</button></header>
   <div class="ed-stage"><div class="ed-frame" id="edFrame"><div class="ed-bg" id="edBg"></div><video id="edA" class="on" muted playsinline preload="auto"></video><video id="edB" muted playsinline preload="auto"></video>
-    <div class="ed-vig"></div><div class="ed-text" id="edText"></div></div><audio id="edAudio" preload="auto"></audio></div>
+    <div class="ed-flash" id="edFlash"></div><div class="ed-vig"></div><div class="ed-text" id="edText"></div><div class="ed-guides hidden" id="edGuide" aria-hidden="true"></div></div><audio id="edAudio" preload="auto"></audio></div>
   <div class="ed-ctl"><span class="ed-time"><b id="edT">0.0</b> / <span id="edDur"></span></span>
     <button id="edPlay" class="ed-playbtn" aria-label="Play"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg></button>
-    <span class="ed-right"><button id="edMusic" class="ed-music" type="button"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span id="edMusicName">Sound</span></button><button id="edSound" class="ed-ic small hidden" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button></span></div>
-  <div class="ed-tlw"><div class="ed-tl" id="edTl"><div class="ed-ruler" id="edRuler"></div><div class="ed-track" id="edShots"></div><div class="ed-track txt" id="edBlocks"></div></div><div class="ed-head"></div></div>
+    <span class="ed-right"><button id="edGuides" class="ed-ic small" type="button" aria-label="Show what Instagram puts over your reel" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="5" y="2.500" width="14" height="19" rx="2.500"/><path d="M8 17.500h5M8 14.500h3M16 10v7.500"/></svg></button><button id="edFull" class="ed-ic small" type="button" aria-label="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button><button id="edSound" class="ed-ic small hidden" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/><path class="x" d="M16 9l6 6M22 9l-6 6"/></svg></button></span></div>
+  <div class="ed-tlw"><div class="ed-tl" id="edTl"><div class="ed-ruler" id="edRuler"></div><div class="ed-track" id="edShots"></div><div class="ed-track txt" id="edBlocks"></div><div class="ed-track snd" id="edWave"><canvas></canvas><button id="edMusic" class="ed-music" type="button"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span id="edMusicName">Sound</span></button></div></div><div class="ed-head"></div></div>
   <aside class="ed-sidebar"><div class="ed-context" id="edContext" aria-live="polite"></div>
   <div class="ed-panel hidden" id="edPanel"></div>
   <nav class="ed-tools" id="edTools" aria-label="Edit reel"></nav></aside>
@@ -427,18 +432,49 @@
 </div>
 <div id="edPick" class="sheet hidden" style="z-index:12">
   <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Back">←</button><h2 id="edPickTitle">Choose a clip</h2>
-    <label class="upload addbtn" aria-label="From your phone"><input type="file" id="pkFiles" accept="image/*,video/*"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="pkBtn"></span></label></header>
+    <label class="upload addbtn" aria-label="From your phone"><input type="file" id="pkFiles" accept="image/*,video/*"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="pkBtn"></span></label>
+    <input id="pkQ" type="search" enterkeyhint="search" autocomplete="off" maxlength="80" aria-label="Search your clips" placeholder="Search, e.g. walking outside"></header>
   <div id="edPickBody" class="sheet-body"></div>
   <div id="pkFootageActions" class="hidden"><p id="pkFootageCount" class="hint" aria-live="polite"></p><button id="pkFootageClear" class="btn small ghost" type="button">Clear</button><button id="pkFootageDone" class="btn primary" type="button">Use selected</button></div>
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
 </div>
+<!-- Teleprompter: script, camera, take -->
+<div id="tp" class="ed hidden" role="dialog" aria-label="Record yourself">
+  <div id="tpView" data-noswipe></div>
+  <header><button id="tpX" class="tp-ic" type="button" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><h2>Record yourself</h2><span id="tpTime" aria-live="off"></span></header>
+  <p id="tpErr" class="err" role="alert"></p>
+  <section id="tp-script" class="tp-step hidden">
+    <div id="tpEx"></div>
+    <textarea id="tpScript" aria-label="Your script" placeholder="What do you want to talk about? Type or speak your idea and let Cue write it, or paste your own script."></textarea>
+    <div class="tp-len"><p id="tpLen" class="hint"></p><button id="tpUndo" class="hidden" type="button">Undo</button><button id="tpMic" class="tp-ic" type="button" aria-label="Speak instead of typing"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button></div>
+    <div id="tpHooks" class="hidden" role="radiogroup" aria-label="First sentence"></div>
+    <div id="tpChangeW" class="hidden"><p id="tpAsk"></p><div class="tp-say"><input id="tpChange" maxlength="1000" aria-labelledby="tpAsk" placeholder="E.g. shorter, or start with my daughter" enterkeyhint="send"><button id="tpMic2" class="tp-ic" type="button" aria-label="Speak your answer"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button></div><p id="tpSayHint" class="hint"></p></div>
+    <div class="tp-two"><button id="tpWrite" class="btn" type="button">Let Cue write it</button><button id="tpToCam" class="btn primary" type="button">Open camera</button></div>
+  </section>
+  <section id="tp-cam" class="tp-step hidden">
+    <div id="tpBox"><div id="tpText"></div></div>
+    <div id="tpCount" aria-live="assertive"></div>
+    <div class="tp-foot">
+      <p id="tpHint" role="status"></p>
+      <div id="tpTools"><button id="tpBack" class="tp-ic" style="padding:0 16px" type="button">Edit text</button><button class="tp-ic" data-wpm="-10" type="button" aria-label="Slower">−</button><output><span id="tpWpm">150</span><small>words a minute</small></output><button class="tp-ic" data-wpm="10" type="button" aria-label="Faster">+</button><button id="tpSize" class="tp-ic" type="button" aria-label="Text size">Aa</button></div>
+      <button id="tpRec" type="button" aria-label="Start recording"><i></i></button>
+    </div>
+  </section>
+  <section id="tp-review" class="tp-step hidden">
+    <video id="tpPlay" controls playsinline preload="auto"></video>
+    <div class="tp-two"><button id="tpAgain" class="btn" type="button">Record again</button><button id="tpUse" class="btn primary" type="button">Make my reel</button></div>
+  </section>
+</div>
 <script src="/static/feel.js?v=1"></script>
-<script src="/static/swipeback.js?v=3"></script>
-<script src="/static/capture.js?v=6"></script>
+<script src="/static/swipeback.js?v=5"></script>
+<script src="/static/capture.js?v=7"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=91"></script>
-<script src="/static/editor.js?v=38"></script>
-<script src="/static/posh.js?v=13"></script>
+<script src="/static/app.js?v=111"></script>
+<script src="/static/pick.js?v=1"></script>
+<script src="/static/editor.js?v=43"></script>
+<script src="/static/editor-extra.js?v=2"></script>
+<script src="/static/posh.js?v=23"></script>
+<script src="/static/prompter.js?v=3"></script>
 <script src="/static/daily.js?v=4"></script>
 </body>
 </html>

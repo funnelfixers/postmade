@@ -13,7 +13,7 @@ Reel plan:
 Carousel plan:
   {"slides": [{"clip":"/data/library/x.mp4","t":2.0,"lines":["He's *building* again."],"size":34?}]}
 """
-import contextlib, os, re, subprocess, tempfile, threading, time, json
+import contextlib, io, os, re, subprocess, tempfile, threading, time, json
 from functools import lru_cache
 import numpy as np, cv2
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -82,7 +82,7 @@ def select_font(key):
 NOTO = os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')   # the font 'default' stands for
 CAPTION_STYLES = ('cinematic-bold', 'cinematic-film')
 _CAPTION = threading.local()
-REEL_FONTS = ('brand', 'serif', 'sans', 'soft-bold', 'blur-medium', *fontlib.LIBRARY)   # a font picked for one reel
+REEL_FONTS = ('brand', 'serif', 'sans', 'soft-bold', 'blur-medium', 'daylife', *fontlib.LIBRARY)   # a font picked for one reel
 
 def preset_font(style):
     if style == 'cinematic-bold':
@@ -99,7 +99,8 @@ def typography_settings():
     if cached is not None: return cached
     # normal = body text. A heading follows it (font and spacing) until it gets its own font.
     out = {'normal_font': selected_font_id(), 'heading_font': 'inherit', 'heading_letter_spacing': None, 'highlight_font': 'inherit',
-           'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'line_height': 1.0, 'letter_spacing': None}   # None: the font's own default (see track)
+           'normal_color': '#FFFFFF', 'highlight_color': '#FFF0B3', 'normal_glow': False, 'highlight_glow': False,
+           'line_height': 1.0, 'letter_spacing': None}   # None: the font's own default (see track)
     try:
         with open(os.path.join(CUSTOM, 'typography.json')) as fh: out.update(json.load(fh))
     except (OSError, ValueError): pass
@@ -119,6 +120,10 @@ def validate_typography(value):
             if not isinstance(value[key], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value[key]):
                 raise ValueError('Use a six-digit hex color, such as #FFF0B3')
             out[key] = value[key].upper()
+    for key in ('normal_glow', 'highlight_glow'):
+        if key in value:
+            if not isinstance(value[key], bool): raise ValueError('Glow is on or off')
+            out[key] = value[key]
     if 'line_height' in value:
         v = value['line_height']
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.8 <= v <= 1.5:
@@ -176,8 +181,13 @@ def custom_font(highlight=False):
         if override in ('soft-bold', 'blur-medium'): return paths.get(BLUR_FONT_ID)
         if override == 'serif': return os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf')
         if override == 'sans': return paths.get('inter-tight-medium')
+        if override == 'daylife': return os.path.join(E, 'fonts', 'NotoSerifCondensed-Medium.ttf') if getattr(_CAPTION, 'head', False) else paths.get('inter-tight-bold')
         if override in fontlib.LIBRARY: return paths.get(override)
     return preset_font(style) if style in CAPTION_STYLES else paths.get(settings['heading_font' if own_heading() else 'normal_font'])
+
+def daylife():
+    """Day in my life has two fonts of its own: headings serif in the accent colour, the rows under them bold sans in white (daylife.py)."""
+    return getattr(_CAPTION, 'font', None) == 'daylife' and getattr(_CAPTION, 'style', None) not in CAPTION_STYLES
 
 def track(highlight=False):
     """Extra space between letters, as a share of the font size. The Brand setting belongs to the brand fonts:
@@ -186,6 +196,7 @@ def track(highlight=False):
     own_role = highlight and settings['highlight_font'] != 'inherit'
     picked = getattr(_CAPTION, 'font', None) not in (None, 'brand') and not own_role
     if v is not None and not picked and getattr(_CAPTION, 'style', None) not in CAPTION_STYLES: return v
+    if daylife(): return TRACK * 1.5 if getattr(_CAPTION, 'head', False) else 0.0
     return 0.0 if custom_font(highlight) else TRACK
 
 def _join(segs, size):
@@ -254,6 +265,7 @@ def text_width(t, size, highlight=False):
 
 def role_segments(line):
     cfg = typography_settings()
+    if daylife(): cfg = {**cfg, 'normal_color': cfg['highlight_color'] if getattr(_CAPTION, 'head', False) else WHITE}
     return [(fit_chars(t, bool(i % 2)), cfg['highlight_color' if i % 2 else 'normal_color'], bool(i % 2))
             for i, t in enumerate(line.split('*')) if t]
 
@@ -302,7 +314,8 @@ def layout(lines, size, maxw, lh=1.28, ls=None, head=None):
     ls: optional scale per line (a remake whose rows have different sizes, e.g. a small 'he is' above a big 'DISCIPLINED.').
     head: per line whether it is a heading (head_rows), for the heading font; None = all body."""
     rows = []
-    if lh == 1.28: lh = typography_settings()['line_height']
+    cfg = typography_settings()
+    if lh == 1.28: lh = .95 if daylife() else cfg['line_height']
     lines = [curly(ln) for ln in lines]
     for i, ln in enumerate(lines):
         sz = int(round(size * (ls[i] if ls and i < len(ls) else 1)))
@@ -315,6 +328,7 @@ def layout(lines, size, maxw, lh=1.28, ls=None, head=None):
         x = -(sum(ws) + sum(gaps)) / 2; dy = cy + LH / 2; cy += LH; width = max(width, sum(ws) + sum(gaps))
         for (t, col, role), w, gap in zip(sg, ws, gaps):
             items.append({'text': t, 'size': sz, 'color': col, 'highlight': role, 'head': hd, 'dx': x + w / 2, 'dy': dy}); x += w + gap
+            if cfg['highlight_glow' if role or hd and daylife() else 'normal_glow']: items[-1]['glow'] = True
     return items, width, tot
 
 FISH = 0.5   # fisheye strength: the middle of the text comes out 1/(1-FISH) = 2x bigger, the edges stay put (editor preview uses the same code)
@@ -343,33 +357,137 @@ def fish_map(items, anchor, W, H, k=FISH):
     f = np.where(r < R, (1 - k) + k * q, 1.0)   # source radius = r * ((1-k) + k*q): slower in the middle (magnified), 1 at the rim
     return (cx + dx * f).astype(np.float32), (cy + dy * f).astype(np.float32)
 
+HEX = re.compile(r'#[0-9A-Fa-f]{6}')
+def text_style(b):
+    """Own colour (col), background (bg) and entrance (anim) of one text from the editor; what is not valid is left out."""
+    out = {k: b[k].upper() for k in ('col', 'bg') if isinstance(b.get(k), str) and HEX.fullmatch(b[k])}
+    if b.get('anim') in ANIMS: out['anim'] = b['anim']
+    return out
+
+def _lum(c):
+    r, g, b = (int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)); return .2126 * r ** 2.2 + .7152 * g ** 2.2 + .0722 * b ** 2.2
+
+def paint(items, b):
+    """Give laid-out items the text's own colour and background. The highlight keeps its colour, unless it would be
+    unreadable on that background (contrast under 2)."""
+    st = text_style(b)
+    if 'col' not in st and 'bg' not in st: return items
+    for it in items:
+        if 'col' in st and not it.get('highlight'): it['color'] = st['col']
+        if 'bg' in st:
+            it['bg'] = st['bg']
+            if it.get('highlight') and 'col' in st:
+                a, c = sorted((_lum(it['color']), _lum(st['bg'])))
+                if (c + .05) / (a + .05) < 2: it['color'] = st['col']
+    return items
+
+def text_plate(items, anchor, W, H):
+    """Mask of the background behind a text: a rounded bar hugging every row, like a caption in Instagram."""
+    rows = {}
+    for it in items:
+        with heading(it.get('head')): w = text_width(it['text'], it['size'], it.get('highlight', False))
+        r = rows.setdefault(round(it['dy'], 2), [it['dx'] - w / 2, it['dx'] + w / 2, it['size']])
+        r[0] = min(r[0], it['dx'] - w / 2); r[1] = max(r[1], it['dx'] + w / 2); r[2] = max(r[2], it['size'])
+    m = Image.new('L', (W, H), 0); d = ImageDraw.Draw(m); dys = sorted(rows)
+    for k, dy in enumerate(dys):
+        x0, x1, sz = rows[dy]; up = dn = sz * .68
+        if k: up = max(up, (dy - dys[k - 1]) / 2 + 1)   # rows touch: no strip of picture between them
+        if k + 1 < len(dys): dn = max(dn, (dys[k + 1] - dy) / 2 + 1)
+        d.rounded_rectangle((anchor[0] + x0 - sz * .34, anchor[1] + dy - up, anchor[0] + x1 + sz * .34, anchor[1] + dy + dn), sz * .26, fill=255)
+    return m
+
+def first_words(items, k):
+    """The first k words of a laid-out text, everything on its final place (words that appear one by one)."""
+    out, n, space, row = [], 0, True, None
+    for it in items:
+        if it['dy'] != row: row, space = it['dy'], True
+        for j, ch in enumerate(it['text']):
+            if ch == ' ': space = True
+            elif space:
+                n += 1; space = False
+                if n > k:
+                    if j: out.append({**it, 'upto': j})
+                    return out
+        out.append(it)
+    return out
+
+def word_count(items):
+    n = 0
+    while len(first_words(items, n)) < len(items) or any('upto' in x for x in first_words(items, n)): n += 1
+    return n
+
+def _rgb(c): return np.array([int(c[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
+
+def glow_tint(col):
+    """The deeper tint of a text colour that its glow has: soft yellow glows gold, lime glows green, white stays white."""
+    c = _rgb(col); top = max(float(c.max()), 1.0); return (c / top) ** 4.7 * top * .84
+
+def glow_layers(M, size):
+    """(ink, halo) of glowing letters, both HxW 0-1. M: their mask, 0-1. Ink: the letters with a slightly soft edge, like light
+    on film. Halo: a tight glow against the letters plus a faint wide one. All of it grows with the letters."""
+    H, W = M.shape; blur = lambda m, s: cv2.GaussianBlur(m, (0, 0), s)
+    ink = blur(np.clip((blur(M, max(.7, size * .0115)) - .5) * 2.2 + .5, 0, 1), max(.5, size * .0065))
+    tight = np.clip(blur(M, max(1.6, size * .03)) * 1.25, 0, 1) * .85
+    small = cv2.resize(M, (max(1, W // 4), max(1, H // 4)), interpolation=cv2.INTER_AREA)   # wide blur at a quarter size: same look, much faster
+    wide = cv2.resize(blur(small, max(1.5, size * .13 / 4)), (W, H), interpolation=cv2.INTER_LINEAR) * .32
+    return ink, 1 - (1 - tight) * (1 - wide)
+
+def _black_white(W, H):
+    """A black and a white picture: what a text does to both says what it does to any picture."""
+    a = np.zeros((2, H, W, 3), np.float32); a[1] = 255; return a
+
+def _around(m, W, H, pad):
+    """The part of the frame that letters with this much blur around them can touch, on the 4 px grid of glow_layers; None: no letters."""
+    if W % 4 or H % 4: return (0, 0, W, H) if m.getbbox() else None
+    box = m.getbbox()
+    if not box: return None
+    pad = int(np.ceil(pad)); return tuple(max(0, v - pad) // 4 * 4 for v in box[:2]) + (min(W, -(-(box[2] + pad) // 4) * 4), min(H, -(-(box[3] + pad) // 4) * 4))
+
 def draw_text(a, items, anchor, fx=None):
-    """a: float32 HxWx3 (0-255). Draws items (white/lime) with a soft shadow. fx='fish': the words through a fisheye lens."""
-    H, W = a.shape[:2]; cx, cy = anchor
+    """a: float32 HxWx3 (0-255), or several such pictures as NxHxWx3. Draws items (white/lime) with a soft shadow.
+    fx='fish': the words through a fisheye lens. Returns a new array."""
+    H, W = a.shape[-3:-1]; cx, cy = anchor; a = a.copy()
     fm = fish_map(items, anchor, W, H) if fx == 'fish' else None
-    for col in sorted({it['color'] for it in items}):
-        m = Image.new('L', (W, H), 0)
-        for it in items:
-            if it['color'] != col: continue
+    bg = next((it['bg'] for it in items if it.get('bg')), None)
+    if bg:   # on its own background a text needs no shadow
+        m = text_plate(items, anchor, W, H)
+        if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
+        M = np.asarray(m, np.float32)[..., None] / 255
+        a = a * (1 - M) + np.array([int(bg[i:i + 2], 16) for i in (1, 3, 5)], np.float32) * M
+    def mask(its):
+        m = Image.new('L', (W, H), 0); d = ImageDraw.Draw(m)
+        for it in its:
             txt = it['text']; role = it.get('highlight', False)
             with heading(it.get('head')): f, fs = _fonts_for(txt, it['size'], role); adv = _adv(fs, txt, track(role) * it['size'])
             asc, desc = f.getmetrics(); x = cx + it['dx'] - sum(adv) / 2; y = cy + it['dy'] - (asc + desc) / 2
-            d = ImageDraw.Draw(m)
-            for ch, fc, ad in zip(txt, fs, adv): d.text((x, y + asc), ch, font=fc, fill=255, anchor='ls'); x += ad   # shared baseline
-        if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
+            for ch, fc, ad in list(zip(txt, fs, adv))[:it.get('upto')]: d.text((x, y + asc), ch, font=fc, fill=255, anchor='ls'); x += ad   # shared baseline
+        return m if fm is None else Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
+    # one group per colour; glowing letters also per size, because the glow grows with them. No glow on a text with its own background
+    lit = lambda it: it['size'] if it.get('glow') and not bg else 0
+    late = []   # with a glow around, all letters go on last, so the glow of one word never lies over the letters next to it
+    for col, size in sorted({(it['color'], lit(it)) for it in items}):
+        m = mask([it for it in items if (it['color'], lit(it)) == (col, size)]); C = _rgb(col)
+        at = _around(m, W, H, 48 + size)   # only there the picture changes: blurring the whole frame for every word took seconds
+        if at is None: continue
+        x0, y0, x1, y1 = at; m = m.crop(at); part = np.s_[..., y0:y1, x0:x1, :]; p = a[part]
         M = np.asarray(m, np.float32)[..., None] / 255
         # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)
-        Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
-                     + np.asarray(m.filter(ImageFilter.GaussianBlur(3)), np.float32)[..., None] / 255 * 0.35, 0, 0.75)
-        ink = col
-        C = np.array([int(ink[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
-        # glow in the accent's own colour, like the LED digits of a date stamp
-        # (accent only: a glow on white words washed them out on a light background)
-        a = a * (1 - Sh)
-        if col == ACCENT and ACCENT_GLOW:
-            G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)
-            a = a * (1 - G) + C * G
-        a = a * (1 - M) + C * M
+        if not bg:
+            Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
+                         + np.asarray(m.filter(ImageFilter.GaussianBlur(3)), np.float32)[..., None] / 255 * 0.35, 0, 0.75)
+            p = p * (1 - Sh)
+        if size:
+            ink, halo = glow_layers(M[..., 0], size); G = halo[..., None]
+            p = p * (1 - G) + glow_tint(col) * G; late.append((part, ink[..., None], C))
+        elif any(lit(it) for it in items): late.append((part, M, C))
+        else:
+            # glow in the accent's own colour, like the LED digits of a date stamp
+            if col == ACCENT and ACCENT_GLOW:
+                G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)
+                p = p * (1 - G) + C * G
+            p = p * (1 - M) + C * M
+        a[part] = p
+    for part, M, C in late: a[part] = a[part] * (1 - M) + C * M
     return a
 
 def free_text(lines, size, W, H, x, y, w=None, ls=None, fx=None, head=None):
@@ -388,29 +506,31 @@ def layers(a, ls, size, W, H):
         lines = [l for l in (t.get('lines') or []) if l.strip()]
         if not lines: continue
         items, anchor = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), head=head_rows({**t, 'lines': lines}))
-        a = draw_text(a, items, anchor)
+        a = draw_text(a, paint(items, t), anchor)
     return a
 
-def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None, reel_font=None, typography=None, head=None):
+def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None, reel_font=None, typography=None, head=None, style=None, words=None):
     prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None); previous_type = getattr(_CAPTION, 'typography', None)
     try:
         settings = validate_typography(typography) if typography is not None else typography_settings()
         _CAPTION.typography = settings
         _CAPTION.style = caption_style
         _CAPTION.font = reel_font if reel_font in REEL_FONTS else None
-        return _text_png(lines, size, w, fx, ls, W, head)
+        return _text_png(lines, size, w, fx, ls, W, head, style, words)
     finally:
         _CAPTION.style = prev
         _CAPTION.font = previous_font
         _CAPTION.typography = previous_type
 
-def _text_png(lines, size, w=None, fx=None, ls=None, W=1080, head=None):
+def _text_png(lines, size, w=None, fx=None, ls=None, W=1080, head=None, style=None, words=None):
     """Editor preview of a text with an effect: transparent PNG, W wide, the text's anchor in the middle.
     Same layout + draw_text as the render, so the preview is exactly what the slide/reel gets."""
     items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx), head=head)
+    paint(items, style or {})
+    if words is not None: items = first_words(items, words)
     H = int(max(th * 2.4, size * 3)) // 2 * 2
     anchor = (W / 2, H / 2)
-    lo = draw_text(np.zeros((H, W, 3), np.float32), items, anchor, fx); hi = draw_text(np.full((H, W, 3), 255, np.float32), items, anchor, fx)
+    lo, hi = draw_text(_black_white(W, H), items, anchor, fx)
     K = np.clip((hi - lo) / 255, 0, 1)[..., :1]; al = 1 - K
     col = np.where(al > 1e-4, lo / np.maximum(al, 1e-4), 0)
     return Image.fromarray(np.round(np.concatenate([np.clip(col, 0, 255), al * 255], 2)).astype(np.uint8), 'RGBA')
@@ -846,13 +966,26 @@ def grade(clip):
 # The base can also start while the words are still being written (jobs.create runs both at once).
 _FACES = {}   # shot json -> max face/head cost map over 3 frames (text dodging), so a text-only change skips the face detection
 
+@lru_cache(maxsize=8)
+def _file_sha(path, size, mtime_ns):
+    import hashlib
+    return hashlib.sha1(open(path, 'rb').read()).hexdigest()[:12]
+
+def lut_id():
+    """The LUT by its content. Its file date changes with every deploy, and that threw away every rendered shot of every reel:
+    the first small edit after an update rendered all of them again (2026-12-26, five deploys in one evening)."""
+    st = os.stat(LUT_VIDEO)
+    return _file_sha(LUT_VIDEO, st.st_size, st.st_mtime_ns)
+
+ZOOM_V = 2   # how a zoom is drawn; only shots with one are rendered again
 def base_key(plan, W=1080, H=1920):
     import hashlib, json
     sh = [{k: v for k, v in x.items() if k != 'gamma'} for x in plan['shots']]
     for shot in sh:
+        if shot.get('zoom'): shot['zoom_v'] = ZOOM_V
         rec = storage.original_record(shot['clip'])
         if rec: shot['master_sha'] = rec['sha256']
-    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect'), any(x.get('th') for x in plan['shots']) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sh, plan['dur'], plan.get('fps', FPS), W, H, BASE_V, lut_id(), light.ON and light.LIGHT_V, look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), plan.get('effect'), any(x.get('th') for x in plan['shots']) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 SHOT_KEEP = 6 * 3600   # a rendered shot that no version of this reel used for this long is thrown away
 _PICKS = {}            # shot key -> the frames _moving_frames chose, so a reused shot is not measured again
@@ -861,9 +994,10 @@ def shot_key(s, n, W, H, fps):
     """Everything the picture of one rendered shot depends on; not its place in the reel. Swapping one clip, or repairing one
     shot that stood still, then renders that shot only: a full second pass took 1.5 to 2.5 minutes (2026-12-25)."""
     import hashlib
-    sh = {k: v for k, v in s.items() if k not in ('gamma', 't0', 't1')}
+    sh = {k: v for k, v in s.items() if k not in ('gamma', 't0', 't1', 'tr')}   # a transition is made while joining (_join_exact)
+    if s.get('zoom'): sh['zoom_v'] = ZOOM_V
     rec = storage.original_record(s['clip'])
-    return hashlib.sha1(json.dumps([sh, n, fps, W, H, BASE_V, rec and rec['sha256'], os.path.getmtime(s['clip']), os.path.getmtime(LUT_VIDEO), light.ON and light.LIGHT_V,
+    return hashlib.sha1(json.dumps([sh, n, fps, W, H, BASE_V, rec and rec['sha256'], os.path.getmtime(s['clip']), lut_id(), light.ON and light.LIGHT_V,
         look.ON and look.LOOK_V, look.ON and look.style_key(), look.ON and look.feed(), bool(s.get('th')) and thlook.THLOOK_V], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 def _reserve(s, n):
@@ -897,6 +1031,12 @@ def _moving_frames(part, n):
     return set(indices[:n].tolist()) if indices[n-1] >= n else None
 
 
+def shot_workers(masters):
+    """How many shots render at the same time. A 4K original takes about 0.6 GB, three of them fit the server easily (it sat at
+    3.5 of 8 GB with one, 2026-12-26). HDR is tone mapped in floating point at full size, which takes several times that: one by one."""
+    from ..media import HDR_TRC
+    return 1 if any(m and m[1].get('color_transfer') in HDR_TRC for m in masters) else 3
+
 def render_base(plan, out, W=1080, H=1920):
     """The shots cut together without text, at high quality (it is encoded once more by the finish pass)."""
     shots = plan['shots']; dur = float(plan['dur']); fps = plan.get('fps') or FPS
@@ -909,11 +1049,12 @@ def render_base(plan, out, W=1080, H=1920):
         if ok: os.utime(p)
         return p, ok
     keeps = [kept(s) for s in shots]
-    for s, (_, ok) in zip(shots, keeps):   # exposure guard for people in shot
-        if ok or 'gamma' in s: continue
+    def expose(s):   # exposure guard for people in shot
         fr = shot_frames(s, 1, W, H, probe=True)[0]
         g = safezone.lift_gamma(safezone.subject_luma(cv2.cvtColor(np.ascontiguousarray(fr), cv2.COLOR_RGB2BGR)))
         if g < 1: s['gamma'] = round(1 / g, 2)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as ex: list(ex.map(expose, [s for s, (_, ok) in zip(shots, keeps) if not ok and 'gamma' not in s]))
     # Every shot is its own small ffmpeg run, the pieces are joined without re-encoding. One graph with every shot as an input
     # held ~130 MB per shot: a remake with 35 quick cuts needed ~4.7 GB and ffmpeg was killed without a word ("ffmpeg render:").
     jobs = []
@@ -921,14 +1062,13 @@ def render_base(plan, out, W=1080, H=1920):
         n = int(round(s['t1'] * fps)) - int(round(s['t0'] * fps))
         if n > 0: jobs.append((len(jobs), s, n, keep))
     if not jobs: raise RuntimeError('Geen shots om te renderen')
-    from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as td, ExitStack() as stack:
         need = list({j[1]['clip'] for j in jobs if not j[3][1]}); masters = {}
         if need:   # originals in the bucket are downloaded a few at a time instead of one after the other
             with ThreadPoolExecutor(3) as ex:
                 masters = dict(zip(need, ex.map(lambda clip: stack.enter_context(storage.original(clip)), need)))
-        workers = 1 if any(masters.values()) else 3  # high-resolution decoding costs considerably more memory
+        workers = shot_workers(masters.values())
         def part(job):
             i, shot, count, (path, ok) = job
             key = path and os.path.basename(path)
@@ -952,7 +1092,7 @@ def render_base(plan, out, W=1080, H=1920):
         with ThreadPoolExecutor(workers) as ex:
             parts, picks = zip(*ex.map(part, jobs))
         tmp = out + '.part.mp4'
-        _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp, picks)
+        _join_exact(parts, [j[2] for j in jobs], W, H, fps, tmp, picks, transitions([j[1] for j in jobs], [j[2] for j in jobs], fps))
     nf = sum(j[2] for j in jobs)
     print(f'base: {len(jobs)} shots ({sum(j[3][1] for j in jobs)} reused), {nf} frames at {fps} fps ({dur:.2f}s)', flush=True)
     fx = plan.get('effect')
@@ -967,7 +1107,48 @@ def render_base(plan, out, W=1080, H=1920):
     os.replace(tmp, out)
     return out
 
-def _join_exact(parts, counts, W, H, fps, dst, picks=None):
+TRANSITIONS = ('dissolve', 'fade', 'flash', 'slide', 'zoom', 'blur')
+TWO_SIDED = ('fade', 'zoom', 'blur')   # half before the cut, half after it; the others play after the cut, over the last frame before it
+def transitions(shots, counts, fps):
+    """Per shot the transition on the cut before it: (kind, frames before the cut, frames after it) or None. Never longer than the
+    shots next to it, and no frame is added or lost: every cut stays on its beat."""
+    out = []
+    for i, s in enumerate(shots):
+        tr = s.get('tr')
+        if not i or not isinstance(tr, dict) or tr.get('k') not in TRANSITIONS: out.append(None); continue
+        n = max(2, int(round(_f(tr.get('d'), .4, .1, 1.5) * fps)))
+        if tr['k'] in TWO_SIDED: a = min(n // 2, counts[i - 1] // 2); b = min(n - n // 2, (counts[i] + 1) // 2)
+        else: a, b = 0, min(n, max(1, counts[i] - 1))
+        out.append((tr['k'], a, b))
+    return out
+
+def _planes(buf, W, H):
+    a = np.frombuffer(buf, np.uint8); y = W * H; c = y // 4
+    return a[:y].reshape(H, W), a[y:y + c].reshape(H // 2, W // 2), a[y + c:].reshape(H // 2, W // 2)
+
+def transition_frame(kind, fr, p, W, H, prev=None):
+    """One yuv420p frame of a transition. p: 0..1, how far the new shot is in; for two-sided kinds how clear this frame is."""
+    if kind in ('fade', 'flash'):
+        a = np.frombuffer(fr, np.uint8); to = np.full(a.shape, 128, np.uint8); to[:W * H] = 16 if kind == 'fade' else 235
+        return cv2.addWeighted(a.reshape(1, -1), p, to.reshape(1, -1), 1 - p, 0).tobytes()
+    if kind == 'dissolve':
+        return cv2.addWeighted(np.frombuffer(fr, np.uint8).reshape(1, -1), p, np.frombuffer(prev, np.uint8).reshape(1, -1), 1 - p, 0).tobytes()
+    if kind == 'slide':   # the new shot pushes the old one out to the left
+        e = 1 - (1 - p) ** 3; x = int(round(W * e / 2)) * 2; out = []
+        for old, new, k in zip(_planes(prev, W, H), _planes(fr, W, H), (1, 2, 2)): out.append(np.hstack([old[:, x // k:], new[:, :x // k]]).tobytes())
+        return b''.join(out)
+    out = []; q = (1 - p) ** 2
+    for pl in _planes(fr, W, H):
+        h, w = pl.shape
+        if kind == 'zoom':
+            z = 1 + .5 * q; M = np.float32([[z, 0, w / 2 * (1 - z)], [0, z, h / 2 * (1 - z)]])
+            pl = cv2.warpAffine(pl, M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        r = (.012 if kind == 'zoom' else .03) * w * q / 4   # blurred at a quarter of the size: same picture, far less work
+        if r > .3: pl = cv2.resize(cv2.GaussianBlur(cv2.resize(pl, (w // 4, h // 4), interpolation=cv2.INTER_AREA), (0, 0), r), (w, h), interpolation=cv2.INTER_LINEAR)
+        out.append(pl.tobytes())
+    return b''.join(out)
+
+def _join_exact(parts, counts, W, H, fps, dst, picks=None, trs=None):
     """Join the shot files into one video of exactly sum(counts) frames: every shot decoded and fed as raw frames to one encoder,
     each cut to its own frame count. The concat demuxer joined by timestamps, and on the server's ffmpeg the joined
     base came out 35-45% short (a 7.3s remake had 4.8s of frames): every cut landed early, off the beat, and the sound was cut off."""
@@ -975,8 +1156,10 @@ def _join_exact(parts, counts, W, H, fps, dst, picks=None):
     enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', f'{W}x{H}', '-framerate', str(fps), '-i', '-',
                             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', '-r', str(fps), '-an', dst],
                            stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    trs = trs or [None] * len(parts); last = None
     try:
         for i, (part, n) in enumerate(zip(parts, counts)):
+            into, away = trs[i], trs[i + 1] if i + 1 < len(parts) else None
             dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', part, '-map', '0:v:0', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'yuv420p',
                                     '-s', f'{W}x{H}', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             got, index = 0, -1
@@ -986,7 +1169,11 @@ def _join_exact(parts, counts, W, H, fps, dst, picks=None):
                 if len(fr) < fs: break
                 index += 1
                 if keep is not None and index not in keep: continue
-                enc.stdin.write(fr); got += 1
+                show = fr
+                if into and got < into[2]: show = transition_frame(into[0], fr, (got + 1) / (into[2] + 1), W, H, last)
+                elif away and away[1] and got >= n - away[1]: show = transition_frame(away[0], fr, (n - got) / (away[1] + 1), W, H)
+                enc.stdin.write(show); got += 1
+                if got == n: last = fr
             dec.stdout.close(); dec.kill(); dec.wait()
             if got < n:
                 enc.stdin.close()
@@ -1059,19 +1246,21 @@ def _render_shot(s, n, W, H, fps, path, master=None):
 
 def _shot_faces(s, W, H):
     import json
-    key = json.dumps([s.get(k) for k in ('clip', 'start', 't0', 't1', 'fit', 'sc', 'px', 'py', 'flip')] + [W, H], default=str)
+    d = s['t1'] - s['t0']; face = None
+    key = json.dumps([s.get(k) for k in ('clip', 'start', 'fit', 'sc', 'px', 'py', 'flip')] + [round(d, 2), W, H], default=str)
     if key not in _FACES:
-        d = s['t1'] - s['t0']; face = None
         for k in (0.1, 0.5, 0.9):
             c = safezone.cost_map(frame_at(s['clip'], s.get('start', 0) + d * k, W, H, s)); face = c if face is None else np.maximum(face, c)
         if len(_FACES) > 300: _FACES.pop(next(iter(_FACES)))
-        _FACES[key] = face
+        _FACES[key] = face.astype(np.uint8)   # whole numbers up to 10; as floats 300 of these maps held 2.4 GB
     return _FACES[key]
 
 def warm_faces(plan, W=1080, H=1920):
     """Face/head maps of every shot, several shots at once (ffmpeg seeks + DNN). Can run while the words are still being written."""
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(4) as ex: list(ex.map(lambda s: _shot_faces(s, W, H), plan['shots']))
+    blocks = [b for b in plan.get('blocks') or [] if b.get('y') is None]   # words with their own height do not look at faces
+    shots = [s for s in plan['shots'] if any(min(s['t1'], b['t1']) > max(s['t0'], b['t0']) for b in blocks)]
+    with ThreadPoolExecutor(4) as ex: list(ex.map(lambda s: _shot_faces(s, W, H), shots))
 
 def render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
     prev = getattr(_CAPTION, 'style', None); previous_font = getattr(_CAPTION, 'font', None); previous_type = getattr(_CAPTION, 'typography', None)
@@ -1102,6 +1291,32 @@ def pop_card(im, h):
 
 POP_IN = ((.55, .45), (.88, 1), (1.05, 1), (1.05, 1), (1.02, 1))   # (size, opacity) per 1/30 s: it jumps in a little too big and settles
 POP_OUT = ((.94, .7), (.82, .3))
+
+SCREEN_BAR = 0.052   # height of the address bar as part of the card's width (talkstyle.place_screen counts on it)
+
+def screen_cards(p, W):
+    """One screenshot, whole and in its own colours (no grade: it is a screen, not footage). A web page gets an address bar."""
+    w, h = p['w'], p['h']; bar = int(w * SCREEN_BAR) if p.get('label') else 0
+    try:
+        if p['screen'].endswith('.jpg'):
+            with Image.open(p['screen']) as f: im = f.convert('RGB')
+        else:   # his own upload: photos are kept as a short still video
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-i', p['screen'], '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], capture_output=True)
+            im = Image.open(io.BytesIO(r.stdout)).convert('RGB')
+    except Exception as e: print('screenshot left out:', p['screen'], e, flush=True); return []
+    card = Image.new('RGB', (w, h), (240, 240, 242)); card.paste(im.resize((w, h - bar), Image.LANCZOS), (0, bar))
+    if bar:
+        d = ImageDraw.Draw(card); r = bar * 0.13
+        for i, c in enumerate(((255, 95, 87), (254, 188, 46), (40, 200, 64))):
+            x = bar * (0.6 + i * 0.48); d.ellipse([x - r, bar / 2 - r, x + r, bar / 2 + r], fill=c)
+        d.rounded_rectangle([bar * 2.2, bar * 0.18, w - bar * 0.6, bar * 0.82], bar * 0.32, fill=(255, 255, 255))
+        d.text((w / 2 + bar * 0.8, bar / 2), p['label'], font=font(int(bar * 0.42), 'Medium'), fill=(70, 70, 76), anchor='mm')
+    S = 2; pad = 40; rad = 26
+    m = Image.new('L', (w * S, h * S), 0); ImageDraw.Draw(m).rounded_rectangle([0, 0, w * S - 1, h * S - 1], rad * S, fill=255); m = m.resize((w, h), Image.LANCZOS)
+    big = Image.new('L', (w + 2 * pad, h + 2 * pad), 0); big.paste(m, (pad, pad + 8))
+    out = Image.new('RGBA', big.size, (0, 0, 0, 0)); out.putalpha(big.filter(ImageFilter.GaussianBlur(16)).point(lambda v: int(v * 0.55)))
+    top = Image.new('RGBA', big.size, (0, 0, 0, 0)); top.paste(card, (pad, pad)); a = Image.new('L', big.size, 0); a.paste(m, (pad, pad)); top.putalpha(a)
+    return [(Image.alpha_composite(out, top), W / 2, p['y'], 0)]
 
 def picture_cards(p, W):
     """Pictures side by side above his head, each three frames after the one before."""
@@ -1142,7 +1357,7 @@ def pop_overlay(pops, N, W, H, tmp, fps):
     step = max(1, round(fps / 30))
     for p in sorted(pops, key=lambda p: p['t0']):
         f0, f1 = max(at, int(round(p['t0'] * fps))), min(N, int(round(p['t1'] * fps)))
-        cards = logo_cards(p, f0, fps, step) if 'logos' in p else picture_cards(p, W)   # (tile, x, y, the step it appears on)
+        cards = logo_cards(p, f0, fps, step) if 'logos' in p else screen_cards(p, W) if 'screen' in p else picture_cards(p, W)   # (tile, x, y, the step it appears on)
         steps = max((c[3] for c in cards), default=0) + len(POP_IN)
         while cards and f0 + (steps + len(POP_OUT)) * step > f1:   # too short for all of them: the last ones stay away
             cards = cards[:-1]; steps = max((c[3] for c in cards), default=0) + len(POP_IN)
@@ -1241,6 +1456,11 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         # text block positions: centre, dodge faces of every shot under the block
         if any(b.get('y') is None for b in blocks): warm_faces(plan, W, H)
         laid = []
+        def extra(t, size, t0, t1):
+            lines = [l for l in (t.get('lines') or []) if l.strip()]
+            if not lines: return
+            its, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), ls=t.get('ls'), head=head_rows({**t, 'lines': lines}))
+            laid.append(({**text_style(t), 't0': t0, 't1': t1}, paint(its, t), anc, None))
         for b in blocks:
             size = int(b.get('size') or plan.get('text_size') or 42)
             if bold:
@@ -1255,7 +1475,7 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                     if ov > 0:
                         c = _shot_faces(s, W, H); face = c if face is None else np.maximum(face, c)
                         m = (c >= 10).astype(np.float32) * ov; wt = m if wt is None else wt + m
-                y = 0.5 if face is None else safezone.center_or_dodge(face, tw, th, weight=wt)
+                y = b.get('y0') or 0.5; y = y if face is None else safezone.center_or_dodge(face, tw, th, weight=wt, home=y)
             pos = (W / 2, H * y)
             if b.get('x') is not None:   # dragged in the editor: exactly where it was left
                 if bold: pos = bold_anchor(items, W, H, b['x'], y)
@@ -1265,12 +1485,10 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
             if bold:
                 laid.extend((state, shown, pos, None) for state, shown in bold_states(b, items, fps))
             else:
-                laid.append((b, items, pos, b.get('fx')))
-            for t in b.get('layers') or []:   # extra texts at the same moment, each where it was dragged
-                lines = [l for l in (t.get('lines') or []) if l.strip()]
-                if lines:
-                    it_, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), head=head_rows({**t, 'lines': lines})); laid.append((b, it_, anc, None))
+                laid.append((b, paint(items, b), pos, b.get('fx')))
+            for t in b.get('layers') or []: extra(t, size, b['t0'], b['t1'])   # extra texts at the same moment, each where it was dragged
             log(f'text block {b["t0"]:.2f}-{b["t1"]:.2f} y={y} +{len(b.get("layers") or [])} layers')
+        for t in plan.get('texts') or []: extra(t, 42, t['t0'], t['t1'])   # texts on their own row, over the others
         N = int(round(dur * fps))
         cmd = ['ffmpeg', '-v', 'error', '-y', '-i', base]; graph = []; k = 1
         # vignette + text: one overlay stream, each image converted once and repeated for its stretch of frames
@@ -1280,6 +1498,10 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                 cmd += ['-f', 'concat', '-safe', '0', '-i', overlay_concat(sequence, fps, tmp, name)]
                 graph.append(f'[{k}:v]fps={fps},trim=end_frame={N},setpts=N/{fps}/TB,format={"rgba" if name == "ov" else "gbrp"}[{name}]')
                 k += 1
+        elif any(x[0].get('anim') in ANIMS for x in laid):   # words that move in: many short stretches, so one stream instead of an input each
+            ovs = _moving_overlays(laid, N, W, H, tmp, fps, vig=float(plan.get('vig', 1)))
+            cmd += ['-f', 'concat', '-safe', '0', '-i', overlay_concat(ovs, fps, tmp, 'ov')]
+            graph.append(f'[{k}:v]fps={fps},trim=end_frame={N},setpts=N/{fps}/TB,format=yuva420p[ov]'); k += 1
         else:
             ovs = _overlays(laid, N, W, H, tmp, fps, vig=float(plan.get('vig', 1)))
             for j, (f0, f1, png) in enumerate(ovs):
@@ -1299,7 +1521,7 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         else: graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS{matte}[v0]')
         if bold:
             graph.append('[v0][ov]overlay=format=rgb:eof_action=repeat,format=gbrp[normal]')
-            graph.append("[normal][mask]blend=all_expr='A*(1-B/255)+(255-A)*B/255',format=yuv420p[w]")
+            graph.append('[normal][mask]blend=all_mode=exclusion,format=yuv420p[w]')   # A+B-2AB/255: the words turn the picture under them to its negative
         else:
             graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
@@ -1388,10 +1610,13 @@ def _shot_filter(s, n, W, H, lut=True, tag='', fps=FPS, dec=True, keep=None):
     z = s.get('zoom')
     if z:
         z0, z1 = (z, z) if isinstance(z, (int, float)) else z
-        p = f'(n/{max(1, n - 1)})'
+        p = f'(on/{max(1, n - 1)})'
         Z = f"({z0}+({z1 - z0})*{p})"   # linear: an eased start/end grows by less than a pixel per frame there, and stands still
-        # scale per frame + centre crop: smooth (zoompan moves in whole pixels and shakes)
-        f += [f"scale=w='2*ceil({W}*{Z}/2)':h='2*ceil({H}*{Z}/2)':eval=frame:flags=bicubic", f'crop={W}:{H}']
+        # A part of the picture around its middle, taken with fractions of a pixel (zoompan moves in whole pixels and shakes). It was a
+        # scale per frame plus a centre crop: on ffmpeg 7 (the server) the crop keeps the size of the first frame, so the zoom went to
+        # the top left corner instead of the middle (2026-12-26).
+        a, b = f'(1-1/{Z})/2', f'(1+1/{Z})/2'
+        f.append(f"format=yuv420p,perspective=x0='W*{a}':y0='H*{a}':x1='W*{b}':y1='H*{a}':x2='W*{a}':y2='H*{b}':x3='W*{b}':y3='H*{b}':interpolation=cubic:sense=source:eval=frame")
     f += ['setsar=1', 'format=yuv420p']
     return ','.join(f)
 
@@ -1405,11 +1630,83 @@ def th_vf(pos, W, H):
     # (v1 also had a face-centred vignette: with the house vignette on top the corners went far too dark, 2026-12-15)
     return 'hqdn3d=1.2:1.0:3.5:3.0,unsharp=5:5:0.45:5:5:0.0'
 
+def _vignette(W, H, vig):
+    yy, xx = np.mgrid[0:H, 0:W]
+    return (1 - 0.35 * vig * (look.style().VIG if look.ON else 1) * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2)[..., None].astype(np.float32)
+
+ANIMS = ('fade', 'up', 'pop', 'words')
+ANIM_S = {'fade': .35, 'up': .4, 'pop': .3}   # seconds an entrance takes; editor-extra.js ANIM_S must match
+WORD_S = .16                                  # seconds between two words
+def anim_at(kind, p):
+    """(opacity, scale, shift down as a share of the height) of a text at p (0..1) of its entrance. Same curves as editor-extra.js."""
+    e = 1 - (1 - p) ** 3
+    if kind == 'fade': return e, 1.0, 0.0
+    if kind == 'up': return e, 1.0, (1 - e) * .035
+    return min(1.0, p * 3), (.7 + .38 * (p / .6) if p < .6 else 1.08 - .08 * ((p - .6) / .4)), 0.0
+
+def word_step(b, n): return min(WORD_S, (b['t1'] - b['t0']) * .6 / max(1, n))
+
+def _moving_overlays(laid, N, W, H, tmp, fps, vig=1.0):
+    """_overlays for texts with an entrance: every text is drawn once and then only faded, scaled or shifted per frame."""
+    V = _vignette(W, H, vig); drawn = {}
+    def ink(i, k):
+        """What text i (its first k words) does to the picture, cut out around it: (K, C, x, y), see _overlays."""
+        if (i, k) not in drawn:
+            _, items, anchor, fx = laid[i]
+            its = items if k is None else first_words(items, k)
+            lo, hi = draw_text(_black_white(W, H), its, anchor, fx)
+            K = np.clip((hi - lo) / 255, 0, 1)[..., 0]; on = K < .999
+            ys, xs = np.flatnonzero(on.any(1)), np.flatnonzero(on.any(0))
+            if not len(ys): drawn[i, k] = None
+            else:
+                y0, y1, x0, x1 = ys[0], ys[-1] + 1, xs[0], xs[-1] + 1
+                drawn[i, k] = (1 - K[y0:y1, x0:x1], lo[y0:y1, x0:x1], x0, y0)
+        return drawn[i, k]
+    info = []
+    for b, items, anchor, fx in laid:
+        f0, f1 = int(round(b['t0'] * fps)), int(round(b['t1'] * fps)); a = b.get('anim')
+        n = word_count(items) if a == 'words' else 0
+        info.append((f0, f1, a, n, word_step(b, n) * fps if n else ANIM_S.get(a, 0) * fps))
+    def state(f):
+        """What is on screen at frame f; two frames with the same state share one image."""
+        out = []
+        for i, (f0, f1, a, n, d) in enumerate(info):
+            if not f0 <= f < f1: continue
+            if a == 'words': k = int((f - f0) / d + 1e-6) + 1; out.append((i, k if k < n else None, None))
+            else: p = (f - f0 + 1) / d if a and d >= 1 else 1; out.append((i, None, round(p, 4) if p < 1 else None))
+        return tuple(out)
+    segs = []
+    for f in range(N):
+        st = state(f)
+        if segs and segs[-1][2] == st: segs[-1][1] = f + 1
+        else: segs.append([f, f + 1, st])
+    out = []
+    for f0, f1, st in segs:
+        K, C = V.copy(), np.zeros((H, W, 3), np.float32)
+        for i, k, p in st:
+            x = ink(i, k)
+            if x is None: continue
+            al, col, x0, y0 = x; o, sc, dy = (1, 1, 0) if p is None else anim_at(info[i][2], p)
+            cx, cy = laid[i][2]; h, w = al.shape
+            if sc != 1 or dy:   # around the text's own centre
+                L, T = cx + (x0 - cx) * sc, cy + (y0 - cy) * sc + dy * H
+                X0, Y0, X1, Y1 = int(np.floor(L)), int(np.floor(T)), int(np.ceil(L + w * sc)) + 1, int(np.ceil(T + h * sc)) + 1
+                M = np.float32([[sc, 0, L - X0], [0, sc, T - Y0]])
+                al, col = (cv2.warpAffine(v, M, (X1 - X0, Y1 - Y0), flags=cv2.INTER_LINEAR) for v in (al, col)); x0, y0 = X0, Y0; h, w = al.shape
+            a0, b0 = max(0, -x0), max(0, -y0); a1, b1 = min(w, W - x0), min(h, H - y0)
+            if a1 <= a0 or b1 <= b0: continue
+            s = np.s_[y0 + b0:y0 + b1, x0 + a0:x0 + a1]; k_ = 1 - al[b0:b1, a0:a1, None] * o
+            K[s] *= k_; C[s] = C[s] * k_ + col[b0:b1, a0:a1] * o
+        al = 1 - K; col = np.where(al > 1e-4, C / np.maximum(al, 1e-4), 0)
+        path = os.path.join(tmp, f'mv{len(out)}.png')
+        Image.fromarray(np.round(np.concatenate([np.clip(col, 0, 255), al * 255], 2)).astype(np.uint8), 'RGBA').save(path, compress_level=1)
+        out.append((f0, f1, path))
+    return out
+
 def _overlays(laid, N, W, H, tmp, fps=FPS, vig=1.0, bold=False):
     """Vignette + text as one straight-alpha RGBA image per stretch of frames with the same text.
     Vignette and draw_text are affine per pixel (out = in*K + C), so 'over' with alpha = 1-K and colour = C/alpha is exact."""
-    yy, xx = np.mgrid[0:H, 0:W]
-    vig = (1 - 0.35 * vig * (look.style().VIG if look.ON else 1) * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2)[..., None].astype(np.float32)
+    vig = _vignette(W, H, vig)
     span = [(int(round(x[0]['t0'] * fps)), int(round(x[0]['t1'] * fps))) for x in laid]
     cuts = sorted({0, N} | {max(0, min(N, x)) for sp in span for x in sp})
     segs = []
@@ -1420,7 +1717,7 @@ def _overlays(laid, N, W, H, tmp, fps=FPS, vig=1.0, bold=False):
         else: segs.append([f0, f1, on])
     out = []; masks = []
     for f0, f1, on in segs:
-        lo = np.zeros((H, W, 3), np.float32); hi = np.repeat(vig * 255, 3, 2)
+        both = np.zeros((2, H, W, 3), np.float32); both[1] = vig * 255   # the text on black and on white, see _black_white
         mask = np.zeros((H, W, 3), np.float32) if bold else None
         for i in on:
             _, items, anchor, fx = laid[i]
@@ -1428,7 +1725,8 @@ def _overlays(laid, N, W, H, tmp, fps=FPS, vig=1.0, bold=False):
                 emph = [it for it in items if it.get('emphasis')]
                 if emph: mask = draw_text(mask, emph, anchor)
                 items = [it for it in items if not it.get('emphasis')]
-            lo = draw_text(lo, items, anchor, fx); hi = draw_text(hi, items, anchor, fx)
+            both = draw_text(both, items, anchor, fx)
+        lo, hi = both
         K = np.clip((hi - lo) / 255, 0, 1)[..., :1]; al = 1 - K
         col = np.where(al > 1e-4, lo / np.maximum(al, 1e-4), 0)
         rgba = np.concatenate([np.clip(col, 0, 255), al * 255], 2)
@@ -1682,18 +1980,18 @@ def _slide(s, i, plan, out_dir, W, H, clean=None):
             if (th <= ch * 0.86 and tw <= cw * 0.9) or sz <= 16: break
             sz -= 2
         a = text_scrim(a, x, y, cw, ch, tw, th)
-        if items: a = draw_text(a, items, (x + cw / 2, y + ch / 2), s.get('fx'))
+        if items: a = draw_text(a, paint(items, s), (x + cw / 2, y + ch / 2), s.get('fx'))
     elif s.get('grid') and s.get('tt') == -1 and s.get('lines'):   # collage text dragged off the tiles: exactly where it was left
         items, anchor = free_text(s['lines'], size, W, H, s.get('x'), s.get('y'), s.get('w'), ls=s.get('ls'), fx=s.get('fx'), head=s.get('head'))
-        a = draw_text(a, items, anchor, s.get('fx'))
+        a = draw_text(a, paint(items, s), anchor, s.get('fx'))
     elif s.get('x') is not None and s.get('lines'):   # dragged in the editor: exactly where it was left
         items, anchor = free_text(s['lines'], size, W, H, s['x'], s.get('y'), 0.8, ls=s.get('ls'), fx=s.get('fx'), head=s.get('head'))
-        a = draw_text(a, items, anchor, s.get('fx'))
+        a = draw_text(a, paint(items, s), anchor, s.get('fx'))
     else:
         items, tw, th = layout(s.get('lines', []), size, W * 0.8, ls=s.get('ls'), lh=lh_of(s.get('fx')), head=s.get('head'))
         if items:
             y = s['y'] if s.get('y') is not None else (0.5 if s.get('grid') else block_y([frame_at(s['clip'], s.get('t', 0), W, H, s)], tw, th))
-            a = draw_text(a, items, (W / 2, H * y), s.get('fx'))
+            a = draw_text(a, paint(items, s), (W / 2, H * y), s.get('fx'))
     a = layers(a, s.get('layers'), size, W, H)
     p = os.path.join(out_dir, f'slide-{i:02d}.jpg')
     Image.fromarray(np.clip(retro_np(a), 0, 255).astype(np.uint8)).save(p, quality=93)

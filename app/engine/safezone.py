@@ -8,19 +8,24 @@ API:
 import os, threading, cv2, numpy as np
 M = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'models')
 _face = None; _yolo = None
-_net = threading.Lock()   # one DNN net object is not safe to run from two threads at once (renders warm face maps in parallel)
+_net = threading.Lock()   # guards loading the models, and the face net: one DNN net object is not safe to run from two threads at once
 KEY = {0: 'person', 15: 'cat', 16: 'dog', 8: 'boat', 63: 'laptop', 66: 'keyboard', 67: 'cell phone', 73: 'book', 62: 'tv', 41: 'cup', 32: 'sports ball', 2: 'car', 4: 'airplane'}
 
-def _yolox(img):
-    with _net: return _yolox_(img)
-
-def _yolox_(img):
+def _yolox_run(blob):
+    """The same model and numbers as with OpenCV's DNN module, about 3x faster in onnxruntime, and several threads can use it at once."""
     global _yolo
-    if _yolo is None: _yolo = cv2.dnn.readNet(os.path.join(M, 't_object_detection_yolox_2022nov.onnx'))
+    with _net:
+        if _yolo is None:
+            import onnxruntime as ort
+            o = ort.SessionOptions(); o.intra_op_num_threads = 2; o.log_severity_level = 3
+            _yolo = ort.InferenceSession(os.path.join(M, 't_object_detection_yolox_2022nov.onnx'), o, providers=['CPUExecutionProvider'])
+    return _yolo.run(None, {_yolo.get_inputs()[0].name: blob})[0][0]
+
+def _yolox(img):
     h, w = img.shape[:2]; r = min(640 / h, 640 / w)
     pad = np.full((640, 640, 3), 114, np.uint8); rs = cv2.resize(img, (int(w * r), int(h * r))); pad[:rs.shape[0], :rs.shape[1]] = rs
     blob = cv2.dnn.blobFromImage(pad, 1.0, (640, 640), swapRB=False)
-    _yolo.setInput(blob); out = _yolo.forward()[0]
+    out = _yolox_run(blob)
     grids, strides = [], []
     for s in (8, 16, 32):
         n = 640 // s; yv, xv = np.meshgrid(np.arange(n), np.arange(n), indexing='ij')
@@ -100,26 +105,27 @@ def lift_gamma(luma, target=0.40, lo=0.62):
     if luma is None or luma >= target or luma <= 0.01: return 1.0
     return float(max(lo, np.log(target) / np.log(luma)))
 
-def center_or_dodge(face, text_w, text_h, margin=40, lo=0.25, hi=0.78, weight=None):
+def center_or_dodge(face, text_w, text_h, margin=40, lo=0.25, hi=0.78, weight=None, home=0.5):
     """House rule (Dec 2026): text sits dead centre (0.5). Only when a face/head is behind the text, move it the smallest step up or down until it is clear.
     When no spot is clear (a block over several shots with faces everywhere): the spot that covers the least face, weighted by how long
-    each face is on screen (weight: HxW map, e.g. seconds a head is there), instead of dead centre over someone's face."""
+    each face is on screen (weight: HxW map, e.g. seconds a head is there), instead of dead centre over someone's face.
+    home: another resting height than the centre, for a template whose labels sit higher."""
     H, W = face.shape; tw = min(W, int(text_w + 2 * margin)); x0 = (W - tw) // 2
     rows = (face[:, x0:x0 + tw] >= 10).any(1)
     th = int(text_h + 2 * margin)
     def clear(yc):
         a = int(yc * H - th / 2); b = a + th
         return a >= 0 and b <= H and not rows[a:b].any()
-    if clear(0.5): return 0.5
+    if clear(home): return home
     for d in np.arange(0.01, 0.4, 0.01):
-        for yc in (0.5 + d, 0.5 - d):
+        for yc in (home + d, home - d):
             if lo <= yc <= hi and clear(yc): return round(float(yc), 3)
     w = weight if weight is not None else (face >= 10).astype(np.float32)
     rc = np.concatenate([[0], np.cumsum(w[:, x0:x0 + tw].max(1))])
-    best, by = None, 0.5
+    best, by = None, home
     for yc in np.arange(lo, hi + 1e-6, 0.01):
         a = int(yc * H - th / 2); b = a + th
         if a < 0 or b > H: continue
-        v = (rc[b] - rc[a]) / max(1.0, float(rc[-1])) + 0.05 * abs(yc - 0.5)
+        v = (rc[b] - rc[a]) / max(1.0, float(rc[-1])) + 0.05 * abs(yc - home)
         if best is None or v < best: best, by = v, yc
     return round(float(by), 3)

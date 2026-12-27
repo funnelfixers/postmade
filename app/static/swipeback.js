@@ -9,7 +9,7 @@
   /* the topmost screen that has a back arrow, and that arrow. Full-screen editors and the viewer have their own gestures. */
   function target() {
     if (shown('#edPick')) return {el: $('#edPick'), back: $('#edPickBack')};
-    if (['#editor', '#carEd', '#viewer', '#reveal', '#edTextEd'].some(shown)) return null;
+    if (['#editor', '#carEd', '#viewer', '#reveal', '#edTextEd', '#tp'].some(shown)) return null;
     if (shown('#poshSheet')) return {el: $('#poshSheet'), back: $('#poshSheet [data-close]')};
     for (const [s, b] of [['#sndSheet', '#sndBack'], ['#inSheet', '#inBack'], ['#sheet', '#sheetBack']])
       if (shown(s)) return {el: $(s), back: $(b)};
@@ -17,7 +17,6 @@
       const p = document.querySelector('#tab-brand .spage:not(.hidden)');
       if (p) return {el: p, back: p.querySelector('[data-back]'), page: true};
     }
-    if (document.body.classList.contains('posh-on') && shown('#tab-make')) return {el: $('#tab-make'), back: $('#backPosh')};   // Options, opened from Cue
     return null;
   }
   /* things that use a sideways drag themselves */

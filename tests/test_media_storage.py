@@ -47,6 +47,7 @@ class StorageTests(unittest.TestCase):
         self.bucket = MockBucket()
         self.addCleanup(patch.stopall)
         patch.object(storage, 'BUCKET', 'test').start()
+        patch.object(storage, 'MASTERS', os.path.join(self.temp.name, 'masters')).start()
         patch.object(storage, 'client', return_value=self.bucket).start()
 
     def test_exact_bucket_master_and_archived_output(self):
@@ -61,6 +62,12 @@ class StorageTests(unittest.TestCase):
         with storage.original(clip) as master:
             self.assertEqual(storage.digest(master[0]), rec['sha256'])
             self.assertEqual(render.native_fps(clip), 24)
+        with patch.object(self.bucket, 'download_file', side_effect=AssertionError('downloaded again')), storage.original(clip) as again:
+            self.assertEqual(again[0], master[0])
+        with storage.original(clip) as busy, patch.object(storage, 'MASTERS_MAX', 0):
+            with storage.original(clip): pass
+            self.assertTrue(os.path.exists(busy[0]))   # never taken away from a render that reads it
+        with patch.object(storage, 'MASTERS_MAX', 0), storage.original(clip): pass
         self.assertFalse(os.path.exists(master[0]))
         with patch.object(config, 'OUT', self.temp.name):
             out = os.path.join(self.temp.name, 'reel.mp4')

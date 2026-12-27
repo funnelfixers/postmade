@@ -321,6 +321,7 @@ class Cuts(unittest.TestCase):
 
     def test_static_repeat_fallback_preserves_selection(self):
         it = fixture([.2,.4,.6,.8],1)
+        it['edited'] = False   # clips in a reel he edited himself are never swapped
         shots = it['plan']['shots']
         shots[-1]['clip_id'] = shots[0]['clip_id']
         ep = dict(shots=[dict(s,clip=s['clip_id']+'.mp4') for s in shots])

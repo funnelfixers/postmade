@@ -2,7 +2,7 @@
 import json, os
 from . import ai, config, copycheck, db, knowledge, media, memory, results, voice, screentext
 from .engine import look
-from . import brand_dna, strategy, footage, reel_style, story
+from . import brand_dna, strategy, footage, reel_style, story, told
 
 RULES = """WRITING RULES (strict):
 - Write every word of the post (on-screen text, caption, hashtags) in the BRAND LANGUAGE, also when the request, his notes or his example posts are in Dutch. Only another language if the request asks for it. Text that must stay word for word keeps its own language.
@@ -14,7 +14,7 @@ RULES = """WRITING RULES (strict):
 - Lime is his accent colour: every block or slide gets exactly one short span in lime, marked with *asterisks*, on the word (or two) that carries the point (e.g. 'Walking *without my phone*.'). Never more than one span.
 - Never copy another creator's wording, except when the request explicitly says to keep the original text.
 - Open on the most specific true moment, quote or surprising detail in the request. Preserve numbers and negations. Never invent dialogue.
-- Caption: what this post means to him, told as a small story: the choice he made and why, or a true moment that shows it. Not a summary of the on-screen text and not a stack of loose statements. No why in his words? Then one or two plain sentences, never an invented one.
+- Caption: what this post means to him, told as a small story: one specific true thing (a moment, a choice, a mistake, how he does it) and why it matters to him. Not a summary of the on-screen text and not a stack of loose statements. No why in his words? Then one or two plain sentences, never an invented one.
 - Instagram hides everything after about 125 characters behind "... more", so line 1 is the boldest true line. End where the story ends; a question only if it grows out of this exact story.
 - Max 3 hashtags (prefer the brand's own), never in the first line.
 """ + copycheck.avoid_text()
@@ -23,7 +23,8 @@ HOUSE = """HOUSE STYLE (one look for the whole feed, so every post looks like th
 - Footage: prefer wide, static shots where he is small in the room or landscape (framing "wide"/"medium", camera "static"), quiet moody light.
   Close handheld selfies only when the moment needs them (talking, a reaction).
 - Text: one short sentence, small, centred. Same rhythm across a post.
-- Carousels are a series: every slide uses the SAME sentence template with one word changed
+- A carousel that lists, compares or repeats is a series: every slide uses the SAME sentence template with one word changed. A carousel that tells
+  something that happened is not: there every slide is the next step of the story, in its own sentence. Series example
   (e.g. 'he's focused again.' / 'he's training again.' / 'he's eating clean again.'), one sentence per slide.
   The cover (slide 1) may be a bigger two-line headline with the key words in lime ("text_size" stays as is; give that slide "size": 46).
 - For a contrast (some vs others, before vs after) use a tweeluik slide: {"grid": [{"clip_id", "t", "lines": ["Some get in shape in 6 months."]},
@@ -40,6 +41,18 @@ DARK_CINEMATIC = """DARK CINEMATIC FOOTAGE (active house look overrides older re
 
 def cinematic_selection():
     return DARK_CINEMATIC if look.ON and look.style_key() == 'dark' else ''
+
+def shared(b):
+    """Who he is and how he writes, the same for every call until he changes it: pass it as ai.claude_json(shared=...), so calls after each
+    other read it from the cache. Nothing that depends on the request, the time or his last posts may go in here: that goes in task()."""
+    v = voice.voice_text(b)
+    return brand_text(b) + ('\n\n' + v if v else '')
+
+def task(query='', new=False):
+    """What writer() adds to shared(): the rules, and what differs per post. new: see writer()."""
+    return '\n\n'.join(x for x in [RULES, knowledge.text_for_writer(query or ''), told.text() if new else ''] if x)
+
+SHARED_TTL = '1h'   # for the planning model: he comes back to Cue after 1 to 20 minutes, so five minutes is mostly too short
 
 def brand_text(b, knowledge_query=None):
     keys = ['concept', 'audience', 'values', 'facts', 'tone', 'pillars', 'dos', 'donts', 'style', 'hashtags']
@@ -59,10 +72,11 @@ def brand_text(b, knowledge_query=None):
     if b.get('private'): out.append('NEVER USE IN CONTENT (names, places, topics he keeps private; never mention them, not even indirectly):\n' + b['private'])
     return '\n\n'.join(out)
 
-def writer(b, query=""):
-    """Brand + his voice (real posts, voice card, his corrections) + rules: the shared head of every writing prompt."""
-    v = voice.voice_text(b)
-    return brand_text(b, knowledge_query=query or '') + ('\n\n' + v if v else '') + '\n\n' + RULES
+def writer(b, query="", new=False):
+    """Brand + his voice (real posts, voice card, his corrections) + rules: the shared head of every writing prompt.
+    new: this makes a new story, so it also gets what his last posts told. Not for a remake, a revision or words that are fixed."""
+    v = voice.voice_text(b); t = told.text() if new else ''
+    return brand_text(b, knowledge_query=query or '') + ('\n\n' + v if v else '') + '\n\n' + RULES + ('\n\n' + t if t else '')
 
 # ---------- library ----------
 def analyze_clip(sheet_path, dur, kind, note=''):
@@ -187,7 +201,7 @@ def fresher_match(original, candidates, seconds, opening=False):
 def catalog(selected_ids=None):
     """The library as the planner sees it. The same clip uploaded twice is shown once, so a plan never uses the same footage twice."""
     out = []; kept = []; used = recent_use(); aliases = {}
-    records = footage.validate(selected_ids, lambda cid: db.get('library', cid)) if selected_ids else db.all('library')
+    records = footage.validate(selected_ids, lambda cid: db.get('library', cid), limit=None) if selected_ids else db.all('library')
     for c in records:
         if not selected_ids and c.get('status') != 'ready': continue
         duplicate = next((o for o in kept if _duplicate(c, [o])), None) if not selected_ids else None
@@ -259,7 +273,7 @@ def analyze_reference(ref, folder):
 
 # ---------- concepts & plans ----------
 def concept(brand, text):
-    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + writer(brand, text) + '\n\n' + story.SCREEN, [
+    return ai.claude_json('You are Raoul\'s content strategist. Turn his voice braindump into one sharp post concept.\n\n' + writer(brand, text, new=True) + '\n\n' + story.SCREEN, [
         f'BRAINDUMP:\n{text}',
         'Return {"title": short working title, "format": "reel|carousel", "role": "SHOW|TEACH|TELL", "hook": on-screen hook, '
         '"idea": 2-3 sentences, "texts": [on-screen lines in order, with one *lime* span each], "shots": [what footage to use or shoot], '
@@ -281,13 +295,13 @@ def _ref_text(ref):
     if a.get('text_local'): a = without_words(a)
     return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
 
-def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None, footage_ids=None, reel_options=None):
+def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None, footage_ids=None, reel_options=None, chrono=False):
     lib = catalog(footage_ids)
     if kind == 'reel':   # Raoul 2026-12-13: a reel only ever shows video, never a photo
         lib = [c for c in lib if c.get('type') != 'photo']
         if not lib: raise ai.AIError('Er staan geen video\'s in je library. Een reel bestaat alleen uit video: upload eerst wat video\'s bij Library.')
     if not lib: raise ai.AIError('Je library is leeg. Upload eerst wat video\'s en foto\'s bij Library.')
-    if kind == 'reel':
+    if kind == 'reel' and not chrono:
         lib.sort(key=lambda c: freshness_key(c) + (c['id'],))
     lib_txt = json.dumps(lib, ensure_ascii=False)
     an = (ref or {}).get('analysis') or {}
@@ -308,7 +322,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
            ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + story.SCREEN + '\n' + HOUSE + '\n' + cinematic_selection())
-    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + writer(brand, request)
+    sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + task(request, new=not exact and 'LOCKED ON-SCREEN TEXT' not in (request or ''))
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})
         dur = a.get('duration')
@@ -350,15 +364,21 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
                  + ('Use a full-height frame, short conversational lowercase phrases, changing every 0.6-1.6 seconds (override the normal 2-second text grid). Let phrases start on shot cuts when practical. On roughly one in three phrases mark ONLY the final strong word with *asterisks* (e.g. having a lot of *passion*, wanted that *FREEDOM*). It appears on an oversized second row with contrast ink. Other phrases have NO marks. Avoid generic lime highlights.' if caption_style == 'cinematic-bold' else 'Use pure white captions without asterisks and a centered 4:3 film frame, favour wider compositions that can be cropped to 4:3, and small serif captions.'))
     if kind == 'reel' and not exact:
         mode += '\n' + reel_style.direction(reel_options)
-    if footage_ids:
+    if chrono:
+        many = len(footage_ids) > footage.USE_ALL
+        mode += ('\nHIS OWN FOOTAGE, IN THE ORDER IT WAS FILMED: the library below is exactly the footage this reel is about, first filmed first. Never choose an unlisted ID. This overrides freshness and variety, and '
+                 'the opening is simply the first clip. '
+                 + ('There is more than fits: pick 8 to 12 videos that together show the whole day from beginning to end, skip look-alikes, each used once. ' if many else 'Use EVERY listed video at least once. ')
+                 + 'The shots follow the order of the list and never go back to an earlier video. Let the text follow the same line, so the words fit what is on screen at that moment. The duration may go up to 16s when the videos need it.')
+    elif footage_ids:
         mode += '\nMANUAL FOOTAGE OVERRIDE: the library below is the exact set the user selected. Use EVERY listed video at least once. Never choose an unlisted ID. Manual selection overrides freshness, variety and other preferences. Arrange them meaningfully; use extra shots only if necessary.'
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
-                                 f'LIBRARY (his footage):\n{lib_txt}', ask, strategy.label_instruction(brand)], max_tokens=8000, temperature=0.5)
+                                 f'LIBRARY (his footage):\n{lib_txt}', ask, strategy.label_instruction(brand)], max_tokens=8000, temperature=0.5, shared=shared(brand), ttl=SHARED_TTL)
 
 def revise(brand, item, feedback):
     selected_ids = (item.get('request') or {}).get('footage_ids') if not item.get('edited') else None
     lib_txt = json.dumps([c for c in catalog(selected_ids) if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)   # reels: video only
-    sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + writer(brand, feedback)
+    sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + task(feedback)
     if (item.get('plan') or {}).get('template') == 'btb':   # keep the magazine: layouts, photo counts, cover first and outro last
         sysp += '\n\n' + BTB
     if (item.get('plan') or {}).get('template') == 'textpost':
@@ -368,7 +388,7 @@ def revise(brand, item, feedback):
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
                                  f'FEEDBACK (may be Dutch):\n{feedback}', f'LIBRARY:\n{lib_txt}',
                                  'Return the full updated plan in the same JSON schema, including "caption" and "hashtags". '
-                                 'He placed texts himself: keep "x", "y" and "layers" (extra texts) as they are unless the feedback asks; to remove all extra texts return "layers": [].'], max_tokens=8000, temperature=0.4)
+                                 'He placed texts himself: keep "x", "y", "layers" and "texts" (extra texts) as they are unless the feedback asks; to remove all extra texts return "layers": [] and "texts": [].'], max_tokens=8000, temperature=0.4, shared=shared(brand), ttl=SHARED_TTL)
 
 # ---------- template: Behind The Build (weekly magazine carousel) ----------
 BTB = """FORMAT: "BEHIND THE BUILD", Raoul's weekly recap carousel, laid out like a magazine issue (one issue per week).

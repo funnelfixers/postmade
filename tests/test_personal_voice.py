@@ -73,3 +73,33 @@ class PersonalVoiceTests(unittest.TestCase):
                     narration._generate_elevenlabs('Hello', path)
             self.assertNotIn('secret', str(err.exception))
             self.assertFalse(os.path.exists(path))
+
+    def _generate(self, replies, model='eleven_v4'):
+        def fake_ffmpeg(args, **kwargs):
+            with wave.open(args[-1], 'wb') as f:
+                f.setnchannels(1); f.setsampwidth(2); f.setframerate(24000); f.writeframes(bytes(48000))
+        with tempfile.TemporaryDirectory() as d, patch.object(config, 'ELEVENLABS_MODEL', model), \
+             patch.object(narration.httpx, 'post', side_effect=replies) as post, \
+             patch.object(narration.subprocess, 'run', side_effect=fake_ffmpeg), patch.object(narration.studio, 'meter') as meter:
+            narration._generate_elevenlabs('Hello', os.path.join(d, 'a.wav'))
+        return post, meter
+
+    def test_v4_gets_only_the_settings_it_knows(self):
+        post, _ = self._generate([Mock(status_code=200, content=b'mp3')])
+        body = post.call_args.kwargs['json']
+        self.assertEqual((body['model_id'], set(body['voice_settings'])), ('eleven_v4', {'stability', 'similarity_boost'}))
+
+    def test_refused_model_falls_back_once(self):
+        post, meter = self._generate([Mock(status_code=400), Mock(status_code=200, content=b'mp3')])
+        self.assertEqual([c.kwargs['json']['model_id'] for c in post.call_args_list], ['eleven_v4', 'eleven_multilingual_v2'])
+        self.assertIn('style', post.call_args.kwargs['json']['voice_settings'])
+        meter.assert_called_once_with('elevenlabs:eleven_multilingual_v2', {'characters': 5})
+
+    def test_errors_say_what_to_do(self):
+        for status, detail, word in ((402, {'code': 'insufficient_credits'}, 'credits'), (401, {'status': 'quota_exceeded'}, 'credits'),
+                                     (404, {'code': 'voice_not_found'}, 'ELEVENLABS_VOICE_ID'), (403, {'code': 'insufficient_permissions'}, 'Text to Speech'),
+                                     (403, {'code': 'subscription_required'}, 'plan'), (401, 'text', 'API key')):
+            with self.subTest(status=status, detail=detail), self.assertRaises(ai.AIError) as err:
+                self._generate([Mock(status_code=status, json=Mock(return_value={'detail': detail}))])
+            self.assertIn(word, str(err.exception))
+
