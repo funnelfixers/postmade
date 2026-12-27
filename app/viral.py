@@ -404,7 +404,10 @@ def _download(url,path,limit):
     if not _cdn_url(url): raise ViralError('Media file unavailable.')
     try:
         with httpx.stream('GET',url,timeout=45,follow_redirects=False) as r:
-            if r.status_code!=200: raise ViralError('Reel media unavailable.')
+            if r.status_code!=200:
+                error = ViralError('Reel media unavailable.')
+                error.status_code = r.status_code
+                raise error
             size=0
             with open(path,'wb') as f:
                 for chunk in r.iter_bytes(chunk_size=65536):
