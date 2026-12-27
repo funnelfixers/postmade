@@ -32,7 +32,7 @@ const capture = (() => {
       const current = state();
       if (main) {
         btn.setAttribute('aria-pressed',String(current.recording));
-        btn.setAttribute('aria-label',current.recording ? 'Stop recording' : current.busy ? 'Pim is working' : current.pending ? 'Recording available' : 'Speak to Pim');
+        btn.setAttribute('aria-label',current.recording ? 'Stop recording' : current.busy ? 'Cue is working' : current.pending ? 'Recording available' : 'Speak to Cue');
       }
       options.onState?.(current);
     };
@@ -81,7 +81,7 @@ const capture = (() => {
       if (!confirm('Delete this recording from this device?')) return;
       await audio(key,null).catch(()=>{});
       display(null);
-      if(hint) hint.textContent=main?'Tap Pim to record your idea':'Tap to record';
+      if(hint) hint.textContent=main?'Tap Cue to record your idea':'Tap to record';
     };
     lock(true);
     audio(key).then(blob=>{if(blob)display(blob,'Previous recording recovered on this device.');})

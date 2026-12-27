@@ -49,6 +49,8 @@ Read this before changing any screen. The values live in `app/static/look.css` (
 ## Overview
 Calm and light, like cards laid on a desk. The person's own footage is the only strong colour. Phone first: every screen is designed at 390 px, then gets a floating sidebar from 900 px.
 
+The assistant is called **Cue**, everywhere in the app. Code still uses the old names `posh` and `pim`.
+
 ## Colors
 - White cards on the grey dotted canvas. Grey (`surface-soft`) is for things on a white card: inputs, chips, secondary buttons.
 - Near-black is the only action colour. One black primary button per view.
