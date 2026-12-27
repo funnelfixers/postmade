@@ -102,6 +102,22 @@ class CacheTest(unittest.TestCase):
         self.assertEqual(render.shot_workers([None, ('a', {'color_transfer': 'arib-std-b67'})]), 1)
 
 
+class DrawTextTest(unittest.TestCase):
+    def test_drawing_only_around_the_words_gives_the_same_picture(self):
+        import numpy as np
+        W, H = 432, 768; rng = np.random.default_rng(1); pic = rng.uniform(0, 255, (H, W, 3)).astype(np.float32); before = pic.copy()
+        for glow in (False, True):
+            with patch.object(render._CAPTION, 'typography', {**render.typography_settings(), 'normal_glow': glow, 'highlight_glow': glow}, create=True):
+                items, _, _ = render.layout(['some *words*', 'and more'], 40, W * .8, ls=[1.6, 1]); items = render.paint(items, {})
+                for anchor in ((W / 2, H / 2), (W * .1, H * .02), (W * .95, H * .98)):
+                    got = render.draw_text(pic, items, anchor)
+                    with patch.object(render, '_around', side_effect=lambda m, W, H, pad: (0, 0, W, H)): whole = render.draw_text(pic, items, anchor)
+                    self.assertLess(float(np.abs(got - whole).max()), .01); self.assertGreater(float(np.abs(got - pic).max()), 50)
+                    both = render.draw_text(np.stack([pic, pic * 0]), items, anchor)
+                    np.testing.assert_array_equal(both[0], got)
+        np.testing.assert_array_equal(pic, before)
+
+
 class ClaudeTest(unittest.TestCase):
     def ask(self, answers, speed='', parts=('x',)):
         with patch.object(config, 'ANTHROPIC_API_KEY', 't'), patch.object(config, 'WRITER_SPEED', speed), patch.object(studio, 'meter') as m, patch.object(ai.time, 'sleep'), patch.object(ai.httpx, 'post', side_effect=answers) as post:

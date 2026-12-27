@@ -121,6 +121,7 @@ const MAX_FOOTAGE = 20;
 let MK_SOUND = undefined; // undefined = not chosen; null = explicitly no music
 const usesSpeech = fx => fx === 'talkinghead' || (isCinematic(fx) && segVal('mkSource') === 'speech');
 const TALK_HINT = {clean: 'Calm captions, tight cuts and a few zooms.', big: 'The words that matter large, the rest small.', reel: 'Paste a reel with someone talking. I copy how it is edited, with your words, font and colors.'};
+const TALK_NOTE = 'Optional: caption or editing instructions, such as what you are discussing or what to cut.';
 const talkReel = () => segVal('mkFx') === 'talkinghead' && segVal('mkTalk') === 'reel';   // the link is an example of the editing style
 const usesVoiceover = fx => isCinematic(fx) && segVal('mkSource') === 'voiceover';
 const isOwnVoice = fx => fx === 'ownvoice';   // his own recording, only library footage in view
@@ -254,7 +255,7 @@ seg('mkFmt', () => { formatLabel(); mkState(); partnerState(); }); seg('mkFx', v
     : isOwnVoice(v) ? 'Optional: put your script here and read it from the screen while you record.'
     : v === 'daylife' ? 'Optional: what kind of day was it? Your videos of today are used, or your last uploads.'
     : isCinematic(v) ? cinematicHint(v)
-    : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? 'Optional: caption or editing instructions, such as what you are discussing or what to cut.'
+    : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? TALK_NOTE
     : v === 'textpost' ? 'Enter your text. It appears as a Threads-style post on your photo, with your profile photo and @handle. Use *asterisks* for lime text.'
     : segVal('mkMode') === 'remake' ? 'What should your version be about? (optional)' : 'Or write your idea here…';
   if (!isOwnVoice(v)) { stopRec(); $('#mkRecAudio').pause(); }
@@ -276,6 +277,7 @@ function updateCinematicSource(fx) {
 function updateTalk(fx = segVal('mkFx')) {
   const on = fx === 'talkinghead', v = segVal('mkTalk');
   $('#mkTalkWrap').classList.toggle('hidden', !on); $('#mkTalkHint').textContent = TALK_HINT[v]; $('#mkTalkExtras').classList.toggle('hidden', v === 'clean');
+  if (on) $('#mkText').placeholder = v === 'clean' ? TALK_NOTE : 'Optional: what to cut or show, like: show notion.com/pricing when I mention the price.';
   if (on) { showUrls(v === 'reel'); $('#mkAddUrl').classList.add('hidden'); }
   else if (!fx && segVal('mkMode') === 'make' && !$('#mkUrls').value.trim()) showUrls(false);
   if (segVal('mkMode') !== 'remake') $('#urlLbl').textContent = on ? 'Reel with the editing style you want' : 'One Instagram reference link';
@@ -447,7 +449,7 @@ $('#mkGo').onclick = async () => {
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx'), pillar: MK_PILLAR};
   if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
     if (!talkReel()) body.urls = [];
-    if (body.effect === 'talkinghead') body.talk = {style: segVal('mkTalk'), images: $('#mkTalkImages').checked, logos: $('#mkTalkLogos').checked, sounds: $('#mkTalkSounds').checked};
+    if (body.effect === 'talkinghead') body.talk = {style: segVal('mkTalk'), images: $('#mkTalkImages').checked, logos: $('#mkTalkLogos').checked, screens: $('#mkTalkScreens').checked, sounds: $('#mkTalkSounds').checked};
     body.format = 'reel'; body.source = makeSource(body.effect);
     if (body.source === 'voiceover') {
       if (!body.text.trim() || body.text.trim().length > 1000) return $('#mkErr').textContent='Enter a voice-over script of up to 1,000 characters.';
@@ -1071,9 +1073,9 @@ function hooksView(it) {
 /* a talking head with an editing style: its extras can go off (or back on) without making the reel again */
 function talkView(it) {
   const th = it.plan.th;
-  return `<div class="sec"><h3>Extras</h3><div class="box talk-x">${(th.pops || []).some(p => p.logos) ? `<label class="mk-style-check"><input type="checkbox" data-talk="logos" ${th.logos ? 'checked' : ''}> Logos of what you mention</label>` : ''}${(th.pops || []).some(p => p.items) ? `<label class="mk-style-check"><input type="checkbox" data-talk="images" ${th.images ? 'checked' : ''}> Pictures above your head</label>` : ''}
+  return `<div class="sec"><h3>Extras</h3><div class="box talk-x">${(th.pops || []).some(p => p.logos) ? `<label class="mk-style-check"><input type="checkbox" data-talk="logos" ${th.logos ? 'checked' : ''}> Logos of what you mention</label>` : ''}${(th.pops || []).some(p => p.screen) ? `<label class="mk-style-check"><input type="checkbox" data-talk="screens" ${th.screens ? 'checked' : ''}> Screenshots</label>` : ''}${(th.pops || []).some(p => p.items) ? `<label class="mk-style-check"><input type="checkbox" data-talk="images" ${th.images ? 'checked' : ''}> Pictures above your head</label>` : ''}
     <label class="mk-style-check"><input type="checkbox" data-talk="sounds" ${th.sounds ? 'checked' : ''}> Sound effects</label></div>
-    <p class="subtle">The reel renders again when you change this.</p></div>`;
+    <p class="subtle">The reel renders again when you change this.</p>${(th.missing || []).length ? `<p class="subtle talk-miss">Not shown: ${th.missing.map(esc).join('; ')}.</p>` : ''}</div>`;
 }
 /* silent when the caption is fine; one line when something would go wrong on Instagram */
 function capCheckView(cap, tags) {
@@ -1306,8 +1308,8 @@ const libShown = () => libFilter(LIB, LIBF);
 const mmss = s => { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 /* one square tile, shared by the Library tab and the picker in the editors */
 const LOOKING = ['queued', 'working', 'analysing'];   // Pim is still looking at this clip: a scan line runs over the tile
-const libTile = (c, cur) => `<button data-id="${c.id}" class="${cur ? 'cur' : ''}${LOOKING.includes(c.status) && c.thumb ? ' scan' : ''}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Photo' : 'Video'}">${
-  c.status === 'error' ? '<i class="st">!</i>' : !c.file && !c.url ? '<i class="spin"></i>' : ''}${c.kind !== 'photo' && c.dur ? `<i class="dur">${mmss(c.dur)}</i>` : ''}${cur ? '<i class="ck"></i>' : ''}</button>`;
+const libTile = (c, cur, inUse) => `<button data-id="${c.id}" class="${cur ? 'cur' : ''}${LOOKING.includes(c.status) && c.thumb ? ' scan' : ''}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Photo' : 'Video'}">${
+  c.status === 'error' ? '<i class="st">!</i>' : !c.file && !c.url ? '<i class="spin"></i>' : ''}${c.kind !== 'photo' && c.dur ? `<i class="dur">${mmss(c.dur)}</i>` : ''}${cur ? '<i class="ck"></i>' : inUse ? '<i class="use">In use</i>' : ''}</button>`;
 const upTile = u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}${u.err ? '<i class="st">!</i>' : u.pct >= 100 ? '<i class="spin"></i>' : ''}<b style="width:${u.err ? 0 : u.pct}%"></b></button>`;
 const libSeg = f => `<button data-f="all" class="${f === 'all' ? 'on' : ''}">All</button><button data-f="photo" class="${f === 'photo' ? 'on' : ''}">Photos</button><button data-f="video" class="${f === 'video' ? 'on' : ''}">Videos</button>`;
 function renderLib(toEnd) {
@@ -1496,7 +1498,7 @@ function renderDisc() {
   $('#inState').textContent = !ts.length ? rule + ' Import Instagram saves to learn your interests automatically.'
     : d.status === 'working' ? `${d.step || 'Searching'}… (takes a few minutes)`
     : d.status === 'error' ? 'Searching failed: ' + (d.error || '')
-    : rule + (d.at ? ` Updated ${sinceTxt(d.at)}. Refreshed daily.` : '');
+    : rule + (d.at ? ` Updated ${sinceTxt(d.at)}. Refreshed every 3 days.` : '');
   const fu = d.funnel;
   $('#inFunnel').innerHTML = fu && d.status !== 'working' ? (fu.relevant != null
     ? `Last scan: ${fu.reels} reels from ${fu.owners} accounts matching your hashtags. ${fu.relevant} accounts match what you are looking for${fu.deep ? `, measured what is normal for ${fu.deep}` : ''}. <b>${fu.hits} outliers from ${fu.accounts} accounts</b>${fu.measured != null ? ` (${fu.measured} checked against the maker's own normal)` : ''}, ${fu.fit} match your niche. Showing a diverse mix of creators.`

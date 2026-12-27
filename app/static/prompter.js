@@ -265,7 +265,7 @@ async function tpUse() {
     const d = new Date(), stamp = d.toISOString().slice(0, 19).replace(/\D/g, ''), name = `postmade-take-${stamp}.${/webm/.test(run.type) ? 'webm' : 'mp4'}`;
     const id = await uploadFile(new File([run], name, {type: run.type}), 'Talking to the camera', pct => { b.textContent = `Uploading ${pct}%`; });
     TP.take = null; capture.store('take', null).catch(() => {}); tpStore('Script', ''); tpStore('Idea', ''); tpStore('Ex', ''); TP.ex = null;
-    MK_VID = {clip_id: id, ...(script ? {script} : {})};
+    MK_VID = {clip_id: id, ...(script ? {script} : {}), ...(script && TP.idea ? {idea: TP.idea} : {})};
     $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Your recording · tap to change';
     const t = $('#poshText'); if (t.value.trim() === TP.idea) { t.value = ''; grow(t); localStorage.removeItem('poshDraft'); }   // it became the script; it is not a note for the edit
     TP.busy = false; tpClose(); mkState(); poshComposer();

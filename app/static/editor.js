@@ -717,7 +717,9 @@ function tool(k) {
       if (c.kind === 'photo') { s.start = 0; s.speed = null; s.ramp = null; s.zoom = null; }
       else s.start = Math.min(c.best?.s || 0, Math.max(0, (c.dur || 0) - s.len * avgSpeed(s)));
       redraw(); edSeek(s.t0 + 0.01);
-    }, s.clip_id, {multi: false, title: 'Replace with', video: ED.it?.plan?.template === 'talkinghead'});
+    }, s.clip_id, {multi: false, title: 'Replace with', video: ED.it?.plan?.template === 'talkinghead',
+      match: {video: true, need: s.len * avgSpeed(s), used: new Set(ED.shots.map(x => x.clip_id)),
+              text: [...ED.blocks, ...ED.extras].filter(x => x.t0 < s.t0 + s.len && x.t1 > s.t0).flatMap(x => x.lines).join(' ')}});
     if (k === 'dup') { edPush(); const old = ED.dur; ED.shots.splice(i + 1, 0, {...s, tr: null}); fitBlocks(old); ED.sel = {type: 'shot', i: i + 1}; redraw(); return edSeek(ED.shots[i + 1].t0 + 0.01); }
     if (k === 'del') {
       if (ED.shots.length === 1) return toast('A reel needs at least one clip');
@@ -993,14 +995,20 @@ async function refreshPicker(P, first = false) {
 }
 function pickClip(cb, cur, opts = {}) {
   edPause(); if (PICK) closePick(); PICKF = 'all';
-  PICK = {cb, cur, multi: opts.multi !== false, title: opts.title || 'Choose a clip', ups: [], token: {}, video: !!opts.video,
+  PICK = {cb, cur, multi: opts.multi !== false, match: opts.match || null, q: '', things: null, title: opts.title || 'Choose a clip', ups: [], token: {}, video: !!opts.video,
     selectMany: !!opts.selectMany, selected: new Set(opts.selected || []), max: opts.max || 20, loading: true};
-  $('#edPickTitle').textContent = PICK.title; $('#edPick').classList.remove('hidden'); drawPick(false); refreshPicker(PICK, true);
+  $('#pkQ').value = ''; $('#edPickTitle').textContent = PICK.title; $('#edPick').classList.remove('hidden'); drawPick(false); refreshPicker(PICK, true);
 }
 function drawPick(toEnd) {
   const P = PICK, body = $('#edPickBody');
   const all = Object.values(ED.lib).filter(c => !P.video || c.kind !== 'photo');
-  const xs = libFilter(all, P.video ? 'all' : PICKF);
+  let xs = libFilter(all, P.video ? 'all' : PICKF), best = [], head = '';
+  const m = P.match, tile = c => libTile(c, P.selectMany ? P.selected.has(c.id) : c.id === P.cur, !!m?.used.has(c.id));
+  if (P.q) { const r = pickSearch(xs, P.q, P.things); xs = r.clips; if (r.close) head = 'Closest to what you typed'; }
+  else if (m) {   // replacing: what fits here comes first, then everything, newest first
+    best = pickBest(xs.filter(pickUsable), ED.lib[P.cur], m); xs = xs.filter(c => !best.includes(c)).reverse(); if (best.length) head = 'All';
+  }
+  const h = t => t ? `<h3 class="pkhead">${t}</h3>` : '';
   const ups = P.ups.map(upTile).join('');
   $('#pkFiles').multiple = P.multi;
   $('#pkFiles').accept = P.video ? 'video/*' : 'image/*,video/*';
@@ -1017,9 +1025,9 @@ function drawPick(toEnd) {
   const busy = P.ups.filter(u => !u.err && !u.done), pct = busy.length ? Math.round(busy.reduce((a, u) => a + u.pct, 0) / busy.length) : 0;
   $('#pkBtn').textContent = busy.length ? (busy.some(u => u.pct < 100) ? pct + '%' : 'Processing') : '';
   $('#pkSeg').innerHTML = libSeg(PICKF); $('#pkSeg').classList.toggle('hidden', !all.length || P.video);
-  body.innerHTML = (xs.length || ups ? `<div class="pgrid">${xs.map(c => libTile(c, P.selectMany ? P.selected.has(c.id) : c.id === P.cur)).join('')}${ups}</div>`
-    : `<div class="pempty">${pimEmpty(P.loading ? 'Loading your library…' : all.length ? (PICKF === 'photo' ? "No photos yet." : "No videos yet.") : P.selectMany ? 'No videos ready yet. Upload videos in Library first.' : 'No visuals yet. Tap + to choose something from your phone.')}</div>`) +
-    `<p class="pcount">${P.loading ? 'Loading your library…' : P.error ? 'Could not refresh the library. Retrying…' : `${xs.length} ${xs.length === 1 ? 'visual' : 'visuals'}`}${busy.some(u => u.pct >= 100) ? ' · Converting to the right format…' : ''}</p>`;
+  body.innerHTML = (best.length || xs.length || ups ? `<div class="pgrid">${best.length ? h('Best matches') + best.map(tile).join('') : ''}${xs.length ? h(head) : ''}${m ? ups : ''}${xs.map(tile).join('')}${m ? '' : ups}</div>`
+    : `<div class="pempty">${pimEmpty(P.loading ? 'Loading your library…' : P.q ? (P.asking ? 'Searching…' : 'Nothing found. Try other words.') : all.length ? (PICKF === 'photo' ? "No photos yet." : "No videos yet.") : P.selectMany ? 'No videos ready yet. Upload videos in Library first.' : 'No visuals yet. Tap + to choose something from your phone.')}</div>`) +
+    `<p class="pcount">${P.loading ? 'Loading your library…' : P.error ? 'Could not refresh the library. Retrying…' : `${best.length + xs.length} ${best.length + xs.length === 1 ? 'visual' : 'visuals'}`}${busy.some(u => u.pct >= 100) ? ' · Converting to the right format…' : ''}</p>`;
   $$('#edPickBody [data-id]').forEach(b => {
     if (P.selectMany) b.setAttribute('aria-pressed', String(P.selected.has(b.dataset.id)));
     const c = ED.lib[b.dataset.id];
@@ -1038,10 +1046,22 @@ function drawPick(toEnd) {
   $('#pkFootageClear').onclick = () => { P.selected.clear(); drawPick(); };
   $('#pkFootageDone').onclick = () => { const ids = [...P.selected]; closePick(); P.cb(ids); };
   $$('#pkSeg button').forEach(b => b.onclick = () => { PICKF = b.dataset.f; drawPick(true); });
-  if (toEnd) requestAnimationFrame(() => { $('#edPick').scrollTop = P.selectMany ? 0 : $('#edPick').scrollHeight; });
+  if (toEnd) requestAnimationFrame(() => { $('#edPick').scrollTop = P.selectMany || P.match || P.q ? 0 : $('#edPick').scrollHeight; });
 }
 $('#pkFiles').onchange = e => { const f = [...e.target.files]; e.target.value = ''; uploadToPick(f); };
-function closePick() { $('#edPick').classList.add('hidden'); if (PICK) { PICK.token.cancel = true; clearTimeout(PICK.timer); PICK.ups.forEach(u => URL.revokeObjectURL(u.vid || u.img)); } PICK = null; }
+/* searching: his own words match at once; a moment after typing Cue adds what the library calls it (also from Dutch) */
+$('#pkQ').oninput = e => {
+  const P = PICK; if (!P) return;
+  P.q = e.target.value.trim(); P.things = null; clearTimeout(P.ask); P.asking = P.q.length > 2;
+  drawPick(true); if (!P.asking) return;
+  const q = P.q, here = () => PICK === P && P.q === q;
+  P.ask = setTimeout(async () => {
+    let r = null; try { r = await post('/api/library/search', {q}); } catch (e) {}   // his own words still work
+    if (here()) { P.asking = false; P.things = r?.things?.length ? r.things : null; drawPick(); }
+  }, 600);
+};
+$('#pkQ').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
+function closePick() { $('#edPick').classList.add('hidden'); if (PICK) { PICK.token.cancel = true; clearTimeout(PICK.timer); clearTimeout(PICK.ask); PICK.ups.forEach(u => URL.revokeObjectURL(u.vid || u.img)); } PICK = null; }
 async function uploadToPick(files) {
   const P = PICK; if (!P || !files.length) return;
   if (P.video) { files = files.filter(f => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(f.name)); if (!files.length) return toast('Choose a video'); }
@@ -1530,7 +1550,8 @@ function cTool(k) {
   if (k === 'replace') {
     if (s.grid && !tg) return toast('Tap the tile you want to replace first');
     return pickClip(c => { cPush(); Object.assign(tg, {clip_id: c.id, t: c.kind === 'photo' ? 0 : (c.best?.s || 0), sc: null, px: null, py: null}); cDraw(); },
-                    tg.clip_id, {multi: false, title: s.grid ? `Replace tile ${CS.tile + 1}` : 'Replace with'});
+                    tg.clip_id, {multi: false, title: s.grid ? `Replace tile ${CS.tile + 1}` : 'Replace with',
+                      match: {text: (s.lines || []).join(' '), used: new Set(CS.slides.flatMap(x => x.grid ? x.grid.map(g => g.clip_id) : [x.clip_id]))}});
   }
   if (k === 'left' || k === 'right') { const j = i + (k === 'left' ? -1 : 1); if (j < 0 || j >= CS.slides.length) return; cPush(); [CS.slides[i], CS.slides[j]] = [CS.slides[j], CS.slides[i]]; CS.i = j; return cDraw(); }
   if (k === 'del') { if (CS.slides.length === 1) return toast('A carousel needs at least one slide'); cPush(); CS.slides.splice(i, 1); CS.i = Math.min(i, CS.slides.length - 1); return cDraw(); }

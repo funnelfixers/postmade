@@ -74,10 +74,10 @@ Divide the day into 4 to 8 moments, each a run of clips that follow each other, 
 def ask(brand, request, clips):
     rows = [{'id': c['id'], 'filmed': clock(c['filmed']) if c.get('filmed') else None,
              **{k: c.get(k) for k in ('desc', 'tags', 'people', 'note') if c.get(k)}} for c in clips]
-    return ai.claude_json(PROMPT + '\n\n' + planner.writer(brand, request), [
+    return ai.claude_json(PROMPT + '\n\n' + planner.task(request), [
         f'WHAT HE SAYS (may be Dutch):\n{request or "-"}', 'CLIPS, first filmed first:\n' + json.dumps(rows, ensure_ascii=False),
         'Return {"as_a": "as a ...", "moments": [{"name", "time": "", "clips": [ids]}] with every clip once, in this order, "caption": "", "hashtags": ["#.."]}.',
-        strategy.label_instruction(brand)], max_tokens=3000)
+        strategy.label_instruction(brand)], max_tokens=3000, shared=planner.shared(brand), ttl=planner.SHARED_TTL)
 
 
 def _word(v, n):

@@ -83,10 +83,11 @@ class PoshTests(unittest.TestCase):
 
     def test_context_delegates_to_existing_writer(self):
         posh.append_message(self.id, 'a', 'user', 'I built a tool')
-        fake = SimpleNamespace(writer=lambda brand, query, new=False: f"{brand['tone']} / {query}")
-        with patch.dict(sys.modules, {'app.planner': fake}), patch('app.planner', fake, create=True):
+        from app import knowledge
+        fake = SimpleNamespace(shared=lambda brand: brand['tone'])
+        with patch.dict(sys.modules, {'app.planner': fake}), patch('app.planner', fake, create=True), patch.object(knowledge, 'text_for_writer', side_effect=lambda q: f'notes on {q}'):
             result = posh.prompt_context(self.id, {'tone': 'personal'})
-        self.assertEqual(result['brand_context'], 'personal / I built a tool')
+        self.assertEqual(result['brand_context'], 'personal'); self.assertIn('notes on I built a tool', result['message_context'])
         self.assertEqual(result['messages'], [{'role': 'user', 'text': 'I built a tool'}])
         self.assertIsNone(result['selection'])
 

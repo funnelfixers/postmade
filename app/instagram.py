@@ -6,6 +6,12 @@ from . import config
 class IGError(Exception):
     pass
 
+class ApifyAccessError(IGError):
+    """A new lookup cannot fix a billing or authorization problem."""
+
+class PostMediaUnavailable(IGError):
+    """We found the post, but couldn't load its visual media."""
+
 _POST = re.compile(r'instagram\.com/(?:[\w.]+/)?(reel|reels|p|tv)/([\w-]+)')
 _resolved = {}
 _resolved_slide = {}
@@ -69,20 +75,20 @@ def apify_error(status, text):
     """Apify's answer in plain English: an empty monthly budget must not look like a bad link."""
     t = (text or '').lower()
     if status == 402 or 'hard limit' in t or 'usage limit' in t or 'platform-feature-disabled' in t or 'not enough' in t:
-        return IGError('Your Apify credits for this month are depleted, so no new Instagram posts can be fetched. '
+        return ApifyAccessError('Your Apify credits for this month are depleted, so no new Instagram posts can be fetched. '
                        'Increase the limit in Apify (Settings > Usage & billing) or wait until next month. Previously analyzed links still work.')
-    if status in (401, 403) and 'token' in t: return IGError('Apify no longer accepts the key (APIFY_TOKEN in Railway). ')
+    if status in (401, 403) and 'token' in t: return ApifyAccessError('Apify no longer accepts the key (APIFY_TOKEN in Railway). ')
     return IGError(f'Apify returned an error ({status}): {text[:200]}')
 
-def fetch(url):
+def fetch(url, *, timeout=180):
     """Returns the scraped post (caption, type, videoUrl, images, childPosts...)."""
-    if not config.APIFY_TOKEN: raise IGError('APIFY_TOKEN is missing from Railway Variables')
+    if not config.APIFY_TOKEN: raise ApifyAccessError('APIFY_TOKEN is missing from Railway Variables')
     u, code = clean_url(url)
     r = httpx.post('https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items',
-                   params={'token': config.APIFY_TOKEN, 'timeout': 180}, timeout=240,
+                   params={'token': config.APIFY_TOKEN, 'timeout': timeout}, timeout=timeout + timeout // 3,
                    json={'directUrls': [u], 'resultsType': 'posts', 'resultsLimit': 1, 'addParentData': False})
     if r.status_code >= 300:
-        print(f'Apify {r.status_code}: {r.text[:300]}', flush=True); raise apify_error(r.status_code, r.text)
+        print(f'Instagram lookup {code}: Apify HTTP {r.status_code}', flush=True); raise apify_error(r.status_code, r.text)
     items = r.json()
     if not isinstance(items, list) or not items or not isinstance(items[0], dict) or items[0].get('error'):
         print(f'Instagram lookup {code}: no usable public post returned', flush=True)
