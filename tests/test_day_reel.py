@@ -147,6 +147,15 @@ class WholeSentence(unittest.TestCase):
             out.append(('red', 'green', 'blue')[max(range(3), key=lambda i: raw[i])])
         return out
 
+    def test_filming_time_of_an_older_upload(self):
+        src = os.path.join(config.UP, 'older.mov'); self.addCleanup(os.remove, src)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=red:s=64x64:r=30:d=0.2', '-movflags', 'use_metadata_tags', '-metadata',
+                        'com.apple.quicktime.creationdate=2026-12-08T09:30:00+0100', src], check=True)
+        db.put('library', 'older', {'status': 'ready', 'file': '/lib/older.mp4', 'created': 5}); self.addCleanup(db.delete, 'library', 'older')
+        rec = lambda f: {'backend': 'local', 'path': src, 'bytes': os.path.getsize(src), 'info': {}} if f == '/lib/older.mp4' else None
+        with patch.object(jobs.storage, 'original_record', side_effect=rec): jobs._filmed_order([db.get('library', 'older')])
+        self.assertEqual(db.get('library', 'older')['filmed'], at(2026, 12, 8, 9, 30))
+
     def test_nothing_uploaded_makes_no_reel_with_other_footage(self):
         db.put('library', 'before', clip('before', time.time() - 5 * 86400)); self.addCleanup(db.delete, 'library', 'before')
         tid = self.c.post('/api/posh/threads', json={}).json()['id']

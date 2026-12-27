@@ -374,6 +374,10 @@ def _start_for(c, ln, shown):
     there is one, not where the phone dropped frames, and as far as possible from the moments (shown) already on screen.
     Before, a clip that came back started at 'the moment furthest from the last use', which was the very end of the video: odd
     footage, and a longer shot ran out of video and stood still."""
+    return _start_scores(c, ln, shown)[0][1]
+
+def _start_scores(c, ln, shown):
+    """Every moment where that shot could start, best first: [(score, start)]."""
     cd = float(c.get('dur') or 0); need = ln * 1.3 + 0.3; edge = min(0.7, 0.1 * cd)
     lo, hi = edge, cd - need - edge
     if hi < lo: lo = hi = max(0.0, (cd - need) / 2)
@@ -388,7 +392,24 @@ def _start_for(c, ln, shown):
         far = min([abs(t - q) for q in shown] or [3.0])
         q = render.steady(f, t, ln) if f and len(opts) <= 240 else None
         return min(far, 3.0) - (4.0 if q is not None and q < 0.7 else 0.0) - 0.0001 * t
-    return max(opts, key=score)
+    return sorted(((score(t), t) for t in opts), key=lambda x: -x[0])
+
+def _day_start(c, ln, shown):
+    """_start_for in a day in my life: his own clips, which are never swapped for another. So first of all a moment where the picture
+    keeps moving for the whole shot."""
+    n = round(ln * 30); opts = _start_scores(c, ln, shown)
+    if n < 4 or len(opts) < 2: return opts[0][1]
+    try: held = render.held_frames(c['file'], [t for _, t in opts], n)
+    except Exception as e: print(f'movement of {c["id"]} not measured: {str(e)[:120]}', flush=True); return opts[0][1]
+    return opts[held.index(min(held))][1]
+
+def _day_beats(c, step):
+    """How many beats this clip can stay on screen without standing still."""
+    for k in range(daylife.MAX_STEPS, 1, -1):
+        try:
+            if not render.held_frames(c['file'], [_day_start(c, k * step, [])], round(k * step * 30))[0]: return k
+        except Exception: return daylife.MAX_STEPS
+    return 1
 
 def _fresh_clips(p):
     """Every shot of a reel shows other footage: with the example's fast pacing a reel has 20-40 shots, and the plan (or the
@@ -600,7 +621,7 @@ def _filmed_order(clips):
     for c in clips:
         if 'filmed' in c: continue
         try:
-            with storage.original(c) as rec: c['filmed'] = media.filmed_at(rec[0]) if rec else None
+            with storage.original(c['file']) as rec: c['filmed'] = media.filmed_at(rec[0]) if rec else None
         except Exception as e: print(f'filming time of {c["id"]} not read: {str(e)[:120]}', flush=True); continue
         db.update('library', c['id'], filmed=c['filmed'])
     out = footage.by_time(clips)
@@ -654,7 +675,7 @@ def _create_daylife(item_id, b, req):
     req, _, sinfo = _reel_sound(item_id, b, req)
     log(item_id, f'Putting {len(clips)} videos of your day in order')
     r = daylife.ask(b, text, clips)
-    p = daylife.build(daylife.moments(clips, r.get('moments'), text), daylife._word(r.get('as_a'), 34), sinfo, _start_for)
+    p = daylife.build(daylife.moments(clips, r.get('moments'), text), daylife._word(r.get('as_a'), 34), sinfo, _day_start, _day_beats)
     p.update(start_v=START_V, beat_v=BEAT_V, pillar=r.get('pillar'), caption=r.get('caption') or '', hashtags=r.get('hashtags') or [])
     if req.get('sound'): p['sound'] = ' · '.join(x for x in (req['sound'].get('song') or 'Original audio', req['sound'].get('artist')) if x)
     ids = list(dict.fromkeys(s['clip_id'] for s in p['shots']))
@@ -1263,6 +1284,18 @@ def _repair_moments(it, ep, check, attempt, tried, used):
     return changed
 
 
+def _shorten_day(it, ep, check):
+    """A day in my life where another moment of the clip did not help: that clip is on screen a beat shorter."""
+    fps = ep['fps']; faults = [round(t * fps) for t in check['hitch_at']]
+    bad = {i for i, e in enumerate(ep['shots']) if any(round(e['t0'] * fps) <= f < round(e['t1'] * fps) for f in faults)}
+    done = daylife.shorten(it['plan'], bad)
+    for i in done:
+        s = it['plan']['shots'][i]; c = _clip(s['clip_id'])
+        if c: s['start'] = _day_start(c, float(s['t1']) - float(s['t0']), [])
+    if done: print(f'Day in my life: {len(done)} clips a beat shorter, they stood still', flush=True)
+    return bool(done)
+
+
 def checked_base(it, ep, version, relook):
     """Bound retries. A broken timeline (lost shots, cuts or frames) never passes. A shot that still stands still, or a cut
     between two look-alike shots, does after every repair: the attempt with the fewest of them is delivered with its check, and
@@ -1295,10 +1328,11 @@ def checked_base(it, ep, version, relook):
         # either: an edit took 4.5 minutes going from 25 still frames to 22, 20, 21 and 20 (2026-12-26).
         stuck = it.get('edited') and best is not None and not check['unseen'] and faults(check) > .7 * best[0]
         if best is None or faults(check) < best[0]:
-            best = (faults(check), copy.deepcopy(plan['shots']), it.get('request'))
-        if stuck or attempt == 3 or not _repair_moments(it, ep, check, attempt+1, tried, used):
+            best = (faults(check), copy.deepcopy(plan), it.get('request'))
+        shorter = 0 < attempt < 3 and plan.get('template') == 'daylife' and not it.get('edited') and _shorten_day(it, ep, check)
+        if stuck or attempt == 3 or not shorter and not _repair_moments(it, ep, check, attempt+1, tried, used):
             if faults(check) > best[0]:   # an earlier attempt was better
-                plan['shots'], it['request'] = best[1], best[2]
+                plan.clear(); plan.update(best[1]); it['request'] = best[2]
                 ep = engine_plan(it); base, check = measured(ep)
             print(f"Delivered with {check['hitches']} still frames, {len(check['unseen'])} unseen cuts: no better clip or moment", flush=True)
             log(it['id'], 'One shot may stand still: pick another clip there in the editor')
