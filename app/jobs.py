@@ -662,25 +662,30 @@ def _reel_sound(item_id, b, req):
     return req, snd, sinfo
 
 def _create_daylife(item_id, b, req):
-    """Day in my life: his videos of one day in filming order, a quick opening with the title, then every moment with its name and time."""
-    db.update('items', item_id, kind='reel'); text = req.get('text') or ''
+    """Day in my life: his videos of one day in filming order, a quick opening with the title, then every moment with its name and time.
+    With req['week'] the same for his week, in the order of the week and with the day per moment."""
+    db.update('items', item_id, kind='reel'); text = req.get('text') or ''; week = bool(req.get('week')); now = time.time()
     clips = footage.validate(req.get('footage_ids'), lambda cid: db.get('library', cid), limit=None) if not req.get('uploads') else []
     own = bool(clips)
-    if not own: clips = _uploaded(item_id, req.get('uploads') or daylife.window(db.all('library'), time.time()))
+    if not own: clips = _uploaded(item_id, req.get('uploads') or (footage.uploads('week', db.all('library')) if week else daylife.window(db.all('library'), now)))
     clips = _filmed_order(clips)
-    if not own: clips = daylife.one_day(clips)
-    days = daylife.mixed(clips); clips = daylife.spread(daylife.as_one_day(clips))
-    if len(clips) < daylife.MIN_CLIPS: raise ai.AIError(daylife.NEEDS)
+    if not own: clips = daylife.of_week(clips, now) if week else daylife.one_day(clips)
+    days = daylife.mixed(clips); clips = daylife.spread(clips if week else daylife.as_one_day(clips))
+    if len(clips) < daylife.MIN_CLIPS: raise ai.AIError(daylife.WEEK_NEEDS if week else daylife.NEEDS)
     _prog(item_id, {'shots': [{'clip_id': c['id']} for c in clips]})
     req, _, sinfo = _reel_sound(item_id, b, req)
-    log(item_id, f'Putting {len(clips)} videos of your day in order')
-    r = daylife.ask(b, text, clips)
-    p = daylife.build(daylife.moments(clips, r.get('moments'), text), daylife._word(r.get('as_a'), 34), sinfo, _day_start, _day_beats)
+    log(item_id, f'Putting {len(clips)} videos of your {"week" if week else "day"} in order')
+    r = daylife.ask(b, text, clips, week); head = daylife.week_title(clips, now) if week else None
+    p = daylife.build(daylife.moments(clips, r.get('moments'), text, week), daylife._word(r.get('as_a'), 34), sinfo, _day_start, _day_beats, head)
     p.update(start_v=START_V, beat_v=BEAT_V, pillar=r.get('pillar'), caption=r.get('caption') or '', hashtags=r.get('hashtags') or [])
     if req.get('sound'): p['sound'] = ' · '.join(x for x in (req['sound'].get('song') or 'Original audio', req['sound'].get('artist')) if x)
     ids = list(dict.fromkeys(s['clip_id'] for s in p['shots']))
     db.update('items', item_id, request={**req, 'footage_ids': ids, 'footage_fixed': ids})   # only this day, also when a shot is repaired
     _prog(item_id, p)
+    if week:
+        note = ('the reel is a quick montage of his week; the words on screen are only labels with the day. Pick one moment of this week, do not list the week.'
+                + (f' It is {head["title"].lower()} of his weekly series towards this goal: {head["goal"]}. Say which week it is and be honest about where he stands, only with progress, numbers and setbacks he named himself.' if head['goal'] else ''))
+        return _render_new(item_id, b, 'reel', p, text, note, title=p['title'])
     _render_new(item_id, b, 'reel', p, text, 'the reel is a quick montage of one ordinary day; the words on screen are only labels with times. Pick one moment of that day, do not list the day.'
                 + (' The clips are from different days: write about his days in general, never as if it all happened today or on one date.' if days else ''),
                 title=p['title'])

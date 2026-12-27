@@ -698,13 +698,13 @@ async def new_items(req: Request):
     if fx in ('textpost','btb','cinematic-bold','cinematic-film') and urls:
         raise HTTPException(400, 'This template does not support reference links.')
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
-    day = None
+    day, week = None, fx == 'daylife' and b.get('week') is True   # the same form for his week
     if fx == 'daylife':   # his videos of one day: the ones he chose, else what he uploaded today or last
         fmt, mode, urls = 'reel', 'make', []
         if not b.get('footage_ids'):
-            day = daylife.window(db.all('library'), time.time())
-            if day['n'] < daylife.MIN_CLIPS: raise HTTPException(400, daylife.NEEDS)
-        elif isinstance(b['footage_ids'], list) and len(b['footage_ids']) < daylife.MIN_CLIPS: raise HTTPException(400, daylife.NEEDS)
+            day = footage.uploads('week', db.all('library')) if week else daylife.window(db.all('library'), time.time())
+        if (day['n'] if day else len(b['footage_ids']) if isinstance(b['footage_ids'], list) else daylife.MIN_CLIPS) < daylife.MIN_CLIPS:
+            raise HTTPException(400, daylife.WEEK_NEEDS if week else daylife.NEEDS)
     if fx == 'btb': fmt, mode, urls = 'carousel', 'make', []   # Behind The Build: this week's issue, a carousel from his own week
     if fx == 'textpost':   # Tekstpost: his words on one photo, with profile picture and @handle
         fmt, mode, urls = 'carousel', 'make', []
@@ -749,7 +749,7 @@ async def new_items(req: Request):
     ids = []
     for bu in batches:
         iid = db.new_id()
-        db.put('items', iid, {'title': (text[:60] or ('My voice' if own else 'Day in my life' if fx == 'daylife' else 'Nieuw')), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
+        db.put('items', iid, {'title': (text[:60] or ('My voice' if own else 'My week' if week else 'Day in my life' if fx == 'daylife' else 'Nieuw')), 'status': 'queued', 'kind': 'concept' if mode == 'concept' else fmt, 'pillar': pillar,
                               'request': {'text': text, 'urls': bu, 'mode': mode, 'format': None if fmt == 'auto' else fmt, 'effect': fx,
                                           **({'bg': b['bg']} if fx == 'textpost' and isinstance(b.get('bg'), dict) else {}),
                                           **({'clip': {'clip_id': str(b['clip']['clip_id']), **{k: b['clip'][k].strip()[:4000] for k in ('script', 'idea') if isinstance(b['clip'].get(k), str) and b['clip'][k].strip()}}} if speech else {}),
@@ -759,11 +759,21 @@ async def new_items(req: Request):
                                           **({'narration_voice': b.get('narration_voice','cedar')} if vo else {}),
                                           **({'footage_ids': [c['id'] for c in selected]} if selected else {}),
                                           **({'reel_style': creative} if creative else {}),
-                                          **({'uploads': day} if day else {}),
+                                          **({'uploads': day} if day else {}), **({'week': True} if week else {}),
                                           **({'sound_auto': True} if auto else {}),
                                           **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
         jobs.enqueue('create', iid); ids.append(iid)
     return {'ids': ids}
+
+@app.get('/api/week-series')
+def week_series():
+    return JSONResponse(daylife.series_view(time.time()), headers=NO_STORE)
+
+@app.put('/api/week-series')
+async def set_week_series(req: Request):
+    try: daylife.set_series(await req.json())
+    except ValueError as e: raise HTTPException(400, str(e))
+    return JSONResponse(daylife.series_view(time.time()), headers=NO_STORE)
 
 @app.post('/api/voice-recording')
 def voice_recording(audio: UploadFile = File(...)):
@@ -1805,7 +1815,7 @@ def _posh_make_card(t, cid, b):
                           'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
                                       'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                       **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
-                                      **({'uploads': up} if up else {}), **({'chrono': True} if fmt == 'reel' and p.get('chrono') else {}),
+                                      **({'uploads': up} if up else {}), **({'chrono': True} if fmt == 'reel' and p.get('chrono') else {}), **({'week': True} if fx == 'daylife' and p.get('week') else {}),
                                       **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
                                       **({'locked_text': p['locked_text']} if p.get('locked_text') else {}),
                                       **({'sound_auto': True, **({'trend_sound': ride} if ride else {}), **({'sound_pool': p['sound_pool']} if p.get('sound_pool') else {})} if auto else {}),

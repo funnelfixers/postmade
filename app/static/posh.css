@@ -121,6 +121,9 @@
 .posh-setup .seg button,.posh-setup .btn{min-height:40px}.posh-setup .btn:not(.on){background:var(--card2);box-shadow:none}
 .posh-setup .bgpick i:not([style*=url]){display:none}.posh-setup .bgpick{min-height:52px;padding-left:14px}
 .posh-setup .mk-style-check{min-height:40px;align-items:center;margin:0;padding:0 2px}.posh-setup input[type=checkbox]{accent-color:var(--text)}
+.posh-week.hidden,.posh-week-now.hidden,.posh-week-form.hidden{display:none}.posh-week-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.posh-week-form .field:first-child,.posh-week-form .btn{grid-column:1/-1}
+.posh-week-form input{width:100%;min-width:0}.posh-week-now{width:100%;min-height:52px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;border:0;border-radius:14px;background:var(--card2);color:var(--text);text-align:left}
+.posh-week-now b,.posh-week-now small{display:block}.posh-week-now b{font-weight:600}.posh-week-now small{color:var(--mute)}.posh-week-now i{font-style:normal;color:var(--mute);font-size:13px}
 .posh-setting .posh-hello{display:none}
 .posh-menu{max-height:calc(100dvh - 230px);overflow-y:auto}.posh-setting .posh-menu{bottom:104px}
 

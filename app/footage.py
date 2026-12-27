@@ -27,13 +27,15 @@ def _videos(clips, start=0, end=float('inf')):
 
 
 def uploads(which, clips, now=None):
-    """The window he means with "today's footage" (a date, in his time zone) or "what I just uploaded" ('last'), as
+    """The window he means with "today's footage" (a date, in his time zone), "what I just uploaded" ('last') or the last seven days ('week'), as
     {from, to, label, n}; n is 0 when nothing was uploaded then. None when which names no window."""
     now = now or time.time(); which = str(which or '').strip().lower()
     if which == 'last':
         rows = sorted(_videos(clips), key=lambda c: -c['created'])
         n = next((i for i in range(1, len(rows)) if rows[i - 1]['created'] - rows[i]['created'] > BATCH_GAP), len(rows))
         return {'from': rows[n - 1]['created'] if rows else now, 'to': now + BATCH_GAP, 'label': 'last', 'n': n}   # open for what the phone is still sending
+    if which == 'week':
+        return {'from': now - 7 * 86400, 'to': now + BATCH_GAP, 'label': 'week', 'n': len(_videos(clips, now - 7 * 86400, now + BATCH_GAP))}
     try: day = date.fromisoformat(which)
     except ValueError: return None
     a, b = (datetime(d.year, d.month, d.day, tzinfo=ZoneInfo(config.TZ)).timestamp() for d in (day, day + timedelta(days=1)))

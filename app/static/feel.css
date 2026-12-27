@@ -64,6 +64,9 @@
 .tim[data-fx=daylife]:not(.own){background:linear-gradient(#1b2f4d,#c98a4b 62%,#2a2018 63%)}
 .tim[data-fx=daylife]:not(.own)::before{content:'day\A in my\A life';white-space:pre;inset:22% 0 auto;text-align:center;font:500 17px/.95 NSC,serif;letter-spacing:-.03em;color:#FFF0B3}
 .tim[data-fx=daylife]:not(.own)::after{content:'7:00am';left:0;right:0;bottom:16%;text-align:center;font:700 7px/1 IT,sans-serif;color:#fff}
+.tim[data-fx=week]:not(.own){background:linear-gradient(#27433a,#c9a24b 62%,#2a2018 63%)}
+.tim[data-fx=week]:not(.own)::before{content:'week 1\A of 13';white-space:pre;inset:28% 0 auto;text-align:center;font:500 17px/.95 NSC,serif;letter-spacing:-.03em;color:#FFF0B3}
+.tim[data-fx=week]:not(.own)::after{content:'monday';left:0;right:0;bottom:16%;text-align:center;font:700 7px/1 IT,sans-serif;color:#fff}
 .tim[data-fx=textpost]:not(.own){background:linear-gradient(160deg,#4b5a3c,#1d2418)}
 .tim[data-fx=textpost]:not(.own)::before{left:12%;right:12%;top:34%;height:32%;border-radius:7px;background:#F4EFE7}
 .tim[data-fx=textpost]:not(.own)::after{left:20%;right:30%;top:46%;height:3px;border-radius:2px;background:#141210;box-shadow:0 7px 0 #141210,18px -7px 0 -0.5px #9A9084}
