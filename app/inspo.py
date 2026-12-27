@@ -32,7 +32,8 @@ MIN_OUTLIER_VIEWS = 2000  # below this, 2x normal is noise
 STORE_PER_OWNER = 5       # discoveries kept per account per run
 FEED_PER_OWNER = 4        # discoveries shown per account, so one prolific account can't fill the feed
 TASTE_TTL = 7 * 86400
-DISCOVER_STALE_H = 24
+DISCOVER_STALE_H = 72     # the automatic search runs at most this often: one search costs about $1.50 at Apify. Refresh in Discover always searches
+RETRY_H = 24              # sooner after a search that failed, and between measuring rounds
 MAX_TERMS = 12
 MAX_PROFILES = 150        # follower lookups per run (the costly part)
 PROFILE_TTL = 7 * 86400
@@ -185,13 +186,17 @@ def refresh_bg(only=None):
 def busy():
     return _lock.locked()
 
+def discover_due():
+    d = dstate(); last = max(d.get('at') or 0, d.get('tried') or 0)
+    return time.time() - last >= (RETRY_H if d.get('status') == 'error' else DISCOVER_STALE_H) * 3600
+
 def maybe_refresh():
     if not config.APIFY_TOKEN: return
     from . import sounds; sounds.maybe_trending()   # Instagram's trending sounds, once a day
     if accounts() and not busy() and time.time() - (state().get('at') or 0) > STALE_H * 3600: refresh_bg()
     if active_terms() and not _dlock.locked():
-        if time.time() - max(dstate().get('at') or 0,dstate().get('tried') or 0) > DISCOVER_STALE_H * 3600: discover_bg()
-        elif time.time() - (dstate().get('measure_tried') or 0) > DISCOVER_STALE_H * 3600 and _unmeasured():
+        if discover_due(): discover_bg()
+        elif time.time() - (dstate().get('measure_tried') or 0) > RETRY_H * 3600 and _unmeasured():
             threading.Thread(target=measure_stored, daemon=True).start()
         elif ((db.get('settings', 'discover') or {}).get('taste') or {}).get('key') != _taste_key() and not busy() \
                 and time.time() - (dstate().get('retune_at') or 0) > 3600: retune_bg()
@@ -551,15 +556,12 @@ def discover(only=None):
         _dlock.release()
 
 def schedule_explore():
-    # A user import/save enables daily personalized discovery. Existing scan cadence
+    # A user import/save enables automatic personalized discovery. Existing scan cadence
     # and attempt timestamps prevent duplicate paid searches on open/restart.
     def run():
         while True:
             try:
-                if config.APIFY_TOKEN and explore.saved() and not _dlock.locked():
-                    d=dstate()
-                    if time.time()-max(d.get('at') or 0,d.get('tried') or 0)>=DISCOVER_STALE_H*3600:
-                        discover()
+                if config.APIFY_TOKEN and explore.saved() and not _dlock.locked() and discover_due(): discover()
             except Exception: traceback.print_exc()
             time.sleep(3600)
     threading.Thread(target=run,daemon=True).start()
