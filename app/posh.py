@@ -243,10 +243,12 @@ def prompt_context(thread_id, brand):
     The caller must pass the server-loaded brand, not a client-supplied brand.
     Conversation turns are data, not saved memories or system instructions.
     No media bytes, credentials, private notes or unapproved memories are added.
-    The writer includes the existing privacy exclusions as guardrails.
+    The brand context includes the existing privacy exclusions as guardrails.
     """
-    from . import planner
+    from . import knowledge, planner, told
     history = recent_messages(thread_id)
     query = next((m['text'] for m in reversed(history) if m['role'] == 'user'), '')
-    return {'brand_context': planner.writer(brand, query=query, new=True),
+    # apart: what stays the same all conversation long (read from the cache) and what depends on this message or his last posts
+    return {'brand_context': planner.shared(brand),
+            'message_context': '\n\n'.join(x for x in (knowledge.text_for_writer(query), told.text()) if x),
             'messages': history, 'selection': selected_context(thread_id)}
