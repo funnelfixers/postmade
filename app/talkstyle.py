@@ -28,14 +28,15 @@ LOGO_MOMENTS, LOGO_MAX, LOGO_TOTAL = 4, 14, 30   # moments per reel, logos per m
 LOGO_SIZES = (210, 180, 156, 134, 114)
 
 def options(value):
-    """What he chose on Home, checked: {'style', 'images', 'logos', 'sounds'}."""
+    """What he chose on Home, checked: {'style', 'images', 'logos', 'screens', 'sounds'}."""
     v = value if isinstance(value, dict) else {}
     style = v.get('style', 'clean')
     if style not in STYLES: raise ValueError('Unknown editing style')
-    for k in ('images', 'logos', 'sounds'):
+    for k in ('images', 'logos', 'screens', 'sounds'):
         if k in v and not isinstance(v[k], bool): raise ValueError('Invalid editing option')
     extras = style != 'clean'
-    return {'style': style, 'images': extras and v.get('images', True), 'logos': extras and v.get('logos', True), 'sounds': extras and v.get('sounds', True)}
+    return {'style': style, 'images': extras and v.get('images', True), 'logos': extras and v.get('logos', True),
+            'screens': extras and v.get('screens', True), 'sounds': extras and v.get('sounds', True)}
 
 # ---------- the example ----------
 def clamp(raw):
@@ -93,7 +94,7 @@ def from_ref(ref, code):
                                'summary': str(raw.get('summary') or '')[:240]})
 
 # ---------- instructions for the edit ----------
-def prompt(style, images, logos=False):
+def prompt(style, images, logos=False, screens=False):
     """What the edit prompt gets on top for this style."""
     n = style['words']; out = ['EDITING STYLE (goes over the chunk rules above):',
         f'- chunks: 1-{n} kept words each, up to {max(14, n * 8)} characters, broken where he would breathe.']
@@ -118,6 +119,17 @@ def prompt(style, images, logos=False):
   "name" = the name as the App Store shows it, "domain" = its official website. Leave out any brand whose website you are not sure of.
   When he says something negative about a group ("they are all scams"), leave that moment out unless he names the brands himself.
   Leave the list empty when he does not talk about products or companies. A logo moment and a broll moment never overlap.''')
+    if screens:
+        out.append('''- screens: screenshots shown large over the video, at most 3. ONLY in these cases:
+  1. The NOTE FROM RAOUL asks to show a page, screen or screenshot.
+  2. He says out loud that the viewer should look at a specific page or screen ("this is their pricing page", "look at this dashboard").
+  3. PICTURES holds a screenshot that shows exactly what he is talking about.
+  Return "screens": [{"a": i, "b": j, "what": "the pricing plans of Notion", "clip_id": "..."}] with his own picture when PICTURES has it, or
+  {"a": i, "b": j, "what": "...", "urls": ["https://www.notion.com/pricing"]} for a PUBLIC page: 1 or 2 full addresses, the most likely first.
+  a..b = the words during which it is visible: where the note says, otherwise where it fits best. "what" says precisely what must be visible.
+  Something behind a login (his own dashboard, a private account, an app screen) has no public address: without a picture of it in PICTURES
+  return {"a": i, "b": j, "what": "...", "urls": []}, so he hears that he has to upload it himself. Never replace it with another page.
+  A picture used in screens is not used in images. Screens go before logos and broll: those never overlap them.''')
     out.append(f'- broll: at most {max(0, round(style["broll"]))} per minute.')
     return '\n'.join(out)
 
@@ -165,13 +177,17 @@ def reel_time(shots, src):
             t += d
     return None
 
+def kind(x):
+    """The switch (in plan['th']) a pop-up belongs to."""
+    return 'logos' if 'logos' in x else 'screens' if 'screen' in x else 'images'
+
 def pops(plan):
     """The pop-up pictures and logos that are on, on the reel's own timeline: only while he is in view, never two at once.
-    A logo has its own moment ('t'): the word that names it, or a step after the one before."""
+    A screenshot is one large card. A logo has its own moment ('t'): the word that names it, or a step after the one before."""
     th = plan.get('th') or {}
     out = []; shots = sorted(plan.get('shots') or [], key=lambda s: float(s['t0'])); dur = float(plan['dur'])
     for x in th.get('pops') or []:
-        if not th.get('logos' if 'logos' in x else 'images'): continue
+        if not th.get(kind(x)): continue
         t0 = reel_time(shots, float(x['at']))
         if t0 is None: continue
         t1 = min(dur, t0 + float(x['d']))
@@ -188,6 +204,7 @@ def pops(plan):
                 t = reel_time(shots, float(g['at'])) if g.get('at') is not None else t0 + float(g.get('off') or 0)
                 if t is not None and t0 - 0.01 <= t <= t1 - 0.45: seen.append({'name': g['name'], 'domain': g['domain'], 't': round(max(t, t0), 3)})
             if seen: out.append({**p, 'logos': sorted(seen, key=lambda g: g['t'])})
+        elif 'screen' in x: out.append({**p, 'screen': x['screen']})
         else: out.append({**p, 'items': x['items']})
     return out
 
@@ -207,6 +224,7 @@ def place(plan, clip_file):
             q = place_logos(plan, p, size)
             if q: out.append(q)
             continue
+        if 'screen' in p: out.append(place_screen(plan, p, size)); continue
         tops = [head_top(s, th.get('face'), size) for s in plan['shots'] if s.get('sync') and s['t0'] < p['t1'] and s['t1'] > p['t0']]
         bottom = (min(tops) if tops else H * 0.30) - 24
         h = min(CARD_MAX, bottom - TOP)
@@ -247,6 +265,19 @@ def spots(n, head, words=None):
     cx, cy = (head[0] + head[2]) / 2, head[1]
     near = sorted(best[0], key=lambda p: ((p[0] - cx) ** 2 + (p[1] - cy) ** 2, p))[:n]   # a cloud around his head, not a wall
     return near, best[1]
+
+def place_screen(plan, p, size):
+    """One screenshot, whole and as large as it can be: above his head when there is room for a readable one, else over him for a moment.
+    The captions stay free."""
+    x = p['screen']; tall = x['h'] / x['w'] + (render.SCREEN_BAR if x.get('label') else 0)
+    words = _caption_band(plan, p['t0'], p['t1']) or (H * 0.8, H * 0.8)
+    def fit(y0, y1): return min(W * 0.9, max(0, y1 - y0) / tall)
+    boxes = [head_box(s, plan['th'].get('face'), size) for s in plan['shots'] if s.get('sync') and s['t0'] < p['t1'] and s['t1'] > p['t0']]
+    top = min((b[1] for b in boxes), default=0)
+    above = (TOP, top - 12); free = max(((TOP, words[0]), (words[1], H * 0.82)), key=lambda r: fit(*r))
+    y0, y1 = above if words[0] > top and fit(*above) >= W * 0.66 else free   # captions above his head: no room there
+    w = int(fit(y0, y1)) // 2 * 2; h = int(w * tall)
+    return {**p, 'w': w, 'h': h, 'y': round(y0 + (y1 - y0) / 2, 1)}
 
 def _caption_band(plan, t0, t1):
     ys = []
@@ -293,7 +324,7 @@ def events(plan, clip=None):
     patter, a light tick each. clip: his video, so a pop-up without room in the frame makes no sound either."""
     if not (plan.get('th') or {}).get('sounds'): return []
     shown = place(plan, clip) if clip else pops(plan)
-    todo = [(p['t0'], 'pop', 0) for p in shown if 'logos' not in p]
+    todo = [(p['t0'], 'whoosh' if 'screen' in p else 'pop', 0) for p in shown if 'logos' not in p]
     ticks = []
     for t in sorted(g['t'] for p in shown for g in p.get('logos') or []):
         if not ticks or t - ticks[-1][0] >= 0.09: ticks.append((round(t, 3), 'tick'))
