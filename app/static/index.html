@@ -19,8 +19,8 @@
 #mkCreative{margin:12px 0} #mkCreative summary{cursor:pointer} .mk-style-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px} .mk-style-grid .field{margin:0;min-width:0} .mk-style-grid select{width:100%} .mk-style-check{display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0} .mk-style-check input{width:auto} .mk-style-preview{width:min(190px,100%);aspect-ratio:9/16;position:relative;overflow:hidden;border-radius:12px;background:#282c2c;margin:12px auto 4px;container-type:inline-size} #mkStyleStill{position:absolute;inset:0;background-size:cover;background-position:center;background-color:#292b2e} #mkStyleStill.push{transform:scale(1.06);transition:transform 2s ease-out} #mkStyleCaption{position:absolute;left:50%;top:50%;width:82%;transform:translate(-50%,-50%);text-align:center;color:#fff;text-shadow:0 1px 5px #000;line-height:1.28;font-family:PC,PMReelSerif,Georgia,serif;overflow-wrap:anywhere} #mkStyleCaption em{font-style:normal;color:#e8fe84} #mkStyleCaption[data-font=serif],#edFrame[data-reel-font=serif] .ed-blk,#edFrame[data-reel-font=serif] .ed-layer{font-family:PMReelSerif,Georgia,serif!important} #mkStyleCaption[data-font=sans],#edFrame[data-reel-font=sans] .ed-blk,#edFrame[data-reel-font=sans] .ed-layer{font-family:PMReelSans,Arial,sans-serif!important}
 </style>
 <link rel="stylesheet" href="/static/editor.css?v=31">
-<link rel="stylesheet" href="/static/feel.css?v=5">
-<link rel="stylesheet" href="/static/posh.css?v=9">
+<link rel="stylesheet" href="/static/feel.css?v=6">
+<link rel="stylesheet" href="/static/posh.css?v=10">
 <link rel="stylesheet" href="/static/look.css?v=10">
 <link rel="stylesheet" href="/static/prompter.css?v=2">
 </head>
@@ -342,7 +342,7 @@
       <p id="recHintPosh" class="hint posh-rechint hidden"></p>
       <div class="posh-composer">
         <textarea id="poshText" class="auto" rows="1" aria-label="Message Cue" placeholder="Tell Cue what happened…"></textarea>
-        <div class="posh-setup hidden" id="poshSetup"><div class="seg hidden" id="poshVoice" role="group" aria-label="Whose voice"><button data-v="mine" class="on" type="button">My voice</button><button data-v="ai" type="button">AI voice</button></div><p class="hint hidden" id="poshSetHint"></p><p class="err" id="poshSetErr" aria-live="polite"></p></div>
+        <div class="posh-setup hidden" id="poshSetup"><div class="seg hidden" id="poshVoice" role="group" aria-label="Whose voice"><button data-v="mine" class="on" type="button">My voice</button><button data-v="ai" type="button">AI voice</button></div><div class="posh-week hidden" id="poshWeek"><button type="button" class="posh-week-now hidden" id="poshWeekNow"><span><b></b><small></small></span><i>Change</i></button><div class="posh-week-form hidden" id="poshWeekForm"><label class="field"><span>Your goal, as it appears on screen</span><input id="week_goal" maxlength="34" placeholder="run my first marathon" autocomplete="off"></label><label class="field"><span>First day</span><input id="week_start" type="date"></label><label class="field"><span>Goal date</span><input id="week_end" type="date"></label><button type="button" class="btn" id="poshWeekSave">Save goal</button></div></div><p class="hint hidden" id="poshSetHint"></p><p class="err" id="poshSetErr" aria-live="polite"></p></div>
         <div class="posh-picks" id="poshPicks" role="group" aria-label="Your choices"></div>
         <button id="poshMic" class="posh-mic" type="button" aria-label="Speak to Cue"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
         <button id="poshCreateGo" class="posh-make" type="button" disabled>Create</button>
@@ -469,11 +469,11 @@
 <script src="/static/swipeback.js?v=5"></script>
 <script src="/static/capture.js?v=8"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=111"></script>
+<script src="/static/app.js?v=112"></script>
 <script src="/static/pick.js?v=1"></script>
 <script src="/static/editor.js?v=43"></script>
 <script src="/static/editor-extra.js?v=2"></script>
-<script src="/static/posh.js?v=24"></script>
+<script src="/static/posh.js?v=25"></script>
 <script src="/static/prompter.js?v=3"></script>
 <script src="/static/daily.js?v=4"></script>
 </body>
