@@ -3,7 +3,7 @@ import os, shutil, tempfile, threading, unittest
 from unittest.mock import patch
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp())
 import httpx
-from app import ai, caption, config, db, jobs, studio, voice
+from app import ai, caption, config, db, jobs, maintenance, studio, voice
 from app.engine import render
 
 
@@ -46,12 +46,18 @@ class WithoutTextLaterTest(unittest.TestCase):
         db.put('items', 'later', {'status': 'ready', 'version': 1, 'engine': {'blocks': [1]}, 'outputs': {'video': self.reel, 'clean_todo': True}}); self.addCleanup(db.delete, 'items', 'later')
 
     def clean(self, during=lambda: None):
-        with patch.object(jobs, 'ensure_base', return_value='b'), patch.object(jobs.diag, 'verify_export'), patch.object(render, 'render_reel', side_effect=lambda *a, **k: during()) as r: jobs._clean('later')
+        def make(plan, out, *a, **k): open(out, 'w').write('x'); during()
+        with patch.object(jobs, 'ensure_base', return_value='b'), patch.object(jobs.diag, 'verify_export'), patch.object(render, 'render_reel', side_effect=make) as r: jobs._clean('later')
         return r, db.get('items', 'later')['outputs']
 
     def test_made_after_the_reel_is_ready(self):
         r, o = self.clean()
         self.assertEqual(r.call_args.args[0]['blocks'], []); self.assertTrue(o['clean'].endswith('v1/reel-zonder-tekst.mp4')); self.assertNotIn('clean_todo', o)
+
+    def test_the_bucket_never_takes_a_half_written_file(self):
+        seen = lambda: [f.name for f in maintenance.export_candidates(db.get('items', 'later'))]; during = []
+        self.clean(lambda: during.extend(seen()))   # 2026-12-26: it was moved while ffmpeg still wrote it
+        self.assertEqual(during, []); self.assertEqual(seen(), ['reel-zonder-tekst.mp4'])
 
     def test_an_edit_in_the_meantime_wins(self):
         _, o = self.clean(lambda: db.update('items', 'later', version=2, outputs={'video': 'v2', 'clean_todo': True}))
@@ -94,6 +100,22 @@ class CacheTest(unittest.TestCase):
     def test_hdr_originals_render_one_by_one(self):
         self.assertEqual(render.shot_workers([None, ('a', {'color_transfer': 'bt709'})]), 3)
         self.assertEqual(render.shot_workers([None, ('a', {'color_transfer': 'arib-std-b67'})]), 1)
+
+
+class DrawTextTest(unittest.TestCase):
+    def test_drawing_only_around_the_words_gives_the_same_picture(self):
+        import numpy as np
+        W, H = 432, 768; rng = np.random.default_rng(1); pic = rng.uniform(0, 255, (H, W, 3)).astype(np.float32); before = pic.copy()
+        for glow in (False, True):
+            with patch.object(render._CAPTION, 'typography', {**render.typography_settings(), 'normal_glow': glow, 'highlight_glow': glow}, create=True):
+                items, _, _ = render.layout(['some *words*', 'and more'], 40, W * .8, ls=[1.6, 1]); items = render.paint(items, {})
+                for anchor in ((W / 2, H / 2), (W * .1, H * .02), (W * .95, H * .98)):
+                    got = render.draw_text(pic, items, anchor)
+                    with patch.object(render, '_around', side_effect=lambda m, W, H, pad: (0, 0, W, H)): whole = render.draw_text(pic, items, anchor)
+                    self.assertLess(float(np.abs(got - whole).max()), .01); self.assertGreater(float(np.abs(got - pic).max()), 50)
+                    both = render.draw_text(np.stack([pic, pic * 0]), items, anchor)
+                    np.testing.assert_array_equal(both[0], got)
+        np.testing.assert_array_equal(pic, before)
 
 
 class ClaudeTest(unittest.TestCase):
