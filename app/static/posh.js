@@ -22,7 +22,7 @@ const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinem
   ['daylife', 'Day in my life', 'reel'], ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
 /* styles where his own video, voice or words are the post: no proposal from Cue in between, Create makes it right away */
 const DIRECT = {
-  daylife: {say: 'Optional: what kind of day was it?', hint: 'Your videos of today in the order you filmed them, with the time on screen. No uploads today? Then your last ones. Or choose them under Footage.'},
+  daylife: {say: 'Optional: what kind of day was it?', hint: 'Your videos of today in the order you filmed them, with the time on screen. No uploads today? Then your last ones. Or choose them under Footage: videos of different days become one day, by the time on the clock.'},
   talkinghead: {say: 'Optional: your idea, or what to cut', show: 'Optional: your idea, or what to show, like: show notion.com/pricing'},
   voice: {say: 'Optional: your script, to read while you record', ai: 'The exact words the voice should read…'},
   textpost: {say: 'Your text, exactly as it should appear…', hint: 'Your own words, unchanged, as a post on your photo.'},

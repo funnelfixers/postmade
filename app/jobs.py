@@ -669,7 +669,7 @@ def _create_daylife(item_id, b, req):
     if not own: clips = _uploaded(item_id, req.get('uploads') or daylife.window(db.all('library'), time.time()))
     clips = _filmed_order(clips)
     if not own: clips = daylife.one_day(clips)
-    clips = daylife.spread(clips)
+    days = daylife.mixed(clips); clips = daylife.spread(daylife.as_one_day(clips))
     if len(clips) < daylife.MIN_CLIPS: raise ai.AIError(daylife.NEEDS)
     _prog(item_id, {'shots': [{'clip_id': c['id']} for c in clips]})
     req, _, sinfo = _reel_sound(item_id, b, req)
@@ -681,7 +681,8 @@ def _create_daylife(item_id, b, req):
     ids = list(dict.fromkeys(s['clip_id'] for s in p['shots']))
     db.update('items', item_id, request={**req, 'footage_ids': ids, 'footage_fixed': ids})   # only this day, also when a shot is repaired
     _prog(item_id, p)
-    _render_new(item_id, b, 'reel', p, text, 'the reel is a quick montage of one ordinary day; the words on screen are only labels with times. Pick one moment of that day, do not list the day.',
+    _render_new(item_id, b, 'reel', p, text, 'the reel is a quick montage of one ordinary day; the words on screen are only labels with times. Pick one moment of that day, do not list the day.'
+                + (' The clips are from different days: write about his days in general, never as if it all happened today or on one date.' if days else ''),
                 title=p['title'])
 
 def create(item_id, **_):

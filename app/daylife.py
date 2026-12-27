@@ -42,6 +42,20 @@ def one_day(clips):
     return [c for c in clips if c.get('filmed') and _day(c['filmed']) == day] if n >= MIN_CLIPS else clips
 
 
+def mixed(clips):
+    """Whether these videos were filmed on more than one day."""
+    return len({_day(c['filmed']) for c in clips if c.get('filmed')}) > 1
+
+
+def as_one_day(clips):
+    """Videos of several days told as one day (Raoul, 2026-12-27): by the time on the clock, a day starting at four in the morning."""
+    if not mixed(clips): return clips
+    def at(c):
+        d = datetime.fromtimestamp(c.get('filmed') or c.get('created') or 0, _tz())
+        return ((d.hour - 4) % 24, d.minute, d.second)
+    return sorted(clips, key=at)
+
+
 def spread(clips, n=footage.MAX_CLIPS):
     """At most n videos, evenly over the day."""
     return clips if len(clips) <= n else [clips[round(i * (len(clips) - 1) / (n - 1))] for i in range(n)]
@@ -61,7 +75,7 @@ def _said_time(value, text):
     return f'{h}:{m[2]}{m[3]}' if re.search(rf'(?<!\d)0?({h}|{full})(?!\d)', text or '') else None
 
 
-PROMPT = """You label a "day in my life" reel: a fast montage of one day of Raoul. The clips are in the order he filmed them.
+PROMPT = """You label a "day in my life" reel: a fast montage of one day of Raoul. The clips are in the order of the day.
 Divide the day into 4 to 8 moments, each a run of clips that follow each other, and name each moment.
 - name: 1 to 3 plain lowercase English words, what he is doing, the way he would write it in a diary: "good morning", "deep work", "school run", "gym", "dinner".
   Only what the clip shows or what he says. No jokes, no feelings, no lesson, no emoji, no asterisks.
@@ -75,7 +89,7 @@ def ask(brand, request, clips):
     rows = [{'id': c['id'], 'filmed': clock(c['filmed']) if c.get('filmed') else None,
              **{k: c.get(k) for k in ('desc', 'tags', 'people', 'note') if c.get(k)}} for c in clips]
     return ai.claude_json(PROMPT + '\n\n' + planner.task(request), [
-        f'WHAT HE SAYS (may be Dutch):\n{request or "-"}', 'CLIPS, first filmed first:\n' + json.dumps(rows, ensure_ascii=False),
+        f'WHAT HE SAYS (may be Dutch):\n{request or "-"}', 'CLIPS, earliest on the clock first:\n' + json.dumps(rows, ensure_ascii=False),
         'Return {"as_a": "as a ...", "moments": [{"name", "time": "", "clips": [ids]}] with every clip once, in this order, "caption": "", "hashtags": ["#.."]}.',
         strategy.label_instruction(brand)], max_tokens=3000, shared=planner.shared(brand), ttl=planner.SHARED_TTL)
 
@@ -86,18 +100,17 @@ def _word(v, n):
 
 
 def moments(clips, raw, request=''):
-    """[{'name', 'time', 'clips'}] in filming order. What Claude leaves out or mixes up is still shown, without a label."""
+    """[{'name', 'time', 'clips'}] in the order of the day. What Claude leaves out or mixes up is still shown, without a label."""
     of = {}
     for m in raw if isinstance(raw, list) else []:
         if isinstance(m, dict):
             for i in m.get('clips') or []: of.setdefault(i, m) if isinstance(i, str) else None
-    timed = len({_day(c['filmed']) for c in clips if c.get('filmed')}) == 1   # over several days the clock would jump back
     out, last = [], object()
     for c in clips:
         m = of.get(c['id'])
         if out and m is last: out[-1]['clips'].append(c); continue
         last = m; name = _word((m or {}).get('name'), 24)
-        at = _said_time((m or {}).get('time'), request) or (clock(c['filmed']) if timed and c.get('filmed') else None)
+        at = _said_time((m or {}).get('time'), request) or (clock(c['filmed']) if c.get('filmed') else None)
         out.append({'name': name, 'time': at if name else None, 'clips': [c]})
     return out
 

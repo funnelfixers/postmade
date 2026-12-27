@@ -90,6 +90,14 @@ class Edit(unittest.TestCase):
         d = np.full(180, 6, np.float32); d[::5] = 0   # 24 fps stored at 30: every fifth frame is a copy, left out by the render
         with patch.object(render, 'motion', return_value=d): self.assertEqual(render.held_frames('x', [.5, 1], 40), [0, 0])
 
+    def test_videos_of_different_days_become_one_day(self):
+        cs = [clip('gym', 18, day=20), clip('late', 1, day=22), clip('up', 7, day=23), clip('work', 9, 30, day=21)]
+        self.assertTrue(daylife.mixed(cs)); self.assertFalse(daylife.mixed(DAY)); self.assertEqual(daylife.as_one_day(DAY), DAY)
+        one = daylife.as_one_day(cs); self.assertEqual([c['id'] for c in one], ['up', 'work', 'gym', 'late'])
+        g = daylife.moments(one, [{'name': c['id'], 'clips': [c['id']]} for c in one])
+        self.assertEqual([x['time'] for x in g], ['7:00am', '9:30am', '6:00pm', '1:00am'])
+        p = daylife.build(g, '', BEAT, start); self.assertEqual(p['blocks'][0]['lines'][-1], '7:00am - 1:00am')
+
     def test_one_day_and_after_midnight(self):
         self.assertEqual(daylife.one_day([clip('x', 10, day=24)] + DAY + [clip('z', 1, day=27)]), DAY + [clip('z', 1, day=27)])
         self.assertEqual(len(daylife.one_day([clip('x', 10, day=24), clip('y', 10, day=25)])), 2)
