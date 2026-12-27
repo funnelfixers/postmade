@@ -120,14 +120,14 @@ class Routes(unittest.TestCase):
         card = {'title': 'T', 'format': 'reel', 'hook': 'h', 'brief': 'b', 'footage_ids': ['other', 'mine2'], 'shotlist': ['Film the app']}
         with patch.object(ai, 'claude_json', return_value={'reply': 'ok', 'cards': [card]}) as m:
             v = self.c.post(url + '/turns', json={'turn_id': 'x2', 'text': 'because'}).json()
-        seen = '\n'.join(m.call_args[0][1]); self.assertIn('desc mine1', seen); self.assertNotIn('desc other', seen)
+        seen = '\n'.join(map(str, m.call_args[0][1])); self.assertIn('desc mine1', seen); self.assertNotIn('desc other', seen)
         with patch.object(self.main.jobs, 'enqueue'), patch.object(self.main.memory, 'suggest_later'):
             v = self.c.post(f"{url}/cards/{v['messages'][3]['cards'][0]['id']}/create", json={}).json()
         iid = v['messages'][3]['cards'][0]['item_id']; self.addCleanup(db.delete, 'items', iid)
         self.assertEqual(db.get('items', iid)['request']['footage_ids'], ['mine1', 'mine2'])
         with patch.object(ai, 'claude_json', return_value={'reply': 'ok', 'cards': [card]}) as m:   # that post is made: the next one is free again
             self.c.post(url + '/turns', json={'turn_id': 'x3', 'text': 'another one'})
-        self.assertIn('desc other', '\n'.join(m.call_args[0][1]))
+        self.assertIn('desc other', '\n'.join(map(str, m.call_args[0][1])))
 
     def test_several_reels_share_his_clips(self):
         from app import posh_ai
