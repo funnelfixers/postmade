@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
 <link rel="manifest" href="/static/manifest.json?v=4">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=51">
+<link rel="stylesheet" href="/static/app.css?v=52">
 <style>
 @font-face{font-family:PMReelSerif;src:url('/static/fonts/NotoSerifCondensed-Medium.woff2');font-display:swap}
 @font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
@@ -432,7 +432,8 @@
 </div>
 <div id="edPick" class="sheet hidden" style="z-index:12">
   <header class="sheet-top"><button id="edPickBack" class="back" aria-label="Back">←</button><h2 id="edPickTitle">Choose a clip</h2>
-    <label class="upload addbtn" aria-label="From your phone"><input type="file" id="pkFiles" accept="image/*,video/*"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="pkBtn"></span></label></header>
+    <label class="upload addbtn" aria-label="From your phone"><input type="file" id="pkFiles" accept="image/*,video/*"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span id="pkBtn"></span></label>
+    <input id="pkQ" type="search" enterkeyhint="search" autocomplete="off" maxlength="80" aria-label="Search your clips" placeholder="Search, e.g. walking outside"></header>
   <div id="edPickBody" class="sheet-body"></div>
   <div id="pkFootageActions" class="hidden"><p id="pkFootageCount" class="hint" aria-live="polite"></p><button id="pkFootageClear" class="btn small ghost" type="button">Clear</button><button id="pkFootageDone" class="btn primary" type="button">Use selected</button></div>
   <div class="lseg pk" id="pkSeg" role="tablist"></div>
@@ -468,8 +469,9 @@
 <script src="/static/swipeback.js?v=5"></script>
 <script src="/static/capture.js?v=7"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=110"></script>
-<script src="/static/editor.js?v=42"></script>
+<script src="/static/app.js?v=111"></script>
+<script src="/static/pick.js?v=1"></script>
+<script src="/static/editor.js?v=43"></script>
 <script src="/static/editor-extra.js?v=2"></script>
 <script src="/static/posh.js?v=23"></script>
 <script src="/static/prompter.js?v=3"></script>

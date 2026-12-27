@@ -1308,8 +1308,8 @@ const libShown = () => libFilter(LIB, LIBF);
 const mmss = s => { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 /* one square tile, shared by the Library tab and the picker in the editors */
 const LOOKING = ['queued', 'working', 'analysing'];   // Pim is still looking at this clip: a scan line runs over the tile
-const libTile = (c, cur) => `<button data-id="${c.id}" class="${cur ? 'cur' : ''}${LOOKING.includes(c.status) && c.thumb ? ' scan' : ''}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Photo' : 'Video'}">${
-  c.status === 'error' ? '<i class="st">!</i>' : !c.file && !c.url ? '<i class="spin"></i>' : ''}${c.kind !== 'photo' && c.dur ? `<i class="dur">${mmss(c.dur)}</i>` : ''}${cur ? '<i class="ck"></i>' : ''}</button>`;
+const libTile = (c, cur, inUse) => `<button data-id="${c.id}" class="${cur ? 'cur' : ''}${LOOKING.includes(c.status) && c.thumb ? ' scan' : ''}" style="background-image:url('${c.thumb || ''}')" aria-label="${c.kind === 'photo' ? 'Photo' : 'Video'}">${
+  c.status === 'error' ? '<i class="st">!</i>' : !c.file && !c.url ? '<i class="spin"></i>' : ''}${c.kind !== 'photo' && c.dur ? `<i class="dur">${mmss(c.dur)}</i>` : ''}${cur ? '<i class="ck"></i>' : inUse ? '<i class="use">In use</i>' : ''}</button>`;
 const upTile = u => `<button class="up" style="background-image:url('${u.img || ''}')">${u.vid ? `<video src="${u.vid}#t=0.1" muted playsinline preload="metadata"></video>` : ''}${u.err ? '<i class="st">!</i>' : u.pct >= 100 ? '<i class="spin"></i>' : ''}<b style="width:${u.err ? 0 : u.pct}%"></b></button>`;
 const libSeg = f => `<button data-f="all" class="${f === 'all' ? 'on' : ''}">All</button><button data-f="photo" class="${f === 'photo' ? 'on' : ''}">Photos</button><button data-f="video" class="${f === 'video' ? 'on' : ''}">Videos</button>`;
 function renderLib(toEnd) {
