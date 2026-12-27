@@ -49,6 +49,8 @@ Read this before changing any screen. The values live in `app/static/look.css` (
 ## Overview
 Calm and light, like cards laid on a desk. The person's own footage is the only strong colour. Phone first: every screen is designed at 390 px, then gets a floating sidebar from 900 px.
 
+The assistant is called **Cue**, everywhere in the app. Code still uses the old names `posh` and `pim`.
+
 ## Colors
 - White cards on the grey dotted canvas. Grey (`surface-soft`) is for things on a white card: inputs, chips, secondary buttons.
 - Near-black is the only action colour. One black primary button per view.
@@ -68,7 +70,7 @@ No outlines. `lift` for cards and chips, `float` for the composer and the naviga
 
 ## Components
 - **Composer**: on Home text on top, then the choices (Format, Style, Footage, Sound, number of posts), then microphone and a black Create. A choice shows its value on the chip; nothing chosen means Cue decides. A style that needs something from him (his video, his voice, a photo) asks for it right there, above the choices; there is no separate options screen. In a conversation only text and microphone or send.
-- **Day in my life** (Style): no card in between. Create takes the videos uploaded today (or the last batch), unless he picked clips under Footage. Its on-screen type is fixed: serif headings in the brand accent, bold sans rows in white.
+- **Day in my life** (Style): no card in between. Create takes the videos uploaded today (or the last batch), unless he picked clips under Footage. Clips of different days become one day, by the time on the clock. **My week** is the same form for the last seven days: the day instead of the time per moment, and "week 3 of 13" with his goal as the title. Goal and dates are asked once, right in the composer, and the week counts itself. Its on-screen type is fixed: serif headings in the brand accent, bold sans rows in white.
 - **Teleprompter** (Style > Talking head): full screen and dark like the editors. The script step has one quiet row for a reel to follow, a microphone, and after writing three first sentences to pick from. The words sit at the top, right under the camera, white on a dark fade; the line to read is the second one. While recording only the pace, the text size and stop are on screen.
 - **Ready screen**: the result, Share (the one black button) and Edit, the sound Cue picked with Change, the caption with three buttons (Copy, Rewrite, Speak) and nothing under it unless something is wrong, one line to ask Cue for a change. Everything else goes under More, which starts closed. Once he made other openings of a reel, their test (the versions, their numbers, the verdict) stands above the caption.
 - **Clip picker**: search on top (what the clips show, Dutch or English). When replacing a clip, Best matches come first, then everything, newest first; clips already in the post say In use. Everywhere else the order is that of Photos: newest at the bottom.

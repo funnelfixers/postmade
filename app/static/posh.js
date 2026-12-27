@@ -19,14 +19,16 @@ function cueMessageState(message) {
 /* what he may choose before Create. Nothing chosen means Cue decides, so no choice is ever a required step */
 const PICK_FMT = [['', 'Cue decides'], ['reel', 'Reel'], ['carousel', 'Slides']];
 const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinematic-bold', 'Cinematic Bold', 'reel'], ['cinematic-film', 'Cinematic Film', 'reel'],
-  ['daylife', 'Day in my life', 'reel'], ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
+  ['daylife', 'Day in my life', 'reel'], ['week', 'My week', 'reel'], ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
 /* styles where his own video, voice or words are the post: no proposal from Cue in between, Create makes it right away */
 const DIRECT = {
-  daylife: {say: 'Optional: what kind of day was it?', hint: 'Your videos of today in the order you filmed them, with the time on screen. No uploads today? Then your last ones. Or choose them under Footage.'},
+  daylife: {say: 'Optional: what kind of day was it?', hint: 'Your videos of today in the order you filmed them, with the time on screen. No uploads today? Then your last ones. Or choose them under Footage: videos of different days become one day, by the time on the clock.'},
+  week: {say: 'Optional: what happened this week?', hint: 'Your videos of the last 7 days in the order you filmed them, with the day on screen. Or choose them under Footage.'},
   talkinghead: {say: 'Optional: your idea, or what to cut', show: 'Optional: your idea, or what to show, like: show notion.com/pricing'},
   voice: {say: 'Optional: your script, to read while you record', ai: 'The exact words the voice should read…'},
   textpost: {say: 'Your text, exactly as it should appear…', hint: 'Your own words, unchanged, as a post on your photo.'},
   btb: {say: 'What happened this week?', hint: 'A magazine carousel of your week. Your newest photos and videos come first.'}};
+const isDay = fx => fx === 'daylife' || fx === 'week';   // one form (daylife.py): his day by the clock, or his week by the day
 const MAX_POSTS = 5;   // same as posh_ai.MAX_CARDS
 const PICK_IC = {
   n: '<rect x="4" y="8" width="11" height="13" rx="2.5"/><path d="M9 4h8a3 3 0 013 3v10"/>',
@@ -72,7 +74,7 @@ function poshInit() {
 function poshPicks() {
   const k = POSH.pick, fx = PICK_FX.find(x => x[0] === (k.fx || '')), song = k.snd ? k.snd.song || 'Original audio' : 'snd' in k ? 'No music' : '';
   const b = (id, label, on) => `<button type="button" data-pick="${id}" class="${on ? 'on' : ''}" aria-haspopup="menu"><svg viewBox="0 0 24 24">${PICK_IC[id]}</svg><span>${esc(label)}</span></button>`;
-  const d = DIRECT[k.fx], video = k.fmt !== 'carousel' && (!d || ['voice', 'daylife'].includes(k.fx)), foot = (k.foot || []).length;
+  const d = DIRECT[k.fx], video = k.fmt !== 'carousel' && (!d || k.fx === 'voice' || isDay(k.fx)), foot = (k.foot || []).length;
   $('#poshPicks').innerHTML = (d ? '' : b('fmt', k.fmt === 'reel' ? 'Reel' : k.fmt ? 'Slides' : 'Format', k.fmt)) + b('fx', k.fx ? fx[1] : 'Style', k.fx)
     + (video ? b('foot', foot ? foot + (foot === 1 ? ' clip' : ' clips') : 'Footage', foot) + b('snd', song || 'Sound', 'snd' in k) : '') + (d ? '' : b('n', k.n > 1 ? k.n + ' posts' : '1 post', k.n > 1));
   $$('#poshPicks button').forEach(x => x.onclick = () => poshMenu(x.dataset.pick));
@@ -85,7 +87,8 @@ function poshSetup() {
   $('#poshSetHint').textContent = d?.hint || ''; $('#poshSetHint').classList.toggle('hidden', !d?.hint);
   if (fx !== 'talkinghead') { $('#mkUrls').value = ''; $('#pfHint').textContent = ''; }
   $('#mkMode button[data-v=make]').click();
-  $(`#mkFx button[data-v="${!d ? '' : ai ? 'cinematic-film' : fx === 'voice' ? 'ownvoice' : fx}"]`).click();
+  $(`#mkFx button[data-v="${!d ? '' : ai ? 'cinematic-film' : fx === 'voice' ? 'ownvoice' : isDay(fx) ? 'daylife' : fx}"]`).click();
+  poshWeek(fx === 'week');
   $(`#mkSource button[data-v=${ai ? 'voiceover' : 'library'}]`).click();
   if (ai && !STATUS.narration?.custom_ready) loadStatus().catch(() => {});   // connected since the app was opened?
   if (fx === 'textpost' && POSH.ig) { $('#mkIg').value = POSH.ig; $('#mkIgW').classList.add('hidden'); }   // asked once, then it is in Brand
@@ -96,17 +99,43 @@ function poshMissing(text) {
   const fx = POSH.pick.fx;
   if (fx === 'talkinghead') return !MK_VID || talkReel() && !igLinks().length;
   if (fx === 'voice' && !poshAI()) return !MK_REC || REC?.state === 'recording';
-  if (fx === 'daylife') return false;
+  if (isDay(fx)) return false;
   return !text || poshAI() && text.length > 1000;
+}
+/* his weekly series: the goal and the dates are asked once, after that the week counts itself. Left empty it is just "my week" */
+let WEEK = null;
+function weekView(edit) {
+  const on = !!WEEK?.goal, form = edit || !on;
+  $('#poshWeekNow').classList.toggle('hidden', form); $('#poshWeekForm').classList.toggle('hidden', !form);
+  $('#poshWeekNow b').textContent = on ? `Week ${WEEK.week} of ${WEEK.weeks}` : ''; $('#poshWeekNow small').textContent = on ? WEEK.goal : '';
+  for (const k of ['goal', 'start', 'end']) $('#week_' + k).value = WEEK?.[k] || '';
+}
+/* asked from the server each time: the week moves on while the app stays open */
+async function poshWeek(on) {
+  $('#poshWeek').classList.toggle('hidden', !on);
+  if (!on) return;
+  $('#poshWeekNow').onclick = () => weekView(true); $('#poshWeekSave').onclick = () => weekSave().catch(e => { $('#poshSetErr').textContent = e.message; });
+  if (WEEK) weekView(); else { $('#poshWeekNow').classList.add('hidden'); $('#poshWeekForm').classList.add('hidden'); }
+  try { const w = await api('/api/week-series'); if ($('#poshWeekForm').classList.contains('hidden')) { WEEK = w; weekView(); } } catch (e) { $('#poshSetErr').textContent = e.message; }
+}
+async function weekSave() {
+  const d = Object.fromEntries(['goal', 'start', 'end'].map(k => [k, $('#week_' + k).value.trim()]));
+  $('#poshSetErr').textContent = '';
+  if (Object.entries(d).some(([k, v]) => v !== (WEEK?.[k] || ''))) WEEK = await put('/api/week-series', d);
+  weekView();
 }
 async function poshDirect() {
   const k = POSH.pick, t = $('#poshText');
   if (POSH.busy || poshMissing(t.value.trim())) return;
   POSH.busy = true; poshMenu(); poshComposer(); haptic('light');
+  if (k.fx === 'week' && !$('#poshWeekForm').classList.contains('hidden')) {   // typed but not saved yet: it belongs in this reel
+    try { await weekSave(); } catch (e) { POSH.busy = false; $('#poshSetErr').textContent = e.message; return poshComposer(); }
+  }
+  MK_WEEK = k.fx === 'week';
   $('#mkText').value = t.value.trim(); setDraftPillar('');
-  MK_FOOTAGE = ['voice', 'daylife'].includes(k.fx) ? k.foot || [] : []; MK_SOUND = 'snd' in k ? k.snd : undefined;
+  MK_FOOTAGE = k.fx === 'voice' || isDay(k.fx) ? k.foot || [] : []; MK_SOUND = 'snd' in k ? k.snd : undefined;
   $$('#mkCreative select, #mkCreative input').forEach(x => { if (x.type === 'checkbox') x.checked = x.defaultChecked; else x.selectedIndex = Math.max(0, [...x.options].findIndex(o => o.defaultSelected)); });   // never an old setting he cannot see here
-  try { await $('#mkGo').onclick(); } finally { POSH.busy = false; }
+  try { await $('#mkGo').onclick(); } finally { POSH.busy = false; MK_WEEK = false; }
   const err = $('#mkErr').textContent;
   if (!err) { t.value = ''; grow(t); localStorage.removeItem('poshDraft'); POSH.pick = {}; poshPicks(); poshSetup(); }
   $('#poshSetErr').textContent = err; poshComposer();
@@ -119,7 +148,7 @@ function poshMenu(id) {
   m.innerHTML = id === 'n' ? Array.from({length: MAX_POSTS}, (_, i) => row(i + 1, i ? `${i + 1} posts` : '1 post', i === MAX_POSTS - 1 ? 'Each its own angle, made at the same time' : '', (k.n || 1) === i + 1)).join('')
     : id === 'fmt' ? PICK_FMT.map(([v, t]) => row(v, t, '', (k.fmt || '') === v)).join('')
     : id === 'fx' ? PICK_FX.map(([v, t]) => `<button type="button" role="menuitemradio" aria-checked="${(k.fx || '') === v}" class="${(k.fx || '') === v ? 'on' : ''}" data-v="${v}"><i class="tim" data-fx="${v === 'voice' ? 'ownvoice' : v}"></i>${esc(t)}</button>`).join('')
-    : id === 'foot' ? row('auto', k.fx === 'daylife' ? 'Today' : 'Cue decides', k.fx === 'daylife' ? 'What you uploaded today, or last' : 'The clips that fit best', !k.foot) + row('lib', k.foot ? `${k.foot.length} selected` : 'Choose clips', k.foot ? 'Only these are used. Tap to change' : 'From your library', !!k.foot)
+    : id === 'foot' ? row('auto', k.fx === 'daylife' ? 'Today' : k.fx === 'week' ? 'Last 7 days' : 'Cue decides', k.fx === 'daylife' ? 'What you uploaded today, or last' : k.fx === 'week' ? 'What you uploaded this week' : 'The clips that fit best', !k.foot) + row('lib', k.foot ? `${k.foot.length} selected` : 'Choose clips', k.foot ? 'Only these are used. Tap to change' : 'From your library', !!k.foot)
     : (k.fx === 'voice' ? '' : row('auto', 'Cue decides', 'A trending sound that fits', !('snd' in k))) + row('lib', k.snd ? k.snd.song || 'Original audio' : 'Sound library', k.snd ? 'Tap to change' : 'Trending, rising and your favorites', !!k.snd) + row('none', 'No music', '', k.snd === null || k.fx === 'voice' && !k.snd);
   m.classList.remove('hidden'); if (id === 'fx') tplThumbs('#poshMenu .tim');
   m.querySelectorAll('button').forEach(b => b.onclick = () => {
@@ -130,7 +159,7 @@ function poshMenu(id) {
     if (id === 'foot') { if (v === 'auto') delete k.foot; else chooseFootage(k.foot || [], ids => { if (ids.length) { k.foot = ids; k.fmt = 'reel'; } else delete k.foot; poshPicks(); }); }
     if (id === 'snd') {
       if (v === 'auto') delete k.snd; else if (v === 'none') { k.snd = null; k.fmt = 'reel'; }
-      else openSounds({text: $('#poshText').value.trim(), effect: k.fx || '', source: k.fx === 'voice' ? 'voiceover' : 'library'}, false, s => { k.snd = s; k.fmt = 'reel'; poshPicks(); }, {go: 'Use this sound', none: 'Use no music'});
+      else openSounds({text: $('#poshText').value.trim(), effect: isDay(k.fx) ? 'daylife' : k.fx || '', source: k.fx === 'voice' ? 'voiceover' : 'library'}, false, s => { k.snd = s; k.fmt = 'reel'; poshPicks(); }, {go: 'Use this sound', none: 'Use no music'});
     }
     poshMenu(); poshPicks();
   });

@@ -18,6 +18,7 @@ LIB_ROWS = 60
 
 POSH = """You are Cue, Raoul's personal Head of Content inside Postmade, his app that turns his own footage into
 Instagram reels and carousels. You talk with him like a sharp, warm colleague: short, concrete, no hype, no AI tells.
+Voice transcripts may spell your name Q, Kjoe or Queue, and older messages call you Posh or Pim: that is all you.
 
 How you work:
 - Reply in the language he writes in (usually Dutch). Keep replies short: 1-3 sentences, no lists unless he asks.
@@ -108,8 +109,10 @@ Post cards (type "post"):
   processed, so leave footage_ids []. Otherwise "". When he wants only some of that day's videos, leave it "" and give those footage_ids.
 - chronological: true for a reel made from one day's or one batch of footage: the videos play in the order he filmed them. false when he asks for another order, and for every other reel.
 - style: "daylife" when he asks for a "day in my life" / "day in the life" / "dag uit mijn leven" reel: a quick montage of one day with the time per moment on
-  screen. That is a complete request too: give one card, with "uploads" for the day he means ("last" when he names none) or the footage_ids he asks for (at least 4),
-  and in the brief only what he told about that day, with the times he named. The app makes the title and the labels. Otherwise "".
+  screen. That is a complete request too: give one card, with "uploads" for the day he means ("last" when he names none) or the footage_ids he asks for (at least 4, different days are fine: they become one day by the clock),
+  and in the brief only what he told about that day, with the times he named. The app makes the title and the labels.
+  "week" for the same reel of his WEEK ("my week", "week 3 of 13", "weekreel", his weekly update towards his goal): the app takes his videos of the last seven days, counts the week and
+  shows his goal, so leave uploads "" unless he chooses footage_ids (at least 4), and put in the brief what he told about this week. Otherwise "".
 - footage_ids: for a reel, 0-8 ids from LIBRARY (videos only) that fit the moment, or [] to let the editor choose.
   Prefer clips with a low count in TIMES USED unless he asks for specific ones. "Yesterday's clips" means the "added" day.
 - why: one short sentence in his language: why this post, now."""
@@ -212,9 +215,12 @@ def clean_cards(raw, brand, valid_clip):
             up = footage.uploads(x.get('uploads'), db.all('library')) if x.get('uploads') else None
             if up: payload['uploads'] = up
             if x.get('chronological') is True or up and x.get('chronological') is not False: payload['chrono'] = True
-        if fmt == 'reel' and x.get('style') == 'daylife':   # the day itself is the footage: nothing to film first
+        if fmt == 'reel' and x.get('style') in ('daylife', 'week'):   # the day itself is the footage: nothing to film first
             payload.update(style='daylife', chrono=True); shots = []
-            if not payload.get('uploads') and len(payload['footage_ids']) < daylife.MIN_CLIPS: payload['uploads'] = daylife.window(db.all('library'), time.time())
+            if x['style'] == 'week':
+                payload['week'] = True; payload.pop('uploads', None)
+            if not payload.get('uploads') and len(payload['footage_ids']) < daylife.MIN_CLIPS:
+                payload['uploads'] = footage.uploads('week', db.all('library')) if payload.get('week') else daylife.window(db.all('library'), time.time())
         payload['project'] = str(x.get('project') or '').strip()[:100]
         payload['shotlist'] = shots
         outline = x.get('slide_outline')
@@ -247,7 +253,7 @@ def _use_uploads(cards):
         p = c.get('payload') or {}; up = p.get('uploads')
         if up:
             if not up['n']:
-                when = 'net' if up['label'] == 'last' else 'vandaag' if up['label'] == footage.local_day(time.time()).isoformat() else 'op ' + date.fromisoformat(up['label']).strftime('%d-%m')
+                when = 'net' if up['label'] == 'last' else 'deze week' if up['label'] == 'week' else 'vandaag' if up['label'] == footage.local_day(time.time()).isoformat() else 'op ' + date.fromisoformat(up['label']).strftime('%d-%m')
                 notes.append(f'Ik zie geen video\'s die je {when} hebt geüpload. Zet ze in je Library en vraag het me opnieuw, dan maak ik de reel.')
                 continue
             mine = footage.within(up, db.all('library')); p['shotlist'] = []   # his footage is there: no extra shot to film first

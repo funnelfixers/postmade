@@ -7,6 +7,8 @@ from datetime import datetime
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import numpy as np
+
 from app import ai, config, daylife, db, jobs, media, posh_ai, sounds, voice
 from app.engine import render
 
@@ -69,6 +71,33 @@ class Edit(unittest.TestCase):
         self.assertEqual([s['clip_id'] for s in p['shots']], was); self.assertEqual([b['lines'] for b in p['blocks']], words)
         cuts = {s['t0'] for s in p['shots']}; self.assertTrue(all(b['t0'] in cuts for b in p['blocks']))
 
+    def test_a_clip_that_stands_still_stays_shorter(self):
+        g = daylife.moments(DAY, RAW); beats = {'c': 1, 'f': 1}
+        p = daylife.build(g, '', BEAT, start, lambda c, step: beats.get(c['id'], 3)); solid(self, p, BEAT)
+        n = lambda: {s['clip_id']: round((s['t1'] - s['t0']) / .5) for s in p['shots'] if s['t0'] >= p['day']['intro']}
+        self.assertEqual((n()['c'], n()['f'], n()['g']), (1, 2, 3))   # a label over one clip has to be readable
+        i = {s['clip_id']: i for i, s in enumerate(p['shots'])}; words = [b['lines'] for b in p['blocks']]; was = p['dur']
+        self.assertEqual(daylife.shorten(p, {i['g'], i['f'], i['c'], 0}), [i['g']]); solid(self, p, BEAT)
+        self.assertEqual((n()['g'], p['dur']), (2, was - .5)); self.assertEqual([b['lines'] for b in p['blocks']], words); self.assertEqual(p['blocks'][-1]['t1'], p['dur'])
+        self.assertEqual(daylife.shorten(p, {i['g']}), [])
+        p['shots'][-1]['t0'] = p['shots'][-2]['t1'] = p['shots'][-1]['t0'] + .1; self.assertEqual(daylife.shorten(p, {i['a']}), [])   # edited by hand
+
+    def test_starts_where_the_picture_moves(self):
+        d = np.zeros(180, np.float32); d[90:132] = 8   # still, 1.4 s of movement, still
+        with patch.object(render, 'motion', return_value=d), patch.object(render, 'steady', return_value=1.0):
+            c = {'id': 'x', 'file': 'x', 'dur': 6}; at_ = jobs._day_start(c, 1.0, [])
+            self.assertTrue(2.5 <= at_ <= 3.6, at_); self.assertEqual(render.held_frames('x', [at_], 30), [0]); self.assertEqual(jobs._day_beats(c, .5), 2)
+        d = np.full(180, 6, np.float32); d[::5] = 0   # 24 fps stored at 30: every fifth frame is a copy, left out by the render
+        with patch.object(render, 'motion', return_value=d): self.assertEqual(render.held_frames('x', [.5, 1], 40), [0, 0])
+
+    def test_videos_of_different_days_become_one_day(self):
+        cs = [clip('gym', 18, day=20), clip('late', 1, day=22), clip('up', 7, day=23), clip('work', 9, 30, day=21)]
+        self.assertTrue(daylife.mixed(cs)); self.assertFalse(daylife.mixed(DAY)); self.assertEqual(daylife.as_one_day(DAY), DAY)
+        one = daylife.as_one_day(cs); self.assertEqual([c['id'] for c in one], ['up', 'work', 'gym', 'late'])
+        g = daylife.moments(one, [{'name': c['id'], 'clips': [c['id']]} for c in one])
+        self.assertEqual([x['time'] for x in g], ['7:00am', '9:30am', '6:00pm', '1:00am'])
+        p = daylife.build(g, '', BEAT, start); self.assertEqual(p['blocks'][0]['lines'][-1], '7:00am - 1:00am')
+
     def test_one_day_and_after_midnight(self):
         self.assertEqual(daylife.one_day([clip('x', 10, day=24)] + DAY + [clip('z', 1, day=27)]), DAY + [clip('z', 1, day=27)])
         self.assertEqual(len(daylife.one_day([clip('x', 10, day=24), clip('y', 10, day=25)])), 2)
@@ -84,6 +113,45 @@ class Edit(unittest.TestCase):
         with patch.object(db, 'all', return_value=[]):
             c = posh_ai.clean_cards([{'title': 'T', 'format': 'reel', 'hook': 'h', 'brief': 'b', 'style': 'daylife', 'footage_ids': list('abcd'), 'shotlist': ['Film it'], 'pillar': 'The Build'}], {}, lambda i: True)[0]['payload']
         self.assertEqual((c['style'], c['chrono'], c['shotlist'], 'uploads' in c), ('daylife', True, [], False))
+
+        self.assertNotIn('week', c)
+        with patch.object(db, 'all', return_value=[]):
+            c = posh_ai.clean_cards([{'title': 'T', 'format': 'reel', 'hook': 'h', 'brief': 'b', 'style': 'week', 'uploads': 'last', 'footage_ids': [], 'shotlist': ['Film it'], 'pillar': 'The Build'}], {}, lambda i: True)[0]['payload']
+        self.assertEqual((c['style'], c['week'], c['chrono'], c['uploads']['label']), ('daylife', True, True, 'week'))
+
+
+class Week(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(db.delete, 'settings', daylife.SERIES)
+        self.s = daylife.set_series({'goal': 'Run my *first* marathon', 'start': '2026-01-01', 'end': '2026-04-01'})
+
+    def test_the_week_counts_itself(self):
+        at = lambda m, d, h=12: datetime(2026, m, d, h, tzinfo=ZoneInfo(config.TZ)).timestamp()
+        got = [daylife.week_of(self.s, at(*x)) for x in ((1, 1), (1, 7), (1, 8, 2), (1, 8), (3, 26), (4, 1), (5, 1))]
+        self.assertEqual(got, [(1, 13), (1, 13), (1, 13), (2, 13), (13, 13), (13, 13), (13, 13)])
+        self.assertEqual(daylife.week_of(self.s, at(1, 1) - 20 * 86400), (1, 13))
+        now = at(1, 8)   # made on the first day of week 2 from videos of week 1; videos from long ago do not turn the count back
+        self.assertEqual(daylife.week_title([{'filmed': at(1, 6)}, {'filmed': at(1, 3)}], now)['top'], ['week 1', 'of 13'])
+        self.assertEqual(daylife.week_title([{'filmed': at(1, 8) - 60 * 86400}], now)['top'], ['week 2', 'of 13'])
+        self.assertEqual(daylife.week_title([{}], now)['under'], ['run my first marathon', 'by april 1'])
+
+    def test_goal_is_checked_and_can_be_dropped(self):
+        for bad in ({'goal': 'x'}, {'goal': 'x' * 35, 'start': '2026-01-01', 'end': '2026-04-01'}, {'goal': 'x', 'start': '2026-04-01', 'end': '2026-01-01'}, {'goal': 'x', 'start': 'soon', 'end': 'later'}):
+            with self.assertRaises(ValueError): daylife.set_series(bad)
+        self.assertEqual(daylife.series()['goal'], 'Run my first marathon')
+        self.assertIsNone(daylife.set_series({'goal': ' '})); self.assertIsNone(daylife.series())
+        self.assertEqual(daylife.week_title([], 0)['top'], ['my', 'week'])
+
+    def test_a_moment_stays_within_its_day(self):
+        clips = [clip('a', 23, day=5), clip('b', 1, day=6), clip('c', 9, day=6), clip('d', 10, day=7), clip('e')]
+        got = daylife.moments(clips, [{'name': 'Work', 'time': '5:00am', 'clips': list('abcde')}], 'at 5', week=True)
+        self.assertEqual([(g['time'], [c['id'] for c in g['clips']]) for g in got], [(d, i) for d, i in zip((daylife.weekday(clips[0]['filmed']), daylife.weekday(clips[2]['filmed']), daylife.weekday(clips[3]['filmed'])), (['a', 'b'], ['c'], ['d', 'e']))])
+        p = daylife.build(got, 'as a founder', None, lambda *a: 0, week=daylife.week_title(clips, 0)); solid(self, p)
+        self.assertEqual(p['blocks'][0]['lines'], ['week 1', 'of 13', 'run my first marathon', 'by april 1']); self.assertEqual(render.head_rows(p['blocks'][0]), [True, True, False, False])
+        self.assertEqual(p['title'], 'Week 1 of 13')
+        for goal in ('fit', 'x' * 20, 'x' * daylife.GOAL_LEN):
+            daylife.set_series({**self.s, 'goal': goal}); t = daylife.build(got, '', None, lambda *a: 0, week=daylife.week_title(clips, 0))['blocks'][0]
+            self.assertEqual(render.head_rows(t), [True, True, False, False], goal)
 
 
 @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
@@ -102,6 +170,11 @@ class Whole(unittest.TestCase):
             db.put('library', cid, {**clip(cid, 20 - i), 'file': f, 'dur': 5, 'created': time.time() - 60 + i}); self.addCleanup(db.delete, 'library', cid)
         with patch.object(jobs, 'enqueue'): iid = c.post('/api/items', json={'text': '', 'effect': 'daylife', 'sound_auto': True}).json()['ids'][0]
         self.addCleanup(db.delete, 'items', iid)
+        self.assertEqual(c.put('/api/week-series', json={'goal': 'x'}).status_code, 400); self.addCleanup(db.delete, 'settings', daylife.SERIES)
+        self.assertEqual(c.put('/api/week-series', json={'goal': 'run a marathon', 'start': '2020-01-01', 'end': '2020-04-01'}).json()['week'], 13); self.assertEqual(c.get('/api/week-series').json()['weeks'], 13)
+        with patch.object(jobs, 'enqueue'): wid = c.post('/api/items', json={'text': '', 'effect': 'daylife', 'week': True}).json()['ids'][0]
+        r = db.get('items', wid)['request']; db.delete('items', wid); self.assertEqual((r['week'], r['uploads']['label'], r['uploads']['n']), (True, 'week', 4))
+        self.assertNotIn('week', db.get('items', iid)['request'])
         song = sounds.trend_candidate({'id': '78', 'song': 'Song', 'artist': 'Maker', 'preview': 'x'})
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=300:d=20', sounds.path('78')], check=True); self.addCleanup(os.remove, sounds.path('78'))
         with patch.object(ai, 'claude_json', return_value={'as_a': 'as a founder', 'moments': [{'name': 'work', 'clips': ['d', 'c']}, {'name': 'dinner', 'clips': ['b', 'a']}]}), \

@@ -347,12 +347,12 @@ $('#mkRecFile').onchange = e => { const f = e.target.files[0]; e.target.value = 
 function tplThumbs(sel = '#mkFx .tim') {
   const img = it => it.kind === 'reel' ? it.media?.thumb : it.media?.slides?.[0];
   $$(sel).forEach(el => {
-    const fx = el.dataset.fx, it = ITEMS.find(i => !i.archived && i.status === 'ready' && ((i.request || {}).effect || '') === fx && img(i));
+    const fx = el.dataset.fx, it = ITEMS.find(i => !i.archived && i.status === 'ready' && (i.request?.week ? 'week' : i.request?.effect || '') === fx && img(i));
     el.style.backgroundImage = it ? `url('${img(it)}')` : ''; el.classList.toggle('own', !!it);
   });
 }
 /* Text post: his text on a photo he picks from the library (or straight from the phone) */
-let MK_BG = null;
+let MK_BG = null, MK_WEEK = false;   // MK_WEEK: Day in my life made of his week (posh.js)
 $('#mkBg').onclick = async () => {
   if (!LIB.length) { try { LIB = await api('/api/library'); } catch (e) {} }
   LIB.forEach(c => { ED.lib[c.id] = c; });
@@ -447,6 +447,7 @@ $('#mkGo').onclick = async () => {
   if(talkReel() && !urls.length) return $('#mkErr').textContent='Paste the link of the reel whose editing style you want.';
   if(urls.length && ['btb','textpost','daylife','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Choose Freeform to use a reference or remove the link.';
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx'), pillar: MK_PILLAR};
+  if (body.effect === 'daylife' && MK_WEEK) body.week = true;
   if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
     if (!talkReel()) body.urls = [];
     if (body.effect === 'talkinghead') body.talk = {style: segVal('mkTalk'), images: $('#mkTalkImages').checked, logos: $('#mkTalkLogos').checked, screens: $('#mkTalkScreens').checked, sounds: $('#mkTalkSounds').checked};
