@@ -10,6 +10,7 @@ Raoul's content app: speak an idea or drop Instagram links, get a concept or a f
 | `OPENAI_API_KEY` | Voice to text (Whisper) |
 | `APIFY_TOKEN` | Fetching Instagram example posts |
 | `BRAND_JSON` | Brand profile used on first start (kept out of the repo). Edit it later in the app under Merk |
+| `SEARCH_MODEL` | optional, default `claude-haiku-5-5`: turns a clip search into the words the library uses |
 | `CLAUDE_MODEL` | optional, default `claude-sonnet-5-5` |
 
 A volume must be mounted at `/data` (library, renders, database).

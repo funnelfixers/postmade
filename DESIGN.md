@@ -71,6 +71,7 @@ No outlines. `lift` for cards and chips, `float` for the composer and the naviga
 - **Day in my life** (Style): no card in between. Create takes the videos uploaded today (or the last batch), unless he picked clips under Footage. Its on-screen type is fixed: serif headings in the brand accent, bold sans rows in white.
 - **Teleprompter** (Style > Talking head): full screen and dark like the editors. The script step has one quiet row for a reel to follow, a microphone, and after writing three first sentences to pick from. The words sit at the top, right under the camera, white on a dark fade; the line to read is the second one. While recording only the pace, the text size and stop are on screen.
 - **Ready screen**: the result, Share (the one black button) and Edit, the sound Cue picked with Change, the caption with three buttons (Copy, Rewrite, Speak) and nothing under it unless something is wrong, one line to ask Cue for a change. Everything else goes under More, which starts closed. Once he made other openings of a reel, their test (the versions, their numbers, the verdict) stands above the caption.
+- **Clip picker**: search on top (what the clips show, Dutch or English). When replacing a clip, Best matches come first, then everything, newest first; clips already in the post say In use. Everywhere else the order is that of Photos: newest at the bottom.
 - **Selected chip**: black fill. **Segmented control**: grey track, white thumb.
 - **Settings**: short grouped rows that open their own screen.
 
