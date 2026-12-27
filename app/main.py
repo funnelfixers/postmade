@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, prompter, example, daylife
+from . import clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, prompter, example, daylife
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -452,6 +452,12 @@ def lib_light(lid: str, t: float = 1, w: int = 540):
 @app.get('/api/library')
 def library():
     return [_lib_view(c) for c in db.all('library')]
+
+@app.post('/api/library/search')
+async def library_search(req: Request):
+    q = (await req.json()).get('q')
+    try: return {'things': await asyncio.to_thread(clipsearch.meaning, q)}
+    except ai.AIError as e: raise HTTPException(502, str(e))
 
 @app.post('/api/library')
 async def upload(files: list[UploadFile] = File(...), note: str = Form('')):
