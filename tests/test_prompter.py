@@ -71,6 +71,14 @@ class Edit(unittest.TestCase):
         with mock.patch.object(ai, 'claude_json', return_value={}) as m: talkinghead._ask({}, [{'w': 'Hi', 's': 0, 'e': 1}], [], '', script='Hi there')
         self.assertTrue(any('THE SCRIPT HE READ FROM' in p and 'Hi there' in p for p in m.call_args[0][1]))
 
+    def test_screenshot_asked_for_before_the_script_reaches_the_edit(self):
+        def sent(**k):
+            with mock.patch.object(ai, 'claude_json', return_value={}) as m: talkinghead._ask({}, [{'w': 'Hi', 's': 0, 'e': 1}], [], '', script='Hi there', **k)
+            return '\n'.join(m.call_args[0][1])
+        self.assertIn('show notion.com', sent(screens=True, idea='my tools, show notion.com'))
+        self.assertNotIn('show notion.com', sent(screens=False, idea='my tools, show notion.com'))
+        self.assertNotIn('BEFORE THE SCRIPT', sent(screens=True, idea='Hi there'))
+
     def test_reel_waits_for_the_recording(self):
         db.put('library', 'tk1', {'name': 'postmade-take-1.mp4', 'status': 'working'}); db.put('items', 'ti1', {'log': []})
         self.addCleanup(db.delete, 'library', 'tk1'); self.addCleanup(db.delete, 'items', 'ti1')
