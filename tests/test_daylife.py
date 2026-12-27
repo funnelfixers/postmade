@@ -7,6 +7,8 @@ from datetime import datetime
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import numpy as np
+
 from app import ai, config, daylife, db, jobs, media, posh_ai, sounds, voice
 from app.engine import render
 
@@ -68,6 +70,25 @@ class Edit(unittest.TestCase):
         self.assertTrue(daylife.retime(p, new)); solid(self, p, new)
         self.assertEqual([s['clip_id'] for s in p['shots']], was); self.assertEqual([b['lines'] for b in p['blocks']], words)
         cuts = {s['t0'] for s in p['shots']}; self.assertTrue(all(b['t0'] in cuts for b in p['blocks']))
+
+    def test_a_clip_that_stands_still_stays_shorter(self):
+        g = daylife.moments(DAY, RAW); beats = {'c': 1, 'f': 1}
+        p = daylife.build(g, '', BEAT, start, lambda c, step: beats.get(c['id'], 3)); solid(self, p, BEAT)
+        n = lambda: {s['clip_id']: round((s['t1'] - s['t0']) / .5) for s in p['shots'] if s['t0'] >= p['day']['intro']}
+        self.assertEqual((n()['c'], n()['f'], n()['g']), (1, 2, 3))   # a label over one clip has to be readable
+        i = {s['clip_id']: i for i, s in enumerate(p['shots'])}; words = [b['lines'] for b in p['blocks']]; was = p['dur']
+        self.assertEqual(daylife.shorten(p, {i['g'], i['f'], i['c'], 0}), [i['g']]); solid(self, p, BEAT)
+        self.assertEqual((n()['g'], p['dur']), (2, was - .5)); self.assertEqual([b['lines'] for b in p['blocks']], words); self.assertEqual(p['blocks'][-1]['t1'], p['dur'])
+        self.assertEqual(daylife.shorten(p, {i['g']}), [])
+        p['shots'][-1]['t0'] = p['shots'][-2]['t1'] = p['shots'][-1]['t0'] + .1; self.assertEqual(daylife.shorten(p, {i['a']}), [])   # edited by hand
+
+    def test_starts_where_the_picture_moves(self):
+        d = np.zeros(180, np.float32); d[90:132] = 8   # still, 1.4 s of movement, still
+        with patch.object(render, 'motion', return_value=d), patch.object(render, 'steady', return_value=1.0):
+            c = {'id': 'x', 'file': 'x', 'dur': 6}; at_ = jobs._day_start(c, 1.0, [])
+            self.assertTrue(2.5 <= at_ <= 3.6, at_); self.assertEqual(render.held_frames('x', [at_], 30), [0]); self.assertEqual(jobs._day_beats(c, .5), 2)
+        d = np.full(180, 6, np.float32); d[::5] = 0   # 24 fps stored at 30: every fifth frame is a copy, left out by the render
+        with patch.object(render, 'motion', return_value=d): self.assertEqual(render.held_frames('x', [.5, 1], 40), [0, 0])
 
     def test_one_day_and_after_midnight(self):
         self.assertEqual(daylife.one_day([clip('x', 10, day=24)] + DAY + [clip('z', 1, day=27)]), DAY + [clip('z', 1, day=27)])
