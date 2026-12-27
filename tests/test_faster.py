@@ -3,8 +3,7 @@ import os, shutil, tempfile, threading, unittest
 from unittest.mock import patch
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp())
 import httpx
-import numpy as np
-from app import ai, caption, config, db, jobs, studio, voice
+from app import ai, caption, config, db, jobs, maintenance, studio, voice
 from app.engine import render
 
 
@@ -47,22 +46,18 @@ class WithoutTextLaterTest(unittest.TestCase):
         db.put('items', 'later', {'status': 'ready', 'version': 1, 'engine': {'blocks': [1]}, 'outputs': {'video': self.reel, 'clean_todo': True}}); self.addCleanup(db.delete, 'items', 'later')
 
     def clean(self, during=lambda: None):
-        with patch.object(jobs, 'ensure_base', return_value='b'), patch.object(jobs.diag, 'verify_export'), patch.object(render, 'render_reel', side_effect=lambda ep, out, *a, **k: (open(out, 'w').close(), during())) as r: jobs._clean('later')
+        def make(plan, out, *a, **k): open(out, 'w').write('x'); during()
+        with patch.object(jobs, 'ensure_base', return_value='b'), patch.object(jobs.diag, 'verify_export'), patch.object(render, 'render_reel', side_effect=make) as r: jobs._clean('later')
         return r, db.get('items', 'later')['outputs']
 
     def test_made_after_the_reel_is_ready(self):
         r, o = self.clean()
         self.assertEqual(r.call_args.args[0]['blocks'], []); self.assertTrue(o['clean'].endswith('v1/reel-zonder-tekst.mp4')); self.assertNotIn('clean_todo', o)
 
-    def test_the_archiver_leaves_it_alone_until_it_is_whole(self):
-        from app import maintenance
-        seen = []; folder = os.path.dirname(self.reel)
-        def during():
-            for f in os.listdir(folder):
-                with open(os.path.join(folder, f), 'w') as h: h.write('x')
-            seen.extend(p.name for p in maintenance.export_candidates(db.get('items', 'later')))
-        _, o = self.clean(during)
-        self.assertEqual(seen, ['reel.mp4']); self.assertTrue(os.path.exists(o['clean'])); self.assertEqual(sorted(os.listdir(folder)), ['reel-zonder-tekst.mp4', 'reel.mp4'])
+    def test_the_bucket_never_takes_a_half_written_file(self):
+        seen = lambda: [f.name for f in maintenance.export_candidates(db.get('items', 'later'))]; during = []
+        self.clean(lambda: during.extend(seen()))   # 2026-12-26: it was moved while ffmpeg still wrote it
+        self.assertEqual(during, []); self.assertEqual(seen(), ['reel-zonder-tekst.mp4'])
 
     def test_an_edit_in_the_meantime_wins(self):
         _, o = self.clean(lambda: db.update('items', 'later', version=2, outputs={'video': 'v2', 'clean_todo': True}))
@@ -109,6 +104,7 @@ class CacheTest(unittest.TestCase):
 
 class DrawTextTest(unittest.TestCase):
     def test_drawing_only_around_the_words_gives_the_same_picture(self):
+        import numpy as np
         W, H = 432, 768; rng = np.random.default_rng(1); pic = rng.uniform(0, 255, (H, W, 3)).astype(np.float32); before = pic.copy()
         for glow in (False, True):
             with patch.object(render._CAPTION, 'typography', {**render.typography_settings(), 'normal_glow': glow, 'highlight_glow': glow}, create=True):
