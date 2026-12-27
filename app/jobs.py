@@ -1471,11 +1471,14 @@ def _clean(item_id):
         it = db.get('items', item_id) or {}; o = it.get('outputs') or {}; v = it.get('version'); ep = it.get('engine')
         if it.get('status') != 'ready' or not o.get('clean_todo') or not ep: return
         dst = os.path.join(config.OUT, item_id, f'v{v}', 'reel-zonder-tekst.mp4')
+        part = dst[:-4] + '.part.mp4'   # under its own name only when it is whole: the archiver moves every finished file of a ready post, and took this one half made
         try:
             with storage.output_local(o['video']) as reel:   # the finished reel's own sound: his voice, or silence
-                render.render_reel({**ep, 'blocks': [], 'texts': []}, dst, reel if o.get('voice') else None, log=lambda m: None, base=ensure_base(item_id, ep))
-            diag.verify_export(dst, ep)
-        except Exception: traceback.print_exc(); dst = None   # no button then, as before
+                render.render_reel({**ep, 'blocks': [], 'texts': []}, part, reel if o.get('voice') else None, log=lambda m: None, base=ensure_base(item_id, ep))
+            diag.verify_export(part, ep); os.replace(part, dst)
+        except Exception:
+            traceback.print_exc(); dst = None   # no button then, as before
+            if os.path.exists(part): os.remove(part)
     with storage.item_lock(item_id):   # not inside the turn: a waiting edit holds this lock
         it = db.get('items', item_id) or {}
         if it.get('version') == v and (it.get('outputs') or {}).get('clean_todo'):

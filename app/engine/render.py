@@ -432,9 +432,21 @@ def glow_layers(M, size):
     wide = cv2.resize(blur(small, max(1.5, size * .13 / 4)), (W, H), interpolation=cv2.INTER_LINEAR) * .32
     return ink, 1 - (1 - tight) * (1 - wide)
 
+def _black_white(W, H):
+    """A black and a white picture: what a text does to both says what it does to any picture."""
+    a = np.zeros((2, H, W, 3), np.float32); a[1] = 255; return a
+
+def _around(m, W, H, pad):
+    """The part of the frame that letters with this much blur around them can touch, on the 4 px grid of glow_layers; None: no letters."""
+    if W % 4 or H % 4: return (0, 0, W, H) if m.getbbox() else None
+    box = m.getbbox()
+    if not box: return None
+    pad = int(np.ceil(pad)); return tuple(max(0, v - pad) // 4 * 4 for v in box[:2]) + (min(W, -(-(box[2] + pad) // 4) * 4), min(H, -(-(box[3] + pad) // 4) * 4))
+
 def draw_text(a, items, anchor, fx=None):
-    """a: float32 HxWx3 (0-255). Draws items (white/lime) with a soft shadow. fx='fish': the words through a fisheye lens."""
-    H, W = a.shape[:2]; cx, cy = anchor
+    """a: float32 HxWx3 (0-255), or several such pictures as NxHxWx3. Draws items (white/lime) with a soft shadow.
+    fx='fish': the words through a fisheye lens. Returns a new array."""
+    H, W = a.shape[-3:-1]; cx, cy = anchor; a = a.copy()
     fm = fish_map(items, anchor, W, H) if fx == 'fish' else None
     bg = next((it['bg'] for it in items if it.get('bg')), None)
     if bg:   # on its own background a text needs no shadow
@@ -454,24 +466,28 @@ def draw_text(a, items, anchor, fx=None):
     lit = lambda it: it['size'] if it.get('glow') and not bg else 0
     late = []   # with a glow around, all letters go on last, so the glow of one word never lies over the letters next to it
     for col, size in sorted({(it['color'], lit(it)) for it in items}):
-        m = mask([it for it in items if (it['color'], lit(it)) == (col, size)])
-        M = np.asarray(m, np.float32)[..., None] / 255; C = _rgb(col)
+        m = mask([it for it in items if (it['color'], lit(it)) == (col, size)]); C = _rgb(col)
+        at = _around(m, W, H, 48 + size)   # only there the picture changes: blurring the whole frame for every word took seconds
+        if at is None: continue
+        x0, y0, x1, y1 = at; m = m.crop(at); part = np.s_[..., y0:y1, x0:x1, :]; p = a[part]
+        M = np.asarray(m, np.float32)[..., None] / 255
         # shadow: a wide soft one and a tight one, so white words stay readable on the brighter retro grade (a sky, a white wall)
         if not bg:
             Sh = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(12)), np.float32)[..., None] / 255 * 0.45
                          + np.asarray(m.filter(ImageFilter.GaussianBlur(3)), np.float32)[..., None] / 255 * 0.35, 0, 0.75)
-            a = a * (1 - Sh)
+            p = p * (1 - Sh)
         if size:
             ink, halo = glow_layers(M[..., 0], size); G = halo[..., None]
-            a = a * (1 - G) + glow_tint(col) * G; late.append((ink[..., None], C))
-        elif any(lit(it) for it in items): late.append((M, C))
+            p = p * (1 - G) + glow_tint(col) * G; late.append((part, ink[..., None], C))
+        elif any(lit(it) for it in items): late.append((part, M, C))
         else:
             # glow in the accent's own colour, like the LED digits of a date stamp
             if col == ACCENT and ACCENT_GLOW:
                 G = np.clip(np.asarray(m.filter(ImageFilter.GaussianBlur(7)), np.float32)[..., None] / 255 * 0.6, 0, 1)
-                a = a * (1 - G) + C * G
-            a = a * (1 - M) + C * M
-    for M, C in late: a = a * (1 - M) + C * M
+                p = p * (1 - G) + C * G
+            p = p * (1 - M) + C * M
+        a[part] = p
+    for part, M, C in late: a[part] = a[part] * (1 - M) + C * M
     return a
 
 def free_text(lines, size, W, H, x, y, w=None, ls=None, fx=None, head=None):
@@ -514,7 +530,7 @@ def _text_png(lines, size, w=None, fx=None, ls=None, W=1080, head=None, style=No
     if words is not None: items = first_words(items, words)
     H = int(max(th * 2.4, size * 3)) // 2 * 2
     anchor = (W / 2, H / 2)
-    lo = draw_text(np.zeros((H, W, 3), np.float32), items, anchor, fx); hi = draw_text(np.full((H, W, 3), 255, np.float32), items, anchor, fx)
+    lo, hi = draw_text(_black_white(W, H), items, anchor, fx)
     K = np.clip((hi - lo) / 255, 0, 1)[..., :1]; al = 1 - K
     col = np.where(al > 1e-4, lo / np.maximum(al, 1e-4), 0)
     return Image.fromarray(np.round(np.concatenate([np.clip(col, 0, 255), al * 255], 2)).astype(np.uint8), 'RGBA')
@@ -1479,7 +1495,7 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         else: graph.append(f'[0:v]trim=end_frame={N},setpts=PTS-STARTPTS{matte}[v0]')
         if bold:
             graph.append('[v0][ov]overlay=format=rgb:eof_action=repeat,format=gbrp[normal]')
-            graph.append("[normal][mask]blend=all_expr='A*(1-B/255)+(255-A)*B/255',format=yuv420p[w]")
+            graph.append('[normal][mask]blend=all_mode=exclusion,format=yuv420p[w]')   # A+B-2AB/255: the words turn the picture under them to its negative
         else:
             graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
@@ -1612,7 +1628,7 @@ def _moving_overlays(laid, N, W, H, tmp, fps, vig=1.0):
         if (i, k) not in drawn:
             _, items, anchor, fx = laid[i]
             its = items if k is None else first_words(items, k)
-            lo = draw_text(np.zeros((H, W, 3), np.float32), its, anchor, fx); hi = draw_text(np.full((H, W, 3), 255, np.float32), its, anchor, fx)
+            lo, hi = draw_text(_black_white(W, H), its, anchor, fx)
             K = np.clip((hi - lo) / 255, 0, 1)[..., 0]; on = K < .999
             ys, xs = np.flatnonzero(on.any(1)), np.flatnonzero(on.any(0))
             if not len(ys): drawn[i, k] = None
@@ -1675,7 +1691,7 @@ def _overlays(laid, N, W, H, tmp, fps=FPS, vig=1.0, bold=False):
         else: segs.append([f0, f1, on])
     out = []; masks = []
     for f0, f1, on in segs:
-        lo = np.zeros((H, W, 3), np.float32); hi = np.repeat(vig * 255, 3, 2)
+        both = np.zeros((2, H, W, 3), np.float32); both[1] = vig * 255   # the text on black and on white, see _black_white
         mask = np.zeros((H, W, 3), np.float32) if bold else None
         for i in on:
             _, items, anchor, fx = laid[i]
@@ -1683,7 +1699,8 @@ def _overlays(laid, N, W, H, tmp, fps=FPS, vig=1.0, bold=False):
                 emph = [it for it in items if it.get('emphasis')]
                 if emph: mask = draw_text(mask, emph, anchor)
                 items = [it for it in items if not it.get('emphasis')]
-            lo = draw_text(lo, items, anchor, fx); hi = draw_text(hi, items, anchor, fx)
+            both = draw_text(both, items, anchor, fx)
+        lo, hi = both
         K = np.clip((hi - lo) / 255, 0, 1)[..., :1]; al = 1 - K
         col = np.where(al > 1e-4, lo / np.maximum(al, 1e-4), 0)
         rgba = np.concatenate([np.clip(col, 0, 255), al * 255], 2)
