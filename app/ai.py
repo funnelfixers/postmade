@@ -47,32 +47,40 @@ def _send(body):
 
 THINK_ROOM = 16000   # the model thinks before it answers, and its thinking counts against max_tokens
 
+def _marker(ttl): return {'type': 'ephemeral', **({'ttl': ttl} if ttl else {})}
+
+def _system(system, shared, keep, ttl):
+    """shared goes first: only what is the same from the very first word on is read back from the cache. When the parts are kept too,
+    so are the instructions before them (they are written to the cache anyway)."""
+    if not (shared or '').strip(): return system
+    return [{'type': 'text', 'text': shared, 'cache_control': _marker(ttl)}, {'type': 'text', 'text': system, **({'cache_control': _marker(ttl)} if keep else {})}]
+
 def claude(system, parts, max_tokens=6000, temperature=None, model=None):
     """parts: list of str or ('image', path). Returns text.
     temperature is accepted for old call sites but not sent: newer models reject it."""
     return _claude(system, parts, max_tokens, model)[0]
 
-def _claude(system, parts, max_tokens=6000, model=None):
-    """(text, stop_reason). max_tokens is the room for the answer itself; THINK_ROOM is added on top. On 2026-12-13 a
+def _claude(system, parts, max_tokens=6000, model=None, shared='', ttl=None):
+    """(text, stop_reason). shared, ttl: see claude_json. max_tokens is the room for the answer itself; THINK_ROOM is added on top. On 2026-12-13 a
     remake plan with 8000 tokens spent 5-8K of them thinking, so the plan JSON was cut off (or empty) every time."""
     if not config.ANTHROPIC_API_KEY:
         raise AIError('ANTHROPIC_API_KEY missing from Railway Variables')
     content = []
     for p in parts:
         if p is CACHE:
-            if content: content[-1]['cache_control'] = {'type': 'ephemeral'}
+            if content: content[-1]['cache_control'] = _marker(ttl)
         elif isinstance(p, tuple) and p[0] == 'image': content.append(_img_block(p[1]))
         elif p is not None and str(p).strip():   # the API rejects empty text blocks
             content.append({'type': 'text', 'text': str(p)})
     if not content:
         raise AIError('Empty prompt: nothing to send to Claude')
     model = model or config.CLAUDE_MODEL; started = time.monotonic()
-    body = {'model': model, 'max_tokens': max_tokens + THINK_ROOM, 'system': system, 'messages': [{'role': 'user', 'content': content}]}
+    body = {'model': model, 'max_tokens': max_tokens + THINK_ROOM, 'system': _system(system, shared, CACHE in parts, ttl), 'messages': [{'role': 'user', 'content': content}]}
     j, fast = _send(body)
     usage = j.get('usage') or {}
     studio.meter(model + ('-fast' if fast else ''), usage)
     print(f'claude: {time.monotonic() - started:.1f}s {model}{" fast" if fast else ""} item={getattr(studio.local, "item", None)} in={usage.get("input_tokens")} '
-          f'cached={usage.get("cache_read_input_tokens") or 0} out={usage.get("output_tokens")} for "{system[:40]!r}"', flush=True)
+          f'cached={usage.get("cache_read_input_tokens") or 0} written={usage.get("cache_creation_input_tokens") or 0} out={usage.get("output_tokens")} for "{system[:40]!r}"', flush=True)
     txt = ''.join(b.get('text', '') for b in j.get('content') or [])
     if j.get('stop_reason') not in ('end_turn', 'stop_sequence') or not txt.strip():
         print(f'claude: stop_reason={j.get("stop_reason")} text={len(txt)} chars, usage={j.get("usage")}', flush=True)
@@ -96,14 +104,16 @@ def _parse(txt):
     except json.JSONDecodeError:
         return json.loads(re.sub(r',\s*([}\]])', r'\1', s))   # trailing commas
 
-def claude_json(system, parts, tries=3, max_tokens=6000, temperature=None, model=None, prose=None):
+def claude_json(system, parts, tries=3, max_tokens=6000, temperature=None, model=None, prose=None, shared='', ttl=None):
     """One JSON object from Claude. An empty or broken answer (it happens now and then, e.g. a stray quote inside a text
     line) is asked again, up to `tries` times, instead of failing the whole item.
-    prose: in a conversation a plain sentence is a fine answer too; it comes back as {prose: the text}."""
+    prose: in a conversation a plain sentence is a fine answer too; it comes back as {prose: the text}.
+    shared: text that other calls start with too (planner.shared). It is sent before system and kept in the cache, so it must not hold anything
+    that differs per call. ttl: '1h' keeps it an hour instead of five minutes; writing then costs 2x instead of 1.25x the input price."""
     sysj = system + '\n\nAnswer with ONE JSON object only. No markdown fences, no commentary. Escape double quotes inside strings.'
     err = None
     for i in range(tries):
-        txt, stop = _claude(sysj, parts, max_tokens, model)
+        txt, stop = _claude(sysj, parts, max_tokens, model, shared, ttl)
         if stop == 'max_tokens': max_tokens *= 2   # cut off: more room next time
         if prose and '{' not in txt and txt.strip() and stop != 'max_tokens': return {prose: txt.strip()}
         try: return _parse(txt)

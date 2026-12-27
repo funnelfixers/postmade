@@ -111,7 +111,7 @@ Post cards (type "post"):
   screen. That is a complete request too: give one card, with "uploads" for the day he means ("last" when he names none) or the footage_ids he asks for (at least 4),
   and in the brief only what he told about that day, with the times he named. The app makes the title and the labels. Otherwise "".
 - footage_ids: for a reel, 0-8 ids from LIBRARY (videos only) that fit the moment, or [] to let the editor choose.
-  Prefer clips with low "used" counts unless he asks for specific ones. "Yesterday's clips" means the "added" day.
+  Prefer clips with a low count in TIMES USED unless he asks for specific ones. "Yesterday's clips" means the "added" day.
 - why: one short sentence in his language: why this post, now."""
 
 LIB_FIELDS = ('desc', 'tags', 'people', 'framing', 'light')
@@ -123,15 +123,16 @@ def _ago(ts, now):
     return 'today' if d < 1 else 'yesterday' if d < 2 else f'{d} days ago'
 
 
-def library(now=None, only=None):
-    """The ready videos, newest first, as the model sees them: short enough to send every turn."""
+def library(now=None, only=None, counts=True):
+    """The ready videos, newest first, as the model sees them: short enough to send every turn. counts=False leaves out how often each
+    clip was used, which changes with every post he makes."""
     now = now or time.time()
-    used = planner.recent_use()
+    used = planner.recent_use() if counts else {}
     rows = [c for c in db.all('library') if c.get('kind') == 'video' and c.get('status') == 'ready' and c.get('file') and (not only or c['id'] in only)]
     rows.sort(key=lambda c: c.get('created') or 0, reverse=True)
     out = []
     for c in rows[:LIB_ROWS]:
-        row = {'id': c['id'], 'added': _ago(c.get('created'), now), 'dur': round(float(c.get('dur') or 0), 1), 'used': used.get(c['id'], 0)}
+        row = {'id': c['id'], 'added': _ago(c.get('created'), now), 'dur': round(float(c.get('dur') or 0), 1), **({'used': used.get(c['id'], 0)} if counts else {})}
         if c.get('filmed'): row['filmed'] = datetime.fromtimestamp(c['filmed'], ZoneInfo(config.TZ)).strftime('%Y-%m-%d %H:%M')
         for k in LIB_FIELDS:
             v = c.get(k)
@@ -282,10 +283,12 @@ def reply(brand, thread_id, reference=None, known=None):
     items = db.all('items')
     today = db.get('settings', 'today') or {}
     own = posh.chosen_footage(thread_id)
+    lib = library(only=own, counts=False); used = planner.recent_use()
+    # From what never changes to what changes every message: Claude reads everything up to a CACHE mark back at a fraction of the price, as
+    # long as not one character before it is different. So the clock, his last posts and the conversation come after the last mark.
     parts = [
-        f'NOW: {datetime.now(ZoneInfo(config.TZ)).strftime("%A %d %B %Y (%Y-%m-%d), %H:%M")}',
-        'LIBRARY (' + ('ONLY the videos he picked for this post; build the post on what they show and ask for no other shots' if own else 'his ready videos, newest first') + '):\n' + json.dumps(library(only=own), ensure_ascii=False),
-        'RECENT POSTS:\n' + json.dumps(recent_posts(items), ensure_ascii=False),
+        'LIBRARY (' + ('ONLY the videos he picked for this post; build the post on what they show and ask for no other shots' if own else 'his ready videos, newest first') + '):\n' + json.dumps(lib, ensure_ascii=False),
+        ai.CACHE,
     ]
     if today.get('day') == time.strftime('%Y-%m-%d') and today.get('ideas'):
         parts.append("TODAY'S IDEAS (already suggested on Home):\n" + json.dumps(
@@ -293,6 +296,10 @@ def reply(brand, thread_id, reference=None, known=None):
     tr = trends.text()
     if tr:
         parts.append(tr)
+    if parts[-1] is not ai.CACHE: parts.append(ai.CACHE)
+    parts += ['TIMES USED (how often a video is in his last posts; every other video 0): ' + json.dumps({c['id']: used[c['id']] for c in lib if used.get(c['id'])}),
+              'RECENT POSTS:\n' + json.dumps(recent_posts(items), ensure_ascii=False), ctx['message_context'],
+              f'NOW: {datetime.now(ZoneInfo(config.TZ)).strftime("%A %d %B %Y (%Y-%m-%d), %H:%M")}']
     sel = selection_text(ctx['selection'])
     if sel:
         parts.append(sel)
@@ -313,7 +320,8 @@ def reply(brand, thread_id, reference=None, known=None):
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", "core", "trend", "trend_note", '
                  '"sound": "", "uploads": "", "chronological": false, "style": "", "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
                  'or {"type": "remake", "wish", "sound": "original|other|none or the name he gives"} or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
-    r = ai.claude_json(POSH + '\n\n' + ctx['brand_context'] + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply')
+    r = ai.claude_json(POSH + '\n\n' + planner.RULES + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply',
+                       shared=ctx['brand_context'], ttl=planner.SHARED_TTL)
     text = str(r.get('reply') or '').strip()
     raw_cards = r.get('cards')
     again = next((c for c in raw_cards if isinstance(c, dict) and c.get('type') == 'remake'), None) if isinstance(raw_cards, list) else None
