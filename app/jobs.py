@@ -697,7 +697,8 @@ def _reel_sound(item_id, b, req):
     if req.get('sound_auto') and not req.get('sound'):
         try:
             log(item_id, 'Picking a sound that fits')
-            pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), pool=req.get('sound_pool'), claim=lambda sid: _claim_sound(item_id, sid), log=lambda m: print(m, flush=True))
+            pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), pool=req.get('sound_pool'), claim=lambda sid: _claim_sound(item_id, sid), log=lambda m: print(m, flush=True),
+                                  **({'seconds': daylife.TARGET} if req.get('effect') == 'daylife' else {}))
             if pick:
                 req = {**req, 'sound': pick}; db.update('items', item_id, request=req, sound=pick)
                 log(item_id, f'Sound: {pick.get("song") or "original audio"}')

@@ -805,24 +805,32 @@ def chosen(sound):
     if not isinstance(sound, dict) or not sound.get('id'): return None
     return {k: str(sound.get(k) or '')[:200] for k in ('id', 'song', 'artist', 'link', 'from', 'code')} | {'original': bool(sound.get('original'))}
 
-def auto(brand, text, prefer=None, claim=None, log=print, pool=None):
+def auto(brand, text, prefer=None, claim=None, log=print, pool=None, seconds=0):
     """Cue picks the music itself: the first fitting sound whose audio is really there, as (sound for the item, audio path), or
     (None, None). prefer: the sound of the trend this reel rides on, tried first. claim(id): False when another reel being made now
     has that sound; it is then only used when nothing else fits. pool: 'trending' or 'mine' when he asked
-    for one of those; the usual choice only when none of them can be used. He swaps it on the finished reel with one tap."""
+    for one of those; the usual choice only when none of them can be used. seconds: the reel is cut no longer than its sound, so a
+    shorter one is only used when no other can be had (then the longest). He swaps it on the finished reel with one tap."""
     picks = []
     s = find(prefer) if prefer and not pool else None
     if s and not instagram_only(s) and (not is_seasonal(s) or seasonal_request(text)): picks.append(view(s, 'The sound of the trend this reel follows'))
     try:
-        picks += [p for p in (suggest(brand, text, n=4, which=pool) if pool else []) or suggest(brand, text, n=4) if all(p['id'] != x['id'] for x in picks)]
+        n = 8 if seconds else 4   # some of them may turn out too short
+        picks += [p for p in (suggest(brand, text, n=n, which=pool) if pool else []) or suggest(brand, text, n=n) if all(p['id'] != x['id'] for x in picks)]
     except inspo.InspoError as e: log(f'auto sound: {e}')
-    picks = [p for p in picks[:4] if not p.get('metadata_only')]; taken = []
+    picks = [p for p in picks[:8 if seconds else 4] if not p.get('metadata_only')]; taken = []; short = []
     for last_resort in (False, True):
         for p in taken if last_resort else picks:
             if not last_resort and claim and not claim(p['id']): taken.append(p); continue
             snd = chosen(p); a = audio_for(snd, log)
-            if a: return {**snd, 'why': str(p.get('why') or '')[:160], 'auto': True}, a
-    return None, None
+            if not a: continue
+            found = {**snd, 'why': str(p.get('why') or '')[:160], 'auto': True}, a
+            if not seconds or (media.duration(a) or seconds) >= seconds: return found
+            short.append((media.duration(a), found))
+    if not short: return None, None
+    best = max(short, key=lambda x: x[0])[1]
+    if claim: claim(best[0]['id'])
+    return best
 
 def audio_for(sound, log=print):
     """Local audio of the item's chosen sound, fetched now when it was not yet (his pick was made from the feed)."""
