@@ -281,10 +281,61 @@ def _ref_blocks(p, ref):
         out.append({'t0': x.get('t0'), 't1': x.get('t1'), 'lines': lines})
     p['blocks'] = out
 
+def _onto(times, marks, tol):
+    """Each time onto its own mark, in order and as near as possible; None where no mark is left within tol. Two words never
+    land on the same mark (then one of them would not be seen)."""
+    INF = float('inf'); n, m = len(times), len(marks)
+    best = [[0.0] * (m + 1)] + [[INF] * (m + 1) for _ in range(n)]
+    for i in range(1, n + 1):
+        for j in range(m + 1):
+            best[i][j] = best[i - 1][j] + tol   # stays where it is
+            if j:
+                off = abs(times[i - 1] - marks[j - 1])
+                best[i][j] = min(best[i][j], best[i][j - 1], best[i - 1][j - 1] + off if off <= tol else INF)
+    out, i, j = [None] * n, n, m
+    while i:
+        off = abs(times[i - 1] - marks[j - 1]) if j else INF
+        if j and off <= tol and best[i][j] == best[i - 1][j - 1] + off: out[i - 1] = marks[j - 1]; i -= 1; j -= 1
+        elif j and best[i][j] == best[i][j - 1]: j -= 1
+        else: i -= 1
+    return out
+
+def _words_on_changes(p, ref):
+    """Exact remake: every text starts on a measured text change (or cut) of the example, which its maker put on the sound. As
+    many texts as the example shows: one on one. A shot boundary he added to an example without cuts goes there too.
+    False when the example has too few measured changes to go by."""
+    a = ref.get('analysis') or {}; changes = [float(t) for t in a.get('text_changes') or []]
+    dur = float(p.get('dur') or a.get('duration') or 0)
+    if len(changes) < 3 or not dur: return False
+    cuts = _ref_cuts(ref); inside = [t for t in changes if 0.05 < t < dur - 0.1]
+    marks = sorted(set(inside) | {t for t in cuts if 0.05 < t < dur - 0.1})
+    blocks = sorted(p.get('blocks') or [], key=lambda b: float(b['t0']))
+    follows = [abs(float(y['t0']) - float(x['t1'])) < 0.2 for x, y in zip(blocks, blocks[1:])] + [False]
+    later = [b for b in blocks if float(b['t0']) > 0.05]
+    onto = inside if len(later) == len(inside) == len(blocks) - 1 and all(follows[:-1]) else _onto([float(b['t0']) for b in later], marks, 0.6)
+    for b, t in zip(later, onto):
+        if t is not None: b['t0'] = round(t, 3)
+    blocks.sort(key=lambda b: float(b['t0']))   # one without a mark of its own may have been passed
+    for b, y, joined in zip(blocks, blocks[1:] + [{'t0': dur}], follows):
+        end = float(b['t1'])
+        if joined: end = float(y['t0'])
+        elif end > dur - 0.3: end = dur
+        else: end = _snap(end, [t for t in marks if t > float(b['t0']) + 0.1], 0.3)
+        b['t1'] = round(min(dur, max(end, float(b['t0']) + 0.1)), 3)
+    if blocks: p['blocks'] = blocks
+    shots = sorted(p.get('shots') or [], key=lambda s: float(s['t0']))
+    if len(shots) > 1 and not cuts:
+        for s, n, t in zip(shots, shots[1:], _onto([float(s['t1']) for s in shots[:-1]], marks, 0.4)):
+            if t is not None and float(s['t0']) + 0.1 < t < float(n['t1']) - 0.1: s['t1'] = n['t0'] = round(t, 3)
+        p['shots'] = shots
+    p['text_v'] = media.TEXT_V
+    return True
+
 def _ref_timing(p, ref):
     """Exact reel remake: cuts and text changes on the exact frames of the example, so they land on the same beats of its sound.
     The planner only saw a contact sheet (a frame per ~0.5s), so its shot and text times could be several frames off."""
     timing.conform(p, ref, _split_shots)
+    if _words_on_changes(p, ref): return
     a = ref.get('analysis') or {}
     dur = float(p.get('dur') or a.get('duration') or 0)
     cuts = _ref_cuts(ref)
@@ -739,6 +790,9 @@ def create(item_id, **_):
         if exact and ref and not ref.get('visual_only') and ((ref.get('analysis') or {}).get('v', 1) < 3 or 0 < (ref['analysis'].get('text_local') or 0) < screentext.VERSION):   # analysed before text size/position (v2) or per-row sizes (v3) were measured
             try: log(item_id, 'Measuring reference text'); ref = refs.reanalyse(ref.get('url') or req['urls'][0])
             except Exception: traceback.print_exc()
+        if exact and rk == 'reel':
+            was = ref; ref = refs.fresh_text(ref)
+            if ref is not was: log(item_id, f'Example: text changes {len(ref["analysis"].get("text_changes") or [])}x, measured')
         if exact and rk: kind = 'reel' if rk == 'reel' else 'carousel'   # a remake always takes the example's form
         else:
             kind = req.get('format')
@@ -1394,6 +1448,16 @@ def _do_render(item_id, relook=False, beat_prefix=None, **_):
             timing.restore_prefix(it['plan'], beat_prefix)
         if timing.reference_locked(it):
             timing.conform(it['plan'], it['ref'], _split_shots, preserve=bool(manual or it.get('edited')))
+            # made before the word changes of the example were measured, or just revised: the words go onto the sound
+            if not relook and not it.get('edited'):
+                try:
+                    a0 = it['ref'].get('analysis') or {}; v0 = it['ref'].get('video')
+                    if a0.get('text_v') != media.TEXT_V and v0 and os.path.exists(v0):
+                        it['ref'] = dict(it['ref'], analysis=dict(a0, text_changes=media.text_changes(v0, a0.get('cuts') or []), text_v=media.TEXT_V))
+                        db.update('items', item_id, ref=it['ref'])
+                    if it['plan'].get('text_v') != media.TEXT_V and _words_on_changes(it['plan'], it['ref']):
+                        db.update('items', item_id, plan=it['plan']); log(item_id, 'Words aligned to the example')
+                except Exception: traceback.print_exc()
         db.update('items', item_id, status='rendering'); lk = render.look_tag()
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
         ep = engine_plan(it); L = lambda m: log(item_id, m)
@@ -1561,7 +1625,7 @@ def do_revise(item_id, feedback='', **_):
             timing.conform(p, it['ref'], _split_shots, preserve=bool(it.get('edited') or (it.get('request') or {}).get('footage_ids')))
         if old.get('reel_style'): p['reel_style'] = old['reel_style']
         if old.get('reel_style') and not it.get('edited'): reel_style.apply(p, old['reel_style'])
-        p.pop('hooks', None)
+        p.pop('hooks', None); p.pop('text_v', None)   # a changed remake is put on the example's word changes again
         fixed = (it.get('request') or {}).get('mode') == 'remake' or old.get('narration') or old.get('template') in ('textpost', 'talkinghead', 'daylife')
         # what was already there stays unless the feedback asks: only new wording is checked
         before = '\n'.join([' '.join(t) for t in voice.texts_of(it['kind'], old)] + [it.get('caption') or '', (it.get('request') or {}).get('text') or '', feedback])

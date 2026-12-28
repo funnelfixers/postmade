@@ -201,6 +201,37 @@ def extract_audio(src, dst):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vn', '-c:a', 'aac', '-b:a', '192k', dst])
     return dst if os.path.exists(dst) else None
 
+TEXT_V = 1   # bump when text_changes improves
+
+def text_changes(src, cuts=(), fps=30, w=216, h=384):
+    """Moments (s) where words appear, disappear or are swapped on a reel, measured on every frame and anywhere in the picture.
+    Bright pixels that jump at once and stand still right after (or stood still right before) are letters; footage that moves
+    keeps changing. Hard cuts are left out. Until 2026-12-28 a remake looked for this only in the band where the AI placed the
+    text; when that place was wrong nothing was found, and the words kept the planner's even 0.48s on a sound that speeds up."""
+    import numpy as np
+    p = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', src, '-an', '-vf', f'fps={fps},scale={w}:{h},format=gray', '-f', 'rawvideo', '-'], stdout=subprocess.PIPE)
+    still = lambda x, *ys: np.logical_and.reduce([np.abs(y - x) < 14 for y in ys])
+    buf, sig = [], []
+    try:
+        while len(raw := p.stdout.read(w * h)) == w * h:
+            buf = buf[-6:] + [np.frombuffer(raw, np.uint8).astype(np.int16)]
+            if len(buf) < 7: continue
+            a, b, c, d, e, f, g = buf   # the change between c and d
+            jump = np.abs(d - c) > 45
+            sig.append(int((jump & (d > 150) & still(d, e, f, g)).sum()) + int((jump & (c > 150) & still(c, a, b)).sum()))
+    finally:
+        p.stdout.close(); p.wait()
+    sig = np.array(sig, float); near = round(0.7 * fps); out = []
+    cut = [round(float(c) * fps) for c in cuts]
+    for i in np.where(sig > 90 * w * h / 82944)[0]:   # the threshold was set on 216x384
+        frame = int(i) + 3
+        if any(abs(frame - c) <= 1 for c in cut): continue
+        around = np.concatenate([sig[max(0, i - near):max(0, i - 1)], sig[i + 2:i + near + 1]])
+        if around.size and sig[i] <= 2.5 * np.percentile(around, 85): continue   # moving footage: well above what it does by itself
+        if out and frame - out[-1] <= 3: continue   # a change spread over two frames is one change
+        out.append(frame)
+    return [round(f / fps, 3) for f in out]
+
 def beats(src, sr=11025, hop=128):
     """Beat times (s) of a sound: an onset envelope (spectral flux) and a dynamic-programming beat tracker (Ellis 2007) at the
     tempo the envelope repeats at most (60-180 BPM, leaning to ~115). Returns (beats, seconds per beat, hits); ([], 0, []) without sound."""

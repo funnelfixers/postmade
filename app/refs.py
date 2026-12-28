@@ -91,6 +91,27 @@ def fresh_cuts(ref):
     except Exception: traceback.print_exc()
     return ref
 
+def fresh_text(ref):
+    """An exact remake needs every word change of the example. Examples read before those were measured (media.text_changes) are
+    measured once, and read again when quick text was skipped then."""
+    a = (ref or {}).get('analysis') or {}
+    if (ref or {}).get('kind') != 'reel' or a.get('text_v') == media.TEXT_V: return ref
+    v = ref.get('video')
+    if not v or not os.path.exists(v): return ref
+    try:
+        changes = media.text_changes(v, a.get('cuts') or [])
+        new = dict(ref, analysis=dict(a, text_changes=changes, text_v=media.TEXT_V))
+        if planner.text_moments(changes, float(a.get('duration') or 0)) and len(a.get('text_blocks') or []) < len(changes) + 1:
+            print(f'example read again: {len(a.get("text_blocks") or [])} texts, {len(changes)} text changes ({ref.get("url")})', flush=True)
+            try: planner.analyze_reference(new, os.path.dirname(v))
+            except Exception: traceback.print_exc()   # the measured changes still put the words on the sound
+        _, code = instagram.clean_url(ref.get('url') or '')
+        collection = 'visual_refs' if ref.get('visual_only') else 'refs'
+        r = db.get(collection, code)
+        if r: r['analysis'] = new['analysis']; db.put(collection, code, r)
+        return new
+    except Exception: traceback.print_exc(); return ref
+
 def reanalyse(url):
     """Run the analysis again on the files already saved (an older analysis without measured text size/position)."""
     _, code = instagram.clean_url(url); r = cached(code)
