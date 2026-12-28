@@ -218,6 +218,15 @@ def catalog(selected_ids=None):
     return out
 
 # ---------- references ----------
+def text_moments(changes, dur, most=36):
+    """Times (s) for a contact sheet that shows every state of quick text: the middle of each, a long state every 0.75s. [] when
+    the text hardly changes, or changes too often for one sheet."""
+    if len(changes) < 4: return []
+    out, edges = [], [0.0] + list(changes) + [dur]
+    for a, b in zip(edges, edges[1:]):
+        k = max(1, int((b - a) / 0.75)); out += [round(a + (b - a) * (i + 0.5) / k, 2) for i in range(k)]
+    return out if len(out) <= most else []
+
 def analyze_reference(ref, folder):
     """ref = download_post() result + scraped meta. Adds 'analysis'."""
     if ref['kind'] == 'reel':
@@ -228,17 +237,24 @@ def analyze_reference(ref, folder):
             fc = ex.submit(media.cuts, v)
             sp = os.path.join(folder, 'sheet.jpg'); media.sheet(v, sp, times=times, cols=6, w=200, h=356)
             cuts = fc.result()
+        # Words that change faster than the sheet's frame every half second were skipped (2026-12-28: 15 of 20 texts read). With
+        # quick text the sheet shows every state of it once.
+        try: changes = media.text_changes(v, cuts)
+        except Exception as e: print(f'text changes not measured: {type(e).__name__}: {str(e)[:200]}', flush=True); changes = []
+        moments = text_moments(changes, d)
+        if moments: media.sheet(v, sp, times=moments, cols=6, w=200, h=356)
+        measured = f'The on-screen text was measured to change at (s): {changes}. Give one text block per state, with these times as t0 and t1. ' if moments else ''
         ask = lambda read, lines, extra='': ai.claude_json('You reverse-engineer Instagram reels precisely so they can be remade shot for shot.', [
             f'Reel duration {d:.2f}s. Measured hard cuts at (s): {cuts}. Original caption: {ref.get("caption", "")[:500]}',
             ('image', sp),
-            read + ' Return {"summary": what the reel is and why it works, "hook": the first-second hook, '
+            measured + read + ' Return {"summary": what the reel is and why it works, "hook": the first-second hook, '
             '"text_blocks": [{"t0","t1",' + lines + ', "position": "center|upper|lower", "size": "small|medium|large", "case": "lower|sentence|upper", '
             '"y": vertical centre of the text block as a fraction of the frame height (0 top, 1 bottom), '
             '"line_h": height of one text line as a fraction of the frame height (baseline to baseline; for one line: top of capitals to bottom of descenders, times 1.3), '
             '"line_hs": [the same height measured for EACH row in lines, one number per row: rows in a bigger font get a bigger number, so a big word stays big]}], '
             '"text_constant": true if one text block stays the whole reel, '
             '"shots": [{"t0","t1","what": short description of the shot}] using the measured cuts, '
-            '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}' + extra], max_tokens=3000, temperature=0.1)
+            '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}' + extra], max_tokens=8000 if moments else 3000, temperature=0.1)
         try: res = ask('Read ALL on-screen text exactly.', '"lines": [exact text as shown, one entry per row on screen]')
         except ai.AIBlocked:
             # The words on screen are a known quote the AI will not copy out (2026-12-25, reel Dfpxud1KW3t). It then only
@@ -257,6 +273,7 @@ def analyze_reference(ref, folder):
                 res['text_withheld'] = True
             print(f'on-screen text read from the picture: {len(read)} blocks: ' + ' | '.join(' / '.join(b['lines']) for b in read), flush=True)
         res['duration'] = round(d, 3); res['cuts'] = cuts; res['cuts_v'] = media.CUTS_V; res['fps'] = round(media.video_fps(v), 3)
+        res['text_changes'] = changes; res['text_v'] = media.TEXT_V
     else:
         parts = [f'{"Single image post" if ref["kind"] == "photo" else "Carousel"} with {len(ref["slides"])} slides. Original caption: {ref.get("caption", "")[:600]}']
         for i, s in enumerate(ref['slides'][:10], 1): parts += [f'Slide {i}:', ('image', s)]
@@ -293,7 +310,7 @@ def _ref_text(ref):
     if not ref: return 'No example post. Choose structure yourself following the brand formats.'
     a = ref.get('analysis', {})
     if a.get('text_local'): a = without_words(a)
-    return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:6000]
+    return f'EXAMPLE POST ({ref["kind"]}, {ref.get("url", "")}):\n' + json.dumps(a, ensure_ascii=False)[:16000]
 
 def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, caption_style=None, narration_duration=None, footage_ids=None, reel_options=None, chrono=False):
     lib = catalog(footage_ids)
