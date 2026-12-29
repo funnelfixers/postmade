@@ -11,6 +11,33 @@ SLOP = _load('slop.json')
 MAX_TAGS = 5   # Instagram's own cap per post since December 2025; drafts still get at most 3
 
 # ---------- for the prompts ----------
+# Adapted from the three-part hook method in the creator's linked carousel:
+# https://www.instagram.com/p/DhIlmNWkuph/ . This is our own editorial rubric.
+HOOK_GUIDE = """HOOK ENGINE (for original reels, carousels, scripts and concepts):
+- Decide the actual payoff first: a specific insight, reveal, useful next step, real result, or emotional resolution the content can genuinely deliver.
+- Pattern interrupt: within the first 0-3 seconds (or cover slide), lead with an unexpected but true detail, a contrast, recognizable tension or an immediate visual action. No greetings or generic topic labels. Use the actual opening clip if available; keep it legible.
+- Curiosity loop: give enough context that the audience knows what they are watching and has one specific unanswered question. Do not hide the subject, exaggerate, or use vague bait.
+- Payoff promise: make the value of continuing clear, even implicitly. Continue the opening in the next beat and close the loop before the reel or carousel ends, not just in the caption or CTA. Show actual proof for a result/demo; never invent metrics, experiences, or guarantees.
+- Choose the most natural combination of all three, not the loudest hook. For quiet lifestyle, visual diary, chronological footage, or an intentional aesthetic series, let the image or honest emotional tension carry the interruption and let the payoff be a feeling or earned observation; never force a teaser, flashy effect, question, or sales framing.
+- Before returning, compare plausible openings against the actual ending and revise weak ones. Keep approved/user-supplied wording, locked reference text, existing spoken recordings and intentional text-free formats unchanged; respect requested timing, style and clip order. Never insert an extra hook into fixed text or an exact remake."""
+HOOK_RATING = ("For each proposed alternative, include checks: {pattern_interrupt: 0-2, curiosity_loop: 0-2, payoff_promise: 0-2, fulfilled: true|false}. "
+               "0 means absent, 1 means subtle but credible, 2 means strong and specific. Judge against the actual remaining on-screen story, not isolated wording. "
+               "fulfilled is true only if the existing remaining story delivers the promised payoff. No candidate with a zero or false fulfilled; if none fits naturally, return an empty list. "
+               "Choose best first by total score, using authentic voice and readability as tie-breakers. These are editorial estimates, not predictions of views.")
+
+def hook_rating(candidate):
+    """Return editorial score, -1 for a failed/malformed review, or None for legacy unscored alternatives."""
+    if 'checks' not in candidate:
+        return None
+    checks = candidate['checks']
+    if not isinstance(checks, dict) or checks.get('fulfilled') is not True:
+        return -1
+    values = [checks.get(k) for k in ('pattern_interrupt', 'curiosity_loop', 'payoff_promise')]
+    if any(type(v) is not int or v not in (1, 2) for v in values):
+        return -1
+    return sum(values)
+
+
 def hooks_text():
     return 'HOOK FORMULAS (id. name: pattern. How it goes wrong):\n' + '\n'.join(
         f'{h["id"]}. {h["name"]}: {h["template"]} {h["trap"]}' for h in HOOKS)
