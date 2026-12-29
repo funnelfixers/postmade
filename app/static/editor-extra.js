@@ -191,7 +191,8 @@ function cStyle(o) {
 }
 
 /* ---------- the sound on the timeline, with its beats ---------- */
-const beatsOn = () => !!ED.wave?.beats.length && localStorage.edBeats !== '0';
+const audioBeats = () => { const w = musicWindow(); return (ED.wave?.beats || []).map(b => b - w.start + w.delay).filter(b => b >= w.delay && b <= w.delay + w.span); };
+const beatsOn = () => !!audioBeats().length && localStorage.edBeats !== '0';
 async function loadWave(it) {
   ED.wave = null; ED.waveKey = null; drawWave();
   try { const w = await api(`/api/items/${it.id}/wave`); if (ED.it !== it || $('#editor').classList.contains('hidden')) return; ED.wave = w; drawWave(true); drawTools(); } catch (e) {}   // without it the editor works as before
@@ -202,9 +203,9 @@ function drawWave(force) {
   const k = Math.min(2, 8000 / w), h = 30, x = c.getContext('2d'); c.width = Math.round(w * k); c.height = h * 2; c.style.width = w + 'px';
   const W = ED.wave; if (!W?.peaks.length) return;
   x.scale(k, 2); x.fillStyle = 'rgba(100,181,255,.75)';
-  for (let px = 0; px < w; px += 3) { const v = W.peaks[Math.floor(px / ED.PX * W.rate)]; if (v == null) break; const y = Math.max(1, v * 20); x.fillRect(px, 13 - y / 2, 2, y); }
+  for (let px = 0; px < w; px += 3) { const at = px / ED.PX, mw = musicWindow(); if ($('#edAudio').getAttribute('src') && (at < mw.delay || at >= mw.delay + mw.span)) continue; const v = W.peaks[Math.floor((at + mw.start - mw.delay) * W.rate)]; if (v == null) continue; const y = Math.max(1, v * 20); x.fillRect(px, 13 - y / 2, 2, y); }
   x.fillStyle = beatsOn() ? '#D6FA75' : 'rgba(255,255,255,.3)';
-  for (const b of W.beats) { if (b > ED.dur) break; x.beginPath(); x.arc(b * ED.PX, 27, 1.8, 0, 7); x.fill(); }
+  for (const b of audioBeats()) { if (b > ED.dur) break; x.beginPath(); x.arc(b * ED.PX, 27, 1.8, 0, 7); x.fill(); }
 }
 
 /* ---------- full screen and Instagram's own buttons over the reel ---------- */

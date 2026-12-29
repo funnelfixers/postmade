@@ -655,6 +655,10 @@ def _item_view(it):
             it['media']['music_details'] = o.get('music') or reel_exports.music_details(selected, None if selected else r)
     ra = jobs.music_of(it)
     it['media']['audio'] = media_url(o.get('preview') or o.get('video')) if o.get('voice') else (media_url(ra) if ra else None)
+    if it.get('kind') == 'reel':
+        it['media']['editor_music'] = media_url(ra or o.get('music_file')) or (it['media'].get('music_file') if not o.get('voice') else None)
+        it['media']['editor_music_can_shift'] = bool(ra)
+        it['media']['editor_voice'] = media_url(o.get('voice_source') or o.get('video')) if o.get('voice') else None
     if it.get('ref'):
         r = it['ref']; it['ref'] = {'url': r.get('url'), 'owner': r.get('owner'), 'kind': r.get('kind'), 'plays': r.get('plays'), 'likes': r.get('likes'),
                                      'summary': (r.get('analysis') or {}).get('summary'), 'music': r.get('music')}
@@ -1187,6 +1191,12 @@ async def edit_timeline(iid: str, req: Request):
         if bl['t1'] - bl['t0'] >= 0.1: flat.append(bl)
     custom = bool(it.get('custom_timing') or timing.changed(it, shots))
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
+    if 'audio_mix' in b:
+        if not isinstance(b['audio_mix'], dict): raise HTTPException(400, 'Invalid audio mix')
+        edited_mix = reel_exports.audio_mix(b['audio_mix'], voice=bool(p.get('narration') or p.get('template') == 'talkinghead'))
+        if edited_mix != reel_exports.audio_mix(p.get('audio_mix'), voice=bool(p.get('narration') or p.get('template') == 'talkinghead')):
+            custom = True  # moving the audio never moves the picture or text
+        p['audio_mix'] = edited_mix
     if isinstance(b.get('texts'), list):   # texts on their own rows, with their own begin and end: these may overlap
         p['texts'] = [{**x, **at} for t in b['texts'][:40] if isinstance(t, dict) for at in [jobs.text_span(t, dur)] for x in _layers({'layers': [t]}) if at]
     if th: p['th'] = th
@@ -1212,7 +1222,7 @@ def _sound_wave(path, mtime, music):
 def item_wave(iid: str):
     it = db.get('items', iid)
     if not it or it.get('kind') != 'reel': raise HTTPException(404)
-    o = it.get('outputs') or {}; music = None if o.get('voice') else jobs.music_of(it)
+    o = it.get('outputs') or {}; music = jobs.music_of(it)
     path = music or o.get('preview')
     if not path or not os.path.exists(path): return {'rate': 20, 'peaks': [], 'beats': []}
     return _sound_wave(path, os.path.getmtime(path), bool(music))
@@ -1226,10 +1236,12 @@ async def change_sound(iid: str, req: Request):
     snd = sounds.chosen(b.get('sound'))
     if b.get('sound') and not snd: raise HTTPException(400, 'Unknown sound')
     p = it['plan']
+    if p.get('audio_mix'):
+        p['audio_mix'] = {**p['audio_mix'], 'start': 0, 'end': 0, 'delay': 0}
     if snd:
         nm = snd.get('song') or 'Original audio'; ar = snd.get('artist'); p['sound'] = nm + (f' · {ar}' if ar else '')
     else: p.pop('sound', None)
-    rq = dict(it.get('request') or {}); rq['sound'] = snd
+    rq = dict(it.get('request') or {}); rq['sound'] = snd; rq['sound_edited'] = True
     # edited: the reel is now timed on this sound; the automatic re-plans of an untouched reel (example cuts) leave it alone
     db.update('items', iid, sound=snd, request=rq, plan=p, edited=True)
     jobs.enqueue('resound', iid)

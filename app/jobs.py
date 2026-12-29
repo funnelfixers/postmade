@@ -178,7 +178,7 @@ def _ensure_ref_audio(item_id, it):
     ref = it.get('ref') or {}
     req = it.get('request') or {}
     posh_remake = req.get('mode') == 'remake' and bool(req.get('posh'))
-    if posh_remake and 'sound' in req: return ref  # explicit editor choice takes priority, including no music
+    if 'sound' in req and (posh_remake or req.get('sound_edited') and not req['sound']): return ref  # explicit editor choice takes priority, including no music
     if ref.get('kind') != 'reel' or not ref.get('url') or (ref.get('audio') and os.path.exists(ref['audio'])): return ref
     legacy = bool(ref.get('visual_only'))
     if legacy and not posh_remake: return ref
@@ -545,6 +545,7 @@ def music_of(it):
         a = sounds.ready(sd.get('id'))
         if a: return a
     req = it.get('request') or {}
+    if req.get('sound_edited') and not req.get('sound'): return None
     if req.get('posh') and req.get('mode') == 'remake' and 'sound' in req: return None
     ra = (it.get('ref') or {}).get('audio')
     return ra if ra and os.path.exists(ra) else None
@@ -1223,9 +1224,9 @@ def _beat_backfill(item_id, it):
     log(item_id, 'Cuts aligned to the beat')
     return db.update('items', item_id, plan=p)
 
-def mux_music_preview(video, audio, dst):
+def mux_music_preview(video, audio, dst, mix=None):
     """Keep every visual frame when preparing the full music version."""
-    try: return reel_exports.mux(video, audio, dst)
+    try: return reel_exports.mux(video, audio, dst, mix=mix)
     except Exception: traceback.print_exc(); return False
 
 
@@ -1486,7 +1487,18 @@ def _do_render(item_id, relook=False, beat_prefix=None, **_):
                 voice_snd = it['plan']['narration'].get('file')
                 if not voice_snd or not os.path.isfile(voice_snd): raise ai.AIError('Voice-over file missing; recreate the reel')
             silent = render.render_reel(ep, os.path.join(folder, 'reel.mp4'), voice_snd, log=lambda m: None, base=base)
+            mix = reel_exports.audio_mix(it['plan'].get('audio_mix'), voice=bool(voice_snd))
+            raw_voice = None
+            if voice_snd and mix['voice'] != 1:
+                raw_voice = os.path.join(folder, 'voice-source.m4a')
+                if not reel_exports.extract_rendered_audio(silent, raw_voice):
+                    raise RuntimeError('Voice source could not be preserved')
+                adjusted = os.path.join(folder, 'reel-voice.mp4')
+                if not reel_exports.voice_gain(silent, adjusted, mix['voice']):
+                    raise RuntimeError('Voice volume could not be applied')
+                os.replace(adjusted, silent)
             out = {'video': silent}
+            if raw_voice: out['voice_source'] = raw_voice
             ref = _ensure_ref_audio(item_id, it) if not th else {}
             mus = None if th else music_of(it if not ref.get('audio') else dict(it, ref=ref))
             used_music = None
@@ -1497,14 +1509,14 @@ def _do_render(item_id, relook=False, beat_prefix=None, **_):
                         chosen = sounds.audio_for(it['sound'], log=lambda m: L(str(m)[:160]))
                         if chosen:
                             prev = os.path.join(folder, 'reel-preview.mp4')
-                            if reel_exports.mux(silent, chosen, prev, voice=True):
+                            if reel_exports.mux(silent, chosen, prev, voice=True, mix=mix):
                                 out['preview'] = prev; used_music = chosen
                             else: L('Music preview failed; your voice remains available')
                         else: L('Sound not found: add it in Instagram')
                     except Exception: traceback.print_exc(); L('Music preview unavailable; your voice remains available')
             elif mus:
                 prev = os.path.join(folder, 'reel-preview.mp4')
-                if mux_music_preview(silent, mus, prev): out['preview'] = prev; used_music = mus
+                if mux_music_preview(silent, mus, prev, mix=mix): out['preview'] = prev; used_music = mus
                 else: L('Music preview unavailable; add the original sound in Instagram')
             elif (it.get('request') or {}).get('posh') and (it.get('request') or {}).get('mode') == 'remake' and 'sound' not in (it.get('request') or {}):
                 L('Original audio unavailable; use the reference sound in Instagram')
@@ -1515,10 +1527,11 @@ def _do_render(item_id, relook=False, beat_prefix=None, **_):
                 actual_ref = ref or it.get('ref') or {}
                 cache = (db.get('sounds', sounds.key(selected['id'])) or {}) if from_selected else {}
                 out['music'] = reel_exports.music_details(selected if from_selected else None,
-                    None if from_selected else actual_ref, cache.get('code'), rendered=True, track_start=cache.get('start'))
+                    None if from_selected else actual_ref, cache.get('code'), rendered=True, track_start=(cache['start'] + mix['start']) if cache.get('start') is not None else None)
+                if out['music']: out['music']['excerpt_start_seconds'] = mix['start']
                 try:
                     audio_path = os.path.join(folder, 'music.m4a')
-                    if reel_exports.music_only(used_music, silent, audio_path): out['music_file'] = audio_path
+                    if reel_exports.music_only(used_music, silent, audio_path, mix=mix): out['music_file'] = audio_path
                     else: L('Standalone sound export unavailable')
                 except Exception: traceback.print_exc(); L('Standalone sound export unavailable')
         else:
