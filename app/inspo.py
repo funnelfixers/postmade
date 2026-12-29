@@ -419,7 +419,7 @@ def _judge(posts):
             'story and footage. Be strict: a loosely related topic is 3-4 (e.g. startup memes or app devlogs when he wants moody '
             'discipline/creator content), 6 = he would plausibly remake it, 8+ = right in his niche and style. 0 = unrelated or a product ad.\n'
             '- why: a few words on that fit.\n'
-            '- format: one of voiceover_broll, talking_head, text_on_screen, tutorial, build_showcase, storytelling, before_after, pov, list, carousel; null when unknown from caption and cover alone. Do not invent editing or speech.\n'
+            f'- format: one of {", ".join(explore.FORMAT_LABELS)}. Prefer the specific content structure over a generic list or presentation style when evident; null when unknown from caption and cover alone. Do not invent editing or speech.\n'
             '- works: why this reel probably got far more views than usual, in one or two short sentences: the hook (first words or '
             'cover text), the format (talking head, list, before/after, POV, tutorial...), the topic or emotion. Concrete, about this reel, '
             'no generic advice.\nWrite why and works in the brand language, plain and factual.\n'
