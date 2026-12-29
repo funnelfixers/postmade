@@ -154,6 +154,17 @@ class Week(unittest.TestCase):
             self.assertEqual(render.head_rows(t), [True, True, False, False], goal)
 
 
+
+class LongEnough(unittest.TestCase):
+    def test_a_sound_that_is_too_short_is_passed_over(self):
+        picks = [{'id': i} for i in ('six', 'long', 'eight')]; length = {'six': 6.0, 'long': 20.0, 'eight': 8.0}
+        with patch.object(sounds, 'suggest', return_value=picks), patch.object(sounds, 'chosen', side_effect=lambda p: {'id': p['id']}), \
+                patch.object(sounds, 'audio_for', side_effect=lambda s, log=None: s['id']), patch.object(media, 'duration', side_effect=lambda a: length[a]):
+            self.assertEqual(sounds.auto({}, '')[1], 'six')                  # any other reel: the best fit
+            self.assertEqual(sounds.auto({}, '', seconds=12)[1], 'long')
+            length['long'] = 7.0
+            self.assertEqual(sounds.auto({}, '', seconds=12)[1], 'eight')    # none long enough: the longest
+
 @unittest.skipUnless(shutil.which('ffmpeg'), 'ffmpeg required')
 class Whole(unittest.TestCase):
     def test_from_style_to_reel(self):

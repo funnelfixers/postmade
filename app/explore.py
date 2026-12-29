@@ -3,7 +3,7 @@ Only bookmarked post metadata is stored, never Instagram credentials or download
 """
 import io, json, math, re, time, zipfile
 from urllib.parse import urlsplit
-from . import db
+from . import db, content_formats
 
 WINDOW = 60 * 86400
 SAVES = 'explore_saves'
@@ -224,6 +224,7 @@ def rank(posts,mode='for_you'):
     return out
 
 FORMAT_LABELS = {
+ **{k: v[0] for k, v in content_formats.STRUCTURES.items()},
  'voiceover_broll':'Voice-over + B-roll','talking_head':'Talking head','text_on_screen':'Text on screen',
  'tutorial':'Tutorial / demo','build_showcase':'Build showcase','storytelling':'Storytelling','before_after':'Before / after',
  'pov':'POV','list':'List / tips','carousel':'Carousel'

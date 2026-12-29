@@ -7,7 +7,8 @@ import re
 import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-from . import ai, config, copycheck, daylife, db, footage, planner, posh, strategy, knowledge, posh_remake, reference_copy, sounds, studio, trends
+from . import content_formats, ai, config, copycheck, daylife, db, footage, planner, posh, strategy, knowledge, posh_remake, reference_copy, sounds, trends
+from . import studio
 
 MAX_CARDS = 5
 # added by the Create button on the start screen (posh.js)
@@ -201,6 +202,9 @@ def clean_cards(raw, brand, valid_clip):
                    'hook': str(x.get('hook') or '').strip()[:180], 'brief': brief[:1500],
                    'footage_ids': clips[:MAX_CARD_CLIPS], 'why': str(x.get('why') or '').strip()[:240],
                    'pillar': strategy.normalize(brand, x.get('pillar'))}
+        key = x.get('content_format')
+        if isinstance(key, str) and key in content_formats.STRUCTURES:
+            payload['content_format'] = key
         shots = x.get('shotlist')
         shots = [s.strip()[:160] for s in shots[:3] if isinstance(s, str) and s.strip()] if isinstance(shots, list) and fmt == 'reel' else []
         if fmt == 'reel' and payload['pillar'] == 'The Build' and not shots:
@@ -324,9 +328,9 @@ def reply(brand, thread_id, reference=None, known=None):
         parts.append('EXPLICIT TEXT COPY MODE: the latest user asked to preserve the visible source text. If the ordinary on-screen wording can be reused, give one post card matching the source format with copy_reference_text: true. Do not rewrite, translate, shorten, or generate replacement copy. The server will lock the source lines to the card. If there is a specific limitation, explain it briefly and produce no alternative card. This is text-only; use Raoul’s own media.')
     parts.append('CONVERSATION (the last RAOUL message is the one to answer):\n' + convo)
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", "core", "trend", "trend_note", '
-                 '"sound": "", "uploads": "", "chronological": false, "style": "", "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
+                 '"sound": "", "uploads": "", "chronological": false, "style": "", "content_format": "", "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
                  'or {"type": "remake", "wish", "sound": "original|other|none or the name he gives"} or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
-    r = ai.claude_json(POSH + '\n\n' + planner.RULES + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply',
+    r = ai.claude_json(POSH + '\n\n' + content_formats.GUIDE + '\n\n' + planner.RULES + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply',
                        shared=ctx['brand_context'], ttl=planner.SHARED_TTL)
     text = str(r.get('reply') or '').strip()
     raw_cards = r.get('cards')
@@ -342,6 +346,10 @@ def reply(brand, thread_id, reference=None, known=None):
             if fmt == 'carousel':
                 raw_cards[0]['slide_outline'] = ['\n'.join(lines) for lines in locked]
     cards = clean_cards(raw_cards, brand, (lambda c: c in own and _valid_clip(c)) if own else _valid_clip)
+    selected = content_formats.selected(ctx['messages'][-1]['text']) if ctx['messages'] else None
+    for card in cards:
+        if card.get('type') == 'post' and selected and not copy_requested:
+            card['payload']['content_format'] = selected
     if own:
         _use_own(cards, own)
         for c in cards: (c.get('payload') or {}).pop('uploads', None)   # his own selection says it more precisely
@@ -388,6 +396,8 @@ def request_text(card, user_turns):
     if p.get('locked_text'):
         seq = '\n'.join(f'{i}. ' + '\n'.join(lines) for i, lines in enumerate(p['locked_text'], 1))
         return f'{p["brief"]}\nLOCKED ON-SCREEN TEXT (keep every line, in original order; exactly {len(p["locked_text"])} text entries; do not rewrite or translate):\n{seq}'
+    structure = content_formats.STRUCTURES.get(p.get('content_format'))
+    direction = f'{structure[0]}: {structure[1]}\n' if structure else ''
     outline = p.get('slide_outline') or []
     seq = ('\nOriginal slide outline (' + str(len(outline)) + ' slides, preserve order and count):\n' +
            '\n'.join(f'{i}. {s}' for i,s in enumerate(outline,1))) if outline else ''
@@ -396,6 +406,6 @@ def request_text(card, user_turns):
     if t:   # the form only: his story, his words
         how = '; '.join(x for x in (t.get('note'), t.get('works')) if x)
         ride = f"\nFormat to follow (a @{t['owner']} {t.get('kind') or 'post'} that does well now): {how or 'its opening and pace'}. Borrow the structure and pace only, never its words, story or claims."
-    return (f"{evidence + chr(10) if evidence else ''}{p['brief']}{seq}\nOpen with (or close to): {p['hook']}{core}{ride}\n\n" 
+    return (f"{evidence + chr(10) if evidence else ''}{direction}{p['brief']}{seq}\nOpen with (or close to): {p['hook']}{core}{ride}\n\n"
             f"SOURCE: what I told Cue in our chat. Use only what fits the post above.\n{said}")
 
