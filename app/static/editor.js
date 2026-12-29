@@ -81,8 +81,8 @@ function applyLook(v, k) {
     bg.classList.toggle('on', fit === 'fit'); bg.style.backgroundImage = fit === 'fit' && c?.thumb ? `url('${c.thumb}')` : '';
   }
 }
-const snap = () => JSON.stringify({shots: ED.shots, blocks: ED.blocks, extras: ED.extras, size: ED.size});
-function restore(h) { const o = JSON.parse(h); ED.shots = o.shots; ED.blocks = o.blocks; ED.extras = o.extras || []; ED.size = o.size; liftLayers(); }
+const snap = () => JSON.stringify({shots: ED.shots, blocks: ED.blocks, extras: ED.extras, size: ED.size, audioMix: ED.audioMix});
+function restore(h) { const o = JSON.parse(h); ED.shots = o.shots; ED.blocks = o.blocks; ED.extras = o.extras || []; ED.size = o.size; ED.audioMix = o.audioMix || {...audioDefaults(), ...(ED.it?.plan?.audio_mix || {})}; liftLayers(); applyAudioMix(); }
 function edPush() { ED.hist.push(snap()); if (ED.hist.length > 80) ED.hist.shift(); ED.fut = []; ED.dirty = true; undoState(); draftSoon(); }
 function edUndo() { const h = ED.hist.pop(); if (!h) return; ED.fut.push(snap()); restore(h); afterHistory(); }
 function edRedo() { const h = ED.fut.pop(); if (!h) return; ED.hist.push(snap()); restore(h); afterHistory(); }
@@ -119,9 +119,94 @@ async function openEditor(it) {
   ED.blocks.sort((x, y) => x.t0 - y.t0).forEach((b, k, a) => { if (k) b.t0 = Math.max(b.t0, a[k - 1].t1); });   // old plans could overlap
   ED.blocks = ED.blocks.filter(b => b.t1 - b.t0 >= 0.1);
   ED.extras = (p.texts || []).map(t => ({...t, lines: [...(t.lines || [])], t1: Math.min(+t.t1, dur), t0: Math.max(0, Math.min(+t.t0, dur - 0.3))})); liftLayers();
-  const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
+  ED.audioMix = {...audioDefaults(), ...(p.audio_mix || {})};
+  ED.shiftable = !!it.media?.editor_music_can_shift;
+  for (const [id, src] of [['#edAudio', it.media?.editor_music], ['#edVoice', it.media?.editor_voice]]) {
+    const el = $(id); el.pause(); if (src) el.src = src; else el.removeAttribute('src'); el.muted = false;
+  }
+  ED.audioMuted = false; applyAudioMix();
+  $('#edSound').classList.toggle('hidden', !it.media?.editor_music && !it.media?.editor_voice); $('#edSound').classList.remove('off');
   $('#edMusicName').textContent = it.sound ? soundName(it.sound) : it.ref?.music ? soundName(it.ref.music) : it.ref?.kind === 'reel' && it.media?.audio ? 'Example sound' : 'Sound';
   ED.loading = false; draftRestore(ED); undoState(); redraw(); edSeek(0); warmCopies(); loadWave(it);
+}
+/* Audio tracks stay independent, including on iOS where element.volume is ignored. */
+function audioDefaults() { return {music: ED.it?.media?.voice ? .15 : 1, voice: 1, start: 0, end: 0, delay: 0, fade_in: 0, fade_out: 0}; }
+let mixerContext;
+function initAudioMixer() {
+  try {
+    if (!mixerContext) {
+      const Context = window.AudioContext || window.webkitAudioContext;
+      if (!Context) return;
+      mixerContext = new Context();
+      for (const id of ['#edAudio', '#edVoice']) {
+        const el = $(id), source = mixerContext.createMediaElementSource(el), gain = mixerContext.createGain();
+        source.connect(gain); gain.connect(mixerContext.destination); el._gain = gain;
+      }
+    }
+    mixerContext.resume().catch(() => {});
+  } catch (e) {}
+  applyAudioMix();
+}
+function musicWindow() {
+  const m = ED.audioMix || audioDefaults(), el = $('#edAudio');
+  const start = ED.shiftable ? m.start : 0, delay = ED.shiftable ? m.delay : 0;
+  let end = ED.shiftable && m.end ? m.end : Infinity;
+  if (Number.isFinite(el.duration)) end = Math.min(end, el.duration);
+  return {start, delay, span: Math.max(0, Math.min(ED.dur - delay, end - start))};
+}
+function applyAudioMix(T = ED.T || 0) {
+  const m = ED.audioMix || audioDefaults(), w = musicWindow(), at = T - w.delay;
+  let f = at < 0 || at >= w.span ? 0 : 1;
+  const fi = Math.min(w.span / 2, m.fade_in), fo = Math.min(w.span / 2, m.fade_out);
+  if (fi) f = Math.min(f, clamp(at / fi, 0, 1));
+  if (fo) f = Math.min(f, clamp((w.span - at) / fo, 0, 1));
+  for (const [id, value] of [['#edAudio', m.music * f], ['#edVoice', m.voice]]) {
+    const el = $(id), gain = ED.audioMuted ? 0 : clamp(value, 0, 1);
+    if (el._gain) { el.volume = 1; el._gain.gain.value = gain; } else el.volume = gain;
+  }
+}
+function syncAudio(T, force = false) {
+  const w = musicWindow();
+  for (const [id, time, active] of [['#edVoice', T, true], ['#edAudio', T - w.delay + w.start, T >= w.delay && T < w.delay + w.span]]) {
+    const el = $(id);
+    if (!el.getAttribute('src') || !active || (Number.isFinite(el.duration) && time >= el.duration)) { el.pause(); continue; }
+    if (!el.seeking && (force || Math.abs(el.currentTime - time) > .35)) { try { el.currentTime = Math.max(0, time); } catch (e) {} }
+    if (ED.playing && el.paused && !el._starting && (force || performance.now() - (el._lastTry || 0) > 500)) { el._lastTry = performance.now(); el._starting = true; el.play().catch(() => {}).finally(() => { el._starting = false; }); }
+  }
+  applyAudioMix(T);
+}
+function audioPanel() {
+  if (ED.loading || ED.saving) return;
+  if (ED.panel === 'audio' && !$('#edPanel').classList.contains('hidden')) return closePanel();
+  ED.sel = null; redraw(); setPanel('audio');
+  const panel = $('#edPanel'), music = $('#edAudio'), voice = $('#edVoice'), hasMusic = !!music.getAttribute('src'), hasVoice = !!voice.getAttribute('src');
+  const row = (key, label, max, step, unit, value) => `<label class="ed-sl ed-audio-sl"><span>${label}</span><input type="range" data-mix="${key}" min="0" max="${max}" step="${step}" value="${value}" aria-label="${label}"><b data-mix-value="${key}">${unit === '%' ? Math.round(value * 100) : Number(value).toFixed(1)}${unit}</b></label>`;
+  const m = ED.audioMix, duration = music.duration, shift = hasMusic && ED.shiftable && Number.isFinite(duration) && duration > .1;
+  panel.innerHTML = `<div class="chips"><button id="edReplaceAudio">${hasMusic ? 'Change music' : 'Add music'}</button><button id="edResetAudio">Reset</button></div>`
+    + (hasMusic ? row('music','Music',1,.01,'%',m.music) : '')
+    + (hasVoice ? row('voice','Voice',1,.01,'%',m.voice) : '')
+    + (shift ? row('start','Sound start',Math.max(0,duration-.1),.1,'s',m.start) + row('end','Sound end',duration,.1,'s',m.end || duration) + row('delay','Start in reel',Math.max(0,ED.dur-.1),.1,'s',m.delay) : '')
+    + (hasMusic ? row('fade_in','Fade in',5,.1,'s',m.fade_in) + row('fade_out','Fade out',5,.1,'s',m.fade_out) : '')
+    + (!hasMusic && !hasVoice ? '<p class="ed-tip">Add music to begin.</p>' : '') + '<p class="ed-tip">Audio edits keep your existing video cuts.</p>';
+  $('#edReplaceAudio').onclick = edMusic;
+  $('#edResetAudio').onclick = () => { edPush(); ED.audioMix = audioDefaults(); syncAudio(ED.T,true); drawWave(true); closePanel(); audioPanel(); };
+  panel.querySelectorAll('[data-mix]').forEach(input => {
+    let pushed = false;
+    input.onpointerdown = input.onpointercancel = input.onchange = () => { pushed = false; };
+    input.oninput = () => {
+      const k = input.dataset.mix; let n = +input.value;
+      if (k === 'start') n = Math.min(n, Math.max(0, (m.end || duration) - .1));
+      if (k === 'end') n = Math.max(n, m.start + .1);
+      n = Math.max(0, n);
+      if (!pushed) { edPush(); pushed = true; }
+      m[k] = n; input.value = n;
+      panel.querySelector('[data-mix-value="'+k+'"]').textContent = ['music','voice'].includes(k) ? Math.round(n*100)+'%' : n.toFixed(1)+'s';
+      if (ED.playing) syncAudio(ED.T, ['start','end','delay'].includes(k)); else applyAudioMix();
+      drawWave(true);
+    };
+  });
+  panel.classList.remove('hidden');
+  music.onloadedmetadata = () => { if (ED.panel === 'audio') { closePanel(); audioPanel(); } };
 }
 /* Another sound: the reel is cut again on its beat (server side) and rendered. Unsaved edits are saved first, so they stay. */
 function edMusic() {
@@ -157,9 +242,9 @@ function closeEditor(force) {
   if (!force && ED.dirty && !confirm('Discard your changes?')) return;
   draftDrop(ED); $('#editor').classList.remove('full'); ED.wave = null;
   edPause(); $('#editor').classList.add('hidden'); document.body.classList.remove('editing'); ED.loading = false; ED.openToken++;
-  ['#edA', '#edB', '#edAudio'].forEach(s => { const v = $(s); v.pause(); v.removeAttribute('src'); v.dataset.url = ''; v.load(); });
+  ['#edA', '#edB', '#edAudio', '#edVoice'].forEach(s => { const v = $(s); v.pause(); v.removeAttribute('src'); v.dataset.url = ''; v.load(); });
 }
-const timelineOut = render => ({timing_v: 2, render, text_size: ED.size,
+const timelineOut = render => ({timing_v: 2, render, text_size: ED.size, audio_mix: ED.audioMix,
   shots: ED.shots.map(s => ({clip_id: s.clip_id, start: +s.start.toFixed(3), len: +s.len.toFixed(3), speed: s.speed, zoom: s.zoom,
                               fit: s.fit, sc: s.sc, px: s.px, py: s.py, flip: s.flip, adj: s.adj, tr: s.tr})),
   blocks: ED.blocks.map(b => ({t0: +b.t0.toFixed(3), t1: +b.t1.toFixed(3), lines: b.lines, x: b.x, y: b.y ?? 0.5, size: b.size, ls: rowSc(b), fx: b.fx, reveal: b.reveal, role: b.role,
@@ -419,12 +504,12 @@ function edPlay() {
   ED.playing = true; $('#editor').classList.add('playing'); warmText();
   const k = shotAt(ED.T), v = front(k, ED.T); loadInto(v, k, srcTime(k, ED.T)); playShot(v, k, ED.T);
   ED.playK = k; ED.seekAt = 0; nextAfterTr(k, ED.T);
-  const au = $('#edAudio'); if (au.getAttribute('src') && !au.muted) { au.currentTime = ED.T; au.play().catch(() => {}); }
+  initAudioMixer(); syncAudio(ED.T, true);
   ED.t0 = performance.now() - ED.T * 1000; ED.last = performance.now(); cancelAnimationFrame(ED.raf); ED.raf = requestAnimationFrame(edTick);
 }
 function edPause() {
   ED.playing = false; $('#editor').classList.remove('playing'); cancelAnimationFrame(ED.raf);
-  VIDS().forEach(v => v.pause()); $('#edAudio').pause(); ED.stopAt = null; animText();
+  VIDS().forEach(v => v.pause()); ['#edAudio', '#edVoice'].forEach(id => $(id).pause()); ED.stopAt = null; animText();
 }
 const togglePlay = () => ED.playing ? edPause() : edPlay();
 function preloadNext(k) {
@@ -441,7 +526,7 @@ const setRate = (v, r) => { r = clamp(r, 0.25, 4); if (Math.abs(v.playbackRate -
    picture is never left behind and then yanked forward with a seek (that seek-stall-seek loop was the stutter). */
 function edTick(now) {
   if (!ED.playing) return;
-  const au = $('#edAudio'), cur = VIDS().find(x => x.classList.contains('on'));
+  const au = $('#edVoice'), cur = VIDS().find(x => x.classList.contains('on'));
   const auOn = au.getAttribute('src') && !au.muted && !au.paused && !au.seeking && au.readyState > 2 && au.currentTime < ED.dur;
   const still = clipOf(ED.shots[ED.playK] || {})?.kind === 'photo';
   let waiting = cur && cur.dataset.url && !cur.ended && (cur.seeking || cur.readyState < (still ? 2 : 3));
@@ -451,7 +536,7 @@ function edTick(now) {
   else if (waiting) { T = ED.T; ED.t0 = now - T * 1000; }
   else T = (now - ED.t0) / 1000;
   if (ED.stopAt != null && T >= ED.stopAt) { edPause(); return edSeek(T); }   // a short look at one change (playSpan)
-  if (T >= ED.dur - 0.005) { T = 0; ED.t0 = now; if (au.getAttribute('src')) au.currentTime = 0; }   // loop, like Instagram
+  if (T >= ED.dur - 0.005) { T = 0; ED.t0 = now; syncAudio(0, true); }   // loop, like Instagram
   ED.T = T; const k = shotAt(T);
   if (k !== ED.playK) {   // a cut: the next shot is already waiting (preloadNext) in the hidden element, so only seek if it is clearly off
     const v = front(k, T); loadInto(v, k, srcTime(k, T), 0.2); playShot(v, k, T); ED.playK = k; ED.seekAt = now; nextAfterTr(k, T);
@@ -464,7 +549,7 @@ function edTick(now) {
     // drift: only correct a clear offset, and not again within a second (each seek on a phone is a short freeze)
     if (!v.seeking && v.readyState > 2 && now - (ED.seekAt || 0) > 1000 && Math.abs(v.currentTime - srcTime(k, T)) > 0.35) { v.currentTime = srcTime(k, T); ED.seekAt = now; }
   }
-  if (!auOn && au.getAttribute('src') && !au.muted && !au.paused && !au.seeking && Math.abs(au.currentTime - T) > 0.4) au.currentTime = T;
+  syncAudio(T);
   liveLook(T); drawText(); animText(T); edClock(); setScroll(T);
   ED.raf = requestAnimationFrame(edTick);
 }
@@ -571,7 +656,7 @@ function snapPts(own) {
 }
 function snapTo(t, pts) {
   let best = t, d = 12 / ED.PX; for (const p of pts) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; }
-  if (best === t && beatsOn()) { d = 7 / ED.PX; for (const p of ED.wave.beats) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; } }   // the music pulls less hard than an edge
+  if (best === t && beatsOn()) { d = 7 / ED.PX; for (const p of audioBeats()) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; } }   // the music pulls less hard than an edge
   if (best !== t && best !== ED.snapped) haptic('light');
   ED.snapped = best !== t ? best : null; return best;
 }
@@ -651,7 +736,7 @@ $('#edTl').addEventListener('click', e => { if (!ED.justDragged && !e.target.clo
 /* ---------- selection + toolbar ---------- */
 function select(type, i) { ED.sel = type ? {type, i} : null; closePanel(); drawTimeline(); drawTools(); drawText(); }
 const TOOLS = {
-  none: [['add', 'Clip', IC.plus], ['text', 'Text', IC.text], ['sound', 'Sound', IC.sound], ['splitat', 'Split', IC.split], ['beats', 'Beat snap', IC.beat], ['size', 'Text size', IC.size]],
+  none: [['add', 'Clip', IC.plus], ['text', 'Text', IC.text], ['sound', 'Audio', IC.sound], ['splitat', 'Split', IC.split], ['beats', 'Beat snap', IC.beat], ['size', 'Text size', IC.size]],
   shot: [['split', 'Split', IC.split], ['speed', 'Speed', IC.speed], ['trans', 'Transition', IC.trans], ['motion', 'Motion', IC.motion], ['adjust', 'Adjust', IC.adjust], ['frame', 'Crop', IC.frame], ['moment', 'Moment', IC.moment], ['replace', 'Replace', IC.swap], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]],
   block: [['edit', 'Edit', IC.edit], ['style', 'Style', IC.style], ['anim', 'Animate', IC.anim], ['bsmall', 'Smaller', IC.size], ['bbig', 'Larger', IC.size], ['addl', 'Text +', IC.addt], ['own', 'Own row', IC.rows], ['fx', 'Fisheye', IC.fish], ['center', 'Center', IC.center], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]],
   layer: [['edit', 'Edit', IC.edit], ['style', 'Style', IC.style], ['anim', 'Animate', IC.anim], ['center', 'Center', IC.center], ['dup', 'Duplicate', IC.dup], ['del', 'Delete', IC.del]]
@@ -688,7 +773,7 @@ function tool(k) {
   }
   if (k === 'add') return addClip();
   if (k === 'text') return openTextEd(null);
-  if (k === 'sound') return edMusic();
+  if (k === 'sound') return audioPanel();
   if (k === 'beats') { localStorage.edBeats = beatsOn() ? '0' : '1'; toast(beatsOn() ? 'Clips and texts click onto the beat' : 'Beat snap is off'); drawTools(); return drawWave(true); }
   if (k === 'splitat') { edPause(); ED.sel = {type: 'shot', i: shotAt(ED.T)}; ED.didSplit = false; tool('split'); if (!ED.didSplit) { ED.sel = null; redraw(); } return; }
   if (k === 'size') {   // blocks with their own size (remakes, a headline) scale along, so the button always changes what you see
@@ -1097,7 +1182,7 @@ $('#edUndo').onclick = edUndo;
 $('#edRedo').onclick = edRedo;
 $('#edPlay').onclick = togglePlay;
 $('#edPickBack').onclick = closePick;
-$('#edSound').onclick = () => { const au = $('#edAudio'); au.muted = !au.muted; $('#edSound').classList.toggle('off', au.muted); if (au.muted) au.pause(); else if (ED.playing) { au.currentTime = ED.T; au.play().catch(() => {}); } };
+$('#edSound').onclick = () => { ED.audioMuted = !ED.audioMuted; $('#edSound').classList.toggle('off', ED.audioMuted); applyAudioMix(); };
 addEventListener('resize', () => { if (!$('#editor').classList.contains('hidden')) drawText(); });
 
 /* ---------- carousel editor: slides in a row, add from the library or the phone ---------- */
@@ -1708,7 +1793,7 @@ function openAIEdit(kind) {
   close.focus();
 }
 $('#edAI').onclick = () => openAIEdit('reel');
-$('#edMusic').onclick = edMusic;
+$('#edMusic').onclick = audioPanel;
 $('#cAI').onclick = () => openAIEdit('carousel');
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && AI_EDIT && !$('#edAIOverlay').classList.contains('hidden')) {

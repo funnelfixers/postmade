@@ -5,6 +5,7 @@ Instagram song is only known when we cut it from that song ourselves (track_star
 an excerpt taken from a reel has none. Never invent that offset.
 """
 import json
+import math
 import os
 import re
 import subprocess
@@ -52,24 +53,76 @@ def _run(args, dst):
     return False
 
 
-def mux(video, music, dst, *, voice=False):
+def audio_mix(raw=None, *, voice=False):
+    """Validated reel mixer values; old reels keep their original levels."""
+    raw = raw if isinstance(raw, dict) else {}
+    def number(key, default, limit):
+        try: value = float(raw.get(key, default))
+        except (TypeError, ValueError, OverflowError): return default
+        return round(max(0, min(limit, value)), 3) if math.isfinite(value) else default
+    return {'music': number('music', .15 if voice else 1, 1),
+            'voice': number('voice', 1, 1),
+            'fade_in': number('fade_in', 0, 5), 'fade_out': number('fade_out', 0, 5),
+            'start': number('start', 0, 3600), 'end': number('end', 0, 3600),
+            'delay': number('delay', 0, 180)}
+
+
+def source_mix(music, mix):
+    # Clamp to the available excerpt on the server as well as in the editor.
+    try:
+        result = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', music],
+                               capture_output=True, text=True, timeout=30, check=True)
+        duration = float(result.stdout)
+        if not math.isfinite(duration) or duration <= 0: return mix
+        start = min(mix['start'], max(0, duration - .1))
+        end = min(duration, max(start + .1, mix['end'] or duration))
+        return {**mix, 'start': start, 'end': end}
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return mix
+
+
+def music_filter(length, mix):
+    duration = float(length)
+    start, end = mix['start'], mix['end']
+    delay = min(duration, mix['delay'])
+    available = min(duration - delay, max(0, end - start)) if end else duration - delay
+    fi, fo = (min(available / 2, mix[k]) for k in ('fade_in', 'fade_out'))
+    filters = [f'atrim=start={start}' + (f':end={max(start, end)}' if end else ''),
+               'asetpts=PTS-STARTPTS', f"volume={mix['music']}", 'apad', f'atrim=duration={max(.001, available):.9f}']
+    if fi: filters.append(f'afade=t=in:d={fi:.9f}')
+    if fo: filters.append(f'afade=t=out:st={available-fo:.9f}:d={fo:.9f}')
+    if delay: filters.append(f'adelay={round(delay*1000)}:all=1')
+    filters += ['asetpts=N/SR/TB', 'apad', f'atrim=duration={length}']
+    return ','.join(filters)
+
+
+def voice_gain(video, dst, gain):
+    """Adjust only audio, retaining every video frame and its timestamps."""
+    return _run(['-i', video, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy',
+                 '-af', f'volume={gain}', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart'], dst)
+
+
+def mux(video, music, dst, *, voice=False, mix=None):
     """Copy every video frame; trim/pad audio to the video clock (no -shortest)."""
     length = f'{video_duration(video):.9f}'
+    m = music_filter(length, source_mix(music, audio_mix(mix, voice=voice)))
     common = ['-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart']
     if voice:
         graph = (f'[0:a]apad,atrim=duration={length}[v];'
-                 f'[1:a]volume=0.15,apad,atrim=duration={length}[m];'
+                 f'[1:a]{m}[m];'
                  '[v][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:latency=1[a]')
         args = ['-filter_complex', graph, '-map', '[a]']
     else:
-        args = ['-map', '1:a:0', '-af', f'apad,atrim=duration={length}']
+        args = ['-map', '1:a:0', '-af', m]
     return _run(['-i', video, '-i', music, '-map', '0:v:0', *args, *common], dst)
 
 
-def music_only(music, video, dst):
+def music_only(music, video, dst, mix=None):
     """The precise excerpt from the source, without voice or a video re-encode."""
     length = f'{video_duration(video):.9f}'
-    return _run(['-i', music, '-map', '0:a:0', '-vn', '-af', f'apad,atrim=duration={length}',
+    m = audio_mix(mix)
+    m.update(music=1, fade_in=0, fade_out=0)
+    return _run(['-i', music, '-map', '0:a:0', '-vn', '-af', music_filter(length, source_mix(music, m)),
                  '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart'], dst)
 
 
