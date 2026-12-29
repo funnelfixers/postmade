@@ -67,7 +67,11 @@ def _hook_words(kind, plan):
 def _hooks(raw, source, own, max_words):
     """The usable opening lines from the answer, one per formula: [{'name', 'lines'}]. The writer's order is kept."""
     names = {h['id']: h['name'] for h in copycheck.HOOKS}; out = []; seen = set()
-    for h in raw if isinstance(raw, list) else []:
+    # Scored candidates outrank legacy unscored alternatives; stable order breaks ties.
+    candidates = [h for h in raw if isinstance(h, dict)] if isinstance(raw, list) else []
+    candidates.sort(key=lambda h: copycheck.hook_rating(h) or 0, reverse=True)
+    for h in candidates:
+        if copycheck.hook_rating(h) == -1: continue
         if not isinstance(h, dict) or not isinstance(h.get('lines'), list): continue
         try: fid = int(h.get('formula'))
         except (TypeError, ValueError): continue
@@ -98,7 +102,7 @@ def polish(brand, kind, plan, request='', hooks=None):
             + RULES + '\n\n' + story.SCREEN
             + ('\n\n' + copycheck.hooks_text() + told.openings() if hooks else ''))
     n = _hook_words(kind, plan)
-    ask = HOOKS.format(first='concept' if kind == 'concept' else 'reel', n=n) if hooks else ''
+    ask = (HOOKS.format(first='concept' if kind == 'concept' else 'reel', n=n) + copycheck.HOOK_RATING + '\n') if hooks else ''
     try:
         r = ai.claude_json(sysp, [
             f'REQUEST (what this post is about, may be Dutch):\n{request or "-"}',
@@ -109,14 +113,16 @@ def polish(brand, kind, plan, request='', hooks=None):
             '(the timing is fixed). Keep the meaning and only facts from FACTS or the request. Keep exactly one *lime* span per entry. '
             'Keep a line that already sounds like him. If two lines only follow each other with "and then", rewrite one so the story moves (same entries, same facts). If the request asks to keep the original text, return the draft unchanged. '
             'Then check every line against his real posts: would he have written it like this? If not, fix it. '
-            + ask + 'Return {"texts": [[lines], ...], "caption": "...", "hashtags": ["#.."], ' + ('"hooks": [{"formula": id, "lines": [lines]}], ' if hooks else '')
+            + ask + 'Return {"texts": [[lines], ...], "caption": "...", "hashtags": ["#.."], ' + ('"hooks": [{"formula": id, "lines": [lines], "checks": {"pattern_interrupt": 0, "curiosity_loop": 0, "payoff_promise": 0, "fulfilled": false}}], ' if hooks else '')
             + '"why": one short sentence on what you changed}'],
             max_tokens=3000, model=config.WRITER_MODEL, shared=shared(brand))   # the caption, written right after this, starts with it too
     except Exception as e:
         print('voice polish failed:', e); return plan
     new = r.get('texts')
     if isinstance(new, list) and len(new) == len(texts) and all(isinstance(t, list) for t in new):
-        _set_texts(kind, plan, [[str(l) for l in t if str(l).strip()] for t in new])
+        rewritten = [[str(l) for l in t if str(l).strip()] for t in new]
+        if hooks == 'offer' and texts: rewritten[0] = texts[0]  # keep the creator's approved opening
+        _set_texts(kind, plan, rewritten)
     if (r.get('caption') or '').strip(): plan['caption'] = r['caption'].strip()
     if isinstance(r.get('hashtags'), list) and r['hashtags']: plan['hashtags'] = r['hashtags'][:3]
     if r.get('why'): plan['voice_note'] = r['why']
