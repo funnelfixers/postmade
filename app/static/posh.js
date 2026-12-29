@@ -17,6 +17,15 @@ function cueMessageState(message) {
   return 'idle';
 }
 /* what he may choose before Create. Nothing chosen means Cue decides, so no choice is ever a required step */
+const PICK_STRUCTURE = [
+  ['', 'Cue decides', 'Choose what fits my idea'],
+  ['long_term_challenge', 'Long-term Challenges', 'Goal, progress and next checkpoint'],
+  ['show_dont_tell', "Show, Don't Tell", 'Show the process in action'],
+  ['checklist', 'The Checklist', 'One step at a time'],
+  ['expectation_reality', 'Expectation vs Reality', 'The polished result and what went into it'],
+  ['productivity_tips', 'Productivity Tips', 'A practical shortcut to try today']
+];
+const structureName = key => PICK_STRUCTURE.find(x => x[0] === key)?.[1];
 const PICK_FMT = [['', 'Cue decides'], ['reel', 'Reel'], ['carousel', 'Slides']];
 const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinematic-bold', 'Cinematic Bold', 'reel'], ['cinematic-film', 'Cinematic Film', 'reel'],
   ['daylife', 'Day in my life', 'reel'], ['week', 'My week', 'reel'], ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
@@ -32,6 +41,7 @@ const isDay = fx => fx === 'daylife' || fx === 'week';   // one form (daylife.py
 const MAX_POSTS = 5;   // same as posh_ai.MAX_CARDS
 const PICK_IC = {
   n: '<rect x="4" y="8" width="11" height="13" rx="2.5"/><path d="M9 4h8a3 3 0 013 3v10"/>',
+  structure: '<path d="M3 5h3v3H3zM10 6.5h11M3 15h3v3H3zM10 16.5h11"/>',
   fmt: '<rect x="7" y="3" width="10" height="18" rx="2.5"/>', fx: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16v4M17 18h4"/>',
   snd: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>', foot: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9l5 3-5 3z"/>'};
 const P_STATE = {queued: 'Queued', working: 'Writing…', rendering: 'Editing…', ready: 'Ready', error: 'Something went wrong'};
@@ -54,7 +64,7 @@ function poshInit() {
   const t = $('#poshText');
   t.value = localStorage.poshDraft || '';
   t.oninput = () => { grow(t); try { localStorage.poshDraft = t.value; } catch (e) {} poshComposer(); };
-  t.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); poshSend(); } };
+  t.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); if (POSH.pick.structure && !POSH.t?.messages?.length) $("#poshCreateGo").click(); else poshSend(); } };
   t.addEventListener('spoken', () => { if ((POSH.t?.messages || []).length) poshSend(); else poshComposer(); });   // in a conversation voice goes straight in; at the start he may still choose, then Create
   $('#poshSend').onclick = () => poshSend();
   $('#poshNew').onclick = () => { poshReset(); tab('posh'); };
@@ -75,7 +85,7 @@ function poshPicks() {
   const k = POSH.pick, fx = PICK_FX.find(x => x[0] === (k.fx || '')), song = k.snd ? k.snd.song || 'Original audio' : 'snd' in k ? 'No music' : '';
   const b = (id, label, on) => `<button type="button" data-pick="${id}" class="${on ? 'on' : ''}" aria-haspopup="menu"><svg viewBox="0 0 24 24">${PICK_IC[id]}</svg><span>${esc(label)}</span></button>`;
   const d = DIRECT[k.fx], video = k.fmt !== 'carousel' && (!d || k.fx === 'voice' || isDay(k.fx)), foot = (k.foot || []).length;
-  $('#poshPicks').innerHTML = (d ? '' : b('fmt', k.fmt === 'reel' ? 'Reel' : k.fmt ? 'Slides' : 'Format', k.fmt)) + b('fx', k.fx ? fx[1] : 'Style', k.fx)
+  $('#poshPicks').innerHTML = (d ? '' : b('fmt', k.fmt === 'reel' ? 'Reel' : k.fmt ? 'Slides' : 'Format', k.fmt) + b('structure', k.structure ? structureName(k.structure) : 'Content format', k.structure)) + b('fx', k.fx ? fx[1] : 'Style', k.fx)
     + (video ? b('foot', foot ? foot + (foot === 1 ? ' clip' : ' clips') : 'Footage', foot) + b('snd', song || 'Sound', 'snd' in k) : '') + (d ? '' : b('n', k.n > 1 ? k.n + ' posts' : '1 post', k.n > 1));
   $$('#poshPicks button').forEach(x => x.onclick = () => poshMenu(x.dataset.pick));
 }
@@ -146,6 +156,7 @@ function poshMenu(id) {
   const row = (v, t, s, on) => `<button type="button" role="menuitemradio" aria-checked="${!!on}" class="${on ? 'on' : ''}" data-v="${v}">${esc(t)}${s ? `<small>${esc(s)}</small>` : ''}</button>`;
   m.dataset.id = id; m.classList.toggle('styles', id === 'fx');
   m.innerHTML = id === 'n' ? Array.from({length: MAX_POSTS}, (_, i) => row(i + 1, i ? `${i + 1} posts` : '1 post', i === MAX_POSTS - 1 ? 'Each its own angle, made at the same time' : '', (k.n || 1) === i + 1)).join('')
+    : id === 'structure' ? PICK_STRUCTURE.map(([v, t, hint]) => row(v, t, hint, (k.structure || '') === v)).join('')
     : id === 'fmt' ? PICK_FMT.map(([v, t]) => row(v, t, '', (k.fmt || '') === v)).join('')
     : id === 'fx' ? PICK_FX.map(([v, t]) => `<button type="button" role="menuitemradio" aria-checked="${(k.fx || '') === v}" class="${(k.fx || '') === v ? 'on' : ''}" data-v="${v}"><i class="tim" data-fx="${v === 'voice' ? 'ownvoice' : v}"></i>${esc(t)}</button>`).join('')
     : id === 'foot' ? row('auto', k.fx === 'daylife' ? 'Today' : k.fx === 'week' ? 'Last 7 days' : 'Cue decides', k.fx === 'daylife' ? 'What you uploaded today, or last' : k.fx === 'week' ? 'What you uploaded this week' : 'The clips that fit best', !k.foot) + row('lib', k.foot ? `${k.foot.length} selected` : 'Choose clips', k.foot ? 'Only these are used. Tap to change' : 'From your library', !!k.foot)
@@ -153,6 +164,7 @@ function poshMenu(id) {
   m.classList.remove('hidden'); if (id === 'fx') tplThumbs('#poshMenu .tim');
   m.querySelectorAll('button').forEach(b => b.onclick = () => {
     const v = b.dataset.v; haptic('light');
+    if (id === 'structure') k.structure = v;
     if (id === 'n') k.n = Number(v);
     if (id === 'fmt') { k.fmt = v; if (v !== 'reel') { delete k.snd; delete k.foot; } if (v && PICK_FX.find(x => x[0] === (k.fx || ''))[2] !== v) k.fx = ''; }
     if (id === 'fx') { k.fx = v; const f = PICK_FX.find(x => x[0] === v)[2]; if (f) k.fmt = f; if (f === 'carousel') { delete k.snd; delete k.foot; } if (v === 'voice' && k.snd === null) delete k.snd; poshSetup(); }
@@ -334,6 +346,7 @@ async function poshSend(text, make) {
   if (poshWaiting()) return toast(POSH.t.reference_processing ? 'Cue is analyzing the Instagram post…' : 'Cue is still answering.');
   if (POSH.t?.pending) return toast('Retry or cancel the last message first.');
   const pick = {...POSH.pick}; poshMenu();
+  if (make && pick.structure) text += `\n(Content format: ${structureName(pick.structure)}.)`;
   if (make && pick.n > 1) text += `\n(Make ${pick.n} different posts${pick.fmt ? pick.fmt === 'reel' ? ', all reels' : ', all carousels' : ''}.)`;
   else if (make && pick.fmt) text += pick.fmt === 'reel' ? '\n(Make it a reel.)' : '\n(Make it a carousel.)';
   if (make) text += '\n(Create it now.)';
@@ -533,7 +546,7 @@ function poshCard(c, old) {
     ${foot}
   </article>`;
   return `<article class="posh-card">
-    <div class="pc-top"><span class="pc-kind">${p.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${p.pillar ? `<span class="pc-pill">${esc(p.pillar)}</span>` : ''}</div>
+    <div class="pc-top"><span class="pc-kind">${p.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${structureName(p.content_format) ? `<span class="pc-pill">${esc(structureName(p.content_format))}</span>` : ''}${p.pillar ? `<span class="pc-pill">${esc(p.pillar)}</span>` : ''}</div>
     <h3>${esc(p.title)}</h3>
     ${p.hook ? `<p class="pc-hook">${lime(p.hook)}</p>` : ''}
     ${p.core ? `<p class="pc-why"><b>About:</b> ${esc(p.core)}</p>` : ''}
