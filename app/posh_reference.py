@@ -71,7 +71,7 @@ def analyze(url, require_text=False):
     said = {} if require_text or withheld or a.get('text_local') else example.for_cue(ref.get('url') or url)
     return {'url': ref.get('url') or url, 'kind': 'reel', 'owner': str(ref.get('owner') or '')[:100],
             'caption': str(ref.get('caption') or '')[:1800], 'summary': str(a.get('summary') or '')[:1600],
-            'hook': str(a.get('hook') or '')[:500], 'duration': a.get('duration'),
+            'hook': str(a.get('hook') or '')[:500], **{k: ref[k] for k in ('plays', 'likes') if ref.get(k) not in (None, -1)}, 'duration': a.get('duration'),
             'cuts': (a.get('cuts') or [])[:100], 'pace': str(a.get('pace') or '')[:60],
             'text_blocks': blocks, 'text_complete': text_complete,
             **({'text_local': True} if a.get('text_local') else {}),

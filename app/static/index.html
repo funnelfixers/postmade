@@ -20,7 +20,7 @@
 </style>
 <link rel="stylesheet" href="/static/editor.css?v=31">
 <link rel="stylesheet" href="/static/feel.css?v=6">
-<link rel="stylesheet" href="/static/posh.css?v=10">
+<link rel="stylesheet" href="/static/posh.css?v=11">
 <link rel="stylesheet" href="/static/look.css?v=10">
 <link rel="stylesheet" href="/static/prompter.css?v=2">
 </head>
@@ -341,10 +341,11 @@
     <div class="posh-dock">
       <p id="recHintPosh" class="hint posh-rechint hidden"></p>
       <div class="posh-composer">
-        <textarea id="poshText" class="auto" rows="1" aria-label="Message Cue" placeholder="Tell Cue what happened…"></textarea>
+        <textarea id="poshText" class="auto" rows="1" aria-label="Message Cue" placeholder="An idea, a question or a link…"></textarea>
         <div class="posh-setup hidden" id="poshSetup"><div class="seg hidden" id="poshVoice" role="group" aria-label="Whose voice"><button data-v="mine" class="on" type="button">My voice</button><button data-v="ai" type="button">AI voice</button></div><div class="posh-week hidden" id="poshWeek"><button type="button" class="posh-week-now hidden" id="poshWeekNow"><span><b></b><small></small></span><i>Change</i></button><div class="posh-week-form hidden" id="poshWeekForm"><label class="field"><span>Your goal, as it appears on screen</span><input id="week_goal" maxlength="34" placeholder="run my first marathon" autocomplete="off"></label><label class="field"><span>First day</span><input id="week_start" type="date"></label><label class="field"><span>Goal date</span><input id="week_end" type="date"></label><button type="button" class="btn" id="poshWeekSave">Save goal</button></div></div><p class="hint hidden" id="poshSetHint"></p><p class="err" id="poshSetErr" aria-live="polite"></p></div>
         <div class="posh-picks" id="poshPicks" role="group" aria-label="Your choices"></div>
         <button id="poshMic" class="posh-mic" type="button" aria-label="Speak to Cue"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
+        <button id="poshTalk" class="posh-talk" type="button" disabled>Chat</button>
         <button id="poshCreateGo" class="posh-make" type="button" disabled>Create</button>
         <button id="poshSend" class="posh-send" type="button" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
         <div class="posh-menu hidden" id="poshMenu" role="menu"></div>
@@ -473,7 +474,7 @@
 <script src="/static/pick.js?v=1"></script>
 <script src="/static/editor.js?v=43"></script>
 <script src="/static/editor-extra.js?v=2"></script>
-<script src="/static/posh.js?v=26"></script>
+<script src="/static/posh.js?v=27"></script>
 <script src="/static/prompter.js?v=3"></script>
 <script src="/static/daily.js?v=4"></script>
 </body>
