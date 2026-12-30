@@ -1,7 +1,7 @@
 """The chat list: a chat is called after its post, and his own name or pin never moves it."""
 import unittest
 from unittest.mock import patch
-from app import chats, config, db, posh
+from app import chats, config, db, posh, posh_reference
 
 NOTE = '\n(Make it a reel.)\n(Create it now.)'
 
@@ -37,6 +37,18 @@ class Chats(unittest.TestCase):
         v = next(x for x in self.c.get('/api/posh/threads').json() if x['id'] == made)
         self.assertEqual((v['title'], v['thumb'], v['busy']), ('Closed at four', '/api/items/i1/thumb.jpg?v=2&s=480', False))
         db.update('items', 'i1', title='New name'); self.assertIn('New name', self.names())
+
+    def test_a_post_knows_the_chat_it_came_from(self):
+        for i in ('i1', 'i2'): db.put('items', i, {'title': i, 'status': 'working', 'kind': 'reel', 'version': 1})
+        first = self.chat('x', {'item_id': 'i1'}); self.chat('y', {'item_id': 'i1', 'payload': {'mode': 'revision'}})
+        self.assertEqual(self.c.get('/api/items/i1').json()['chat'], first)
+        self.assertIsNone(self.c.get('/api/items/i2').json()['chat'])
+
+    def test_his_message_is_about_the_post_he_came_from(self):
+        for i in ('i1', 'i2'): db.put('items', i, {'title': i, 'status': 'ready', 'kind': 'reel', 'version': 1})
+        t = self.chat('x', {'item_id': 'i1'}, {'item_id': 'i2'})
+        posh.append_message(t, 'b', 'user', 'maak hem korter', {'kind': 'item', 'id': 'i1'})
+        self.assertEqual(posh_reference.active_item(posh.content_messages(t))['id'], 'i1')   # not the last one made
 
     def test_pin_rename_search_delete(self):
         a = self.chat('Laptop dicht om vier'); b = self.chat('Iets over koffie')
