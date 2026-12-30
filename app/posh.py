@@ -189,6 +189,10 @@ def _with_cards(m):
         if c.get('type') == 'story':
             text += f"\n[Proposed story card {c['id']} | status: {c.get('status')}]\n{p.get('story', '')}\nOffer: {p.get('offer', '')}"
             continue
+        if c.get('type') == 'script':
+            from . import scripts
+            text += scripts.history(c)
+            continue
         if p.get('mode') == 'remake' and c.get('item_id'):
             from . import posh_remake
             it = db.get('items', c['item_id']) or {}

@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist
+from . import clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -1688,6 +1688,17 @@ def posh_cancel(tid: str, turn_id: str):
     posh.append_message(tid, turn_id, 'assistant', 'Cancelled.', cancelled=True)
     return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
+@app.post('/api/posh/threads/{tid}/cards/{cid}/choose')
+async def posh_choose(tid: str, cid: str):
+    """He took one of the scripts: Cue asks how the video should look. Nothing is made yet."""
+    _posh_on(); _posh_thread(tid); lock = _posh_locks.setdefault(tid, asyncio.Lock())
+    if lock.locked() or tid in _posh_reference_active: raise HTTPException(409, 'Cue is still answering')
+    async with lock:
+        try: scripts.choose(tid, cid)
+        except KeyError: raise HTTPException(404, 'Script not found')
+        except ValueError as e: raise HTTPException(409, str(e))
+    return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+
 @app.post('/api/posh/threads/{tid}/cards/{cid}/save-story')
 async def posh_save_story(tid: str, cid: str):
     """He tapped Save as my story: the proposed text becomes Merk > My story / What I offer. Tapping twice saves once."""
@@ -1820,7 +1831,8 @@ def _posh_make_card(t, cid, b):
                                       **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
                                       **({'uploads': up} if up else {}), **({'chrono': True} if fmt == 'reel' and p.get('chrono') else {}), **({'week': True} if fx == 'daylife' and p.get('week') else {}),
                                       **({'carousel_slide_count': len(p['slide_outline'])} if fmt == 'carousel' and p.get('slide_outline') else {}),
-                                      **({'locked_text': p['locked_text']} if p.get('locked_text') else {}),
+                                      **({'locked_text': [[l.replace('*', '') for l in t] for t in p['locked_text']] if fx == 'cinematic-film' else p['locked_text']} if p.get('locked_text') else {}),
+                                      **({'own_script': True} if p.get('own_script') else {}),
                                       **({'sound_auto': True, **({'trend_sound': ride} if ride else {}), **({'sound_pool': p['sound_pool']} if p.get('sound_pool') else {})} if auto else {}),
                                       **({'sound': snd} if snd else {})}, 'log': [], **({'sound': snd} if snd else {})})
     posh.update_card(tid, cid, status='created', item_id=iid, sound=snd)

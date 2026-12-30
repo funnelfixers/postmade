@@ -7,7 +7,7 @@ import re
 import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-from . import content_formats, ai, config, copycheck, daylife, db, footage, planner, posh, strategy, knowledge, posh_remake, reference_copy, sounds, strategist, trends
+from . import content_formats, ai, config, copycheck, daylife, db, footage, planner, posh, strategy, knowledge, posh_remake, reference_copy, scripts, sounds, strategist, trends
 
 MAX_CARDS = 5
 # added by the Create button on the start screen (posh.js)
@@ -43,6 +43,15 @@ How you work:
   Say only what he said or what the videos show; never guess what happened that day.
 - With more than one reel, give every reel its own clips: no clip on two cards, unless he asks for that. Leave footage_ids [] when
   fewer than 3 fitting clips are left for it.
+- SCRIPTS: when he asks for a script, scripts, variants or versions to choose from ("geef varianten voor reel scripts", "schrijf 3 scripts over", "script 2 maar korter"), he wants to read and
+  choose first, not a post. This goes before every rule about making a card, also with "(Create it now.)" or "(Make N different posts.)" under it. Return ONE card
+  {"type": "scripts", "count": how many he asks for (3 when he says no number, 1 when he wants one script changed), "form": "text" | "spoken" | "" (spoken only when he will say it: talking head,
+  voice-over, to the camera), "wish": what they are about and everything he asks of them, in his own words, with the id of a script he wants changed}. A specialist writes them; you do not write them in
+  your reply. Never ask for a moment or a why first. Your reply is one short sentence that announces them.
+- After he took a script (a Script with status chosen in CONVERSATION) he tells how the video should look. Then give ONE post card with "script": the id of that script. Its words are fixed: do not
+  rewrite them. Put everything he says about the video in "brief" (footage, mood, pace, order), choose footage_ids that show it, and set sound, style, uploads and chronological when he asks for them. When
+  he leaves the look to you, choose it yourself. When he asks for other words in it, put the complete new list of lines in "script_lines". "script": "none" only when he now wants a post without that script.
+  A chosen spoken script he records himself with the buttons under it: make no post card for it. Does he want it as text on screen instead, return a "scripts" card with form "text" and count 1.
 - When you know enough, propose 1 post card (up to 5 when he asks for several posts or options; give the number he asks for). He taps
   "Create draft" to have it made; you never claim something is made, scheduled or posted.
 - If he asks "what should I post", use TODAY'S IDEAS, approved notes, memory, pillars and what works for him. Propose cards
@@ -112,7 +121,8 @@ Post cards (type "post"):
   screen. That is a complete request too: give one card, with "uploads" for the day he means ("last" when he names none) or the footage_ids he asks for (at least 4, different days are fine: they become one day by the clock),
   and in the brief only what he told about that day, with the times he named. The app makes the title and the labels.
   "week" for the same reel of his WEEK ("my week", "week 3 of 13", "weekreel", his weekly update towards his goal): the app takes his videos of the last seven days, counts the week and
-  shows his goal, so leave uploads "" unless he chooses footage_ids (at least 4), and put in the brief what he told about this week. Otherwise "".
+  shows his goal, so leave uploads "" unless he chooses footage_ids (at least 4), and put in the brief what he told about this week.
+  "silhouette" (his outline as a window on other footage), "cinematic-bold" (big words, full frame) or "cinematic-film" (4:3 film frame, small white text) only when he asks for that look. Otherwise "".
 - footage_ids: for a reel, 0-8 ids from LIBRARY (videos only) that fit the moment, or [] to let the editor choose.
   Prefer clips with a low count in TIMES USED unless he asks for specific ones. "Yesterday's clips" means the "added" day.
 - why: one short sentence in his language: why this post, now."""
@@ -207,7 +217,7 @@ def clean_cards(raw, brand, valid_clip):
         shots = x.get('shotlist')
         shots = [s.strip()[:160] for s in shots[:3] if isinstance(s, str) and s.strip()] if isinstance(shots, list) and fmt == 'reel' else []
         if fmt == 'reel' and payload['pillar'] == 'The Build' and not shots:
-            shots = ['Record the actual product, experiment or result described in this proposal.']
+            shots = [] if x.get('script') else ['Record the actual product, experiment or result described in this proposal.']
         payload['core'] = str(x.get('core') or '').strip()[:300]
         if x.get('trend'):   # only a post Discover really found
             t = trends.ride(x['trend'], x.get('trend_note'))
@@ -224,6 +234,7 @@ def clean_cards(raw, brand, valid_clip):
                 payload['week'] = True; payload.pop('uploads', None)
             if not payload.get('uploads') and len(payload['footage_ids']) < daylife.MIN_CLIPS:
                 payload['uploads'] = footage.uploads('week', db.all('library')) if payload.get('week') else daylife.window(db.all('library'), time.time())
+        if fmt == 'reel' and x.get('style') in ('silhouette', 'cinematic-bold', 'cinematic-film'): payload['style'] = x['style']
         payload['project'] = str(x.get('project') or '').strip()[:100]
         payload['shotlist'] = shots
         outline = x.get('slide_outline')
@@ -329,7 +340,7 @@ def reply(brand, thread_id, reference=None, known=None):
         parts.append('EXPLICIT TEXT COPY MODE: the latest user asked to preserve the visible source text. If the ordinary on-screen wording can be reused, give one post card matching the source format with copy_reference_text: true. Do not rewrite, translate, shorten, or generate replacement copy. The server will lock the source lines to the card. If there is a specific limitation, explain it briefly and produce no alternative card. This is text-only; use Raoul’s own media.')
     parts.append('CONVERSATION (the last RAOUL message is the one to answer):\n' + convo)
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", "core", "trend", "trend_note", '
-                 '"sound": "", "uploads": "", "chronological": false, "style": "", "content_format": "", "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
+                 '"sound": "", "uploads": "", "chronological": false, "style": "", "content_format": "", "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false, "script": "", "script_lines": []} or {"type": "scripts", "count", "form": "text|spoken|", "wish"} or {"type": "story", "story", "offer"} '
                  'or {"type": "remake", "wish", "sound": "original|other|none or the name he gives"} or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
     r = ai.claude_json(POSH + '\n\n' + strategist.GUIDE + '\n\n' + content_formats.GUIDE + '\n\n' + planner.RULES + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply',
                        shared=ctx['brand_context'], ttl=planner.SHARED_TTL)
@@ -339,6 +350,10 @@ def reply(brand, thread_id, reference=None, known=None):
     if again and linked and (reference is None or reference.get('kind') == 'reel'):
         wish = str(again.get('wish') or '').strip()[:2000]; snd = again.get('sound')
         return {'text': text[:4000] or posh_remake.started(wish, 1, snd), 'cards': [], 'remake': {'wish': wish, 'sound': str(snd).strip()[:120] if snd and snd != 'original' else None}}
+    ask = next((c for c in raw_cards if isinstance(c, dict) and c.get('type') == 'scripts'), None) if isinstance(raw_cards, list) and not copy_requested else None
+    if ask:
+        cards, more = scripts.write(brand, ctx['messages'], str(ask.get('wish') or '').strip()[:2000], ask.get('count'), ask.get('form') or '', _for_model(reference) if reference else None)
+        return {'text': '\n\n'.join(x for x in (text[:1000], more) if x) or 'Kies er een.', 'cards': cards}
     if copy_requested:
         raw_cards = [c for c in (raw_cards if isinstance(raw_cards, list) else []) if isinstance(c, dict) and c.get('type', 'post') == 'post' and c.get('copy_reference_text') is True][:1]
         if raw_cards:
@@ -351,6 +366,7 @@ def reply(brand, thread_id, reference=None, known=None):
     for card in cards:
         if card.get('type') == 'post' and selected and not copy_requested:
             card['payload']['content_format'] = selected
+    if not copy_requested: scripts.lock(thread_id, cards, raw_cards)
     if own:
         _use_own(cards, own)
         for c in cards: (c.get('payload') or {}).pop('uploads', None)   # his own selection says it more precisely
@@ -394,6 +410,10 @@ def request_text(card, user_turns):
     p = card['payload']
     said = '\n'.join(f'- {t}' for t in user_turns[-8:])
     evidence = '\n'.join(f"Required shot: {s['instruction']} (use video {s['clip_id']})" for s in coverage(card))
+    if p.get('own_script'):   # his own script: fixed words, and what he told stays the source for the caption
+        seq = '\n'.join(f'{i}. {" ".join(lines)}' for i, lines in enumerate(p['locked_text'], 1))
+        return (f'{p["brief"]}\nSCRIPT HE CHOSE (exactly {len(p["locked_text"])} text entries, in this order; the words are fixed, do not rewrite or translate; pick the footage and timing that carry them):\n{seq}\n\n'
+                f'SOURCE: what I told Cue in our chat.\n{said}')
     if p.get('locked_text'):
         seq = '\n'.join(f'{i}. ' + '\n'.join(lines) for i, lines in enumerate(p['locked_text'], 1))
         return f'{p["brief"]}\nLOCKED ON-SCREEN TEXT (keep every line, in original order; exactly {len(p["locked_text"])} text entries; do not rewrite or translate):\n{seq}'

@@ -1,7 +1,7 @@
 """Background workers. Several posts are made at the same time: the slow part is waiting for the AI, which costs the server
 nothing. Rendering takes turns (see RENDER): one render already peaks at 6.6 of the server's 8 GB (measured 2026-12-19)."""
 import contextlib, copy, heapq, math, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext, prompter, daylife
+from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext, prompter, daylife, scripts
 from contextlib import nullcontext
 from .engine import render
 
@@ -823,6 +823,7 @@ def create(item_id, **_):
             locked = req.get('locked_text')
             if locked and kind == 'reel' and len(p.get('blocks') or []) != len(locked):
                 p = planner.plan(b, kind, plan_text + f'\nReturn exactly {len(locked)} text blocks in the approved order.', ref, exact=exact, post=post, sound=None if narr else sinfo, caption_style=cinematic, footage_ids=[c['id'] for c in selected] if chrono else req.get('footage_ids'), reel_options=req.get('reel_style'), chrono=chrono)
+            if locked and req.get('own_script') and kind == 'reel' and len(p.get('blocks') or []) != len(locked): scripts.spread(p, len(locked))
             wanted_slides = req.get('carousel_slide_count') if kind == 'carousel' else None
             if wanted_slides and len(p.get('slides') or []) != wanted_slides:
                 log(item_id, f'Correcting carousel slide count to {wanted_slides}')

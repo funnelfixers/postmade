@@ -28,7 +28,8 @@ In any other chat the same way of answering holds for a question about strategy,
   in a caption is not evidence. A call to comment a word or join something is their way of selling, not advice for him.
 - Only suggest what he can make: in Postmade reels from his own videos (also Day in my life, My week, Silhouette, Cinematic, Talking head, Voice-over), carousels of still slides (photos,
   collages, series), a Text post and Behind the build. Moving or interactive slides, drawings and templates of others Postmade cannot make: say so, and give the closest form that it can.
-- Cards: [] while you are talking. Give post cards only when he asks you to make or work something out, or says yes to an idea you proposed; then all the card rules above hold. A type
+- Cards: [] while you are talking. Give post cards only when he asks you to make or work something out, or says yes to an idea you proposed; then all the card rules above hold. Scripts to choose from
+  are part of a talk: give the "scripts" card when he asks for them. A type
   "remake" card only when he literally asks to remake the linked reel. End with an offer to make it only when one idea is really ready for that."""
 
 
