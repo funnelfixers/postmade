@@ -39,6 +39,47 @@ def _time(v):
     except (ValueError,TypeError): pass
     return None
 
+def _export_text(value):
+    """Meta exports sometimes encode UTF-8 bytes as Latin-1 JSON escapes."""
+    if not isinstance(value,str): return ''
+    try: return value.encode('latin-1').decode('utf-8').strip()
+    except UnicodeError: return value.strip()
+
+def _export_values(entry):
+    """Support newer localized label_values exports as well as legacy saves.
+    Only inspect the top-level post URL, not links embedded in captions or bios.
+    """
+    labels=entry.get('label_values')
+    if not isinstance(labels,list):
+        values=entry.get('string_list_data')
+        return values if isinstance(values,list) and values else [entry], {}
+    values=[]; meta={}; tags=[]
+    for field in labels:
+        if not isinstance(field,dict): continue
+        label=str(field.get('label') or '').strip().casefold()
+        title=str(field.get('title') or '').strip().casefold()
+        if label in ('url','link','permalink') and permalink(field.get('href') or field.get('value')):
+            values.append({'href':field.get('href') or field.get('value')})
+        elif label in ('caption','onderschrift','bijschrift','description','beschrijving'):
+            caption=_export_text(field.get('value'))
+            if caption and not meta.get('caption'): meta['caption']=caption[:600]
+        elif title in ('owner','eigenaar','author','auteur','hashtags','hashtag'):
+            groups=field.get('dict')
+            for group in groups if isinstance(groups,list) else []:
+                if not isinstance(group,dict): continue
+                items=group.get('dict')
+                for item in items if isinstance(items,list) else [group]:
+                    if not isinstance(item,dict): continue
+                    key=str(item.get('label') or '').strip().casefold()
+                    if title in ('hashtags','hashtag') and key in ('name','naam','hashtag'):
+                        tag=_export_text(item.get('value')).lstrip('#').lower()
+                        if tag and len(tag)<=100 and tag not in tags: tags.append(tag)
+                    elif key in ('username','gebruikersnaam','user name'):
+                        owner=_owner(item.get('value'))
+                        if owner: meta['owner']=owner
+    if tags: meta['tags']=tags[:50]
+    return values,meta
+
 def parse_import(raw, now=None):
     """Instagram saved_posts JSON or manually pasted canonical post links.
     Refuse unrelated account export sections and do not invent dates for historical records.
@@ -57,14 +98,16 @@ def parse_import(raw, now=None):
         else: raise ExploreError('This is not a saved-posts export.')
         for entry in records[:MAX_IMPORT*2]:
             if not isinstance(entry,dict): invalid+=1; continue
-            for value in (entry.get('string_list_data') or [entry]):
+            values,meta=_export_values(entry)
+            if not values: invalid+=1; continue
+            for value in values:
                 if not isinstance(value,dict): invalid+=1; continue
                 href=value.get('href') or value.get('url')
                 row=permalink(href)
                 at=_time(value.get('timestamp') or entry.get('timestamp'))
                 if not row or at is None or at>now+86400: invalid+=1; continue
                 if at<now-WINDOW: old+=1; continue
-                rows.append({'code':row[0],'url':row[1],'saved_at':min(at,now),'owner':_owner(entry.get('title') or entry.get('owner')),'origin':'instagram'})
+                rows.append({'code':row[0],'url':row[1],'saved_at':min(at,now),'owner':_owner(entry.get('title') or entry.get('owner')),'origin':'instagram',**meta})
     else:
         for href in re.findall(r'https://[^\s,<>"]+',raw)[:MAX_IMPORT*2]:
             row=permalink(href.rstrip(').;'))
@@ -245,3 +288,4 @@ def format_trends(posts):
         if len(creators)<2: continue
         out.append({'id':fmt,'label':FORMAT_LABELS[fmt],'creators':len(creators),'reels':len(rows),'codes':[p['code'] for p in rows]})
     return sorted(out,key=lambda r:(-r['creators'],-r['reels'],r['id']))[:6]
+
