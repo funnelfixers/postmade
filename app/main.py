@@ -3,9 +3,9 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, talkstyle, ownvoice, trends, chats, prompter, example, daylife
-from . import igapi, openings
+from . import clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife
 from .engine import fontlib, render
+from . import igapi, openings
 
 app = FastAPI(title='Postmade Studio')
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
@@ -682,7 +682,8 @@ def item(iid: str):
     it = db.get('items', iid)
     if not it: raise HTTPException(404)
     if it.get('status') == 'ready': jobs.ref_music_later(iid, it)
-    return {**_item_view(it), 'usage':studio.costs(iid), 'pillar_options': strategy.pillars(jobs.brand()),
+    seeking = soundstart.later(iid, it)
+    return {**_item_view(it), 'sound_start_pending': seeking, 'usage':studio.costs(iid), 'pillar_options': strategy.pillars(jobs.brand()),
             'openings': openings.view(it), 'can_test': it.get('status') == 'ready' and openings.why_not(it) is None}
 
 @app.post('/api/items')

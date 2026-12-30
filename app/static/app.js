@@ -656,7 +656,24 @@ function soundRow(it) {
   const acts = (part ? `<button class="btn small" data-audio="${part}" type="button">${part === 'music' ? 'Save audio' : 'Save voice'}</button>` : '')
     + (s?.song || s?.artist ? '<button class="btn small" id="sndCopy" type="button">Copy name</button>' : '')
     + (link ? `<a class="btn small" href="${esc(link)}" target="_blank" rel="noopener">Instagram</a>` : '');
-  return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}${at == null || missing ? '' : `<p class="sndat">In Instagram, start this sound at <b>${clock(at)}</b></p>`}${acts ? `<div class="sndacts">${acts}</div>` : ''}</div>`;
+  return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}${startLine(it, at, missing || !name)}${acts ? `<div class="sndacts">${acts}</div>` : ''}</div>`;
+}
+/* always there when the reel has music: the moment, that it is being looked up, or that it could not be found */
+function startLine(it, at, skip) {
+  if (skip || !it.media.has_music) return '';
+  if (at != null) return `<p class="sndat">In Instagram, start this sound at <b>${clock(at)}</b></p>`;
+  return `<p class="sndat mute">${it.sound_start_pending ? 'Finding where this part starts in the song…' : 'Start moment not found. Match it to the preview by ear.'}</p>`;
+}
+/* the start is looked up in the background: put it in the card as soon as it is there, without touching what he is typing */
+function waitStart(it, n = 0) {
+  if (!it.sound_start_pending || n > 20) return;
+  setTimeout(async () => {
+    if (OPEN !== it.id || !$('#sBody .sndat')) return;
+    let now; try { now = await api('/api/items/' + it.id); } catch (e) { return waitStart(it, n + 1); }
+    if (OPEN !== it.id || now.version !== it.version || now.status !== 'ready') return;
+    if (now.sound_start_pending) return waitStart(it, n + 1);
+    const p = $('#sBody .sndat'); if (p) p.outerHTML = startLine(now, now.media.music_details?.track_start_seconds, false);
+  }, 3000);
 }
 const clock = t => { t = Math.round(t); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const soundTitle = s => [s.song || (s.original ? 'Original audio' : 'Unknown track'), s.artist].filter(Boolean).join(' · ');
@@ -1286,6 +1303,7 @@ function bindItem(it) {
   $('#itMore')?.addEventListener('toggle', e => { if (e.target.id === 'itMore') MORE_OPEN = e.target.open ? it.id : null; });
   on('#share', () => shareNow(it, capText()));
   on('#itCopySnd', () => copySound(it.media?.music_details || it.sound || it.ref?.music));
+  waitStart(it);
   on('#sndCopy', () => copySound(it.media?.music_details || it.sound));
   $$('#sBody [data-audio]').forEach(b => b.onclick = () => saveAudio(it, b.dataset.audio));
   const au = $('#sBody .sndrow [data-audio]'); if (au) prepAudio(it, au.dataset.audio);
