@@ -1274,6 +1274,7 @@ async def edit_slides(iid: str, req: Request):
                     if g.get(k) is not None: tile[k] = round(max(lo, min(hi, float(g[k]))), 4)
                 tl = [l for l in (g.get('lines') or []) if isinstance(l, str) and l.strip()]
                 if tl: tile['lines'] = tl   # tweeluik: each tile its own sentence
+                tile.update(render.text_style(g))
                 sl['grid'].append(tile)
             for k in ('cols', 'rows'):
                 if s.get(k): sl[k] = max(1, min(4, int(s[k])))
@@ -1569,6 +1570,25 @@ def _posh_remake_from(tid, r, url):
     card, item = posh_remake.draft(tid, url, wish, opts)
     return {**r, 'text': r['text'] + note, 'cards': [card], 'item': item}
 
+def _posh_queue_revision(tid, user, own_item, r):
+    """Persist the edit for the current post, never create a new post from attachments."""
+    revision = r.get('revision')
+    if not own_item or not revision: return None
+    current = db.get('items', own_item['id'])
+    if not current or not current.get('plan'):
+        return {'text': 'Deze post heeft nog geen bewerkbare timeline. Wacht tot de eerste versie klaar is.', 'cards': []}
+    if current.get('status') in ('queued', 'working', 'rendering'):
+        return {'text': 'Deze post wordt al bewerkt. Wacht tot de huidige versie klaar is en stuur je wijziging daarna opnieuw.', 'cards': []}
+    card = {'id': db.new_id(), 'type': 'post', 'status': 'created', 'item_id': current['id'],
+            'payload': {'title': current.get('title') or 'Post', 'format': current.get('kind'), 'mode': 'revision'}}
+    args = {'feedback': revision}
+    if user.get('media_ids'): args['media_ids'] = user['media_ids']
+    current = {**current, 'status': 'queued', 'error': None, 'pending': {'kind': 'revise', 'args': args}}
+    posh.append_message(tid, user['turn_id'], 'assistant', 'Ik heb de bewerking ingepland. Je ziet de voortgang hieronder.', cards=[card], new_items=[current])
+    jobs.enqueue('revise', current['id'], **args)
+    return True
+
+
 def _posh_reference_worker(tid, turn_id, url, remake=None, wish='', opts=None):
     """remake: what Cue answers when he asked to remake this post; a reel then goes straight to the maker."""
     # A slow Instagram fetch/vision call must not hold an HTTP connection open.
@@ -1586,7 +1606,8 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish='', opts=None):
             else:
                 print(f'Cue reference analysis started ({turn_id})', flush=True)
                 pending = posh.pending_turn(tid) or {}
-                wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
+                own_item = posh_reference.active_item(posh.content_messages(tid)) if pending.get('reference_urls') else None
+                wants_copy = not own_item and posh_reference.reference_copy.requested(pending.get('text', ''))
                 evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
                 print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
                 if strategist.is_talk(posh.get_thread(tid)): strategist.remember(tid, posh_ai._for_model(evidence))
@@ -1597,7 +1618,7 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish='', opts=None):
                     except ai.AIBlocked:   # sung or quoted words the AI will not work with: the picture alone still gives an answer
                         if not evidence.get('speech'): raise
                         r = posh_ai.reply(jobs.brand(), tid, reference={k: v for k, v in evidence.items() if k not in ('speech', 'speech_note')} | {'audio_analyzed': False})
-                    if r.get('remake') and evidence.get('kind') == 'reel': r = _posh_remake_from(tid, r, evidence.get('url') or url)
+                    if not own_item and r.get('remake') and evidence.get('kind') == 'reel': r = _posh_remake_from(tid, r, evidence.get('url') or url)
         except Exception as e:
             print(f'Cue reference analysis failed ({turn_id}): {type(e).__name__}' +
                   (f': {str(e)[:300]}' if isinstance(e, (ai.AIError, instagram.IGError)) else ''), flush=True)
@@ -1611,6 +1632,12 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish='', opts=None):
         finally:
             studio.local.item = None
         try:
+            pending = posh.pending_turn(tid) or {}
+            if pending.get('turn_id') != turn_id: return
+            own_item = posh_reference.active_item(posh.content_messages(tid)) if pending.get('reference_urls') else None
+            revised = _posh_queue_revision(tid, pending, own_item, r)
+            if revised is True: return
+            if revised: r = revised
             posh.append_message(tid, turn_id, 'assistant', r['text'], cards=r.get('cards'), new_items=[r['item']] if r.get('item') else None)
             if r.get('item'): jobs.enqueue('create', r['item']['id'])
         except (ValueError, KeyError):
@@ -1627,18 +1654,20 @@ async def posh_turn(tid: str, req: Request):
     _posh_on(); _posh_thread(tid); b = await req.json()
     try: own = [c['id'] for c in footage.validate(b.get('footage_ids'), lambda c: db.get('library', c))]
     except ValueError as e: raise HTTPException(422, str(e))
+    try: media_ids, reference_urls = posh.validate_attachments(b.get('media_ids'), b.get('reference_urls'), check_media=False)
+    except ValueError as e: raise HTTPException(422, str(e))
     lock = _posh_locks.setdefault(tid, asyncio.Lock())
     if lock.locked(): raise HTTPException(409, 'Cue is still answering')
     active = _posh_reference_active.get(tid)
     if active:
         if active != b.get('turn_id'):
             raise HTTPException(409, 'Cue is still analyzing the Instagram post')
-        try: posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'))
+        try: posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'), media_ids=media_ids, reference_urls=reference_urls)
         except ValueError as e: raise HTTPException(422, str(e))
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
     async with lock:
         try:
-            user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'), footage_ids=own)
+            user = posh.append_message(tid, b.get('turn_id'), 'user', b.get('text'), b.get('selection'), footage_ids=own, media_ids=media_ids, reference_urls=reference_urls)
         except ValueError as e: raise HTTPException(422, str(e))
         t = _posh_thread(tid)
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
@@ -1658,6 +1687,10 @@ async def posh_turn(tid: str, req: Request):
                 r['text'] += note
                 if picked: r['text'] = posh_remake.started(r.get('request') or '', len(r.get('urls') or [1]), 'own' if picked[0] else 'none')
             made = []
+            if reference_urls and r is None:
+                ig_links = list(dict.fromkeys(x for u in reference_urls if re.match(r'^https?://(?:www\.)?(?:instagram\.com|instagr\.am)/', u, re.I) for x in posh_remake._parse(u)[0] if x))
+                if len(ig_links) == 1: r = {'reference_url': ig_links[0]}
+                elif len(ig_links) > 1: r = {'text': 'Stuur één Instagram-referentie per bericht, zodat ik die kan analyseren voor deze post.', 'cards': []}
             if r is None or r.get('reference_url'):
                 target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid)) if not talk or strategist.look_again(tid, t['messages']) else None
                 if target and target.get('url'):
@@ -1678,22 +1711,9 @@ async def posh_turn(tid: str, req: Request):
             elif r.get('urls'):   # one remake per link, all started together
                 drafts = [posh_remake.draft(tid, u, r.get('request') or '', opts) for u in r['urls']]
                 r['cards'], made = [c for c, _ in drafts], [i for _, i in drafts]
-            revision = r.get('revision') if own_item else None
-            if revision:
-                current = db.get('items', own_item['id'])
-                if not current or not current.get('plan'):
-                    r = {'text': 'Deze post heeft nog geen bewerkbare timeline. Wacht tot de eerste versie klaar is.', 'cards': []}
-                elif current.get('status') in ('queued', 'working', 'rendering'):
-                    r = {'text': 'Deze post wordt al bewerkt. Wacht tot de huidige versie klaar is en stuur je wijziging daarna opnieuw.', 'cards': []}
-                else:
-                    # Use this exact existing item. Store the job and chat card atomically,
-                    # so a retry cannot queue the same turn twice.
-                    card = {'id': db.new_id(), 'type': 'post', 'status': 'created', 'item_id': current['id'],
-                            'payload': {'title': current.get('title') or 'Post', 'format': current.get('kind'), 'mode': 'revision'}}
-                    current = {**current, 'status': 'queued', 'error': None, 'pending': {'kind': 'revise', 'args': {'feedback': revision}}}
-                    posh.append_message(tid, user['turn_id'], 'assistant', 'Ik heb de bewerking ingepland. Je ziet de voortgang hieronder.', cards=[card], new_items=[current])
-                    jobs.enqueue('revise', current['id'], feedback=revision)
-                    return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+            revised = _posh_queue_revision(tid, user, own_item, r)
+            if revised is True: return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+            if revised: r = revised
             posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_items=made)
             for item in made: jobs.enqueue('create', item['id'])
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
@@ -1930,6 +1950,7 @@ def index():
 @app.get('/healthz')
 def health():
     return {'ok': True}
+
 
 
 

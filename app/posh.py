@@ -6,6 +6,7 @@ publication approval. Existing content records remain authoritative.
 """
 import re
 import threading
+from urllib.parse import urlsplit
 from . import db
 
 COLLECTION = 'posh_threads'
@@ -83,7 +84,28 @@ def _selection(selection):
     return out
 
 
-def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False, *, new_items=None, footage_ids=None):
+def validate_attachments(media_ids=None, reference_urls=None, *, check_media=True):
+    ids, links = ([] if media_ids is None else media_ids), ([] if reference_urls is None else reference_urls)
+    if not isinstance(ids, list) or not isinstance(links, list) or len(ids) + len(links) > 8:
+        raise ValueError('Attach up to 8 files or links per message.')
+    if any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError('Invalid media attachment.')
+    for url in links:
+        if not isinstance(url, str) or len(url) > 2048 or any(c.isspace() for c in url):
+            raise ValueError('Invalid reference URL.')
+        try: parsed = urlsplit(url)
+        except ValueError: raise ValueError('Invalid reference URL.')
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError('Invalid reference URL.')
+    if check_media:
+        for i in ids:
+            c = db.get('library', i)
+            if not c or c.get('kind') not in ('photo', 'video') or c.get('status') != 'ready' or not c.get('file'):
+                raise ValueError('An attachment is unavailable or still processing. Select it from Media Library when ready.')
+    return ids, list(dict.fromkeys(links))
+
+
+def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False, *, new_items=None, footage_ids=None, media_ids=None, reference_urls=None):
     """Serialize writes in the current single-process server.
 
     Each turn has one user message and at most one assistant message.
@@ -99,6 +121,8 @@ def append_message(thread_id, turn_id, role, text, selection=None, cards=None, c
     if role == 'user' and (cards or cancelled):
         raise ValueError('Only an assistant message can carry cards.')
     text = _text(text)
+    media_ids, reference_urls = validate_attachments(media_ids, reference_urls, check_media=False)
+    if role != 'user' and (media_ids or reference_urls): raise ValueError('Only users can attach media.')
     with _lock:
         thread = _thread(thread_id)
         messages = thread['messages']
@@ -111,7 +135,7 @@ def append_message(thread_id, turn_id, role, text, selection=None, cards=None, c
             equal_selection = selection == old_selection
             if isinstance(selection, dict) and isinstance(old_selection, dict) and 'version' not in selection:
                 equal_selection = selection == {k: v for k, v in old_selection.items() if k != 'version'}
-            if existing['text'] != text or not equal_selection:
+            if existing['text'] != text or not equal_selection or existing.get('media_ids', []) != media_ids or existing.get('reference_urls', []) != reference_urls:
                 raise ValueError('Turn ID is already in use.')
             return existing
         if role == 'assistant' and not any(m['role'] == 'user' for m in matches):
@@ -126,6 +150,9 @@ def append_message(thread_id, turn_id, role, text, selection=None, cards=None, c
         message = {'id': db.new_id(), 'turn_id': turn_id, 'role': role, 'text': text,
                    'selection': _selection(selection) if role == 'user' else None}
         if role == 'user' and footage_ids: message['footage_ids'] = list(footage_ids)
+        if media_ids or reference_urls: validate_attachments(media_ids, reference_urls)
+        if media_ids: message['media_ids'] = media_ids
+        if reference_urls: message['reference_urls'] = reference_urls
         if role == 'assistant':
             message['cards'] = list(cards or [])
             if cancelled: message['cancelled'] = True
@@ -181,6 +208,8 @@ def _wishes(p):
 def _with_cards(m):
     """History text for the model: an assistant turn includes the proposals it made, so 'use other clips' refers to them."""
     text = m['text']
+    if m.get('media_ids'): text += '\n[Attached media IDs: ' + ', '.join(m['media_ids']) + ']'
+    if m.get('reference_urls'): text += '\n[Attached reference links: ' + ', '.join(m['reference_urls']) + ']'
     for c in m.get('cards') or []:
         p = c.get('payload') or {}
         if c.get('type') == 'project':
@@ -261,3 +290,4 @@ def prompt_context(thread_id, brand):
     return {'brand_context': planner.shared(brand),
             'message_context': '\n\n'.join(x for x in (knowledge.text_for_writer(query), told.text()) if x),
             'messages': history, 'selection': selected_context(thread_id)}
+

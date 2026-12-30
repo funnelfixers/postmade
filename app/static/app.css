@@ -821,3 +821,19 @@ details.more.all>summary{font-size:16px;font-weight:600;color:var(--text);min-he
 details.more.all>summary small{flex:1;font-weight:400;font-size:13px;color:var(--mute);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sharerow .btn{white-space:nowrap}.sharerow .primary{flex:2.2}
 .sndrow+.state{margin-top:10px}
+
+/* Studio: direct multi-selection in grid and list views. */
+.studio-head-actions{display:flex;align-items:center;gap:8px}
+.studio-head-actions #studioSelect{min-height:44px;border-radius:999px;white-space:nowrap}
+.studio-actions{display:flex;align-items:center;gap:6px;margin:0 0 12px;flex-wrap:wrap}
+.studio-actions #studioCount{flex:1;min-width:76px;color:var(--soft);font-size:14px;font-weight:600}
+.studio-actions .btn{min-height:44px;white-space:nowrap}
+.studio-actions #studioDelete{color:#fff;background:#b92e32;border-color:transparent}
+.studio-actions #studioDelete:disabled,.studio-head-actions button:disabled,.studio-actions button:disabled{opacity:.45}
+#list .studio-pick{position:relative;cursor:pointer}
+#list .studio-pick:disabled{cursor:default;opacity:.65}
+#list .studio-check{position:absolute;top:8px;left:8px;z-index:2;display:grid;place-items:center;width:25px;height:25px;border:2px solid #fff;border-radius:50%;background:#0007;color:#fff;font-size:17px;font-weight:700;line-height:1;box-sizing:border-box;box-shadow:0 1px 5px #0005}
+#list .studio-picked{outline:2px solid var(--text);outline-offset:-2px}
+#list .studio-picked .studio-check{background:#fff;color:#161616}
+#list.list .studio-check{left:auto;right:9px}
+#list.list .studio-pick{padding-right:40px}
