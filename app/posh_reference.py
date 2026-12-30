@@ -40,6 +40,18 @@ def active_item(messages):
     return None
 
 
+def remake_link(messages):
+    """The example a remake in this chat goes back to. The post he is talking about knows its own link; a post he picked himself that
+    is not a remake has none, so another link in the chat is never remade for it."""
+    it = active_item(messages)
+    req = (it or {}).get('request') or {}
+    if req.get('mode') == 'remake' and req.get('urls'):
+        return req['urls'][0]
+    if it and messages[-1].get('selection'):
+        return None
+    return posh_remake.example_link(messages)
+
+
 def revision_status(messages, it):
     """Status questions are reads, never a new edit or a source analysis."""
     latest = messages[-1]['text'].strip()
