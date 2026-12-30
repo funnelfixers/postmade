@@ -40,6 +40,39 @@ def active_item(messages):
     return None
 
 
+def revision_status(messages, it):
+    """Status questions are reads, never a new edit or a source analysis."""
+    latest = messages[-1]['text'].strip()
+    if not re.fullmatch(r'(?:is (?:hij|het|die|de reel|de video) )?(?:klaar|ready|done|finished|al klaar|al af|af|status|hoe ?lang nog|hoever|hoe ver|is er al iets)(?:[?!. ]*)', latest, re.I):
+        return None
+    status = it.get('status')
+    if status in ('queued', 'working', 'rendering'):
+        return 'De bewerking staat in de wachtrij.' if status == 'queued' else 'De post wordt nog bewerkt. De kaart toont de actuele voortgang.'
+    if status == 'error':
+        return 'De laatste bewerking is mislukt. Open de post voor de status; ik start niet automatisch opnieuw.'
+    last = next((m for m in reversed(messages[:-1]) if m['role'] == 'assistant'), {})
+    if any(c.get('item_id') == it['id'] for c in last.get('cards') or []):
+        return 'Ja, de post is klaar.' if status == 'ready' else 'De post is nog niet klaar.'
+    if not any(c.get('item_id') == it['id'] and (c.get('payload') or {}).get('mode') == 'revision'
+               for m in messages[:-1] for c in m.get('cards') or []):
+        return 'De vorige versie is klaar, maar er is nog geen nieuwe bewerking gestart. Zeg welke wijziging ik moet uitvoeren.'
+    return 'De laatste bewerking is klaar.' if status == 'ready' else 'De post is nog niet klaar.'
+
+
+def confirmed_revision(messages):
+    """A short yes to an explicit edit offer carries forward that concrete brief."""
+    if len(messages) < 3 or not re.fullmatch(r'(?:ja|yes|yep|doe maar|go|ok[eé]?|sure|graag|prima|ja graag|ja doe maar)[!. ]*', messages[-1]['text'].strip(), re.I):
+        return None
+    offer = messages[-2]
+    text = offer['text']
+    if offer['role'] != 'assistant' or '?' not in text:
+        return None
+    if not re.search(r'(?:wil je dat ik|zal ik|should i|want me to|shall i).{0,180}(?:opnieuw|aanpas|wijzig|bewerk|vervang|herstel|edit|revise|change|replace|redo|update|fix|korter|langer|verplaats|maak)', text, re.I | re.S):
+        return None
+    previous = next((m['text'] for m in reversed(messages[:-2]) if m['role'] == 'user'), '')
+    return ('User request: ' + previous + '\nConfirmed edit proposal: ' + text)[:4000]
+
+
 def target(messages):
     """Return a single explicit user reference or an actionable ambiguity; no network work here."""
     users = [m for m in messages[-_HISTORY:] if m['role'] == 'user']

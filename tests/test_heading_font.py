@@ -66,6 +66,22 @@ class HeadingFont(unittest.TestCase):
         self.assertEqual(main._layers({'layers': [{'lines': ['a'], 'role': 'heading'}, {'lines': ['b'], 'role': 'x'}]})[0]['role'], 'heading')
         self.assertNotIn('role', main._layers({'layers': [{'lines': ['b'], 'role': 'x'}]})[0])
 
+    def test_manual_text_font_overrides_roles_without_leaking(self):
+        render.save_typography({'normal_font': 'anton', 'highlight_font': 'rock-salt'})
+        lines = ['Hello *world*']
+        items, width, _ = render.layout(lines, 60, 900, font_id='caveat-semibold')
+        self.assertTrue(all(i['font_id'] == 'caveat-semibold' for i in items))
+        for i in items:
+            with render.manual_font(i['font_id']), render.heading(i['head']):
+                self.assertEqual(os.path.basename(render.custom_font(i['highlight'])), 'caveat-semibold.ttf')
+        self.assertEqual(os.path.basename(render.custom_font()), 'anton.ttf')
+        self.assertNotEqual(width, render.layout(lines, 60, 900)[1])
+        self.assertNotIn('font_id', render.layout(lines, 60, 900)[0][0])
+        self.assertIn('font_id', render.bold_layout({'lines': lines, 'font_id': 'caveat-semibold'}, 60, 1080)[0])
+        self.assertEqual(render.text_style({'font_id': '../secret'}), {})
+        self.assertEqual(main._layers({'layers': [{'lines': lines, 'font_id': 'default'}]})[0]['font_id'], 'default')
+        self.assertEqual(jobs.keep_places({'slides': [{'font_id': 'anton'}]}, {'slides': [{}]})['slides'][0]['font_id'], 'anton')
+
     def test_make_page_offers_the_same_fonts(self):
         html = open(os.path.join(os.path.dirname(main.__file__), 'static', 'index.html')).read()
         sel = html[html.index('id="mkStyleFont"'):]; sel = sel[:sel.index('</select>')]

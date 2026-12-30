@@ -157,16 +157,25 @@ function animPanel(o) {
 const COLS = ['#FFFFFF', '#0D0D0D', '#E8FE84', '#FFD60A', '#FF8A3D', '#FF453A', '#FF7AB6', '#B79CFF', '#64B5FF', '#4CD787', '#EADFCF'];
 const bright = c => [1, 3, 5].reduce((a, i, k) => a + parseInt(c.slice(i, i + 2), 16) * [0.299, 0.587, 0.114][k], 0) > 140;
 /* o: the text. opt: {size() default size, push(), draw(), all() every text of the post, el() the text on screen} */
-function stylePanel(p, o, opt) {
-  let tab = stylePanel.tab || 'size';
+function stylePanel(p, o, opt, initial) {
+  let tab = initial || stylePanel.tab || 'size';
+  const fontOnly = initial === 'font';
+  const fontControls = () => {
+    const current = o.font_id || '';
+    const option = (id, name) => `<option value="${esc(id)}" ${id === current ? 'selected' : ''}>${esc(name)}</option>`;
+    return `<label class="ed-font-label">Font<select data-font aria-label="Font">${option('', 'Original / default style')}${FONT_GROUPS.map(([g, l]) => { const fs = FONTS.filter(f => (f.group || 'own') === g); return fs.length ? `<optgroup label="${esc(l)}">${fs.map(f => option(f.id, f.name)).join('')}</optgroup>` : ''; }).join('')}${current && !fontOf(current) ? option(current, 'Unavailable font') : ''}</select></label>`;
+  };
+  const refreshFont = () => { opt.draw(); const f = editorFont(o); if (f && document.fonts) document.fonts.load('400 24px ' + fontFam(f)).then(() => { if (!p.classList.contains('hidden')) opt.draw(); }).catch(() => {}); };
   const draw = () => {
     const key = tab === 'bg' ? 'bg' : 'col', cur = o[key] || '';
     const sw = (c, l) => `<button type="button" class="ed-sw ${c === cur ? 'on' : ''} ${c ? '' : 'no'}" data-c="${c}" style="${c ? `background:${c}` : ''}" aria-label="${l || c}" aria-pressed="${c === cur}"></button>`;
-    p.innerHTML = chips([['size', 'Size'], ['col', 'Colour'], ['bg', 'Background']], tab, 't') + (tab === 'size'
+    p.innerHTML = (fontOnly ? '' : chips([['size', 'Size'], ['font', 'Font'], ['col', 'Colour'], ['bg', 'Background']], tab, 't')) + (tab === 'font' ? fontControls() : tab === 'size'
       ? `<label class="ed-sl"><span>Size</span><input type="range" id="stSize" min="16" max="200" step="1" value="${o.size || opt.size()}"><b>${o.size || opt.size()}</b></label>`
       : `<div class="ed-sws">${sw('', tab === 'bg' ? 'No background' : 'Colour from your brand')}${COLS.map(c => sw(c)).join('')}<label class="ed-sw own ${cur && !COLS.includes(cur) ? 'on' : ''}" aria-label="Own colour"><input type="color" value="${cur || '#ffffff'}"></label></div>`)
       + '<div class="chips"><button type="button" data-all>Use on all texts</button></div>';
     p.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tab = stylePanel.tab = b.dataset.t; draw(); });
+    const font = p.querySelector('[data-font]');
+    if (font) font.onchange = () => { opt.push(); o.font_id = font.value || null; refreshFont(); };
     const set = c => {
       o[key] = c || null;
       if (key === 'bg' && c && (!o.col || bright(o.col) === bright(c))) o.col = bright(c) ? '#0D0D0D' : '#FFFFFF';   // always readable on its new background
@@ -175,19 +184,24 @@ function stylePanel(p, o, opt) {
     p.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { haptic('light'); opt.push(); set(b.dataset.c); draw(); });
     const own = p.querySelector('.own input'); if (own) { let first = true; let wait = 0; const pick = () => { clearTimeout(wait); wait = 0; if (first) { opt.push(); first = false; } set(own.value.toUpperCase()); }; own.oninput = () => { wait = wait || setTimeout(pick, 150); }; own.onchange = () => { pick(); draw(); }; }
     const r = $('#stSize'); if (r && p.contains(r)) { let from = 0; r.oninput = () => { if (!from) { from = o.size || opt.size(); opt.push(); } o.size = +r.value; r.nextElementSibling.textContent = r.value; const an = opt.el(); if (an) an.style.transform = `scale(${o.size / from})`; }; r.onchange = () => { from = 0; opt.draw(); }; }   // while sliding the picture of the text only scales; the exact one is drawn on release
-    p.querySelector('[data-all]').onclick = () => { opt.push(); opt.all().forEach(t => { if (tab === 'size') t.size = o.size || opt.size(); else { t.col = o.col || null; t.bg = o.bg || null; } }); opt.draw(); toast('Used on all texts'); };
+    p.querySelector('[data-all]').onclick = () => { opt.push(); opt.all().forEach(t => { if (tab === 'font') t.font_id = o.font_id || null; else if (tab === 'size') t.size = o.size || opt.size(); else { t.col = o.col || null; t.bg = o.bg || null; } }); if (tab === 'font') refreshFont(); else opt.draw(); toast('Used on all texts'); };
   };
   draw(); p.classList.remove('hidden');
+  if (!FONTS.length) api('/api/brand/font').then(v => {
+    if (!FONTS.length && v.fonts) { FONTS = v.fonts; pickFaces(); }
+    const selected = p.querySelector('[data-font]');
+    if (selected && !p.classList.contains('hidden') && selected.options.length <= 1) draw();
+  }).catch(() => {});
 }
-function edStyle(o) {
-  if (!openPanel('style')) return;
+function edStyle(o, initial) {
+  if (!openPanel(initial === 'font' ? 'font' : 'style')) return;
   edPause(); if (ED.T < o.t0 || ED.T >= o.t1) edSeek(o.t0 + 0.01);
-  stylePanel($('#edPanel'), o, {size: () => ED_SIZE[ED.size], push: edPush, draw: () => drawText(ED.T, true), el: () => $('#edText .ed-blk.sel .an'), all: () => [...ED.blocks, ...ED.extras]});
+  stylePanel($('#edPanel'), o, {size: () => ED_SIZE[ED.size], push: edPush, draw: () => drawText(ED.T, true), el: () => $('#edText .ed-blk.sel .an'), all: () => [...ED.blocks, ...ED.extras]}, initial);
 }
-function cStyle(o) {
-  const p = $('#cPanel'); if (p.dataset.mode === 'style' && !p.classList.contains('hidden')) return p.classList.add('hidden');
-  p.dataset.mode = 'style';
-  stylePanel(p, o, {size: () => C_SIZE[CS.size], push: cPush, draw: cPreview, el: () => $(CS.lsel != null ? `#cText [data-l="${CS.lsel}"] .an` : '#cText .ed-blk:not([data-l]) .an'), all: () => CS.slides.flatMap(x => [...(CS.tp || x.layout ? [] : [x]), ...(x.layers || [])])});
+function cStyle(o, initial) {
+  const p = $('#cPanel'), mode = initial === 'font' ? 'font' : 'style'; if (p.dataset.mode === mode && !p.classList.contains('hidden')) return p.classList.add('hidden');
+  p.dataset.mode = mode;
+  stylePanel(p, o, {size: () => C_SIZE[CS.size], push: cPush, draw: cPreview, el: () => $(CS.lsel != null ? `#cText [data-l="${CS.lsel}"] .an` : '#cText .ed-blk:not([data-l]) .an'), all: () => CS.slides.flatMap(x => [...(CS.tp || x.layout ? [] : [x]), ...(x.layers || []), ...(x.grid || []).filter(g => g.lines?.some(l => l.trim()))])}, initial);
 }
 
 /* ---------- the sound on the timeline, with its beats ---------- */

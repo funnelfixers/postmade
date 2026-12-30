@@ -1318,6 +1318,7 @@ async def edit_slides(iid: str, req: Request):
                     if g.get(k) is not None: tile[k] = round(max(lo, min(hi, float(g[k]))), 4)
                 tl = [l for l in (g.get('lines') or []) if isinstance(l, str) and l.strip()]
                 if tl: tile['lines'] = tl   # tweeluik: each tile its own sentence
+                tile.update(render.text_style(g))
                 sl['grid'].append(tile)
             for k in ('cols', 'rows'):
                 if s.get(k): sl[k] = max(1, min(4, int(s[k])))
@@ -1689,8 +1690,11 @@ async def posh_turn(tid: str, req: Request):
         if not done:
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make (?:it a|\d)|Create it now)', user['text'])[0][:60])
             talk = strategist.is_talk(t)
-            own_item = posh_reference.active_item(posh.content_messages(tid))
-            r = None if own_item else (strategist.remake(t['messages']) if talk else posh_remake.answer(t['messages']))
+            messages = posh.content_messages(tid)
+            own_item = posh_reference.active_item(messages)
+            status = posh_reference.revision_status(messages, own_item) if own_item else None
+            confirmed = posh_reference.confirmed_revision(messages) if own_item and not status else None
+            r = {'text': status, 'cards': []} if status else {'text': '', 'cards': [], 'revision': confirmed} if confirmed else None if own_item else (strategist.remake(t['messages']) if talk else posh_remake.answer(t['messages']))
             if r and r.get('default') and (b.get('effect') in render.CAPTION_STYLES or b.get('effect') == 'daylife'): r = None   # that style is a form of its own: Cue makes a proposal in it
             opts = {}
             if r and (r.get('urls') or r.get('reference_url')):
@@ -1719,6 +1723,22 @@ async def posh_turn(tid: str, req: Request):
             elif r.get('urls'):   # one remake per link, all started together
                 drafts = [posh_remake.draft(tid, u, r.get('request') or '', opts) for u in r['urls']]
                 r['cards'], made = [c for c, _ in drafts], [i for _, i in drafts]
+            revision = r.get('revision') if own_item else None
+            if revision:
+                current = db.get('items', own_item['id'])
+                if not current or not current.get('plan'):
+                    r = {'text': 'Deze post heeft nog geen bewerkbare timeline. Wacht tot de eerste versie klaar is.', 'cards': []}
+                elif current.get('status') in ('queued', 'working', 'rendering'):
+                    r = {'text': 'Deze post wordt al bewerkt. Wacht tot de huidige versie klaar is en stuur je wijziging daarna opnieuw.', 'cards': []}
+                else:
+                    # Use this exact existing item. Store the job and chat card atomically,
+                    # so a retry cannot queue the same turn twice.
+                    card = {'id': db.new_id(), 'type': 'post', 'status': 'created', 'item_id': current['id'],
+                            'payload': {'title': current.get('title') or 'Post', 'format': current.get('kind'), 'mode': 'revision'}}
+                    current = {**current, 'status': 'queued', 'error': None, 'pending': {'kind': 'revise', 'args': {'feedback': revision}}}
+                    posh.append_message(tid, user['turn_id'], 'assistant', 'Ik heb de bewerking ingepland. Je ziet de voortgang hieronder.', cards=[card], new_items=[current])
+                    jobs.enqueue('revise', current['id'], feedback=revision)
+                    return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
             posh.append_message(tid, user['turn_id'], 'assistant', r['text'], cards=r.get('cards'), new_items=made)
             for item in made: jobs.enqueue('create', item['id'])
         return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)

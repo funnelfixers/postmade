@@ -603,7 +603,7 @@ function poshCard(c, old) {
     .map(x => `<i style="background-image:url('${esc(x.thumb)}')"></i>`).join('');
   let foot;
   if (c.status === 'created' && it) {
-    const st = it.hint || (p.mode === 'remake' && it.status === 'working' ? 'Making your reel…' : P_STATE[it.status] || it.status);
+    const st = it.hint || (p.mode === 'revision' && it.status === 'working' ? 'Applying changes…' : p.mode === 'remake' && it.status === 'working' ? 'Making your reel…' : P_STATE[it.status] || it.status);
     const sa = it.source_audio, snd = it.sound || c.sound;
     const label = sa ? (sa.state === 'pending' ? (snd ? '♪ ' + (snd.song || 'Original audio') : it.sound_auto ? '♪ Cue picks a sound' : sa.off ? 'No music' : 'Finding original sound…') :
       sa.state === 'available' ? '♪ ' + (sa.music?.song || 'Original audio') + (sa.music?.artist ? ' · ' + sa.music.artist : '') :
@@ -613,8 +613,8 @@ function poshCard(c, old) {
     if (sa?.retry) foot += `<button class="btn small ghost" type="button" data-remake-sound="${esc(it.id)}">Retry original sound</button>`;
   } else if (c.status === 'created') foot = '<p class="hint">This post was deleted.</p>';
   else foot = `<button class="btn primary posh-go" data-create="${esc(c.id)}" type="button" ${(c.coverage || []).some(s => !s.ready) ? 'disabled' : ''}>Make this ${p.format === 'carousel' ? 'carousel' : 'reel'}</button>`;
-  if (p.mode === 'remake') return `<article class="posh-card">
-    <div class="pc-top"><span class="pc-kind">Reel remake</span><span class="pc-pill">Your footage</span></div>
+  if (p.mode === 'remake' || p.mode === 'revision') return `<article class="posh-card">
+    <div class="pc-top"><span class="pc-kind">${p.mode === 'revision' ? 'Revision' : 'Reel remake'}</span><span class="pc-pill">${p.mode === 'revision' ? 'Existing post' : 'Your footage'}</span></div>
     ${foot}
   </article>`;
   return `<article class="posh-card">
