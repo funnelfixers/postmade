@@ -2,7 +2,7 @@
 import json, os
 from . import ai, config, copycheck, db, knowledge, media, memory, results, voice, screentext
 from .engine import look
-from . import brand_dna, strategy, footage, reel_style, story, told
+from . import brand_dna, strategy, footage, reel_style, story, told, editorial
 
 RULES = """WRITING RULES (strict):
 - Write every word of the post (on-screen text, caption, hashtags) in the BRAND LANGUAGE, also when the request, his notes or his example posts are in Dutch. Only another language if the request asks for it. Text that must stay word for word keeps its own language.
@@ -17,7 +17,7 @@ RULES = """WRITING RULES (strict):
 - Caption: what this post means to him, told as a small story: one specific true thing (a moment, a choice, a mistake, how he does it) and why it matters to him. Not a summary of the on-screen text and not a stack of loose statements. No why in his words? Then one or two plain sentences, never an invented one.
 - Instagram hides everything after about 125 characters behind "... more", so line 1 is the boldest true line. End where the story ends; a question only if it grows out of this exact story.
 - Max 3 hashtags (prefer the brand's own), never in the first line.
-""" + copycheck.avoid_text() + "\n\n" + copycheck.HOOK_GUIDE
+""" + copycheck.avoid_text() + "\n\n" + copycheck.HOOK_GUIDE + "\n\n" + editorial.GUIDE
 
 HOUSE = """HOUSE STYLE (one look for the whole feed, so every post looks like the same person made it):
 - Footage: prefer wide, static shots where he is small in the room or landscape (framing "wide"/"medium", camera "static"), quiet moody light.
