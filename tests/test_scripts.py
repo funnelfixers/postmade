@@ -24,16 +24,18 @@ class Scripts(unittest.TestCase):
         self.addCleanup(lambda: self.c.delete('/api/posh/threads/' + self.tid)); self.n = 0
 
     def model(self, system, parts, **k):
-        self.sent.append((system, '\n'.join(p for p in parts if isinstance(p, str)), k)); return self.answers.pop(0)
+        self.sent.append((system, '\n'.join(p for p in parts if isinstance(p, str)), k)); a = self.answers.pop(0)
+        if isinstance(a, Exception): raise a
+        return a
 
     def say(self, text, *answers):
         self.answers = list(answers); self.n += 1
         r = self.c.post(f'/api/posh/threads/{self.tid}/turns', json={'turn_id': f't{self.n}', 'text': text}); self.assertEqual(r.status_code, 200, r.text)
         return r.json()['messages'][-1]
 
-    def scripts(self, *made, **ask):
+    def scripts(self, *made, look=None, **ask):
         return self.say(ASK, {'reply': 'Drie scripts:', 'cards': [{'type': 'scripts', 'count': 3, 'form': '', 'wish': 'ADHD', **ask}, {'type': 'post', 'title': 'X', 'brief': 'Y'}]},
-                        {'scripts': list(made) or [script(0), script(1), script(2)], 'ask': 'Wat bouwde je toen?'})
+                        {'scripts': list(made) or [script(0), script(1), script(2)], 'ask': 'Wat bouwde je toen?'}, look or {'scripts': []})
 
     def choose(self, card):
         r = self.c.post(f'/api/posh/threads/{self.tid}/cards/{card["id"]}/choose'); self.assertEqual(r.status_code, 200, r.text); return r.json()['messages']
@@ -70,6 +72,19 @@ class Scripts(unittest.TestCase):
     def test_invented_numbers_and_half_scripts_are_left_out(self):
         m = self.scripts(script(0, ['I lost *4000 euros* on this.', 'Ouch.']), script(1), script(2), script(2, ['x'] * 30))
         self.assertEqual([c['payload']['title'] for c in m['cards']], ['Idee 1', 'Idee 2'])
+
+    def test_the_final_pass_takes_the_ai_sound_out(self):
+        slick = script(1, ['It *unlocks* my brain.', "It's not chaos. It's a game-changer."])
+        m = self.scripts(script(0), slick, script(2), look={'scripts': [{'n': 2, 'lines': ['It keeps *up* with me.', 'Most days.']}, {'n': 3, 'lines': ['I made *900 euros* with it.']},
+                                                                        {'n': 1, 'lines': ['Unlock a *seamless* flow.']}, {'n': 9, 'lines': ['x']}, 'x']})
+        self.assertEqual([c['payload']['lines'] for c in m['cards']], [script(0)['lines'], ['It keeps *up* with me.', 'Most days.'], script(2)['lines']])   # a rewrite with new facts or stock words is refused
+        self.assertEqual((m['cards'][1]['payload']['title'], m['cards'][1]['payload']['why']), ('Idee 1', 'Herkenbaar.'))
+        (s1, t1, k1), (s2, t2, k2) = self.sent[-2:]
+        self.assertIn('WRITING SKILL "anti-ai-writing"', t2); self.assertNotIn('WRITING SKILL "anti-ai-writing"', s1 + t1); self.assertIn('script 2: "unlocks"', t2)
+        self.assertEqual((s1, k1['shared'], k1['model']), (s2, k2['shared'], k2['model']))   # so the second look reads the first one's cache
+
+    def test_a_failed_final_pass_leaves_the_scripts(self):
+        self.assertEqual([c['payload']['lines'] for c in self.scripts(look=ai.AIError('overloaded'))['cards']], [script(n)['lines'] for n in range(3)])
 
     def test_a_spoken_script_is_for_himself_to_say(self):
         m = self.scripts(script(0, form='spoken'), form='spoken'); self.assertNotIn('*', ' '.join(m['cards'][0]['payload']['lines']))
