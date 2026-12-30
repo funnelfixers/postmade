@@ -67,6 +67,7 @@ function poshInit() {
   t.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover)').matches) { e.preventDefault(); if (POSH.pick.structure && !POSH.t?.messages?.length) $("#poshCreateGo").click(); else poshSend(); } };
   t.addEventListener('spoken', () => { if ((POSH.t?.messages || []).length) poshSend(); else poshComposer(); });   // in a conversation voice goes straight in; at the start he may still choose, then Create
   $('#poshSend').onclick = () => poshSend();
+  poshAttachInit();
   $('#poshNew').onclick = () => { poshReset(); tab('posh'); };
   poshNav();
   $('#poshTalk').onclick = () => poshSend(undefined, false, true);
@@ -303,19 +304,85 @@ function poshDrain() {
   if (turn && !POSH.queueError) poshSend(turn.text, false, false, turn);
 }
 
+// Draft attachments stay with their own chat, including queued turns.
+const attachmentDrafts = new Map(), MAX_ATTACHMENTS = 8;
+function poshAttachments(id = POSH.id) {
+  if (!id) return [];
+  if (!attachmentDrafts.has(id)) attachmentDrafts.set(id, []);
+  return attachmentDrafts.get(id);
+}
+function poshAttachmentRender() {
+  const box = $('#poshAttachments'), list = poshAttachments();
+  box.classList.toggle('hidden', !list.length);
+  box.innerHTML = list.map((a,i) => `<div class="posh-attachment">${a.thumb ? `<img src="${esc(a.thumb)}" alt="">` : ''}<span>${esc(a.name)}</span><small>${esc(a.state || '')}</small><button type="button" data-remove-attachment="${i}" aria-label="Remove attachment">×</button></div>`).join('');
+  box.querySelectorAll('[data-remove-attachment]').forEach(b => b.onclick = () => {list.splice(Number(b.dataset.removeAttachment),1); poshComposer();});
+}
+function poshAttachInit() {
+  const menu = $('#poshAttachMenu'), btn = $('#poshAttach'), file = $('#poshFiles');
+  const close = () => {menu.classList.add('hidden'); btn.setAttribute('aria-expanded','false');};
+  btn.onclick = () => {const open = menu.classList.toggle('hidden') === false; btn.setAttribute('aria-expanded', String(open));};
+  document.addEventListener('click', e => {if (!e.target.closest('#poshAttach,#poshAttachMenu')) close();});
+  menu.querySelector('[data-attach="upload"]').onclick = () => {close(); file.click();};
+  menu.querySelector('[data-attach="library"]').onclick = () => {
+    close(); const id = POSH.id;
+    pickClip(c => {if (id !== POSH.id) return; if (c.status!=='ready') return toast('This media is still processing. Try again when ready.'); poshAddAttachment({id:c.id,name:c.name || c.note || 'Media',thumb:c.thumb},id);}, null, {title:'Attach photo or video', multi:false});
+  };
+  menu.querySelector('[data-attach="link"]').onclick = () => {
+    close(); const raw = prompt('Paste a reference URL');
+    if (!raw) return;
+    let url; try {url = new URL(raw.trim()); if (!['https:','http:'].includes(url.protocol) || url.username || url.password) throw Error();} catch (_) {return toast('Enter a valid website URL.');}
+    poshAddAttachment({url:url.href,name:url.href},POSH.id);
+  };
+  file.onchange = () => {const files = [...file.files]; file.value=''; poshUploadAttachments(files);};
+}
+function poshAddAttachment(a, id) {
+  if (!id) return;
+  const list = poshAttachments(id);
+  if (list.length >= MAX_ATTACHMENTS) return toast('Attach up to 8 files or links per message.');
+  if (list.some(x => (a.id && x.id===a.id) || (a.url && x.url===a.url))) return;
+  list.push(a); if (id===POSH.id) poshComposer(); return true;
+}
+async function poshUploadAttachments(files) {
+  const id = POSH.id;
+  for (const f of files.slice(0,MAX_ATTACHMENTS)) {
+    if (!/^image\/|^video\//.test(f.type) && !/\.(jpe?g|png|heic|heif|webp|gif|mp4|mov|m4v|webm)$/i.test(f.name)) {toast('Choose a photo or video.'); continue;}
+    const a = {name:f.name,state:'Uploading…'};
+    if (!poshAddAttachment(a,id)) break;
+    try {
+      a.id = await uploadFile(f,'',pct => {a.state = pct + '%'; if (id===POSH.id) poshAttachmentRender();});
+      a.state = 'Processing…';
+      for (let i=0;i<180;i++) {
+        if (!poshAttachments(id).includes(a)) break;
+        const c = await api('/api/library/' + a.id);
+        if (c.status==='ready' && c.url) {a.thumb=c.thumb; a.state=''; break;}
+        if (c.status==='error') throw Error(c.error || 'Media processing failed');
+        await new Promise(r=>setTimeout(r,2000));
+      }
+      if (a.state) throw Error('Media is still processing. Attach it again from Media Library when ready.');
+    } catch(e) {a.state='Failed'; if (poshAttachments(id).includes(a)) toast(e.message);}
+    if (id===POSH.id) poshComposer();
+  }
+}
+function poshAttachmentLabel(m) {
+  const n = (m.media_ids || []).length, urls = m.reference_urls || [];
+  return n || urls.length ? `<small class="pm-attachments">${n ? esc(n + (n===1?' media attachment':' media attachments')) : ''}${n && urls.length?' · ':''}${urls.map(esc).join(' · ')}</small>` : '';
+}
 function poshComposer() {
   if (!POSH.ready) return;
   const s = POSH.rec?.state() || {};
   const canQueue = !!POSH.id && !!POSH.t?.messages?.length;
-  $('#poshSend').disabled = !$('#poshText').value.trim() || s.recording || s.busy || (!canQueue && (POSH.busy || poshWaiting() || POSH.t?.pending));
+  const attachments = poshAttachments(), hasAttachments = !!attachments.length;
+  poshAttachmentRender();
+  $('#poshAttach').classList.toggle('hidden', !canQueue);
+  $('#poshSend').disabled = (!$('#poshText').value.trim() && !hasAttachments) || attachments.some(a=>a.state) || s.recording || s.busy || (!canQueue && (POSH.busy || poshWaiting() || POSH.t?.pending));
   const start = !(POSH.t?.messages || []).length; $('#poshTalk').classList.toggle('hidden', !start || !!DIRECT[POSH.pick.fx]); $('#poshTalk').disabled = $('#poshSend').disabled; $('#poshCreateGo').classList.toggle('hidden', !start); $('#poshPicks').classList.toggle('hidden', !start);
   const d = start && DIRECT[POSH.pick.fx], said = $('#poshText').value.trim();
   $('#poshSetup').classList.toggle('hidden', !d); $('#tab-posh').classList.toggle('posh-setting', !!d);
   $('#poshText').placeholder = d ? poshAI() ? d.ai : d.show && segVal('mkTalk') !== 'clean' ? d.show : d.say : start ? 'An idea, a question or a link…' : 'Reply to Cue…';
   $('#poshCreateGo').disabled = d ? POSH.busy || s.recording || s.busy || !!poshMissing(said) : $('#poshSend').disabled;
   if (d && poshAI()) $('#poshSetErr').textContent = said.length > 1000 ? `${said.length} characters. The voice reads at most 1,000.` : '';
-  $('#poshSend').classList.toggle('hidden', start || !$('#poshText').value.trim() && !POSH.busy);
-  $('#poshMic').classList.toggle('hidden', d && POSH.pick.fx === 'voice' && !poshAI() || !start && (POSH.busy || !!$('#poshText').value.trim() && !s.recording));
+  $('#poshSend').classList.toggle('hidden', start || !$('#poshText').value.trim() && !hasAttachments && !POSH.busy);
+  $('#poshMic').classList.toggle('hidden', d && POSH.pick.fx === 'voice' && !poshAI() || !start && (POSH.busy || (!!$('#poshText').value.trim() || hasAttachments) && !s.recording));
 }
 
 function poshReset(focus) {
@@ -372,11 +439,22 @@ function poshSchedule() {
 async function poshSend(text, make, talk, queuedTurn) {
   const t = $('#poshText');
   text = (text ?? t.value).trim(); const typed = text;
+  const draft = queuedTurn ? [] : [...poshAttachments()];
+  if (draft.some(a=>a.state)) return toast('Wait for attachments or remove failed ones.');
+  const followup = !!POSH.t?.messages?.length;
+  const typedUrls = followup ? (text.match(/https?:\/\/[^\s<>]+/g) || []) : [];
+  const media_ids = draft.filter(a=>a.id).map(a=>a.id);
+  const reference_urls = [...new Set([...draft.filter(a=>a.url).map(a=>a.url), ...typedUrls])];
+  if (!text && (media_ids.length || reference_urls.length)) text = 'Use these attachments for the current post.';
   if (!text) return;
+  if (media_ids.length + reference_urls.length > MAX_ATTACHMENTS) return toast('Attach up to 8 files or links per message.');
+  const attached = {...(media_ids.length ? {media_ids} : {}), ...(reference_urls.length ? {reference_urls} : {})};
+  const clearAttached = () => {if (draft.length) attachmentDrafts.set(POSH.id, poshAttachments().filter(a=>!draft.includes(a)));};
   if (!queuedTurn && (POSH.busy || poshWaiting() || POSH.t?.pending || poshQueue().length)) {
     if (!POSH.id || !POSH.t?.messages?.length) return;
     if (poshQueue().length >= 20) return toast('You have 20 queued messages. Wait for Cue or remove one.');
-    poshQueueSave(POSH.id, [...poshQueue(), {turn_id: turnId(), text}]);
+    poshQueueSave(POSH.id, [...poshQueue(), {turn_id: turnId(), text, ...attached}]);
+    clearAttached();
     POSH.queueError = null;
     if (t.value.trim() === typed) { t.value = ''; grow(t); localStorage.removeItem('poshDraft'); }
     poshRender(); poshDrain();
@@ -389,8 +467,9 @@ async function poshSend(text, make, talk, queuedTurn) {
   else if (make && pick.fmt) text += pick.fmt === 'reel' ? '\n(Make it a reel.)' : '\n(Make it a carousel.)';
   if (make) text += '\n(Create it now.)';
   POSH.busy = true; POSH.err = null; haptic('light');
-  const turn = queuedTurn || {turn_id: turnId(), text, ...(make && pick.foot?.length ? {footage_ids: pick.foot} : {}), ...(make && 'snd' in pick ? {sound: pick.snd} : {}), ...(make && pick.fx ? {effect: pick.fx} : {})};
+  const turn = queuedTurn || {turn_id: turnId(), text, ...attached, ...(make && pick.foot?.length ? {footage_ids: pick.foot} : {}), ...(make && 'snd' in pick ? {sound: pick.snd} : {}), ...(make && pick.fx ? {effect: pick.fx} : {})};
   POSH.lastTurn = turn;
+  if (!queuedTurn) clearAttached();
   if (!queuedTurn && t.value.trim() === typed) { t.value = ''; grow(t); localStorage.removeItem('poshDraft'); }
   try {
     if (!POSH.id || !POSH.t) { const n = await post('/api/posh/threads', talk ? {mode: 'talk'} : {}); POSH.id = n.id; localStorage.poshThread = n.id; POSH.t = {...n, messages: []}; }
@@ -411,6 +490,7 @@ async function poshSend(text, make, talk, queuedTurn) {
       if (queuedTurn) { POSH.queueError = e.message; }
       else {
         // Do not overwrite what he typed while the earlier request was running.
+        attachmentDrafts.set(POSH.id, [...draft, ...poshAttachments()]);
         t.value = [typed, t.value].filter(Boolean).join('\n'); try { localStorage.poshDraft = t.value; } catch (_) {}
       }
       toast(e.message);
@@ -423,7 +503,7 @@ async function poshRetry() {
   if (!last || last.role !== 'user' || POSH.busy) return;
   POSH.busy = true; POSH.err = null; poshRender(true);
   const wish = POSH.t.messages.length === 1 && poshWish() || {};
-  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined, footage_ids: last.footage_ids, ...('snd' in wish ? {sound: wish.snd} : {}), ...(wish.fx ? {effect: wish.fx} : {})}); }
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined, footage_ids: last.footage_ids, media_ids:last.media_ids, reference_urls:last.reference_urls, ...('snd' in wish ? {sound: wish.snd} : {}), ...(wish.fx ? {effect: wish.fx} : {})}); }
   catch (e) { POSH.err = e.message; }
   finally { POSH.busy = false; poshQueueSync(); poshRender(true); poshSchedule(); poshMakeNow(); poshDrain(); }
 }
@@ -641,11 +721,11 @@ function poshRender(scroll) {
     poshHome();
   } else {
     log.innerHTML = msgs.map(m => m.role === 'user'
-      ? `<div class="pm-me">${esc(m.text.replace(/\n\((Make it a (reel|carousel)|Make \d different posts(, all (reels|carousels))?|Create it now)\.\)/g, '')).replace(/\n/g, '<br>')}</div>`
+      ? `<div class="pm-me">${esc(m.text.replace(/\n\((Make it a (reel|carousel)|Make \d different posts(, all (reels|carousels))?|Create it now)\.\)/g, '')).replace(/\n/g, '<br>')}${poshAttachmentLabel(m)}</div>`
       : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${cueAvatar(cueMessageState(m))}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}${poshBatch(m, m !== lastPosh)}</div></div>`).join('')
       + (POSH.busy || poshWaiting() ? `<div class="pm-posh"><span class="pm-av">${cueAvatar('scan')}</span><div>${POSH.t?.reference_processing ? '<p>Analyzing the Instagram post…</p>' : ''}<p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
       + (!POSH.busy && POSH.t?.pending && !poshWaiting() ? `<div class="pm-err"><p class="cue-error-line">${cueAvatar('error')}<span>${esc(POSH.err || 'Cue did not answer this one.')}</span></p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
-      + poshQueue().filter(q => !msgs.some(m => m.turn_id === q.turn_id)).map(q => `<div class="pm-me pm-queued">${esc(q.text)}<small>Queued · will send when Cue is ready <button type="button" data-unqueue="${esc(q.turn_id)}" aria-label="Remove queued message">×</button></small></div>`).join('')
+      + poshQueue().filter(q => !msgs.some(m => m.turn_id === q.turn_id)).map(q => `<div class="pm-me pm-queued">${esc(q.text)}${poshAttachmentLabel(q)}<small>Queued · will send when Cue is ready <button type="button" data-unqueue="${esc(q.turn_id)}" aria-label="Remove queued message">×</button></small></div>`).join('')
       + (POSH.queueError ? '<div class="pm-err"><p>Queued message could not be sent.</p><button class="btn small" data-queue-retry type="button">Retry queue</button></div>' : '')
       + (POSH.t?.usage?.estimated_model_usd ? `<p class="pm-cost">This conversation ≈ $${POSH.t.usage.estimated_model_usd.toFixed(2)} in AI</p>` : '');
   }
@@ -680,4 +760,5 @@ function poshRender(scroll) {
 
 /* boot() in app.js loads /api/status first; start Cue as soon as it is known */
 (function waitStatus() { if (STATUS && STATUS.authed && 'posh' in STATUS) return poshInit(); setTimeout(waitStatus, 250); })();
+
 

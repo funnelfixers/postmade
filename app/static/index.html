@@ -20,7 +20,7 @@
 </style>
 <link rel="stylesheet" href="/static/editor.css?v=32">
 <link rel="stylesheet" href="/static/feel.css?v=6">
-<link rel="stylesheet" href="/static/posh.css?v=13">
+<link rel="stylesheet" href="/static/posh.css?v=14">
 <link rel="stylesheet" href="/static/look.css?v=10">
 <link rel="stylesheet" href="/static/prompter.css?v=2">
 </head>
@@ -344,6 +344,10 @@
       <div class="posh-composer">
         <textarea id="poshText" class="auto" rows="1" aria-label="Message Cue" placeholder="An idea, a question or a link…"></textarea>
         <div class="posh-setup hidden" id="poshSetup"><div class="seg hidden" id="poshVoice" role="group" aria-label="Whose voice"><button data-v="mine" class="on" type="button">My voice</button><button data-v="ai" type="button">AI voice</button></div><div class="posh-week hidden" id="poshWeek"><button type="button" class="posh-week-now hidden" id="poshWeekNow"><span><b></b><small></small></span><i>Change</i></button><div class="posh-week-form hidden" id="poshWeekForm"><label class="field"><span>Your goal, as it appears on screen</span><input id="week_goal" maxlength="34" placeholder="run my first marathon" autocomplete="off"></label><label class="field"><span>First day</span><input id="week_start" type="date"></label><label class="field"><span>Goal date</span><input id="week_end" type="date"></label><button type="button" class="btn" id="poshWeekSave">Save goal</button></div></div><p class="hint hidden" id="poshSetHint"></p><p class="err" id="poshSetErr" aria-live="polite"></p></div>
+        <div id="poshAttachments" class="posh-attachments hidden" aria-live="polite"></div>
+        <button id="poshAttach" class="posh-attach hidden" type="button" aria-label="Add attachments" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <input id="poshFiles" type="file" accept="image/*,video/*" multiple hidden>
+        <div id="poshAttachMenu" class="posh-menu hidden"><button type="button" data-attach="upload">Upload photos or videos</button><button type="button" data-attach="library">Choose from Media Library</button><button type="button" data-attach="link">Add reference URL</button></div>
         <div class="posh-picks" id="poshPicks" role="group" aria-label="Your choices"></div>
         <button id="poshMic" class="posh-mic" type="button" aria-label="Speak to Cue"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></svg></button>
         <button id="poshTalk" class="posh-talk" type="button" disabled>Chat</button>
@@ -475,10 +479,11 @@
 <script src="/static/pick.js?v=1"></script>
 <script src="/static/editor.js?v=44"></script>
 <script src="/static/editor-extra.js?v=3"></script>
-<script src="/static/posh.js?v=29"></script>
+<script src="/static/posh.js?v=30"></script>
 <script src="/static/prompter.js?v=3"></script>
 <script src="/static/daily.js?v=4"></script>
 </body>
 </html>
+
 
 

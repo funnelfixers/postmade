@@ -21,7 +21,7 @@ def active_item(messages):
         return None
     latest = messages[-1]
     links, words = posh_remake._parse(latest['text'])
-    if links or _SOURCE.search(words):
+    if (links or _SOURCE.search(words)) and not (latest.get('media_ids') or latest.get('reference_urls')):
         return None
     sel = latest.get('selection') or {}
     if sel:
@@ -34,7 +34,7 @@ def active_item(messages):
                 it = db.get('items', c['item_id'])
                 if it and not it.get('archived'):
                     return it
-        elif posh_remake._parse(m['text'])[0]:
+        elif posh_remake._parse(m['text'])[0] and not m.get('reference_urls'):
             # A newer source link starts a new subject, even if an old draft exists.
             break
     return None
@@ -162,6 +162,7 @@ def failure(error):
     if isinstance(error, ai.AIError):
         return 'De AI die de post moet bekijken gaf geen antwoord. De link zelf is in orde. Zeg “opnieuw” en ik probeer het nog een keer.'
     return 'Het ophalen of analyseren van deze Instagram-post is mislukt. Ik heb de inhoud niet kunnen verifiëren. Zeg “bekijk de post opnieuw” om het nog eens te proberen.'
+
 
 
 

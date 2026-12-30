@@ -394,9 +394,16 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
     return ai.claude_json(sysp, [f'MODE: {mode}', f'REQUEST (Raoul, may be Dutch):\n{request or "-"}', _ref_text(ref), timing,
                                  f'LIBRARY (his footage):\n{lib_txt}', ask, strategy.label_instruction(brand)], max_tokens=8000, temperature=0.5, shared=shared(brand), ttl=SHARED_TTL)
 
-def revise(brand, item, feedback):
+def revise(brand, item, feedback, media_ids=None):
     selected_ids = (item.get('request') or {}).get('footage_ids') if not item.get('edited') else None
-    lib_txt = json.dumps([c for c in catalog(selected_ids) if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)   # reels: video only
+    lib = catalog(None if media_ids else selected_ids)
+    # Deduplication must not hide an explicitly attached asset.
+    for cid in media_ids or []:
+        c = db.get('library', cid)
+        if c and c.get('status') == 'ready' and not any(r['id'] == cid for r in lib):
+            lib.append({'id':cid, 'type':c.get('kind'), 'dur':c.get('dur',0), 'desc':c.get('desc',''), 'note':c.get('note',''), 'tags':c.get('tags',[])})
+    lib_txt = json.dumps([c for c in lib if item.get('kind') != 'reel' or c.get('type') != 'photo'], ensure_ascii=False)
+    if media_ids: feedback += '\nExplicitly attached media IDs (prioritize when requested, retain existing footage where not changed): ' + ', '.join(media_ids)
     sysp = 'You revise an existing edit plan for Raoul\'s Instagram based on his feedback. Change only what the feedback asks.\n\n' + task(feedback)
     if (item.get('plan') or {}).get('template') == 'btb':   # keep the magazine: layouts, photo counts, cover first and outro last
         sysp += '\n\n' + BTB
@@ -457,3 +464,4 @@ def caption_textpost(brand, text):
     return ai.claude_json(sysp, [f'TEXT ON THE IMAGE (his, do not change it):\n{text}',
                                  'Write a short caption that adds to the text (context, a story line or a question), not a repeat of it, in the '
                                  'BRAND LANGUAGE. Return {"caption": "...", "hashtags": ["#..", max 3]}', strategy.label_instruction(brand)], max_tokens=1500)
+
