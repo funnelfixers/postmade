@@ -1,6 +1,6 @@
 """Resolve user-owned chat turns to visual Instagram reference evidence, not a render job."""
 import re
-from . import ai, db, example, instagram, posh_remake, refs, visual_posts, reference_copy
+from . import ai, db, example, instagram, posh, posh_remake, refs, visual_posts, reference_copy
 
 # A follow-up may refer to a link in the preceding user turns, never an assistant-supplied URL.
 _ACTION = re.compile(r'\b(?:bekijk\w*|kijk\w*|analy[sz]\w*|check\w*|herschrijf\w*|rewrite\w*|watch\w*|review\w*|'
@@ -26,6 +26,10 @@ def active_item(messages):
     sel = latest.get('selection') or {}
     if sel:
         return db.get('items', sel['id']) if sel.get('kind') == 'item' else None
+    quote = posh.quoted(messages[:-1], latest)
+    if quote and quote.get('cards'):   # he reacts to a card: the post made from it, or no post yet (a proposal, a script)
+        made = [db.get('items', c['item_id']) for c in quote['cards'] if c.get('item_id')]
+        return next((it for it in reversed(made) if it and not it.get('archived')), None)
     for m in reversed(messages[:-1]):
         if m['role'] == 'assistant':
             for c in reversed(m.get('cards') or []):
