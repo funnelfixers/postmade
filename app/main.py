@@ -682,7 +682,7 @@ def item(iid: str):
     if not it: raise HTTPException(404)
     if it.get('status') == 'ready': jobs.ref_music_later(iid, it)
     seeking = soundstart.later(iid, it)
-    return {**_item_view(it), 'sound_start_pending': seeking, 'usage':studio.costs(iid), 'pillar_options': strategy.pillars(jobs.brand())}
+    return {**_item_view(it), 'chat': chats.of(iid) if config.POSH else None, 'sound_start_pending': seeking, 'usage':studio.costs(iid), 'pillar_options': strategy.pillars(jobs.brand())}
 
 @app.post('/api/items')
 async def new_items(req: Request):
