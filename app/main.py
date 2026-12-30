@@ -1670,7 +1670,7 @@ async def posh_turn(tid: str, req: Request):
                 else:
                     try: r = await asyncio.to_thread(_posh_answer, tid)
                     except ai.AIError as e: raise HTTPException(502, str(e))
-                    link = posh_remake.example_link(posh.content_messages(tid)) if r.get('remake') and not own_item else None
+                    link = posh_reference.remake_link(posh.content_messages(tid)) if r.get('remake') else None
                     if link: r = _posh_remake_from(tid, r, link); made = [r['item']]
             elif r.get('urls'):   # one remake per link, all started together
                 drafts = [posh_remake.draft(tid, u, r.get('request') or '', opts) for u in r['urls']]

@@ -159,6 +159,21 @@ class Remake(unittest.TestCase):
         self.assertEqual(self.request(card)['text'], 'Tekst: Build it anyway'); self.assertEqual(self.request(card)['urls'], [REEL])
         self.assertEqual(self.queue.call_count, 2)
 
+    def test_a_change_to_a_finished_remake_goes_through_the_model(self):
+        """The finished reel stays the subject, but a remake he wants changed is really made again and not only promised."""
+        card = self.send(REEL)['cards'][0]; said = {'reply': 'Ik maak hem opnieuw.', 'cards': [{'type': 'remake', 'wish': 'Tekst: Build it anyway', 'sound': 'original'}]}
+        with patch.object(main, '_posh_answer', side_effect=lambda tid: main.posh_ai.reply({}, tid)), patch.object(main.posh_ai.ai, 'claude_json', return_value=said) as model:
+            again = self.send('Zet er Build it anyway op', 'two')['cards'][0]
+            seen = ' '.join(p for p in model.call_args[0][1] if isinstance(p, str))
+            self.assertIn('ACTIVE GENERATED', seen); self.assertIn('REMAKE of an example he linked', seen)
+            self.assertEqual(self.request(again)['urls'], [REEL]); self.assertEqual(self.queue.call_count, 2)
+            model.return_value = {'reply': 'De hook kan sneller.', 'cards': []}
+            self.assertFalse(self.send('Hoe kan deze beter?', 'three')['cards']); self.assertEqual(self.queue.call_count, 2)
+        said = [{'role': 'user', 'text': SHARE}, {'role': 'user', 'text': 'anders', 'selection': {'kind': 'item', 'id': card['item_id']}}]
+        self.assertEqual(main.posh_reference.remake_link(said), REEL)   # the post he picked, not the newest link
+        db.update('items', card['item_id'], request={'format': 'reel'})
+        self.assertIsNone(main.posh_reference.remake_link(said))
+
     def test_the_link_of_a_remake_never_comes_from_the_model(self):
         self.chat.return_value = {'text': 'Ik maak ' + SHARE, 'cards': [], 'remake': {'wish': '', 'sound': None}}
         self.assertFalse(self.send('Maak iets leuks')['cards']); self.queue.assert_not_called()
