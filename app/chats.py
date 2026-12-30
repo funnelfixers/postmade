@@ -44,7 +44,7 @@ def name(thread, posts=None):
         links, words = posh_remake._parse(_NOTE.sub('', m['text']))
         linked = linked or bool(links)
         if words and not posh_remake._COMMAND.fullmatch(words) and not posh_remake.is_retry(words): return _short(words)
-    return 'Instagram remake' if linked else 'New chat'
+    return ('Instagram post' if thread.get('mode') == 'talk' else 'Instagram remake') if linked else 'New chat'
 
 
 def _view(thread, meta):

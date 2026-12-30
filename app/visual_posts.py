@@ -201,6 +201,7 @@ def _analyze(url, code, selected, dbkey):
         complete = analyzed==total and not any(s['status']=='cover_only' for s in slides)
         result = {'url':url,'kind':kind,'owner':str(post.get('ownerUsername') or '')[:100],
                   'caption':str(post.get('caption') or '')[:1800],'selected_slide':selected,
+                  **{k: post[f] for k, f in (('likes','likesCount'),('comments','commentsCount'),('posted','timestamp')) if post.get(f) not in (None, '', -1)},
                   'text_schema':TEXT_SCHEMA,'slide_count':total,'analyzed_slides':analyzed,'complete':complete,'slides':slides,'audio_analyzed':False}
         # Incomplete media should be retried on request instead of being cached forever.
         if complete: db.put(COLLECTION,dbkey,result)

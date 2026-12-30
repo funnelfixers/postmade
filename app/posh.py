@@ -30,8 +30,12 @@ def _thread(thread_id):
     return thread
 
 
-def create_thread(title='New conversation'):
+def create_thread(title='New conversation', mode=None):
+    """mode 'talk': a strategy talk (strategist.py). Fixed when the chat starts."""
+    if mode not in (None, 'talk'):
+        raise ValueError('Invalid mode.')
     return db.put(COLLECTION, db.new_id(), {
+        **({'mode': mode} if mode else {}),
         'schema_version': 1,
         'title': _text(title, 'Title', 100),
         'messages': [],
@@ -214,11 +218,11 @@ def content_messages(thread_id):
     return [m for m in messages if m['turn_id'] not in hidden]
 
 
-def recent_messages(thread_id):
+def recent_messages(thread_id, count=CONTEXT_MESSAGES, chars=CONTEXT_CHARS):
     """Return bounded, chronological text for the active thread only."""
     result = []
-    remaining = CONTEXT_CHARS
-    for m in reversed(content_messages(thread_id)[-CONTEXT_MESSAGES:]):
+    remaining = chars
+    for m in reversed(content_messages(thread_id)[-count:]):
         if remaining <= 0:
             break
         if m.get('cancelled'):
@@ -245,8 +249,9 @@ def prompt_context(thread_id, brand):
     No media bytes, credentials, private notes or unapproved memories are added.
     The brand context includes the existing privacy exclusions as guardrails.
     """
-    from . import knowledge, planner, told
-    history = recent_messages(thread_id)
+    from . import knowledge, planner, strategist, told
+    talk = strategist.is_talk(_thread(thread_id))
+    history = recent_messages(thread_id, strategist.CONTEXT_MESSAGES, strategist.CONTEXT_CHARS) if talk else recent_messages(thread_id)
     query = next((m['text'] for m in reversed(history) if m['role'] == 'user'), '')
     # apart: what stays the same all conversation long (read from the cache) and what depends on this message or his last posts
     return {'brand_context': planner.shared(brand),

@@ -69,6 +69,7 @@ function poshInit() {
   $('#poshSend').onclick = () => poshSend();
   $('#poshNew').onclick = () => { poshReset(); tab('posh'); };
   poshNav();
+  $('#poshTalk').onclick = () => poshSend(undefined, false, true);
   $('#poshCreateGo').onclick = () => DIRECT[POSH.pick.fx] ? poshDirect() : poshSend(undefined, true);
   document.addEventListener('click', e => { if (!e.target.closest('#poshMenu,#poshPicks')) poshMenu(); });
   poshPicks(); poshSetup();
@@ -279,10 +280,10 @@ function poshComposer() {
   if (!POSH.ready) return;
   const s = POSH.rec?.state() || {};
   $('#poshSend').disabled = POSH.busy || poshWaiting() || !$('#poshText').value.trim() || s.recording || s.busy || !!(POSH.t && POSH.t.pending && !POSH.err);
-  const start = !(POSH.t?.messages || []).length; $('#poshCreateGo').classList.toggle('hidden', !start); $('#poshPicks').classList.toggle('hidden', !start);
+  const start = !(POSH.t?.messages || []).length; $('#poshTalk').classList.toggle('hidden', !start || !!DIRECT[POSH.pick.fx]); $('#poshTalk').disabled = $('#poshSend').disabled; $('#poshCreateGo').classList.toggle('hidden', !start); $('#poshPicks').classList.toggle('hidden', !start);
   const d = start && DIRECT[POSH.pick.fx], said = $('#poshText').value.trim();
   $('#poshSetup').classList.toggle('hidden', !d); $('#tab-posh').classList.toggle('posh-setting', !!d);
-  $('#poshText').placeholder = d ? poshAI() ? d.ai : d.show && segVal('mkTalk') !== 'clean' ? d.show : d.say : start ? 'Tell Cue what happened…' : 'Reply to Cue…';
+  $('#poshText').placeholder = d ? poshAI() ? d.ai : d.show && segVal('mkTalk') !== 'clean' ? d.show : d.say : start ? 'An idea, a question or a link…' : 'Reply to Cue…';
   $('#poshCreateGo').disabled = d ? POSH.busy || s.recording || s.busy || !!poshMissing(said) : $('#poshSend').disabled;
   if (d && poshAI()) $('#poshSetErr').textContent = said.length > 1000 ? `${said.length} characters. The voice reads at most 1,000.` : '';
   $('#poshSend').classList.toggle('hidden', start || !$('#poshText').value.trim() && !POSH.busy);
@@ -339,7 +340,8 @@ function poshSchedule() {
   if (busy) POSH.poll = setTimeout(() => { if (!$('#tab-posh').classList.contains('hidden') && !POSH.busy) poshLoad(); else poshSchedule(); }, 5000);
 }
 
-async function poshSend(text, make) {
+/* make: he tapped Create, he wants the post. talk: he tapped Chat, he wants to think with Cue as his strategist (strategist.py) */
+async function poshSend(text, make, talk) {
   const t = $('#poshText');
   text = (text ?? t.value).trim(); const typed = text;
   if (!text || POSH.busy) return;
@@ -355,7 +357,7 @@ async function poshSend(text, make) {
   POSH.lastTurn = turn;
   t.value = ''; grow(t); localStorage.removeItem('poshDraft');
   try {
-    if (!POSH.id || !POSH.t) { const n = await post('/api/posh/threads', {}); POSH.id = n.id; localStorage.poshThread = n.id; POSH.t = {...n, messages: []}; }
+    if (!POSH.id || !POSH.t) { const n = await post('/api/posh/threads', talk ? {mode: 'talk'} : {}); POSH.id = n.id; localStorage.poshThread = n.id; POSH.t = {...n, messages: []}; }
     if (make) try { localStorage['poshMake:' + POSH.id] = JSON.stringify(pick); } catch (_) {}
     POSH.t.messages = [...POSH.t.messages, {role: 'user', ...turn}];
     poshRender(true);
