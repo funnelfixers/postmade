@@ -449,6 +449,32 @@ async function poshSaveStory(cid, btn) {
   poshRender();
 }
 
+/* a script to choose: he reads them, takes one, and says how the video should look. Only after that Cue proposes a reel */
+function poshScript(c, old) {
+  const p = c.payload || {}, said = p.form === 'spoken', chosen = c.status === 'chosen';
+  if (old) return `<details class="posh-old"><summary>Script · ${esc(p.title)}</summary>${poshScript(c.status === 'chosen' ? {...c, status: 'proposed', id: c.from} : c)}</details>`;
+  return `<article class="posh-card script">
+    <div class="pc-top"><span class="pc-kind">${chosen ? 'Your script' : 'Script'}</span><span class="pc-pill">${said ? 'Spoken' : 'Text on screen'}</span></div>
+    <h3>${esc(p.title)}</h3>
+    <div class="pc-lines">${(p.lines || []).map(l => `<p>${lime(l)}</p>`).join('')}</div>
+    ${chosen ? '' : `${p.why ? `<p class="pc-why">${esc(p.why)}</p>` : ''}${p.look && !said ? `<p class="pc-why"><b>Could look like:</b> ${esc(p.look)}</p>` : ''}`}
+    ${!chosen ? `<button class="btn primary posh-go" data-script="${esc(c.id)}" type="button">Use this script</button>`
+      : said ? `<div class="row"><button class="btn primary" data-say="${esc(c.id)}" type="button">Record it myself</button><button class="btn ghost" data-voice="${esc(c.id)}" type="button">AI voice</button></div>`
+      : `<button class="btn ghost" data-look="${p.nl ? 'Kies jij maar hoe de video eruitziet.' : 'You decide how the video looks.'}" type="button">Cue decides the look</button>`}
+  </article>`;
+}
+async function poshChoose(cid, btn) {
+  btn.disabled = true; haptic('medium');
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/cards/${cid}/choose`); poshRender(true); }
+  catch (e) { toast(e.message); btn.disabled = false; }
+}
+function poshSay(cid, ai) {
+  const c = (POSH.t?.messages || []).flatMap(m => m.cards || []).find(x => x.id === cid), text = (c?.payload?.lines || []).join('\n\n');
+  if (!text) return;
+  if (ai) { if (poshStart(text, 'voice', 'ai')) toast('Script ready. Choose your voice and optional music.'); }
+  else if (poshStart(text, 'talkinghead')) tpOpen();
+}
+
 function poshProject(c) {
   const p = c.payload || {};
   return `<article class="posh-card story">
@@ -527,6 +553,7 @@ function poshAsked(p) {
 function poshCard(c, old) {
   if (c.type === 'project') return poshProject(c);
   if (c.type === 'story') return poshStory(c);
+  if (c.type === 'script') return poshScript(c, old);
   const p = c.payload || {}, it = c.item;
   if (old && c.status === 'proposed') return `<details class="posh-old"><summary>Earlier proposal · ${esc(p.title)}</summary>${poshCard(c, false)}</details>`;
   const clips = (c.clips || []).filter(x => x.thumb).slice(0, 8)
@@ -550,7 +577,7 @@ function poshCard(c, old) {
   return `<article class="posh-card">
     <div class="pc-top"><span class="pc-kind">${p.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${structureName(p.content_format) ? `<span class="pc-pill">${esc(structureName(p.content_format))}</span>` : ''}${p.pillar ? `<span class="pc-pill">${esc(p.pillar)}</span>` : ''}</div>
     <h3>${esc(p.title)}</h3>
-    ${p.hook ? `<p class="pc-hook">${lime(p.hook)}</p>` : ''}
+    ${p.own_script ? `<div class="pc-lines">${p.locked_text.map(t => `<p>${lime(t.join(' '))}</p>`).join('')}</div><p class="pc-why"><b>Look:</b> ${esc(p.brief)}</p>` : p.hook ? `<p class="pc-hook">${lime(p.hook)}</p>` : ''}
     ${p.core ? `<p class="pc-why"><b>About:</b> ${esc(p.core)}</p>` : ''}
     ${p.why ? `<p class="pc-why">${esc(p.why)}</p>` : ''}
     ${p.trend ? `<a class="pc-trend" href="${esc(p.trend.url || '')}" target="_blank" rel="noopener"><b>Format from @${esc(p.trend.owner)} ↗</b>${p.trend.note ? esc(p.trend.note) : ''}</a>` : ''}
@@ -582,6 +609,10 @@ function poshRender(scroll) {
   log.querySelectorAll('[data-project-save]').forEach(b => b.onclick = () => poshSaveProject(b));
   log.querySelectorAll('[data-knowledge]').forEach(b => b.onclick = () => tab('knowledge'));
   log.querySelectorAll('[data-shot-card]').forEach(b => b.onclick = () => poshShotPicker(b.dataset.shotCard, Number(b.dataset.shotIndex)));
+  log.querySelectorAll('[data-script]').forEach(b => b.onclick = () => poshChoose(b.dataset.script, b));
+  log.querySelectorAll('[data-look]').forEach(b => b.onclick = () => poshSend(b.dataset.look));
+  log.querySelectorAll('[data-say]').forEach(b => b.onclick = () => poshSay(b.dataset.say));
+  log.querySelectorAll('[data-voice]').forEach(b => b.onclick = () => poshSay(b.dataset.voice, true));
   log.querySelectorAll('[data-story]').forEach(b => b.onclick = () => poshSaveStory(b.dataset.story, b));
   log.querySelectorAll('[data-remake-sound]').forEach(b => b.onclick = async () => {
     b.disabled = true;
@@ -592,7 +623,10 @@ function poshRender(scroll) {
   log.querySelector('[data-retry]')?.addEventListener('click', poshRetry);
   log.querySelector('[data-cancel]')?.addEventListener('click', poshCancel);
   poshComposer();
-  if (scroll || msgs.length) requestAnimationFrame(() => scrollTo({top: document.body.scrollHeight, behavior: scroll ? 'smooth' : 'auto'}));
+  if (scroll || msgs.length) requestAnimationFrame(() => {
+    const first = (msgs.at(-1)?.cards || []).filter(c => c.type === 'script').length > 1 && [...log.querySelectorAll('.pm-me')].at(-1);   // several scripts: start reading at the first one
+    scrollTo({top: first ? scrollY + first.getBoundingClientRect().top - 80 : document.body.scrollHeight, behavior: scroll ? 'smooth' : 'auto'});
+  });
 }
 
 /* boot() in app.js loads /api/status first; start Cue as soon as it is known */
