@@ -256,8 +256,12 @@ function chatRename(el, x) {
   f.onsubmit = e => { e.preventDefault(); end(true); }; i.onblur = () => end(true);
   i.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); end(false); } };
 }
-function poshOpen(id) {
-  if (POSH.busy) return toast('Cue is still answering.');
+const poshFree = id => !POSH.busy || POSH.id === id || void toast('Cue is still answering.');
+/* about: the post he came from. His next message is about that one, also when the chat made more posts after it */
+function poshOpen(id, about = null) {
+  if (!poshFree(id)) return;
+  POSH.about = about && {...about, chat: id};
+  if (POSH.busy) { tab('posh'); return poshRender(true); }   // Cue is answering in this very chat: just show it
   POSH.id = id; localStorage.poshThread = id; POSH.err = null; POSH.queueError = null; tab('posh'); return poshLoad();
 }
 
@@ -312,10 +316,12 @@ function poshAttachments(id = POSH.id) {
   if (!attachmentDrafts.has(id)) attachmentDrafts.set(id, []);
   return attachmentDrafts.get(id);
 }
+const poshAbout = () => POSH.about && POSH.about.chat === POSH.id ? POSH.about : null;
 function poshAttachmentRender() {
-  const box = $('#poshAttachments'), list = poshAttachments();
-  box.classList.toggle('hidden', !list.length);
-  box.innerHTML = list.map((a,i) => `<div class="posh-attachment">${a.thumb ? `<img src="${esc(a.thumb)}" alt="">` : ''}<span>${esc(a.name)}</span><small>${esc(a.state || '')}</small><button type="button" data-remove-attachment="${i}" aria-label="Remove attachment">×</button></div>`).join('');
+  const box = $('#poshAttachments'), list = poshAttachments(), about = poshAbout();
+  box.classList.toggle('hidden', !list.length && !about);
+  box.innerHTML = (about ? `<div class="posh-attachment">${about.thumb ? `<img src="${esc(about.thumb)}" alt="">` : ''}<span>${esc(about.title)}</span><button type="button" data-remove-about aria-label="Not about this post">×</button></div>` : '') + list.map((a,i) => `<div class="posh-attachment">${a.thumb ? `<img src="${esc(a.thumb)}" alt="">` : ''}<span>${esc(a.name)}</span><small>${esc(a.state || '')}</small><button type="button" data-remove-attachment="${i}" aria-label="Remove attachment">×</button></div>`).join('');
+  box.querySelector('[data-remove-about]')?.addEventListener('click', () => {POSH.about = null; poshComposer();});
   box.querySelectorAll('[data-remove-attachment]').forEach(b => b.onclick = () => {list.splice(Number(b.dataset.removeAttachment),1); poshComposer();});
 }
 function poshAttachInit() {
@@ -449,7 +455,7 @@ async function poshSend(text, make, talk, queuedTurn) {
   if (!text && (media_ids.length || reference_urls.length)) text = 'Use these attachments for the current post.';
   if (!text) return;
   if (media_ids.length + reference_urls.length > MAX_ATTACHMENTS) return toast('Attach up to 8 files or links per message.');
-  const attached = {...(media_ids.length ? {media_ids} : {}), ...(reference_urls.length ? {reference_urls} : {})};
+  const attached = {...(media_ids.length ? {media_ids} : {}), ...(reference_urls.length ? {reference_urls} : {}), ...(followup && poshAbout() ? {selection: {kind: 'item', id: poshAbout().id}} : {})};
   const clearAttached = () => {if (draft.length) attachmentDrafts.set(POSH.id, poshAttachments().filter(a=>!draft.includes(a)));};
   if (!queuedTurn && (POSH.busy || poshWaiting() || POSH.t?.pending || poshQueue().length)) {
     if (!POSH.id || !POSH.t?.messages?.length) return;
@@ -479,6 +485,7 @@ async function poshSend(text, make, talk, queuedTurn) {
     poshRender(true);
     POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, turn);
     poshQueueSync();
+    if (POSH.t.messages.at(-1)?.cards?.length) POSH.about = null;   // the new card is the subject from here on
     if (POSH.t.messages.at(-1)?.cards?.some(c => c.item_id)) loadItems();
     if (!POSH.t.pending) pim('done');
     if (make) { POSH.pick = {}; poshPicks(); }
