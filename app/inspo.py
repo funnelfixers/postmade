@@ -282,7 +282,7 @@ def taste(force=False):
                  'and his own words, the brand profile is background. Cover: topics and themes, format (talking head, voice-over b-roll, text '
                  'on screen, list...), look (light, colour, framing, text style), tone, who it speaks to. Then what does NOT fit, even if '
                  'it looks related (e.g. other niches, comedy skits, product ads, app devlogs), as concrete as you can.\n'
-                 'Return {"text": "8-12 lines in English", "short": "max 12 words in English, what he is looking for, no full stop", "terms":["6 specific Instagram hashtags without #, based on the saved content"]}')
+                 'Return {"text": "8-12 lines in English", "short": "max 12 words in English, what he is looking for, no full stop", "terms":["5 specific core Instagram hashtags plus at most one closely adjacent hashtag for transferable content formats, without #, based on the saved content"]}')
     r = ai.claude_json('You personalize an inspiration feed across creators of all sizes, guided by what the creator saves and what he finds relevant.', parts, max_tokens=900)
     auto=[]
     for tag in r.get('terms') or []:
@@ -314,7 +314,7 @@ def _triage(owners):
             r = ai.claude_json('You sort Instagram accounts by how well they fit what a creator is looking for.', [
                 tt or planner.brand_text(jobs.brand()), 'Accounts with captions of their recent reels:\n' + '\n'.join(rows),
                 'Score each account 0-10: how likely its reels are the kind he wants to remake (same topics, same kind of creator). '
-                '0 = other niche or a business/product/app account, 10 = exactly his niche. Return {"scores": {"username": 0-10}}'], max_tokens=2000)
+                'A closely adjacent niche may score 4-6 only if its visible format or storytelling clearly transfers to his audience; unrelated or generic ads score 0. 10 = exactly his niche. Return {"scores": {"username": 0-10}}'], max_tokens=2000)
             sc = r.get('scores') or {}
         except Exception:
             traceback.print_exc(); sc = {}
@@ -416,13 +416,13 @@ def _judge(posts):
             if p.get('thumb') and os.path.exists(p['thumb']): parts.append(('image', p['thumb']))
         parts.append('For each reel:\n'
             '- fit: 0-10, how well this reel matches what he is looking for (topic AND format AND feel), so he could remake it with his own '
-            'story and footage. Be strict: a loosely related topic is 3-4 (e.g. startup memes or app devlogs when he wants moody '
+            'story and footage. A transferable structure from an adjacent niche can qualify only with a specific adaptation to his audience, tone and real experiences. Be strict: a loosely related topic is 3-4 (e.g. startup memes or app devlogs when he wants moody '
             'discipline/creator content), 6 = he would plausibly remake it, 8+ = right in his niche and style. 0 = unrelated or a product ad.\n'
             '- why: a few words on that fit.\n'
             f'- format: one of {", ".join(explore.FORMAT_LABELS)}. Prefer the specific content structure over a generic list or presentation style when evident; null when unknown from caption and cover alone. Do not invent editing or speech.\n'
             '- works: why this reel probably got far more views than usual, in one or two short sentences: the hook (first words or '
             'cover text), the format (talking head, list, before/after, POV, tutorial...), the topic or emotion. Concrete, about this reel, '
-            'no generic advice.\nWrite why and works in the brand language, plain and factual.\n'
+            'no generic advice. Separate observed cover/caption and measured performance from hypotheses; do not infer retention or actual edits without the video. Mention a genuinely transferable fresh angle or a better execution opportunity only when visible.\nWrite why and works in the brand language, plain and factual.\n'
             'Return {"scores": [{"code", "fit": 0-10, "why", "works", "format"}]}')
         r = ai.claude_json('You pick Instagram reels a creator could remake for his own account, and explain why they went viral.', parts, max_tokens=4000)
         for x in r.get('scores') or []:
