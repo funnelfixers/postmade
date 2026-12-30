@@ -1,6 +1,6 @@
 """Resolve user-owned chat turns to visual Instagram reference evidence, not a render job."""
 import re
-from . import ai, example, instagram, posh_remake, refs, visual_posts, reference_copy
+from . import ai, db, example, instagram, posh_remake, refs, visual_posts, reference_copy
 
 # A follow-up may refer to a link in the preceding user turns, never an assistant-supplied URL.
 _ACTION = re.compile(r'\b(?:bekijk\w*|kijk\w*|analy[sz]\w*|check\w*|herschrijf\w*|rewrite\w*|watch\w*|review\w*|'
@@ -10,17 +10,49 @@ _SIMILAR = re.compile(r'\b(?:eenzelfde|dezelfde|zelfde|soortgelij\w*|vergelijkba
 _REF = re.compile(r'\b(?:reels?|posts?|carrou?sels?|slides?|video|link|filmpje|instagram|deze|dit|die|hem|hierop|hiervan|it|this|that|reference)\b', re.I)
 _HISTORY = 14
 
+# Only an explicit request for the source, not a generic "this reel" or "hook",
+# switches the conversation back from a generated post to Instagram.
+_SOURCE = re.compile(r'\b(?:(?:originele?|original|source|referentie) (?:reels?|posts?|video|carrou?sels?|link|voorbeeld)|(?:het|the) (?:origineel|voorbeeld|original|reference)|(?:instagram|reference) (?:reel|post|link)|vergelijk.{0,45}(?:origineel|voorbeeld)|compare.{0,45}(?:original|reference))\b', re.I)
+
+
+def active_item(messages):
+    """The latest live item in this chat, unless he explicitly switches to a source."""
+    if not messages or messages[-1]['role'] != 'user':
+        return None
+    latest = messages[-1]
+    links, words = posh_remake._parse(latest['text'])
+    if links or _SOURCE.search(words):
+        return None
+    sel = latest.get('selection') or {}
+    if sel:
+        return db.get('items', sel['id']) if sel.get('kind') == 'item' else None
+    for m in reversed(messages[:-1]):
+        if m['role'] == 'assistant':
+            for c in reversed(m.get('cards') or []):
+                if not c.get('item_id'):
+                    continue
+                it = db.get('items', c['item_id'])
+                if it and not it.get('archived'):
+                    return it
+        elif posh_remake._parse(m['text'])[0]:
+            # A newer source link starts a new subject, even if an old draft exists.
+            break
+    return None
+
+
 def target(messages):
     """Return a single explicit user reference or an actionable ambiguity; no network work here."""
     users = [m for m in messages[-_HISTORY:] if m['role'] == 'user']
     if not users:
         return None
     latest = users[-1]
+    if active_item(messages):
+        return None
     links, words = posh_remake._parse(latest['text'])
     if re.search(r'\b(?:maak .* niet na|(?:don.t|do not) (?:watch|analy[sz]e|review|rewrite)|niet (?:bekijken|analyseren|herschrijven))\b', words, re.I):
         return None
     if not links:
-        if latest.get('selection') or not (posh_remake.is_retry(latest['text']) or (_ACTION.search(words) and _REF.search(words)) or _SIMILAR.search(words) or reference_copy.requested(words)):
+        if latest.get('selection') or not (posh_remake.is_retry(latest['text']) or (_ACTION.search(words) and _REF.search(words)) or _SIMILAR.search(words) or _SOURCE.search(words) or reference_copy.requested(words)):
             return None
         for m in reversed(users[:-1]):
             links, _ = posh_remake._parse(m['text'])
@@ -97,5 +129,6 @@ def failure(error):
     if isinstance(error, ai.AIError):
         return 'De AI die de post moet bekijken gaf geen antwoord. De link zelf is in orde. Zeg “opnieuw” en ik probeer het nog een keer.'
     return 'Het ophalen of analyseren van deze Instagram-post is mislukt. Ik heb de inhoud niet kunnen verifiëren. Zeg “bekijk de post opnieuw” om het nog eens te proberen.'
+
 
 

@@ -256,7 +256,7 @@ function chatRename(el, x) {
 }
 function poshOpen(id) {
   if (POSH.busy) return toast('Cue is still answering.');
-  POSH.id = id; localStorage.poshThread = id; POSH.err = null; tab('posh'); return poshLoad();
+  POSH.id = id; localStorage.poshThread = id; POSH.err = null; POSH.queueError = null; tab('posh'); return poshLoad();
 }
 
 /* another screen starts something here (Discover): always in a conversation of its own */
@@ -276,10 +276,38 @@ function poshStart(text, fx = '', voice = 'mine') {
   return true;
 }
 
+// Keep follow-ups in order, even while a reference or another chat turn is running.
+const poshQueues = {};
+function poshQueue(id = POSH.id) {
+  if (!id) return [];
+  if (!poshQueues[id]) {
+    try { poshQueues[id] = JSON.parse(localStorage['poshQueue:' + id] || '[]'); }
+    catch (_) { poshQueues[id] = []; }
+    if (!Array.isArray(poshQueues[id])) poshQueues[id] = [];
+  }
+  return poshQueues[id];
+}
+function poshQueueSave(id, q) {
+  poshQueues[id] = q;
+  try { localStorage['poshQueue:' + id] = JSON.stringify(q); } catch (_) {}
+}
+function poshQueueSync() {
+  if (!POSH.id || !POSH.t) return;
+  const q = poshQueue(), seen = new Set((POSH.t.messages || []).map(m => m.turn_id));
+  if (q.some(t => seen.has(t.turn_id))) poshQueueSave(POSH.id, q.filter(t => !seen.has(t.turn_id)));
+}
+function poshDrain() {
+  if (POSH.busy || !POSH.t || POSH.t.pending || poshWaiting() || $('#tab-posh').classList.contains('hidden')) return;
+  poshQueueSync();
+  const turn = poshQueue()[0];
+  if (turn && !POSH.queueError) poshSend(turn.text, false, false, turn);
+}
+
 function poshComposer() {
   if (!POSH.ready) return;
   const s = POSH.rec?.state() || {};
-  $('#poshSend').disabled = POSH.busy || poshWaiting() || !$('#poshText').value.trim() || s.recording || s.busy || !!(POSH.t && POSH.t.pending && !POSH.err);
+  const canQueue = !!POSH.id && !!POSH.t?.messages?.length;
+  $('#poshSend').disabled = !$('#poshText').value.trim() || s.recording || s.busy || (!canQueue && (POSH.busy || poshWaiting() || POSH.t?.pending));
   const start = !(POSH.t?.messages || []).length; $('#poshTalk').classList.toggle('hidden', !start || !!DIRECT[POSH.pick.fx]); $('#poshTalk').disabled = $('#poshSend').disabled; $('#poshCreateGo').classList.toggle('hidden', !start); $('#poshPicks').classList.toggle('hidden', !start);
   const d = start && DIRECT[POSH.pick.fx], said = $('#poshText').value.trim();
   $('#poshSetup').classList.toggle('hidden', !d); $('#tab-posh').classList.toggle('posh-setting', !!d);
@@ -292,7 +320,7 @@ function poshComposer() {
 
 function poshReset(focus) {
   if (POSH.busy) return toast('Cue is still answering.');
-  POSH.id = null; POSH.t = null; POSH.err = null; localStorage.removeItem('poshThread'); clearTimeout(POSH.poll);
+  POSH.id = null; POSH.t = null; POSH.err = null; POSH.queueError = null; localStorage.removeItem('poshThread'); clearTimeout(POSH.poll);
   poshRender(); scrollTo(0, 0); if (focus) $('#poshText').focus();
 }
 /* ---------- Home ---------- */
@@ -328,10 +356,10 @@ async function poshLoad(first) {
     if (e.status !== 404) { if (e.message !== 'login') { clearTimeout(POSH.poll); POSH.poll = setTimeout(() => { if (id === POSH.id && !POSH.busy) poshLoad(first); }, 4000); } return; }
     POSH.id = null; POSH.t = null; localStorage.removeItem('poshThread');
   }
-  if (first && POSH.t && !POSH.t.pending && Date.now() / 1000 - POSH.t.updated > 3 * 3600) { POSH.id = null; POSH.t = null; localStorage.removeItem('poshThread'); }   // an old chat: open on Home, it stays under Conversations
+  if (first && POSH.t && !poshQueue().length && !POSH.t.pending && Date.now() / 1000 - POSH.t.updated > 3 * 3600) { POSH.id = null; POSH.t = null; localStorage.removeItem('poshThread'); }   // an old chat: open on Home, it stays under Conversations
   if (poshWaiting() || !POSH.t?.pending) POSH.err = null;
   else if (POSH.t?.pending) POSH.err = POSH.err || 'Cue did not answer this one.';
-  poshRender(); poshSchedule(); poshMakeNow();
+  poshQueueSync(); poshRender(); poshSchedule(); poshMakeNow(); poshDrain();
 }
 
 function poshSchedule() {
@@ -341,27 +369,36 @@ function poshSchedule() {
 }
 
 /* make: he tapped Create, he wants the post. talk: he tapped Chat, he wants to think with Cue as his strategist (strategist.py) */
-async function poshSend(text, make, talk) {
+async function poshSend(text, make, talk, queuedTurn) {
   const t = $('#poshText');
   text = (text ?? t.value).trim(); const typed = text;
-  if (!text || POSH.busy) return;
-  if (poshWaiting()) return toast(POSH.t.reference_processing ? 'Cue is analyzing the Instagram post…' : 'Cue is still answering.');
-  if (POSH.t?.pending) return toast('Retry or cancel the last message first.');
+  if (!text) return;
+  if (!queuedTurn && (POSH.busy || poshWaiting() || POSH.t?.pending || poshQueue().length)) {
+    if (!POSH.id || !POSH.t?.messages?.length) return;
+    if (poshQueue().length >= 20) return toast('You have 20 queued messages. Wait for Cue or remove one.');
+    poshQueueSave(POSH.id, [...poshQueue(), {turn_id: turnId(), text}]);
+    POSH.queueError = null;
+    if (t.value.trim() === typed) { t.value = ''; grow(t); localStorage.removeItem('poshDraft'); }
+    poshRender(); poshDrain();
+    return;
+  }
+  if (POSH.busy || poshWaiting() || POSH.t?.pending) return;
   const pick = {...POSH.pick}; poshMenu();
   if (make && pick.structure) text += `\n(Content format: ${structureName(pick.structure)}.)`;
   if (make && pick.n > 1) text += `\n(Make ${pick.n} different posts${pick.fmt ? pick.fmt === 'reel' ? ', all reels' : ', all carousels' : ''}.)`;
   else if (make && pick.fmt) text += pick.fmt === 'reel' ? '\n(Make it a reel.)' : '\n(Make it a carousel.)';
   if (make) text += '\n(Create it now.)';
   POSH.busy = true; POSH.err = null; haptic('light');
-  const turn = {turn_id: turnId(), text, ...(make && pick.foot?.length ? {footage_ids: pick.foot} : {}), ...(make && 'snd' in pick ? {sound: pick.snd} : {}), ...(make && pick.fx ? {effect: pick.fx} : {})};
+  const turn = queuedTurn || {turn_id: turnId(), text, ...(make && pick.foot?.length ? {footage_ids: pick.foot} : {}), ...(make && 'snd' in pick ? {sound: pick.snd} : {}), ...(make && pick.fx ? {effect: pick.fx} : {})};
   POSH.lastTurn = turn;
-  t.value = ''; grow(t); localStorage.removeItem('poshDraft');
+  if (!queuedTurn && t.value.trim() === typed) { t.value = ''; grow(t); localStorage.removeItem('poshDraft'); }
   try {
     if (!POSH.id || !POSH.t) { const n = await post('/api/posh/threads', talk ? {mode: 'talk'} : {}); POSH.id = n.id; localStorage.poshThread = n.id; POSH.t = {...n, messages: []}; }
     if (make) try { localStorage['poshMake:' + POSH.id] = JSON.stringify(pick); } catch (_) {}
     POSH.t.messages = [...POSH.t.messages, {role: 'user', ...turn}];
     poshRender(true);
     POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, turn);
+    poshQueueSync();
     if (POSH.t.messages.at(-1)?.cards?.some(c => c.item_id)) loadItems();
     if (!POSH.t.pending) pim('done');
     if (make) { POSH.pick = {}; poshPicks(); }
@@ -370,9 +407,15 @@ async function poshSend(text, make, talk) {
     POSH.err = e.message; pim('error');
     if (POSH.t) try { POSH.t = await api('/api/posh/threads/' + POSH.id); } catch (_) { POSH.t = {...POSH.t, pending: true}; }   // unknown whether it arrived: Try again sends the same turn, never twice
     if (!(POSH.t?.messages || []).some(m => m.turn_id === turn.turn_id)) {   // it never arrived: his words go back where he typed them
-      POSH.err = null; t.value = typed; try { localStorage.poshDraft = typed; } catch (_) {} toast(e.message);
+      POSH.err = null;
+      if (queuedTurn) { POSH.queueError = e.message; }
+      else {
+        // Do not overwrite what he typed while the earlier request was running.
+        t.value = [typed, t.value].filter(Boolean).join('\n'); try { localStorage.poshDraft = t.value; } catch (_) {}
+      }
+      toast(e.message);
     } else if (poshWaiting()) POSH.err = null;
-  } finally { POSH.busy = false; poshRender(true); poshSchedule(); poshChats(); poshMakeNow(); }
+  } finally { POSH.busy = false; if (!POSH.err) poshQueueSync(); poshRender(true); poshSchedule(); poshChats(); poshMakeNow(); poshDrain(); }
 }
 
 async function poshRetry() {
@@ -382,15 +425,15 @@ async function poshRetry() {
   const wish = POSH.t.messages.length === 1 && poshWish() || {};
   try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined, footage_ids: last.footage_ids, ...('snd' in wish ? {sound: wish.snd} : {}), ...(wish.fx ? {effect: wish.fx} : {})}); }
   catch (e) { POSH.err = e.message; }
-  finally { POSH.busy = false; poshRender(true); poshSchedule(); poshMakeNow(); }
+  finally { POSH.busy = false; poshQueueSync(); poshRender(true); poshSchedule(); poshMakeNow(); poshDrain(); }
 }
 
 async function poshCancel() {
   const last = POSH.t?.messages?.at(-1);
   if (!last || last.role !== 'user') return;
-  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns/${last.turn_id}/cancel`); POSH.err = null; $('#poshText').value = last.text; grow($('#poshText')); }
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns/${last.turn_id}/cancel`); POSH.err = null; if (!$('#poshText').value.trim() && !poshQueue().length) { $('#poshText').value = last.text; localStorage.poshDraft = last.text; grow($('#poshText')); } }
   catch (e) { toast(e.message); }
-  poshRender();
+  poshRender(); poshDrain();
 }
 
 /* He tapped Create at the start: once Cue has the post, it is made without a second tap. When Cue needs one answer first, or
@@ -602,6 +645,8 @@ function poshRender(scroll) {
       : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${cueAvatar(cueMessageState(m))}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}${poshBatch(m, m !== lastPosh)}</div></div>`).join('')
       + (POSH.busy || poshWaiting() ? `<div class="pm-posh"><span class="pm-av">${cueAvatar('scan')}</span><div>${POSH.t?.reference_processing ? '<p>Analyzing the Instagram post…</p>' : ''}<p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
       + (!POSH.busy && POSH.t?.pending && !poshWaiting() ? `<div class="pm-err"><p class="cue-error-line">${cueAvatar('error')}<span>${esc(POSH.err || 'Cue did not answer this one.')}</span></p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
+      + poshQueue().filter(q => !msgs.some(m => m.turn_id === q.turn_id)).map(q => `<div class="pm-me pm-queued">${esc(q.text)}<small>Queued · will send when Cue is ready <button type="button" data-unqueue="${esc(q.turn_id)}" aria-label="Remove queued message">×</button></small></div>`).join('')
+      + (POSH.queueError ? '<div class="pm-err"><p>Queued message could not be sent.</p><button class="btn small" data-queue-retry type="button">Retry queue</button></div>' : '')
       + (POSH.t?.usage?.estimated_model_usd ? `<p class="pm-cost">This conversation ≈ $${POSH.t.usage.estimated_model_usd.toFixed(2)} in AI</p>` : '');
   }
   log.querySelectorAll('[data-create]').forEach(b => b.onclick = () => poshCreate(b.dataset.create, b));
@@ -620,10 +665,14 @@ function poshRender(scroll) {
     catch (e) { toast(e.message); b.disabled = false; }
   });
   log.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openItem(b.dataset.open));
+  log.querySelectorAll('[data-unqueue]').forEach(b => b.onclick = () => {
+    poshQueueSave(POSH.id, poshQueue().filter(q => q.turn_id !== b.dataset.unqueue)); POSH.queueError = null; poshRender(); poshDrain();
+  });
+  log.querySelector('[data-queue-retry]')?.addEventListener('click', () => { POSH.queueError = null; poshDrain(); });
   log.querySelector('[data-retry]')?.addEventListener('click', poshRetry);
   log.querySelector('[data-cancel]')?.addEventListener('click', poshCancel);
   poshComposer();
-  if (scroll || msgs.length) requestAnimationFrame(() => {
+  if ((scroll || msgs.length) && document.activeElement !== $('#poshText')) requestAnimationFrame(() => {
     const first = (msgs.at(-1)?.cards || []).filter(c => c.type === 'script').length > 1 && [...log.querySelectorAll('.pm-me')].at(-1);   // several scripts: start reading at the first one
     scrollTo({top: first ? scrollY + first.getBoundingClientRect().top - 80 : document.body.scrollHeight, behavior: scroll ? 'smooth' : 'auto'});
   });
@@ -631,3 +680,4 @@ function poshRender(scroll) {
 
 /* boot() in app.js loads /api/status first; start Cue as soon as it is known */
 (function waitStatus() { if (STATUS && STATUS.authed && 'posh' in STATUS) return poshInit(); setTimeout(waitStatus, 250); })();
+
