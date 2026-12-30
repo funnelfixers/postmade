@@ -167,3 +167,5 @@
 .pm-posh p{font-size:17px;line-height:1.5}
 /* several posts from one answer */
 [data-create-all]{margin-top:14px}.posh-count{margin-top:10px!important}
+/* a script to choose from: the words are what counts */
+.pc-lines{display:grid;gap:6px;padding:2px 0 4px}.pc-lines p{margin:0;font-size:17px;line-height:1.4;color:var(--text)}.pc-lines p:first-child{font-weight:600}
