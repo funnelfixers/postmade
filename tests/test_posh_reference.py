@@ -38,6 +38,30 @@ class Target(unittest.TestCase):
         self.assertIn('error', posh_reference.target(self.messages('Bekijk https://instagram.com/reels/audio/123/')))
         self.assertIsNone(posh_reference.target(self.messages('Bekijk https://example.com/?url=' + REEL)))
 
+    def test_generated_reel_is_active_until_explicit_source_switch(self):
+        item = {'id': 'made', 'kind': 'reel', 'title': 'Bad days for breakfast', 'status': 'ready'}
+        messages = self.messages(REEL, 'Ready', 'Hoe kan deze qua hook visual nog beter zijn?')
+        messages[1]['cards'] = [{'item_id': 'made', 'type': 'post'}]
+        with patch.object(db, 'get', return_value=item):
+            self.assertEqual(posh_reference.active_item(messages), item)
+            self.assertIsNone(posh_reference.target(messages))
+            messages[-1]['text'] = 'Analyseer de gemaakte reel'
+            self.assertEqual(posh_reference.active_item(messages), item)
+            self.assertIsNone(posh_reference.target(messages))
+            messages[-1]['text'] = 'Analyseer de originele reel'
+            self.assertIsNone(posh_reference.active_item(messages))
+            self.assertEqual(posh_reference.target(messages), {'url': REEL})
+            messages[-1]['text'] = SHARE + ' analyseer'
+            self.assertIsNone(posh_reference.active_item(messages))
+            self.assertEqual(posh_reference.target(messages), {'url': SHARE})
+
+    def test_new_link_does_not_inherit_older_generated_item(self):
+        messages = self.messages(REEL, 'Ready', SHARE, 'What task?', 'Analyze this reel')
+        messages[1]['cards'] = [{'item_id': 'old', 'type': 'post'}]
+        with patch.object(db, 'get', return_value={'id': 'old'}):
+            self.assertIsNone(posh_reference.active_item(messages))
+            self.assertEqual(posh_reference.target(messages), {'url': SHARE})
+
     def test_visual_payload_separates_audio_and_does_not_expose_video_paths(self):
         with patch.object(refs, 'visual_reel', return_value={**REF, 'audio': '/private/a.m4a', 'video': '/private/r.mp4'}) as fetch:
             data = posh_reference.analyze(REEL)
@@ -196,3 +220,4 @@ class Chat(unittest.TestCase):
         self.addCleanup(db.delete,'items',card['item_id'])
         self.assertEqual(card['payload']['mode'],'remake')
         model.assert_not_called()
+

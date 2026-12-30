@@ -346,7 +346,7 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
            ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + story.SCREEN + '\n' + HOUSE + '\n' + cinematic_selection())
     if kind == 'reel' and (text_layout.scatter_reference(ref) or text_layout.requested(request)):
-        mode += '\nSPATIAL TEXT OVERRIDE: the example uses independent words/short labels scattered across the image. Keep the labels simultaneously visible, one entry per label in lines, in reference order, with the same number of entries per temporal state when replacing words. Do not turn the labels into a sentence or a sequential centred caption. This overrides the house text rules.'
+        mode += '\nSPATIAL TEXT OVERRIDE: the example uses independent words/short labels scattered across the image. Keep the labels simultaneously visible, one entry per label in lines, in reference order, with the same number of entries per temporal state when replacing words. Use varied independent x and y positions across the whole frame, never two fixed columns or a grid of rows. Reserve a clear area for the main headline and subtitle, with no text collisions. Do not turn the labels into a sentence or a sequential centred caption. This overrides the house text rules.'
     sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + task(request, new=not exact and 'LOCKED ON-SCREEN TEXT' not in (request or ''))
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})

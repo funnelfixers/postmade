@@ -1607,6 +1607,15 @@ def do_revise(item_id, feedback='', **_):
     it = db.get('items', item_id)
     try:
         db.update('items', item_id, status='working'); log(item_id, 'Processing feedback: ' + feedback[:120])
+        if it.get('kind') == 'reel' and text_layout.layout_only(feedback):
+            p = copy.deepcopy(it.get('plan') or {})
+            if text_layout.reflow(p):
+                # Layout-only corrections reuse the existing footage, wording,
+                # sound choice and exact times, without asking AI to rewrite.
+                db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p,
+                          feedback=(it.get('feedback') or []) + [feedback])
+                do_render(item_id)
+                return
         p = planner.revise(brand(), it, feedback)
         old = it.get('plan') or {}; keep_places(old, p)
         if old.get('template') == 'textpost':   # the template, profile picture and @handle are not Claude's to drop

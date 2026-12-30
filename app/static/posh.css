@@ -169,3 +169,8 @@
 [data-create-all]{margin-top:14px}.posh-count{margin-top:10px!important}
 /* a script to choose from: the words are what counts */
 .pc-lines{display:grid;gap:6px;padding:2px 0 4px}.pc-lines p{margin:0;font-size:17px;line-height:1.4;color:var(--text)}.pc-lines p:first-child{font-weight:600}
+
+
+.pm-queued{opacity:.82;white-space:pre-wrap}
+.pm-queued small{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--mute);font-size:12px;margin-top:8px}
+.pm-queued button{padding:4px 10px;color:var(--text);font-size:20px}

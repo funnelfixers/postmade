@@ -1689,7 +1689,8 @@ async def posh_turn(tid: str, req: Request):
         if not done:
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make (?:it a|\d)|Create it now)', user['text'])[0][:60])
             talk = strategist.is_talk(t)
-            r = strategist.remake(t['messages']) if talk else posh_remake.answer(t['messages'])
+            own_item = posh_reference.active_item(posh.content_messages(tid))
+            r = None if own_item else (strategist.remake(t['messages']) if talk else posh_remake.answer(t['messages']))
             if r and r.get('default') and (b.get('effect') in render.CAPTION_STYLES or b.get('effect') == 'daylife'): r = None   # that style is a form of its own: Cue makes a proposal in it
             opts = {}
             if r and (r.get('urls') or r.get('reference_url')):
@@ -1713,7 +1714,7 @@ async def posh_turn(tid: str, req: Request):
                 else:
                     try: r = await asyncio.to_thread(_posh_answer, tid)
                     except ai.AIError as e: raise HTTPException(502, str(e))
-                    link = posh_remake.example_link(posh.content_messages(tid)) if r.get('remake') else None
+                    link = posh_remake.example_link(posh.content_messages(tid)) if r.get('remake') and not own_item else None
                     if link: r = _posh_remake_from(tid, r, link); made = [r['item']]
             elif r.get('urls'):   # one remake per link, all started together
                 drafts = [posh_remake.draft(tid, u, r.get('request') or '', opts) for u in r['urls']]
@@ -1954,6 +1955,7 @@ def index():
 @app.get('/healthz')
 def health():
     return {'ok': True}
+
 
 
 
