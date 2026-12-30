@@ -60,11 +60,11 @@ def analyze(url, require_text=False):
         lines = b.get('lines') or []
         if not isinstance(lines, list):
             lines = [lines]
-        if len(lines) > 8 or any(not isinstance(x, str) or len(x) > 1200 for x in lines):
+        if len(lines) > (40 if b.get('layout') == 'scattered' else 8) or any(not isinstance(x, str) or len(x) > 1200 for x in lines):
             text_complete = False
         blocks.append({'t0': b.get('t0'), 't1': b.get('t1'),
-                       'lines': [str(x)[:1200 if require_text else 220] for x in lines[:8]],
-                       'position': b.get('position'), 'size': b.get('size')})
+                       'lines': [str(x)[:1200 if require_text else 220] for x in lines[:(40 if b.get('layout') == 'scattered' else 8)]],
+                       'position': b.get('position'), 'size': b.get('size'), 'layout': b.get('layout'), 'line_boxes': b.get('line_boxes')})
     shots = [{'t0': s.get('t0'), 't1': s.get('t1'), 'what': str(s.get('what') or '')[:250]}
              for s in (a.get('shots') or [])[:24] if isinstance(s, dict)]
     # a request to copy the on-screen text needs no speech; a quote the AI will not repeat may well be spoken too
@@ -97,4 +97,5 @@ def failure(error):
     if isinstance(error, ai.AIError):
         return 'De AI die de post moet bekijken gaf geen antwoord. De link zelf is in orde. Zeg “opnieuw” en ik probeer het nog een keer.'
     return 'Het ophalen of analyseren van deze Instagram-post is mislukt. Ik heb de inhoud niet kunnen verifiëren. Zeg “bekijk de post opnieuw” om het nog eens te proberen.'
+
 

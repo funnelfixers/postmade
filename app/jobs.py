@@ -1,7 +1,7 @@
 """Background workers. Several posts are made at the same time: the slow part is waiting for the AI, which costs the server
 nothing. Rendering takes turns (see RENDER): one render already peaks at 6.6 of the server's 8 GB (measured 2026-12-19)."""
 import contextlib, copy, heapq, math, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext, prompter, daylife, scripts
+from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext, prompter, daylife, scripts, text_layout
 from contextlib import nullcontext
 from .engine import render
 
@@ -789,7 +789,7 @@ def create(item_id, **_):
         exact = req['mode'] == 'remake'; rk = ref['kind'] if ref else None
         if exact and req.get('posh') and rk != 'reel':
             raise instagram.IGError('No reel video found. Send a public Instagram reel link.')
-        if exact and ref and not ref.get('visual_only') and ((ref.get('analysis') or {}).get('v', 1) < 3 or 0 < (ref['analysis'].get('text_local') or 0) < screentext.VERSION):   # analysed before text size/position (v2) or per-row sizes (v3) were measured
+        if exact and ref and not ref.get('visual_only') and ref.get('video') and ((ref.get('analysis') or {}).get('v', 1) < (text_layout.VERSION if rk == 'reel' else 3) or 0 < (ref['analysis'].get('text_local') or 0) < screentext.VERSION):   # analysed before text size/position (v2) or per-row sizes (v3) were measured
             try: log(item_id, 'Measuring reference text'); ref = refs.reanalyse(ref.get('url') or req['urls'][0])
             except Exception: traceback.print_exc()
         if exact and rk == 'reel':
@@ -902,6 +902,7 @@ def create(item_id, **_):
         if cinematic and kind == 'reel': _cinematic_library_style(p, cinematic)
         if kind == 'reel' and not exact: reel_style.apply(p, req.get('reel_style'))
         if locked: reference_copy.apply(p, kind, locked)
+        if kind == 'reel': text_layout.apply(p, ref, explicit=text_layout.requested(req.get('text')))
         if pre: pre.join()
         # the caption is written for a remake too: the words on screen may be someone else's, the caption is his
         _render_new(item_id, b, kind, p, story_text, 'he tells this in the reel. The caption adds to it, it is not a transcript.' if req.get('effect') == 'ownvoice' else '',
@@ -1461,6 +1462,12 @@ def _do_render(item_id, relook=False, beat_prefix=None, **_):
                     if it['plan'].get('text_v') != media.TEXT_V and _words_on_changes(it['plan'], it['ref']):
                         db.update('items', item_id, plan=it['plan']); log(item_id, 'Words aligned to the example')
                 except Exception: traceback.print_exc()
+        if not relook and it.get('kind') == 'reel' and not it.get('edited') and (it.get('plan') or {}).get('text_layout') != 'scattered':
+            p0 = it.get('plan') or {}; r0 = it.get('ref') or {}; a0 = r0.get('analysis') or {}
+            # Only reanalyse old references on a layout repair request, not on unrelated manual edits.
+            wish = (it.get('request') or {}).get('text') or ''
+            if text_layout.requested(wish) and text_layout.apply(p0, r0, explicit=True):
+                it = db.update('items', item_id, plan=p0)
         db.update('items', item_id, status='rendering'); lk = render.look_tag()
         v = int(it.get('version', 0)) + 1; folder = os.path.join(config.OUT, item_id, f'v{v}'); os.makedirs(folder, exist_ok=True)
         ep = engine_plan(it); L = lambda m: log(item_id, m)
@@ -1627,12 +1634,14 @@ def do_revise(item_id, feedback='', **_):
         if timing.reference_locked(it) and p.get('shots'):
             timing.conform(p, it['ref'], _split_shots, preserve=bool(it.get('edited') or (it.get('request') or {}).get('footage_ids')))
         if old.get('reel_style'): p['reel_style'] = old['reel_style']
-        if old.get('reel_style') and not it.get('edited'): reel_style.apply(p, old['reel_style'])
+        if old.get('reel_style') and not it.get('edited') and old.get('text_layout') != 'scattered': reel_style.apply(p, old['reel_style'])
         p.pop('hooks', None); p.pop('text_v', None)   # a changed remake is put on the example's word changes again
         fixed = (it.get('request') or {}).get('mode') == 'remake' or old.get('narration') or old.get('template') in ('textpost', 'talkinghead', 'daylife')
         # what was already there stays unless the feedback asks: only new wording is checked
         before = '\n'.join([' '.join(t) for t in voice.texts_of(it['kind'], old)] + [it.get('caption') or '', (it.get('request') or {}).get('text') or '', feedback])
         voice.tidy(brand(), it['kind'], p, before, words=not fixed)
+        if it.get('kind') == 'reel' and text_layout.requested(feedback):
+            text_layout.apply(p, it.get('ref'), explicit=True)
         if 'caption' in p: p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags', it.get('hashtags')))
         voice.remember_draft(item_id, it['kind'], p)   # his feedback shaped this version; only his own typing after it counts as a correction
         db.update('items', item_id, pending={'kind':'render'}, status='rendering', plan=p, caption=p.get('caption', it.get('caption', '')), hashtags=p.get('hashtags', it.get('hashtags', [])),
@@ -1759,6 +1768,7 @@ def grade_backlog():
         if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f) and os.path.exists(render.edit_name(f)) and maintenance.cache_has_room():
             try: render.edit_copy(f)
             except Exception: traceback.print_exc()
+
 
 
 

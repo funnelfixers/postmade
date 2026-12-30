@@ -66,7 +66,7 @@ class Making(Base):
 
     def test_what_cannot_be_tested(self):
         self.assertIsNone(op.why_not(reel()))
-        for bad in (reel(kind='carousel'), reel(test={'id': 'x', 'n': 1}), *[reel(plan={**reel()['plan'], **x}) for x in ({'template': 'talkinghead'}, {'narration': {'voice': 'x'}}, {'caption_style': 'cinematic-film'}, {'template': 'daylife'}, {'blocks': []})]):
+        for bad in (reel(kind='carousel'), reel(test={'id': 'x', 'n': 1}), *[reel(plan={**reel()['plan'], **x}) for x in ({'template': 'talkinghead'}, {'narration': {'voice': 'x'}}, {'caption_style': 'cinematic-film'}, {'template': 'daylife'}, {'text_layout': 'scattered'}, {'blocks': []})]):
             self.assertTrue(op.why_not(bad))
 
     def test_a_version_may_tell_the_same_story(self):

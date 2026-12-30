@@ -1233,7 +1233,7 @@ async def edit_timeline(iid: str, req: Request):
     custom = bool(it.get('custom_timing') or timing.changed(it, shots))
     p = it['plan']; p.update(shots=shots, blocks=flat, dur=dur)
     if isinstance(b.get('texts'), list):   # texts on their own rows, with their own begin and end: these may overlap
-        p['texts'] = [{**x, **at} for t in b['texts'][:40] if isinstance(t, dict) for at in [jobs.text_span(t, dur)] for x in _layers({'layers': [t]}) if at]
+        p['texts'] = [{**x, **at} for t in b['texts'][:240] if isinstance(t, dict) for at in [jobs.text_span(t, dur)] for x in _layers({'layers': [t]}) if at]
     if th: p['th'] = th
     if b.get('text_size') in ('small', 'medium', 'large', 'xl', 'xxl'): p['text_size'] = b['text_size']
     voice.learn(db.update('items', iid, plan=p, edited=True, custom_timing=custom, timing_v=2))

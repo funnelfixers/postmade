@@ -23,6 +23,7 @@ def why_not(it):
     if it.get('kind') != 'reel' or not p.get('shots') or not any(flat(b.get('lines')) for b in (p.get('blocks') or [])[:1]): return 'Only a reel that opens with text can get other openings.'
     if p.get('template') == 'talkinghead' or p.get('narration'): return 'In this reel your voice is the opening, so the words cannot be swapped.'
     if p.get('template') == 'daylife': return 'A day in my life always opens with its title, so there is no opening to swap.'
+    if p.get('text_layout') == 'scattered': return 'In this reel the words are spread over the picture, so there is no opening line to swap.'
     if p.get('caption_style') in render.CAPTION_STYLES: return 'In this style the text is one running sentence, so the opening cannot be swapped.'
     if it.get('test'): return 'This reel already has its openings.'
     return None
