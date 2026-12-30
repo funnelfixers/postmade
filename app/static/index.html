@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="/static/apple-touch-frame.png">
 <link rel="manifest" href="/static/manifest.json?v=4">
 <meta name="apple-mobile-web-app-title" content="Postmade">
-<link rel="stylesheet" href="/static/app.css?v=53">
+<link rel="stylesheet" href="/static/app.css?v=54">
 <style>
 @font-face{font-family:PMReelSerif;src:url('/static/fonts/NotoSerifCondensed-Medium.woff2');font-display:swap}
 @font-face{font-family:PMReelSans;src:url('/static/fonts/InterTight-Medium.woff2');font-display:swap}
@@ -221,8 +221,9 @@
 
   <!-- CONTENT -->
   <section id="tab-content" class="tab hidden">
-    <header class="top"><h1>Studio</h1><button class="vtog" id="vTog" type="button" aria-label="Switch between grid and list"><svg class="g" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg><svg class="l" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></header>
+    <header class="top"><h1>Studio</h1><div class="studio-head-actions"><button class="btn small" id="studioSelect" type="button" aria-pressed="false">Select</button><button class="vtog" id="vTog" type="button" aria-label="Switch between grid and list"><svg class="g" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg><svg class="l" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div></header>
     <div class="chips" id="flt"><button data-v="all" class="on">All</button><button data-v="concept">Concepts</button><button data-v="reel">Reels</button><button data-v="carousel">Carousels</button><button data-v="archived">Archive</button></div>
+    <div id="studioActions" class="studio-actions hidden"><span id="studioCount" aria-live="polite">0 selected</span><button class="btn small ghost" id="studioSelectAll" type="button">Select all</button><button class="btn small danger" id="studioDelete" type="button" disabled>Delete</button></div>
     <div id="list" class="list"></div>
     <p class="hint swipehint" id="swipeHint">Swipe left on an item to archive or delete it.</p>
   </section>
@@ -470,7 +471,7 @@
 <script src="/static/swipeback.js?v=5"></script>
 <script src="/static/capture.js?v=8"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=113"></script>
+<script src="/static/app.js?v=114"></script>
 <script src="/static/pick.js?v=1"></script>
 <script src="/static/editor.js?v=44"></script>
 <script src="/static/editor-extra.js?v=3"></script>

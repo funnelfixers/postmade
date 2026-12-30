@@ -739,7 +739,83 @@ async function copySound(m) { const t = [m.song || (m.original ? 'Original audio
 
 
 /* ---------- content ---------- */
-seg('flt', () => { OPEN_ROW = null; renderList(true); });
+let STUDIO_SELECT = false, STUDIO_DELETING = false;
+const STUDIO_SELECTED = new Set();
+const studioEligible = it => !BUSY.includes(it.status);
+function studioVisible() {
+  const f = segVal('flt');
+  return f === 'archived' ? ITEMS.filter(i => i.archived) : live().filter(i => f === 'all' || i.kind === f);
+}
+function studioSelectionUI(xs) {
+  const eligible = xs.filter(studioEligible), ids = new Set(eligible.map(i => String(i.id)));
+  for (const id of STUDIO_SELECTED) if (!ids.has(id)) STUDIO_SELECTED.delete(id);
+  const count = STUDIO_SELECTED.size;
+  $('#studioSelect').textContent = STUDIO_SELECT ? 'Cancel' : 'Select';
+  $('#studioSelect').setAttribute('aria-pressed', String(STUDIO_SELECT));
+  $('#studioSelect').disabled = STUDIO_DELETING || (!STUDIO_SELECT && !eligible.length);
+  $('#studioActions').classList.toggle('hidden', !STUDIO_SELECT);
+  $('#studioCount').textContent = count + ' selected';
+  $('#studioDelete').textContent = STUDIO_DELETING ? 'Deleting…' : 'Delete' + (count ? ' (' + count + ')' : '');
+  $('#studioDelete').disabled = !count || STUDIO_DELETING;
+  $('#studioSelectAll').textContent = eligible.length && count === eligible.length ? 'Deselect all' : 'Select all';
+  $('#studioSelectAll').disabled = !eligible.length || STUDIO_DELETING;
+  $('#vTog').disabled = STUDIO_DELETING;
+  $$('#flt button').forEach(b => b.disabled = STUDIO_DELETING);
+}
+function studioPickButtons(xs) {
+  const byId = new Map(xs.map(i => [String(i.id), i]));
+  $$('#list [data-id]').forEach(b => {
+    const id = b.dataset.id, it = byId.get(id);
+    if (!it) return;
+    const picked = STUDIO_SELECTED.has(id), eligible = studioEligible(it);
+    b.classList.add('studio-pick');
+    b.classList.toggle('studio-picked', picked);
+    b.disabled = !eligible || STUDIO_DELETING;
+    b.setAttribute('aria-pressed', String(picked));
+    b.setAttribute('aria-label', (it.title || 'Untitled') + (eligible ? '' : ' — processing'));
+    const mark = document.createElement('span'); mark.className = 'studio-check'; mark.setAttribute('aria-hidden', 'true');
+    mark.textContent = eligible ? (picked ? '✓' : '') : '–'; b.append(mark);
+    b.onclick = () => {
+      if (STUDIO_DELETING || !eligible) return;
+      if (STUDIO_SELECTED.has(id)) STUDIO_SELECTED.delete(id); else STUDIO_SELECTED.add(id);
+      // Update the existing buttons, rather than recreating thumbnails on each tap.
+      b.classList.toggle('studio-picked', STUDIO_SELECTED.has(id));
+      b.setAttribute('aria-pressed', String(STUDIO_SELECTED.has(id)));
+      mark.textContent = STUDIO_SELECTED.has(id) ? '✓' : '';
+      studioSelectionUI(xs);
+    };
+  });
+}
+$('#studioSelect').onclick = () => {
+  if (STUDIO_DELETING) return;
+  closeRow(OPEN_ROW); STUDIO_SELECT = !STUDIO_SELECT; STUDIO_SELECTED.clear(); renderList(true);
+};
+$('#studioSelectAll').onclick = () => {
+  if (STUDIO_DELETING) return;
+  const ids = studioVisible().filter(studioEligible).map(i => String(i.id));
+  const all = ids.length && ids.every(id => STUDIO_SELECTED.has(id));
+  STUDIO_SELECTED.clear(); if (!all) ids.forEach(id => STUDIO_SELECTED.add(id));
+  renderList(true);
+};
+$('#studioDelete').onclick = async () => {
+  if (STUDIO_DELETING) return;
+  const ids = studioVisible().filter(i => studioEligible(i) && STUDIO_SELECTED.has(String(i.id))).map(i => String(i.id));
+  if (!ids.length || !confirm('Permanently delete ' + ids.length + (ids.length === 1 ? ' item' : ' items') + ' from Postmade? Original footage in your Library is kept.')) return;
+  STUDIO_DELETING = true; renderList(true);
+  let removed = 0, failed = 0, error = '';
+  for (const id of ids) {
+    try {
+      await api('/api/items/' + encodeURIComponent(id), {method: 'DELETE'});
+      ITEMS = ITEMS.filter(i => String(i.id) !== id); STUDIO_SELECTED.delete(id); removed++;
+    } catch (e) { failed++; error = e.message; }
+  }
+  STUDIO_DELETING = false;
+  if (!failed) { STUDIO_SELECT = false; STUDIO_SELECTED.clear(); }
+  renderList(true); renderPlan();
+  await loadItems(); loadStrategy();
+  toast(failed ? (removed ? removed + ' deleted. ' : '') + failed + ' could not be deleted: ' + error : removed + (removed === 1 ? ' item deleted' : ' items deleted'));
+};
+seg('flt', () => { OPEN_ROW = null; STUDIO_SELECTED.clear(); renderList(true); });
 let SEEN_BUSY = null;
 async function loadItems() {
   try {
@@ -795,6 +871,7 @@ function renderList(force) {
   const f = segVal('flt');
   const pick = k => k === 'archived' ? ITEMS.filter(i => i.archived) : live().filter(i => k === 'all' || i.kind === k);
   const xs = pick(f);
+  studioSelectionUI(xs);
   $$('#flt button').forEach(b => { const c = pick(b.dataset.v).length; b.innerHTML = b.textContent.replace(/\d+$/, '').trim() + (c && b.dataset.v !== 'all' ? `<i>${c}</i>` : ''); });
   $('#flt button[data-v=archived]').classList.toggle('hidden', !ITEMS.some(i => i.archived) && f !== 'archived');
   const arch = f === 'archived', grid = gridOn();
@@ -804,11 +881,19 @@ function renderList(force) {
     const first = !$('#list').dataset.g; $('#list').dataset.g = 1;
     $('#list').innerHTML = xs.map(tile).join(''); $('#list').classList.toggle('enter', first);
     $('#swipeHint').classList.add('hidden');
-    $$('#list .ft').forEach(t => t.onclick = () => openItem(t.dataset.id, t));
+    if (STUDIO_SELECT) studioPickButtons(xs);
+    else $$('#list .ft').forEach(t => t.onclick = () => openItem(t.dataset.id, t));
     for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
     return;
   }
   $('#list').dataset.g = '';
+  if (STUDIO_SELECT && xs.length) {
+    $('#list').innerHTML = xs.map(card).join('');
+    $('#swipeHint').classList.add('hidden');
+    studioPickButtons(xs);
+    for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+    return;
+  }
   $('#list').innerHTML = xs.length ? xs.map(it => `<div class="swipe" data-id="${it.id}"><div class="swipe-acts">
       <button class="sa-arch" data-act="${arch ? 'restore' : 'archive'}">${arch ? 'Restore' : 'Archive'}</button><button class="sa-del" data-act="delete">Delete</button></div>${card(it)}</div>`).join('')
     : pimEmpty(arch ? 'The archive is empty.' : f === 'all' ? 'Nothing yet. Start on Home.' : 'Nothing here yet.');
@@ -823,9 +908,10 @@ async function setArchived(id, on) {
 }
 async function deleteItem(id) {
   if (!confirm('Permanently delete this item?')) return false;
+  try { await api('/api/items/' + encodeURIComponent(id), {method: 'DELETE'}); }
+  catch (e) { toast(e.message); loadItems(); return false; }
   OPEN_ROW = null; DRAG = false; ITEMS = ITEMS.filter(i => i.id !== id); renderList(); renderPlan();
-  try { await api('/api/items/' + id, {method: 'DELETE'}); toast('Deleted'); } catch (e) { toast(e.message); loadItems(); }
-  return true;
+  toast('Deleted'); loadItems(); loadStrategy(); return true;
 }
 let OPEN_ROW = null;
 function closeRow(r) {
