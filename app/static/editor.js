@@ -232,8 +232,18 @@ const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map
 const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim())) && !(ED.blocks.includes(x) && ED.extras.some(t => t.t0 < x.t1 && t.t1 > x.t0));
 /* reel: texts on their own rows under the main text (plan.texts). Each is a layer with its own t0 and t1, so any number can be on
    screen together. Older posts kept them inside a block, for as long as that block: liftLayers gives those their own bar. */
-const MAX_EXTRAS = 40;   // main.edit_timeline keeps as many
-function liftLayers() { ED.blocks.forEach(b => { (b.layers || []).forEach(t => ED.extras.push({...t, t0: b.t0, t1: b.t1})); b.layers = []; }); }
+const MAX_EXTRAS = 240;   // main.edit_timeline keeps as many
+function liftLayers() {
+  const carried = new Map();
+  ED.blocks.forEach(b => {
+    (b.layers || []).forEach(t => {
+      const key = JSON.stringify(t), prev = carried.get(key);
+      if (prev && Math.abs(prev.t1 - b.t0) < .002) prev.t1 = b.t1;
+      else { const next = {...t, t0: b.t0, t1: b.t1}; ED.extras.push(next); carried.set(key, next); }
+    });
+    b.layers = [];
+  });
+}
 function rowsOf() {   // the row of every extra text: the first one where it does not touch another
   const rows = [];
   return ED.extras.map(t => { let r = rows.findIndex(o => o.every(x => x.t1 <= t.t0 + 0.001 || x.t0 >= t.t1 - 0.001)); if (r < 0) r = rows.push([]) - 1; rows[r].push(t); return r; });

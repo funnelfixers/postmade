@@ -1,7 +1,7 @@
 """Example posts: fetched and analysed once per post, and already while Raoul is still talking.
 The analysis only depends on the post itself, so it is kept per shortcode and reused by every item that uses that link."""
 import os, subprocess, tempfile, threading, traceback
-from . import config, db, example, instagram, media, planner
+from . import config, db, example, instagram, media, planner, text_layout
 
 _lock = threading.Lock()
 _running = {}                      # shortcode -> Event, set when that fetch is done (ok or not)
@@ -40,6 +40,9 @@ def visual_reel(url, post=None):
     url, code = instagram.clean_url(url)
     saved = db.get('visual_refs', code)
     if _complete(saved):
+        if (saved.get('analysis') or {}).get('v', 1) < text_layout.VERSION:
+            planner.analyze_reference(saved, os.path.dirname(saved['video']))
+            db.put('visual_refs', code, saved)
         return fresh_cuts(saved)
     with _slots:
         folder = os.path.join(config.REF, 'posh-visual', code)
@@ -64,7 +67,7 @@ def visual_reel(url, post=None):
                 except Exception as e: print(f'example speech not read: {type(e).__name__}: {str(e)[:200]}', flush=True)
             subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-map', '0:v:0', '-c:v', 'copy',
                             '-an', ref['video']], check=True, timeout=120, capture_output=True)
-        if (ref.get('analysis') or {}).get('v', 1) < 3:
+        if (ref.get('analysis') or {}).get('v', 1) < text_layout.VERSION:
             planner.analyze_reference(ref, folder)
         ref = fresh_cuts(ref)
         db.put('visual_refs', code, ref)
@@ -184,3 +187,4 @@ def prefetch(urls):
 def _bg(u, code, ev):
     try: _run(u, code, ev)
     except Exception: traceback.print_exc()
+

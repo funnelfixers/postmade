@@ -2,7 +2,7 @@
 import json, os
 from . import ai, config, copycheck, db, knowledge, media, memory, results, voice, screentext
 from .engine import look
-from . import brand_dna, strategy, footage, reel_style, story, told, editorial
+from . import brand_dna, strategy, footage, reel_style, story, told, editorial, text_layout
 
 RULES = """WRITING RULES (strict):
 - Write every word of the post (on-screen text, caption, hashtags) in the BRAND LANGUAGE, also when the request, his notes or his example posts are in Dutch. Only another language if the request asks for it. Text that must stay word for word keeps its own language.
@@ -247,14 +247,14 @@ def analyze_reference(ref, folder):
         ask = lambda read, lines, extra='': ai.claude_json('You reverse-engineer Instagram reels precisely so they can be remade shot for shot.', [
             f'Reel duration {d:.2f}s. Measured hard cuts at (s): {cuts}. Original caption: {ref.get("caption", "")[:500]}',
             ('image', sp),
-            measured + read + ' Return {"summary": what the reel is and why it works, "hook": the first-second hook, '
+            measured + read + ' If independent labels are scattered across the frame (not one aligned paragraph), classify as scattered and list each independent label separately, even labels next to each other on the same row. Capture their individual x/y/width/height in line_boxes, excluding app UI and background signs. Return {"summary": what the reel is and why it works, "hook": the first-second hook, '
             '"text_blocks": [{"t0","t1",' + lines + ', "position": "center|upper|lower", "size": "small|medium|large", "case": "lower|sentence|upper", '
             '"y": vertical centre of the text block as a fraction of the frame height (0 top, 1 bottom), '
             '"line_h": height of one text line as a fraction of the frame height (baseline to baseline; for one line: top of capitals to bottom of descenders, times 1.3), '
-            '"line_hs": [the same height measured for EACH row in lines, one number per row: rows in a bigger font get a bigger number, so a big word stays big]}], '
+            '"line_hs": [the same height measured for EACH row in lines, one number per row: rows in a bigger font get a bigger number, so a big word stays big], "layout": "stacked|scattered", "line_boxes": [{"x": normalized horizontal center, "y": normalized vertical center, "w": normalized width, "h": normalized line height, "color": "#RRGGBB"} one per entry in lines, in the SAME order]}], '
             '"text_constant": true if one text block stays the whole reel, '
             '"shots": [{"t0","t1","what": short description of the shot}] using the measured cuts, '
-            '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}' + extra], max_tokens=8000 if moments else 3000, temperature=0.1)
+            '"pace": "slow|medium|fast", "audio": "music|voiceover|speech|unknown"}' + extra], max_tokens=12000 if moments else 6000, temperature=0.1)
         try: res = ask('Read ALL on-screen text exactly.', '"lines": [exact text as shown, one entry per row on screen]')
         except ai.AIBlocked:
             # The words on screen are a known quote the AI will not copy out (2026-12-25, reel Dfpxud1KW3t). It then only
@@ -284,7 +284,7 @@ def analyze_reference(ref, folder):
                      '"line_hs": [the same height measured for EACH row in lines, one number per row: rows in a bigger font get a bigger number], '
                      '"grid": null or {"cols": n, "rows": n, "tiles": ["what each tile shows, row by row"]} if a photo collage}]}')
         res = ai.claude_json('You reverse-engineer Instagram carousels precisely so they can be remade slide for slide.', parts, max_tokens=3000, temperature=0.1)
-    res['v'] = 3   # 2: text blocks carry measured y and line_h; 3: and line_hs, the size of every row (words in different sizes)
+    res['v'] = text_layout.VERSION if ref['kind'] == 'reel' else 3   # 2: text blocks carry measured y and line_h; 3: and line_hs, the size of every row (words in different sizes)
     ref['analysis'] = res
     return ref
 
@@ -339,6 +339,8 @@ def plan(brand, kind, request, ref=None, exact=False, post=False, sound=None, ca
             'Only the footage changes: pick the library clip that best matches each original shot or photo: same kind of moment, '
             'same setting (indoor/outdoor) and same light (a bright sunny clip never stands in for a dark night shot if anything darker fits).') if exact else \
            ('Use the example (if any) as inspiration for format and pacing, then follow the request.\n' + story.SCREEN + '\n' + HOUSE + '\n' + cinematic_selection())
+    if kind == 'reel' and (text_layout.scatter_reference(ref) or text_layout.requested(request)):
+        mode += '\nSPATIAL TEXT OVERRIDE: the example uses independent words/short labels scattered across the image. Keep the labels simultaneously visible, one entry per label in lines, in reference order, with the same number of entries per temporal state when replacing words. Do not turn the labels into a sentence or a sequential centred caption. This overrides the house text rules.'
     sysp = 'You turn requests into exact edit plans for Raoul\'s Instagram, using only his own footage.\n\n' + task(request, new=not exact and 'LOCKED ON-SCREEN TEXT' not in (request or ''))
     if kind == 'reel':
         a = (ref or {}).get('analysis', {})
@@ -405,6 +407,7 @@ def revise(brand, item, feedback):
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
                                  f'FEEDBACK (may be Dutch):\n{feedback}', f'LIBRARY:\n{lib_txt}',
                                  'Return the full updated plan in the same JSON schema, including "caption" and "hashtags". '
+                                 'For scattered/criss-cross text feedback, keep all existing words and timings, one label per lines entry. Do not rewrite or shorten them merely to change layout. '
                                  'He placed texts himself: keep "x", "y", "layers" and "texts" (extra texts) as they are unless the feedback asks; to remove all extra texts return "layers": [] and "texts": [].'], max_tokens=8000, temperature=0.4, shared=shared(brand), ttl=SHARED_TTL)
 
 # ---------- template: Behind The Build (weekly magazine carousel) ----------
