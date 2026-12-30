@@ -71,7 +71,7 @@ function tab(name) {
     toast('Finish recording or saving first.'); return;
   }
   stopMedia();
-  $$('.nav button, .profile-btn, .nav-fast').forEach(b => {
+  $$('.nav button, .profile-btn, .nav-fast, .tabbar button').forEach(b => {
     const active = b.dataset.tab === name;
     b.classList.toggle('on', active);
     if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -883,7 +883,7 @@ function renderList(force) {
     $('#swipeHint').classList.add('hidden');
     if (STUDIO_SELECT) studioPickButtons(xs);
     else $$('#list .ft').forEach(t => t.onclick = () => openItem(t.dataset.id, t));
-    for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+    for (const b of ['#busyBadge', '#tbBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
     return;
   }
   $('#list').dataset.g = '';
@@ -891,7 +891,7 @@ function renderList(force) {
     $('#list').innerHTML = xs.map(card).join('');
     $('#swipeHint').classList.add('hidden');
     studioPickButtons(xs);
-    for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+    for (const b of ['#busyBadge', '#tbBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
     return;
   }
   $('#list').innerHTML = xs.length ? xs.map(it => `<div class="swipe" data-id="${it.id}"><div class="swipe-acts">
@@ -899,7 +899,7 @@ function renderList(force) {
     : pimEmpty(arch ? 'The archive is empty.' : f === 'all' ? 'Nothing yet. Start on Home.' : 'Nothing here yet.');
   $('#swipeHint').classList.toggle('hidden', !xs.length || localStorage.pmSwiped);
   $$('#list .swipe').forEach(swipeRow);
-  for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+  for (const b of ['#busyBadge', '#tbBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
 }
 async function setArchived(id, on) {
   OPEN_ROW = null; DRAG = false; const it = ITEMS.find(i => i.id === id); if (it) it.archived = on; renderList(); renderPlan();
@@ -2525,5 +2525,5 @@ function setTheme(t) {
 $$('#themeSeg button').forEach(b => b.onclick = () => setTheme(b.dataset.v));
 setTheme(document.documentElement.dataset.theme);
 $('#datePill').textContent = new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'});
-$('#navNew').onclick = () => { if (STATUS.posh) { tab('posh'); poshReset(true); } else tab('make'); };
+$('#navNew').onclick = $('#tbNew').onclick = () => { if (STATUS.posh) { tab('posh'); poshReset(true); } else tab('make'); };
 boot();

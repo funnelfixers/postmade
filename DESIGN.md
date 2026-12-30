@@ -62,7 +62,7 @@ One family, Inter Tight. Hierarchy comes from size and from ink against muted in
 
 ## Layout
 - Home is Cue's chat, still empty: a greeting, the composer at the bottom and one quiet "No idea yet?". No blocks with ideas, trends, numbers or steps: Cue brings those up in the conversation. Daily Reel lives in Planning.
-- Phone: no tab bar. Media and Planning stay one tap away top right. The menu button top left opens a panel with New chat, the screens, the chats and Brand & settings at the bottom. A chat has the name and picture of its post, sorted under Pinned, Today, This week and Earlier; holding it gives Pin, Rename and Delete. No folders; a dot on the button means something is being made. From 900 px the same panel is a fixed sidebar.
+- Phone: a fixed bar at the bottom with four icons and no words: New chat, Studio, Discover, Media. A dot on Studio means something is being made. Planning stays top right. The menu button top left opens a panel with the rest: Planning, Knowledge, the chats and Brand & settings at the bottom. A chat has the name and picture of its post, sorted under Pinned, Today, This week and Earlier; holding it gives Pin, Rename and Delete. Swiping right anywhere brings the panel in, swiping left closes it; a screen with a back arrow goes back first and the full-screen editors keep their own gestures. No folders. From 900 px the panel is a fixed sidebar with all screens and there is no bar.
 - 18 px side margins on the phone. Rows that scroll sideways run to the screen edge.
 
 ## Elevation
