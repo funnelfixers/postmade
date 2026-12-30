@@ -7,7 +7,7 @@ import re
 import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-from . import content_formats, ai, config, copycheck, daylife, db, footage, planner, posh, strategy, knowledge, posh_remake, reference_copy, sounds, trends
+from . import content_formats, ai, config, copycheck, daylife, db, footage, planner, posh, strategy, knowledge, posh_remake, reference_copy, sounds, strategist, trends
 from . import studio
 
 MAX_CARDS = 5
@@ -310,6 +310,8 @@ def reply(brand, thread_id, reference=None, known=None):
     parts += ['TIMES USED (how often a video is in his last posts; every other video 0): ' + json.dumps({c['id']: used[c['id']] for c in lib if used.get(c['id'])}),
               'RECENT POSTS:\n' + json.dumps(recent_posts(items), ensure_ascii=False), ctx['message_context'],
               f'NOW: {datetime.now(ZoneInfo(config.TZ)).strftime("%A %d %B %Y (%Y-%m-%d), %H:%M")}']
+    thread = posh.get_thread(thread_id)
+    if strategist.is_talk(thread): parts += strategist.context(thread, brand, items, time.time(), (reference or {}).get('url'))
     sel = selection_text(ctx['selection'])
     if sel:
         parts.append(sel)
@@ -330,7 +332,7 @@ def reply(brand, thread_id, reference=None, known=None):
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", "core", "trend", "trend_note", '
                  '"sound": "", "uploads": "", "chronological": false, "style": "", "content_format": "", "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false} or {"type": "story", "story", "offer"} '
                  'or {"type": "remake", "wish", "sound": "original|other|none or the name he gives"} or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
-    r = ai.claude_json(POSH + '\n\n' + content_formats.GUIDE + '\n\n' + planner.RULES + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply',
+    r = ai.claude_json(POSH + '\n\n' + strategist.GUIDE + '\n\n' + content_formats.GUIDE + '\n\n' + planner.RULES + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply',
                        shared=ctx['brand_context'], ttl=planner.SHARED_TTL)
     text = str(r.get('reply') or '').strip()
     raw_cards = r.get('cards')

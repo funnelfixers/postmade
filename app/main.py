@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife
+from . import clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist
 from .engine import fontlib, render
 from . import igapi, openings
 
@@ -1589,7 +1589,7 @@ async def posh_change(tid: str, req: Request):
 async def posh_new(req: Request):
     _posh_on()
     b = await req.json() if (req.headers.get('content-type') or '').startswith('application/json') else {}
-    try: return posh.create_thread((b or {}).get('title') or 'New conversation')
+    try: return posh.create_thread((b or {}).get('title') or 'New conversation', (b or {}).get('mode'))
     except ValueError as e: raise HTTPException(422, str(e))
 
 @app.get('/api/posh/threads/{tid}')
@@ -1600,7 +1600,7 @@ def posh_get(tid: str):
 
 @app.delete('/api/posh/threads/{tid}')
 def posh_delete(tid: str):
-    _posh_on(); _posh_thread(tid); posh.delete_thread(tid); chats.forget(tid); return {'ok': True}
+    _posh_on(); _posh_thread(tid); posh.delete_thread(tid); chats.forget(tid); strategist.forget(tid); return {'ok': True}
 
 def _posh_answer(tid):
     studio.local.item = 'posh:' + tid   # per-conversation model spend, shown in the chat
@@ -1633,6 +1633,7 @@ def _posh_reference_worker(tid, turn_id, url, remake=None, wish='', opts=None):
                 wants_copy = posh_reference.reference_copy.requested(pending.get('text', ''))
                 evidence = posh_reference.analyze(url, require_text=True) if wants_copy else posh_reference.analyze(url)
                 print(f'Cue reference visual analysis succeeded ({turn_id})', flush=True)
+                if strategist.is_talk(posh.get_thread(tid)): strategist.remember(tid, posh_ai._for_model(evidence))
                 copy = wants_copy and evidence.get('text_local')   # only the maker can place words the AI will not repeat
                 if (remake or copy) and evidence.get('kind') == 'reel': r = start(link or evidence.get('url') or url)   # a video behind a /p/ link
                 else:
@@ -1687,7 +1688,8 @@ async def posh_turn(tid: str, req: Request):
         done = next((m for m in t['messages'] if m['turn_id'] == user['turn_id'] and m['role'] == 'assistant'), None)
         if not done:
             if t['title'] == 'New conversation': db.update(posh.COLLECTION, tid, title=re.split(r'\n\((?:Make (?:it a|\d)|Create it now)', user['text'])[0][:60])
-            r = posh_remake.answer(t['messages'])
+            talk = strategist.is_talk(t)
+            r = strategist.remake(t['messages']) if talk else posh_remake.answer(t['messages'])
             if r and r.get('default') and (b.get('effect') in render.CAPTION_STYLES or b.get('effect') == 'daylife'): r = None   # that style is a form of its own: Cue makes a proposal in it
             opts = {}
             if r and (r.get('urls') or r.get('reference_url')):
@@ -1697,7 +1699,7 @@ async def posh_turn(tid: str, req: Request):
                 if picked: r['text'] = posh_remake.started(r.get('request') or '', len(r.get('urls') or [1]), 'own' if picked[0] else 'none')
             made = []
             if r is None or r.get('reference_url'):
-                target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid))
+                target = {'url': r['reference_url']} if r and r.get('reference_url') else posh_reference.target(posh.content_messages(tid)) if not talk or strategist.look_again(tid, t['messages']) else None
                 if target and target.get('url'):
                     _posh_reference_active[tid] = user['turn_id']
                     try:
