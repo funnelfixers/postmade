@@ -181,6 +181,7 @@ function poshMenu(id) {
 /* everything outside the chat lives in one menu: a panel from the left on the phone, the sidebar on a computer */
 function poshNav() {
   const open = on => { document.body.classList.toggle('nav-on', on); $('#navOpen').setAttribute('aria-expanded', String(on)); if (on) poshChats(); };
+  window.navOpen = open;   // navswipe.js
   $('#navOpen').onclick = () => { haptic('light'); open(!document.body.classList.contains('nav-on')); };
   $('#navShade').onclick = () => open(false);
   $('#nav').addEventListener('click', e => { if (e.target.closest('button') && !e.target.closest('.nc-more,.nc-menu,#chatFind')) open(false); });
