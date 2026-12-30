@@ -1060,7 +1060,7 @@ def keep_places(old, p):
                     if k in o: n.setdefault(k, o[k])
             if o.get('cs') is not None: n.setdefault('cs', o['cs'])   # Tekstpost: size of the card
             if o.get('layers') and 'layers' not in n: n['layers'] = o['layers']
-            for k in ('role', 'col', 'bg', 'anim'):   # heading or body, colour, background and entrance, picked in the editor
+            for k in ('role', 'col', 'bg', 'anim', 'font_id'):   # heading or body, colour, background, entrance and font, picked in the editor
                 if o.get(k) and k not in n: n[k] = o[k]
     if old.get('texts') and not isinstance(p.get('texts'), list): p['texts'] = old['texts']
     a, b = old.get('shots') or [], p.get('shots') or []
@@ -1175,7 +1175,7 @@ def engine_plan(it):
     slides = []
     for pi, s in enumerate(p['slides'][:20]):
         if s.get('grid'):
-            g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or []}
+            g = [{'clip': _clip(x['clip_id'])['file'], 't': float(x.get('t', 0)), 'sc': x.get('sc'), 'px': x.get('px'), 'py': x.get('py'), 'lines': x.get('lines') or [], **render.text_style(x)}
                  for x in s['grid'] if _clip(x.get('clip_id'))]
             if g: slides.append({'grid': g, 'clip': g[0]['clip'], 'lines': s.get('lines', []), 'size': s.get('size') or size, 'y': s.get('y'), 'ls': row_scales(s),
                                  'cols': s.get('cols'), 'rows': s.get('rows'), 'tt': s.get('tt'), 'x': s.get('x'), 'w': s.get('w'), 'fx': s.get('fx'), 'layers': layers_of(s), 'pi': pi, **render.text_style(s), 'adj': s.get('adj'), 'head': render.head_rows({**s, 'ls': row_scales(s)}, pi == 0)})

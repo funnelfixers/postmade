@@ -1274,6 +1274,7 @@ async def edit_slides(iid: str, req: Request):
                     if g.get(k) is not None: tile[k] = round(max(lo, min(hi, float(g[k]))), 4)
                 tl = [l for l in (g.get('lines') or []) if isinstance(l, str) and l.strip()]
                 if tl: tile['lines'] = tl   # tweeluik: each tile its own sentence
+                tile.update(render.text_style(g))
                 sl['grid'].append(tile)
             for k in ('cols', 'rows'):
                 if s.get(k): sl[k] = max(1, min(4, int(s[k])))
