@@ -159,6 +159,25 @@ class Remake(unittest.TestCase):
         self.assertEqual(self.request(card)['text'], 'Tekst: Build it anyway'); self.assertEqual(self.request(card)['urls'], [REEL])
         self.assertEqual(self.queue.call_count, 2)
 
+    def test_a_finished_remake_is_edited_or_made_again_but_never_only_promised(self):
+        """A change edits the finished reel; made again from the example really starts, also while that reel is the subject."""
+        card = self.send(REEL)['cards'][0]
+        said = {'reply': 'Ik maak hem opnieuw.', 'cards': [{'type': 'remake', 'wish': 'dichter bij het voorbeeld', 'sound': 'original'}]}
+        with patch.object(main, '_posh_answer', side_effect=lambda tid: main.posh_ai.reply({}, tid)), patch.object(main.posh_ai.ai, 'claude_json', return_value=said) as model:
+            again = self.send('Begin opnieuw, meer zoals hij was', 'two')['cards'][0]
+            seen = ' '.join(p for p in model.call_args[0][1] if isinstance(p, str))
+            self.assertIn('ACTIVE GENERATED', seen); self.assertIn('made again from the linked example itself', seen)
+            self.assertEqual(self.request(again)['urls'], [REEL]); self.assertNotEqual(again['item_id'], card['item_id'])
+            db.update('items', again['item_id'], status='ready', plan={'dur': 4})
+            model.return_value = {'reply': 'Ik pas het aan.', 'cards': [{'type': 'revision', 'feedback': 'Tekst: Build it anyway'}]}
+            edit = self.send('Zet er Build it anyway op', 'three')['cards'][0]
+            self.assertEqual((edit['item_id'], edit['payload']['mode']), (again['item_id'], 'revision'))
+            self.queue.assert_called_with('revise', again['item_id'], feedback='Tekst: Build it anyway')
+        said = [{'role': 'user', 'text': SHARE}, {'role': 'user', 'text': 'anders', 'selection': {'kind': 'item', 'id': card['item_id']}}]
+        self.assertEqual(main.posh_reference.remake_link(said), REEL)   # the post he picked, not the newest link
+        db.update('items', card['item_id'], request={'format': 'reel'})
+        self.assertIsNone(main.posh_reference.remake_link(said))
+
     def test_the_link_of_a_remake_never_comes_from_the_model(self):
         self.chat.return_value = {'text': 'Ik maak ' + SHARE, 'cards': [], 'remake': {'wish': '', 'sound': None}}
         self.assertFalse(self.send('Maak iets leuks')['cards']); self.queue.assert_not_called()
