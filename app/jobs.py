@@ -1,7 +1,7 @@
 """Background workers. Several posts are made at the same time: the slow part is waiting for the AI, which costs the server
 nothing. Rendering takes turns (see RENDER): one render already peaks at 6.6 of the server's 8 GB (measured 2026-12-19)."""
 import contextlib, copy, heapq, math, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext, prompter, daylife, scripts, text_layout
+from . import week_strategy, studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext, prompter, daylife, scripts, text_layout
 from contextlib import nullcontext
 from .engine import render
 
@@ -654,6 +654,9 @@ class Words(threading.Thread):
 def _render_new(item_id, b, kind, p, source, note='', **fields):
     """A new post whose on-screen words are final: render it, with the caption written at the same time."""
     p['caption'], p['hashtags'] = split_tags(p.get('caption'), p.get('hashtags'))
+    existing = db.get('items', item_id) or {}
+    fields.setdefault('goal', week_strategy.goal_for(b, existing.get('goal')) or week_strategy.goal_for(b, p.get('goal')))
+    fields.setdefault('series', week_strategy.series(b, existing.get('series')) or week_strategy.series(b, p.get('series')))
     write = {'source': source, 'note': note}
     db.update('items', item_id, pending={'kind': 'render', 'args': {'write': write}}, status='rendering', plan=p, pillar=_post_pillar(item_id, b, p.get('pillar')),
               caption=p['caption'], hashtags=p['hashtags'], **fields)
@@ -1783,6 +1786,7 @@ def grade_backlog():
         if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f) and os.path.exists(render.edit_name(f)) and maintenance.cache_has_room():
             try: render.edit_copy(f)
             except Exception: traceback.print_exc()
+
 
 
 

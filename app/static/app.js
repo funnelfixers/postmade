@@ -79,6 +79,7 @@ function tab(name) {
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
   if (name === 'content' || name === 'plan') loadItems();
   if (name === 'make' || name === 'plan') loadStrategy();
+  if (name === 'plan') loadWeekPlan();
   if (name === 'make') loadToday(false);
   if (name === 'knowledge') { initKnowledge(); loadKnowledge(); }
   if (name === 'lib') loadLib(true);
@@ -952,12 +953,38 @@ function dayLabel(ts) {
   if (diff === 0) return 'Today'; if (diff === 1) return 'Tomorrow'; if (diff === -1) return 'Yesterday';
   return d.toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'});
 }
+// Reviewable weekly ideas live separately from genuinely scheduled publications.
+function weekSlotHtml(slot, i) {
+  const d = new Date(slot.date + 'T12:00:00');
+  const label = d.toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'});
+  const meta = [slot.format === 'carousel' ? 'Carousel' : 'Reel', slot.pillar, slot.goal, slot.series].filter(Boolean).join(' · ');
+  return `<div class="scell sfield"><span class="sl"><small>${esc(label)} · ${esc(meta)}</small><b>${esc(slot.title)}</b></span>
+    ${slot.hook ? `<p class="hk">${lime(slot.hook)}</p>` : ''}<p class="hint">${esc(slot.brief)}</p>
+    ${slot.evidence ? `<small class="hint">Source: ${esc(slot.evidence)}</small>` : ''}
+    ${slot.ask ? `<small class="hint">Still needed: ${esc(slot.ask)}</small>` : ''}
+    <button class="btn small ghost" data-week-slot="${i}" type="button">Work out with Cue</button></div>`;
+}
+let WEEK_REQUEST = 0;
+async function loadWeekPlan() {
+  const el = $('#editorialWeek'); if (!el) return;
+  const req = ++WEEK_REQUEST;
+  try {
+    const r = await api('/api/strategy/week');
+    if (req !== WEEK_REQUEST) return;
+    const slots = r.slots || [];
+    el.innerHTML = `<div class="strategy-panel"><div class="row"><b>Content week</b><button class="btn small ghost" id="newWeek" type="button">${slots.length ? 'Plan a new week' : 'Plan with Cue'}</button></div>
+      <p class="hint">${r.stale ? 'Brand DNA changed since this plan. Refresh it with Cue. ' : ''}Ideas only · not scheduled or published.</p>
+      ${slots.length ? `<div class="sgroup">${slots.map(weekSlotHtml).join('')}</div>` : '<p class="hint">Turn your weekly voice brain dump into a reviewable week of reels and carousels.</p>'}</div>`;
+    $('#newWeek').onclick = () => window.startEditorialWeek?.();
+    el.querySelectorAll('[data-week-slot]').forEach(b => b.onclick = () => window.workWeekSlot?.(slots[+b.dataset.weekSlot], r.thread_id, r.card_id));
+  } catch(e) { if(req === WEEK_REQUEST) el.innerHTML = '<p class="hint">Could not load your content week.</p>'; }
+}
 function renderPlan() {
   const xs = live().filter(i => i.publish && (i.publish.status === 'posted' ? (i.publish.at_done || i.publish.at) : i.publish.at)), now = Date.now() / 1000;
   const late = xs.filter(i => i.publish.status !== 'posted' && i.publish.at < now).sort((a, b) => a.publish.at - b.publish.at);
   const up = xs.filter(i => i.publish.status !== 'posted' && i.publish.at >= now).sort((a, b) => a.publish.at - b.publish.at);
   const done = xs.filter(i => i.publish.status === 'posted').sort((a, b) => (b.publish.at_done || b.publish.at) - (a.publish.at_done || a.publish.at)).slice(0, 10);
-  const row = (it, dim) => `<button class="card ${dim ? 'dim' : ''}" data-id="${it.id}">${thumb(it)}<div class="meta"><span class="time">${new Date((dim ? it.publish.at_done || it.publish.at : it.publish.at) * 1000).toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'})}</span><div class="t">${esc(it.title)}</div><div class="s">${it.post ? 'Post' : KIND[it.kind] || ''}${it.pillar ? ' · ' + esc(it.pillar) : ''}</div></div></button>`;
+  const row = (it, dim) => `<button class="card ${dim ? 'dim' : ''}" data-id="${it.id}">${thumb(it)}<div class="meta"><span class="time">${new Date((dim ? it.publish.at_done || it.publish.at : it.publish.at) * 1000).toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'})}</span><div class="t">${esc(it.title)}</div><div class="s">${it.post ? 'Post' : KIND[it.kind] || ''}${it.pillar ? ' · ' + esc(it.pillar) : ''}${it.goal ? ' · ' + esc(it.goal) : ''}${it.series ? ' · ' + esc(it.series) : ''}</div></div></button>`;
   let h = '';
   if (late.length) h += `<div class="day"><h3 class="late">Not posted yet</h3><div class="list">${late.map(i => row(i)).join('')}</div></div>`;
   const groups = {}; up.forEach(i => (groups[dayLabel(i.publish.at)] ||= []).push(i));
@@ -2019,7 +2046,11 @@ $('#vrConcept').onclick=()=>vrToHome(false);
 const BF = [['Strategy', [['story', 'My story', 'Where you come from, where you are now, where you are going'], ['offer', 'What I offer', 'What you ultimately want to sell or offer, e.g. coaching'], ['positioning', 'Positioning', 'What do you want to be known for?'], ['mix', 'Content mix', 'One per line, e.g. 40% Entrepreneurship. Total 100%.']]],
   ['Basics', [['lang', 'Language', 'English or Dutch'], ['concept', 'Who I am', 'Where you are, what you do, and for whom'], ['audience', 'Target audience', 'Who you post for, e.g. fathers building a business'], ['values', 'Core values', 'E.g. freedom, family, health'], ['facts', 'Facts', 'Only these are treated as facts']]],
   ['Writing', [['tone', 'Tone', 'E.g. dry, honest, concise'], ['style', 'Style', 'E.g. short sentences'], ['dos', 'Do', ''], ['donts', 'Do not', ''], ['private', 'Never use', 'Names, places or topics that stay private']]],
-  ['Topics', [['pillars', 'Additional topics', 'Details for your pillars'], ['hashtags', 'Default hashtags', '#example']]]];
+  ['Topics', [['pillars', 'Additional topics', 'Details for your pillars'], ['hashtags', 'Default hashtags', '#example']]],
+  ['Mission & beliefs', [['mission', 'Mission', 'What change do you want to make?'], ['beliefs', 'Beliefs', 'What do you stand for or against?']]],
+  ['Audience intelligence', [['audience_pains', 'Problems', 'What frustrates or holds your audience back?'], ['audience_desires', 'Desires', 'What life, work or outcome do they want?'], ['audience_language', 'Their words', 'Phrases they actually use (not invented quotes)']]],
+  ['Brand IP', [['brand_ip', 'Own concepts & frameworks', 'One per line: Name | what it means']]],
+  ['Editorial strategy', [['series', 'Recurring series', 'One per line: Name | promise and format'], ['cadence', 'Cadence', 'E.g. 4 reels and 2 carousels per week'], ['growth_goal', 'Growth goal', 'What should the brand achieve next?']]]];
 const BF_KEYS = BF.flatMap(([, f]) => f.map(x => x[0]));
 let BRAND = {};
 function showMix() {
@@ -2307,7 +2338,7 @@ async function voiceEdits() {
   const f = $('#voiceForget'); if (f) f.onclick = async () => { if (!confirm('Forget the corrections Postmade learned from you?')) return; await api('/api/brand/edits', {method: 'DELETE'}); voiceEdits(); };
 }
 function setBrandField(key, val) { const t = $(`[data-b="${key}"]`); t.value = val; grow(t); brandDirty(true); }
-async function saveBrand() { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); BRAND.ig_handle = $('#igHandle').value.trim(); await put('/api/brand', BRAND); brandDirty(false); loadStrategy(); }
+async function saveBrand() { $$('[data-b]').forEach(t => BRAND[t.dataset.b] = t.value); BRAND.ig_handle = $('#igHandle').value.trim(); await put('/api/brand', BRAND); brandDirty(false); invalidateToday(); loadStrategy(); window.poshKnows?.(); }
 $('#igFetch').onclick = async () => {
   const b = $('#igFetch'), h = $('#igHandle').value.trim(); if (!h) return toast('Enter your Instagram username');
   b.disabled = true; b.textContent = 'Loading…';
@@ -2539,3 +2570,4 @@ setTheme(document.documentElement.dataset.theme);
 $('#datePill').textContent = new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'});
 $('#navNew').onclick = $('#tbNew').onclick = () => { if (STATUS.posh) { tab('posh'); poshReset(true); } else tab('make'); };
 boot();
+

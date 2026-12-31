@@ -216,6 +216,11 @@ def _with_cards(m):
     if m.get('reference_urls'): text += '\n[Attached reference links: ' + ', '.join(m['reference_urls']) + ']'
     for c in m.get('cards') or []:
         p = c.get('payload') or {}
+        if c.get('type') in ('brand_strategy', 'week_plan'):
+            import json
+            data = p.get('changes') if c['type'] == 'brand_strategy' else p.get('slots')
+            text += f"\n[{c['type']} proposal {c['id']} | {c.get('status')}]\n" + json.dumps(data, ensure_ascii=False)
+            continue
         if c.get('type') == 'project':
             text += f"\n[Project update {p.get('project', '')} | {c.get('status')}]"
             continue
@@ -325,4 +330,5 @@ def prompt_context(thread_id, brand):
     return {'brand_context': planner.shared(brand),
             'message_context': '\n\n'.join(x for x in (knowledge.text_for_writer(query), told.text()) if x),
             'messages': history, 'selection': selected_context(thread_id)}
+
 
