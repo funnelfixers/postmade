@@ -47,6 +47,13 @@ def name(thread, posts=None):
     return ('Instagram post' if thread.get('mode') == 'talk' else 'Instagram remake') if linked else 'New chat'
 
 
+def of(item_id):
+    """The chat this post was made in: the first one that carries its card. None when it was made elsewhere or that chat is gone."""
+    ids = [(t['created'], t['id']) for t in db.all(posh.COLLECTION)
+           if any(c.get('item_id') == item_id for m in t['messages'] for c in m.get('cards') or [])]
+    return min(ids)[1] if ids else None
+
+
 def _view(thread, meta):
     posts = _posts(thread); item = next((i for _, i in posts if i), None)
     return {'id': thread['id'], 'title': meta.get('name') or name(thread, posts), 'named': bool(meta.get('name')), 'pinned': bool(meta.get('pinned')),

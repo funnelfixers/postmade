@@ -5,11 +5,11 @@
    only from the left edge, so those keep working. Same rule for the native iPhone app later. */
 (() => {
   const $ = s => document.querySelector(s), shown = s => { const e = $(s); return e && !e.classList.contains('hidden'); };
-  const EDGE = 28;
+  const EDGE = 28, FULL = ['#editor', '#carEd', '#viewer', '#reveal', '#edTextEd', '#tp'];
   /* the topmost screen that has a back arrow, and that arrow. Full-screen editors and the viewer have their own gestures. */
   function target() {
     if (shown('#edPick')) return {el: $('#edPick'), back: $('#edPickBack')};
-    if (['#editor', '#carEd', '#viewer', '#reveal', '#edTextEd', '#tp'].some(shown)) return null;
+    if (FULL.some(shown)) return null;
     if (shown('#poshSheet')) return {el: $('#poshSheet'), back: $('#poshSheet [data-close]')};
     for (const [s, b] of [['#sndSheet', '#sndBack'], ['#inSheet', '#inBack'], ['#sheet', '#sheetBack']])
       if (shown(s)) return {el: $(s), back: $(b)};
@@ -108,5 +108,6 @@
       try { g.t.back.click(); } finally { setTimeout(() => document.documentElement.classList.remove('sb-swiped'), 50); }
     });
   }
+  window.swipeTaken = () => FULL.some(shown) || !!target();   // then a drag is not for the menu
   window.swipedBack = () => document.documentElement.classList.contains('sb-swiped');
 })();

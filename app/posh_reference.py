@@ -1,6 +1,6 @@
 """Resolve user-owned chat turns to visual Instagram reference evidence, not a render job."""
 import re
-from . import ai, db, example, instagram, posh_remake, refs, visual_posts, reference_copy
+from . import ai, db, example, instagram, posh, posh_remake, refs, visual_posts, reference_copy
 
 # A follow-up may refer to a link in the preceding user turns, never an assistant-supplied URL.
 _ACTION = re.compile(r'\b(?:bekijk\w*|kijk\w*|analy[sz]\w*|check\w*|herschrijf\w*|rewrite\w*|watch\w*|review\w*|'
@@ -21,11 +21,15 @@ def active_item(messages):
         return None
     latest = messages[-1]
     links, words = posh_remake._parse(latest['text'])
-    if links or _SOURCE.search(words):
+    if (links or _SOURCE.search(words)) and not (latest.get('media_ids') or latest.get('reference_urls')):
         return None
     sel = latest.get('selection') or {}
     if sel:
         return db.get('items', sel['id']) if sel.get('kind') == 'item' else None
+    quote = posh.quoted(messages[:-1], latest)
+    if quote and quote.get('cards'):   # he reacts to a card: the post made from it, or no post yet (a proposal, a script)
+        made = [db.get('items', c['item_id']) for c in quote['cards'] if c.get('item_id')]
+        return next((it for it in reversed(made) if it and not it.get('archived')), None)
     for m in reversed(messages[:-1]):
         if m['role'] == 'assistant':
             for c in reversed(m.get('cards') or []):
@@ -34,10 +38,22 @@ def active_item(messages):
                 it = db.get('items', c['item_id'])
                 if it and not it.get('archived'):
                     return it
-        elif posh_remake._parse(m['text'])[0]:
+        elif posh_remake._parse(m['text'])[0] and not m.get('reference_urls'):
             # A newer source link starts a new subject, even if an old draft exists.
             break
     return None
+
+
+def remake_link(messages):
+    """The example a remake in this chat goes back to. The post he is talking about knows its own link; a post he picked himself that
+    is not a remake has none, so another link in the chat is never remade for it."""
+    it = active_item(messages)
+    req = (it or {}).get('request') or {}
+    if req.get('mode') == 'remake' and req.get('urls'):
+        return req['urls'][0]
+    if it and messages[-1].get('selection'):
+        return None
+    return posh_remake.example_link(messages)
 
 
 def revision_status(messages, it):
@@ -162,6 +178,7 @@ def failure(error):
     if isinstance(error, ai.AIError):
         return 'De AI die de post moet bekijken gaf geen antwoord. De link zelf is in orde. Zeg “opnieuw” en ik probeer het nog een keer.'
     return 'Het ophalen of analyseren van deze Instagram-post is mislukt. Ik heb de inhoud niet kunnen verifiëren. Zeg “bekijk de post opnieuw” om het nog eens te proberen.'
+
 
 
 

@@ -71,7 +71,7 @@ function tab(name) {
     toast('Finish recording or saving first.'); return;
   }
   stopMedia();
-  $$('.nav button, .profile-btn, .nav-fast').forEach(b => {
+  $$('.nav button, .profile-btn, .nav-fast, .tabbar button').forEach(b => {
     const active = b.dataset.tab === name;
     b.classList.toggle('on', active);
     if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -652,17 +652,21 @@ function soundRow(it) {
   const sub = missing ? 'Could not load, pick another' : !name ? (it.media.voice ? 'Only your voice' : 'This reel plays without music') : it.sound?.auto ? 'Picked by Cue' + (it.sound.why ? ' · ' + it.sound.why.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase()) : '') : 'Your reel is cut to this sound';
   const ig = m?.instagram_url || it.sound?.link || '', link = /^https:\/\/(www\.)?instagram\.com\//.test(ig) ? ig : '';
   const at = it.media.has_music ? m?.track_start_seconds : null;   // only known when the audio was cut from the official song itself
+  const timed = !missing && !!name && it.media.has_music;
   const part = it.media.music_file ? 'music' : it.media.voice_file ? 'voice' : '';
   const acts = (part ? `<button class="btn small" data-audio="${part}" type="button">${part === 'music' ? 'Save audio' : 'Save voice'}</button>` : '')
     + (s?.song || s?.artist ? '<button class="btn small" id="sndCopy" type="button">Copy name</button>' : '')
     + (link ? `<a class="btn small" href="${esc(link)}" target="_blank" rel="noopener">Instagram</a>` : '');
-  return `<div class="sndrow">${NOTE_IC}<span><b>${esc(name || 'No music')}</b><small>${esc(sub)}</small></span>${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}${startLine(it, at, missing || !name)}${acts ? `<div class="sndacts">${acts}</div>` : ''}</div>`;
+  // one line: the name and where it starts. A tap on it unfolds what he needs now and then
+  const head = `${NOTE_IC}<span><b>${esc(name || 'No music')}</b>${timed ? startLine(it, at) : `<small>${esc(sub)}</small>`}</span>`, open = SND_OPEN === it.id;
+  return `<div class="sndrow">${acts ? `<button class="sndhead" id="sndTog" type="button" aria-expanded="${open}" aria-controls="sndMore">${head}<svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>` : `<div class="sndhead">${head}</div>`}${it.plan ? `<button class="btn small" id="swapSnd" type="button">${name ? 'Change' : 'Add sound'}</button>` : ''}
+    ${acts ? `<div class="sndmore" id="sndMore"${open ? '' : ' hidden'}>${timed ? `<p>${esc(sub)}</p>` : ''}<div class="sndacts">${acts}</div></div>` : ''}</div>`;
 }
+let SND_OPEN = null;   // the item whose sound is unfolded, so a refresh leaves it open
 /* always there when the reel has music: the moment, that it is being looked up, or that it could not be found */
-function startLine(it, at, skip) {
-  if (skip || !it.media.has_music) return '';
-  if (at != null) return `<p class="sndat">In Instagram, start this sound at <b>${clock(at)}</b></p>`;
-  return `<p class="sndat mute">${it.sound_start_pending ? 'Finding where this part starts in the song…' : 'Start moment not found. Match it to the preview by ear.'}</p>`;
+function startLine(it, at) {
+  if (at != null) return `<small class="sndat">Start at <b>${clock(at)}</b> in Instagram</small>`;
+  return `<small class="sndat">${it.sound_start_pending ? 'Finding the start moment…' : 'Start moment not found'}</small>`;
 }
 /* the start is looked up in the background: put it in the card as soon as it is there, without touching what he is typing */
 function waitStart(it, n = 0) {
@@ -672,7 +676,7 @@ function waitStart(it, n = 0) {
     let now; try { now = await api('/api/items/' + it.id); } catch (e) { return waitStart(it, n + 1); }
     if (OPEN !== it.id || now.version !== it.version || now.status !== 'ready') return;
     if (now.sound_start_pending) return waitStart(it, n + 1);
-    const p = $('#sBody .sndat'); if (p) p.outerHTML = startLine(now, now.media.music_details?.track_start_seconds, false);
+    const p = $('#sBody .sndat'); if (p) p.outerHTML = startLine(now, now.media.music_details?.track_start_seconds);
   }, 3000);
 }
 const clock = t => { t = Math.round(t); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
@@ -883,7 +887,7 @@ function renderList(force) {
     $('#swipeHint').classList.add('hidden');
     if (STUDIO_SELECT) studioPickButtons(xs);
     else $$('#list .ft').forEach(t => t.onclick = () => openItem(t.dataset.id, t));
-    for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+    for (const b of ['#busyBadge', '#tbBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
     return;
   }
   $('#list').dataset.g = '';
@@ -891,7 +895,7 @@ function renderList(force) {
     $('#list').innerHTML = xs.map(card).join('');
     $('#swipeHint').classList.add('hidden');
     studioPickButtons(xs);
-    for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+    for (const b of ['#busyBadge', '#tbBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
     return;
   }
   $('#list').innerHTML = xs.length ? xs.map(it => `<div class="swipe" data-id="${it.id}"><div class="swipe-acts">
@@ -899,7 +903,7 @@ function renderList(force) {
     : pimEmpty(arch ? 'The archive is empty.' : f === 'all' ? 'Nothing yet. Start on Home.' : 'Nothing here yet.');
   $('#swipeHint').classList.toggle('hidden', !xs.length || localStorage.pmSwiped);
   $$('#list .swipe').forEach(swipeRow);
-  for (const b of ['#busyBadge', '#navBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
+  for (const b of ['#busyBadge', '#tbBusy']) $(b).classList.toggle('hidden', !ITEMS.some(i => BUSY.includes(i.status)));
 }
 async function setArchived(id, on) {
   OPEN_ROW = null; DRAG = false; const it = ITEMS.find(i => i.id === id); if (it) it.archived = on; renderList(); renderPlan();
@@ -1019,6 +1023,7 @@ async function copyText(t) {
 }
 const SHARE_IC = '<svg viewBox="0 0 24 24"><path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>';
 const EDIT_IC = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
+const CHAT_IC = '<svg viewBox="0 0 24 24"><path d="M20 12a7.5 7.5 0 01-11 6.6L4.5 20l1.4-4.3A7.5 7.5 0 1120 12z"/></svg>';
 const CHECK_IC = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 let MORE_OPEN = null;   // the item whose More is open, so a refresh leaves it open
 function renderItem(it) {
@@ -1042,8 +1047,9 @@ function renderItem(it) {
   if (has && reel) h += soundRow(it);
   if (has) {
     h += publishState(it);
-    h += `<div class="actions sharerow"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button>${it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : ''}</div>
-    <p class="subtle">Choose Instagram, then ${reel ? 'Reel' : 'Post'}. Your caption is copied${it.media?.music_details || it.sound ? '; add the sound there' : ''}.</p>`;
+    const edit = it.plan ? `<button class="btn" id="openEd">${EDIT_IC}Edit</button>` : '', chat = it.chat && window.poshOn?.();
+    h += `<div class="actions sharerow${chat ? ' cue' : ''}"><button class="btn primary" id="share">${SHARE_IC}${shareLabel(it)}</button>${edit}${chat ? `<button class="btn" id="toChat" type="button">${CHAT_IC}Continue with Cue</button>` : ''}</div>
+    <p class="subtle">Your caption is copied${it.media?.music_details || it.sound ? '. Add the sound in Instagram' : ' when you share'}.</p>`;
   }
   if (has && reel) h += openingsView(it);
   if (!busy && it.kind !== 'concept' && (has || it.caption)) h += captionView(it);
@@ -1306,6 +1312,12 @@ function bindItem(it) {
     if (it.kind === 'reel') { $('#pv')?.pause(); openEditor(it); }
     else openCarousel(it);
   });
+  on('#toChat', () => {   // back to the conversation this post came from, with this post as the subject
+    if (!poshFree(it.chat)) return;
+    stopMedia(); OPEN = null; $('#sheet').classList.add('hidden'); loadItems();
+    poshOpen(it.chat, it.archived ? null : {id: it.id, title: it.title || 'This post', thumb: it.media?.thumb || it.media?.slides?.[0] || ''});
+  });
+  on('#sndTog', () => { const m = $('#sndMore'); m.hidden = !m.hidden; SND_OPEN = m.hidden ? null : it.id; $('#sndTog').setAttribute('aria-expanded', String(!m.hidden)); });
   on('#relook', async () => { try { await post(`/api/items/${it.id}/relook`); toast('Applying your brand look…'); refreshOpen(true); } catch (e) { toast(e.message); } });
   on('#retry', async () => { await post(`/api/items/${it.id}/retry`); refreshOpen(true); });
   on('#retryLibrary', async () => { try { await post(`/api/items/${it.id}/retry?source=library`); refreshOpen(true); } catch (e) { toast(e.message); } });
@@ -2603,5 +2615,5 @@ function setTheme(t) {
 $$('#themeSeg button').forEach(b => b.onclick = () => setTheme(b.dataset.v));
 setTheme(document.documentElement.dataset.theme);
 $('#datePill').textContent = new Date().toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'});
-$('#navNew').onclick = () => { if (STATUS.posh) { tab('posh'); poshReset(true); } else tab('make'); };
+$('#navNew').onclick = $('#tbNew').onclick = () => { if (STATUS.posh) { tab('posh'); poshReset(true); } else tab('make'); };
 boot();

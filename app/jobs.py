@@ -1603,11 +1603,11 @@ def _clean(item_id):
         elif not it: shutil.rmtree(os.path.join(config.OUT, item_id), ignore_errors=True)   # deleted meanwhile
     if not dst and os.path.exists(part): os.remove(part)
 
-def do_revise(item_id, feedback='', **_):
+def do_revise(item_id, feedback='', media_ids=None, **_):
     it = db.get('items', item_id)
     try:
         db.update('items', item_id, status='working'); log(item_id, 'Processing feedback: ' + feedback[:120])
-        if it.get('kind') == 'reel' and text_layout.layout_only(feedback):
+        if not media_ids and it.get('kind') == 'reel' and text_layout.layout_only(feedback):
             p = copy.deepcopy(it.get('plan') or {})
             if text_layout.reflow(p):
                 # Layout-only corrections reuse the existing footage, wording,
@@ -1616,7 +1616,7 @@ def do_revise(item_id, feedback='', **_):
                           feedback=(it.get('feedback') or []) + [feedback])
                 do_render(item_id)
                 return
-        p = planner.revise(brand(), it, feedback)
+        p = planner.revise(brand(), it, feedback, media_ids=media_ids) if media_ids else planner.revise(brand(), it, feedback)
         old = it.get('plan') or {}; keep_places(old, p)
         if old.get('template') == 'textpost':   # the template, profile picture and @handle are not Claude's to drop
             p.update({k: old[k] for k in ('template', 'name', 'handle', 'avatar') if k in old}); p['slides'] = (p.get('slides') or old.get('slides') or [])[:1]
@@ -1635,8 +1635,15 @@ def do_revise(item_id, feedback='', **_):
             ns, os_ = p.get('shots') or [], old.get('shots') or []
             shots = [dict(o, **{k:n[k] for k in ('clip_id','start','speed','fit') if k in n}) for o,n in zip(os_,ns)] if len(ns)==len(os_) else os_
             p = {**old, 'shots':shots, **{k:p[k] for k in ('caption','hashtags','title') if p.get(k)}}
+        if media_ids and it.get('kind') == 'reel' and (it.get('request') or {}).get('footage_ids'):
+            # Update the old manual footage constraint to the actual revised timeline.
+            ids = list(dict.fromkeys(s['clip_id'] for s in p.get('shots', []) if s.get('clip_id')))
+            if ids:
+                req = {**it['request'], 'footage_ids': ids, 'footage_fixed': ids}
+                db.update('items', item_id, request=req)
+                it['request'] = req
         if not it.get('edited') and (it.get('request') or {}).get('footage_ids'):
-            selected = footage.validate(it['request']['footage_ids'], lambda cid: db.get('library', cid))
+            selected = footage.validate(it['request']['footage_ids'], lambda cid: db.get('library', cid), limit=None)
             footage.constrain(p, selected, _start_for)
         if old.get('caption_style') in render.CAPTION_STYLES and old.get('template') != 'talkinghead':
             _cinematic_library_style(p, old['caption_style'], preserve_layout=True)
@@ -1777,6 +1784,7 @@ def grade_backlog():
         if c.get('status') == 'ready' and c.get('kind') != 'photo' and f and os.path.exists(f) and os.path.exists(render.edit_name(f)) and maintenance.cache_has_room():
             try: render.edit_copy(f)
             except Exception: traceback.print_exc()
+
 
 
 
