@@ -11,7 +11,7 @@ COLL = 'openings'
 LETTERS = 'ABC'
 OPEN = 1.5          # seconds: every shot that starts before this belongs to the opening
 MIN_VIEWS = 100     # under this a trial says nothing yet
-_KEEP = ('title', 'kind', 'ref', 'request', 'sound', 'pillar', 'caption', 'hashtags', 'edited', 'custom_timing', 'timing_v', 'engine', 'told', 'cap_story')
+_KEEP = ('title', 'kind', 'ref', 'request', 'sound', 'pillar', 'goal', 'series', 'caption', 'hashtags', 'edited', 'custom_timing', 'timing_v', 'engine', 'told', 'cap_story')
 _SHOT_PLACE = ('t0', 't1', 'tr')   # belongs to the moment in the reel; everything else of a shot goes with its clip
 
 flat = lambda lines: ' '.join(lines or []).replace('*', '').strip()

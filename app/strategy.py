@@ -38,16 +38,23 @@ def choose_label(brand, existing, generated):
 
 def label_instruction(brand):
     names = [p["name"] for p in pillars(brand)]
-    if not names:
+    series = brand_dna.series_names(brand)
+    if not names and not any(brand.get(k) for k in brand_dna.FIELDS):
         return ""
-    return ("Add a top-level JSON field \"pillar\" containing exactly one of these configured names: "
-            + json.dumps(names, ensure_ascii=False)
-            + ". Classify the actual subject of this post. Do not change its subject to fit a pillar. "
-              "Use an empty string if none fits. Do not include the label in the on-screen text or caption.")
+    parts = ['Add a top-level JSON field "goal": reach, connection, trust, or conversion. '
+             'Choose the main strategic purpose of this post. Conversion requires a real offer and relevant brief.']
+    if names:
+        parts.append('Add a top-level JSON field "pillar" containing exactly one of these configured names: '
+                     + json.dumps(names, ensure_ascii=False)
+                     + '. Classify the actual subject; do not change it to fit. Use an empty string if none fits.')
+    if series:
+        parts.append('Add a top-level JSON field "series" with a matching configured series name or empty string: '
+                     + json.dumps(series, ensure_ascii=False))
+    return ' '.join(parts) + ' These are metadata only; never include labels in on-screen text or caption.'
 
 
 def fingerprint(brand):
-    relevant = {k: brand.get(k) for k in ("positioning", "mix", "audience", "tone", "lang", "pillars")}
+    relevant = {k: brand.get(k) for k in ("positioning", "mix", "audience", "tone", "lang", "pillars", "values", "story", "offer", *brand_dna.FIELDS)}
     return hashlib.sha256(json.dumps(relevant, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -115,3 +122,4 @@ def next_pillars(report, n=3):
         counts[name] += 1
         total += 1
     return selected
+
