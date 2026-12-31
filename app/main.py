@@ -4,6 +4,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from . import week_strategy, brand_dna, clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts
+from . import muse_connector
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -20,6 +21,10 @@ def authed(req: Request):
 @app.middleware('http')
 async def guard(req: Request, call_next):
     p = req.url.path
+    if p in muse_connector.PATHS:
+        if not muse_connector.authorized(req.headers.get('authorization')):
+            return JSONResponse({'error': 'Unauthorized connector'}, status_code=401)
+        return await call_next(req)
     if p == '/api/shortcut/upload': return await call_next(req)   # iPhone Shortcut: checks its own key
     if p.startswith(('/api/', '/media/')) and not p.startswith('/api/login') and not authed(req):
         return JSONResponse({'error': 'login'}, status_code=401)
@@ -879,6 +884,29 @@ async def partner_ideas(req: Request):
 @app.get('/api/strategy')
 def content_strategy():
     return strategy.summary(jobs.brand(), db.all('items'))
+
+
+@app.get('/api/muse/context')
+def muse_context():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return muse_connector.context(jobs.brand(), db.all('items'), datetime.now(ZoneInfo(config.TZ)).date())
+
+
+@app.post('/api/muse/week-plan')
+async def muse_week_plan(req: Request):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    body = bytearray()
+    async for chunk in req.stream():
+        if len(body) + len(chunk) > 24000:
+            raise HTTPException(413, 'Plan too large')
+        body.extend(chunk)
+    try:
+        raw = json.loads(body)
+        return muse_connector.propose(raw, jobs.brand(), db.all('items'), datetime.now(ZoneInfo(config.TZ)).date())
+    except (ValueError, UnicodeDecodeError, RecursionError) as e:
+        raise HTTPException(422, str(e))
 
 
 @app.get('/api/strategy/week')
