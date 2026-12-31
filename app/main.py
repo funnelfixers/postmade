@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts
+from . import week_strategy, brand_dna, clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts
 from .engine import fontlib, render
 
 app = FastAPI(title='Postmade Studio')
@@ -881,6 +881,16 @@ def content_strategy():
     return strategy.summary(jobs.brand(), db.all('items'))
 
 
+@app.get('/api/strategy/week')
+def editorial_week():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    saved = db.get('settings', 'editorial_week') or {}
+    return {'slots': week_strategy.active_slots(saved, datetime.now(ZoneInfo(config.TZ)).date()),
+            'thread_id': saved.get('thread_id'), 'card_id': saved.get('card_id'),
+            'stale': bool(saved and saved.get('strategy_key') != strategy.fingerprint(jobs.brand()))}
+
+
 _today_lock = asyncio.Lock()
 
 
@@ -1740,6 +1750,43 @@ async def posh_choose(tid: str, cid: str):
         except ValueError as e: raise HTTPException(409, str(e))
     return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
 
+@app.post('/api/posh/threads/{tid}/cards/{cid}/save-strategy')
+async def posh_save_strategy(tid: str, cid: str):
+    """Only a reviewed card can change Brand DNA or replace the draft week. No render/publish side effects."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    _posh_on(); _posh_thread(tid)
+    async with _posh_locks.setdefault('create:' + tid, asyncio.Lock()):
+        try: card = posh.find_card(tid, cid)
+        except KeyError: raise HTTPException(404, 'Proposal not found')
+        if card.get('type') not in ('brand_strategy', 'week_plan'):
+            raise HTTPException(400, 'Not a strategy proposal')
+        if card.get('status') == 'proposed':
+            p = card['payload']; brand = jobs.brand()
+            if card['type'] == 'brand_strategy':
+                changes = p.get('changes') or {}
+                before = p.get('before') or {}
+                if any(brand.get(k, '') != before.get(k, '') for k in changes):
+                    raise HTTPException(409, 'Brand DNA changed. Ask Cue for a fresh proposal.')
+                if brand_dna.changes(changes, brand) != changes:
+                    raise HTTPException(422, 'Invalid Brand DNA changes.')
+                db.put('settings', 'brand', {**brand, **changes})
+            else:
+                if p.get('strategy_key') != strategy.fingerprint(brand):
+                    raise HTTPException(409, 'Brand DNA changed. Ask Cue for a fresh week.')
+                today = datetime.now(ZoneInfo(config.TZ)).date()
+                slots = week_strategy.active_slots(p, today)
+                if len(slots) != len(p.get('slots', [])) or not slots:
+                    raise HTTPException(409, 'Some dates have passed. Ask Cue for a fresh week.')
+                occupied = week_strategy.scheduled_dates(db.all('items'), ZoneInfo(config.TZ))
+                if any(slot['date'] in occupied for slot in slots):
+                    raise HTTPException(409, 'Your schedule changed. Ask Cue for a fresh week.')
+                db.put('settings', 'editorial_week', {'slots': slots, 'strategy_key': p['strategy_key'],
+                                                      'thread_id': tid, 'card_id': cid})
+            posh.update_card(tid, cid, status='saved', saved_at=time.time())
+        return JSONResponse(_posh_view(_posh_thread(tid)), headers=NO_STORE)
+
+
 @app.post('/api/posh/threads/{tid}/cards/{cid}/save-story')
 async def posh_save_story(tid: str, cid: str):
     """He tapped Save as my story: the proposed text becomes Merk > My story / What I offer. Tapping twice saves once."""
@@ -1867,6 +1914,7 @@ def _posh_make_card(t, cid, b):
     if not (fmt == 'reel' and (cinematic or fx in ('silhouette', 'daylife'))): fx, cinematic = None, False   # a style only fits its own format; a Text post is his own words and goes straight to /api/items
     iid = db.new_id()
     db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
+                          'goal': week_strategy.goal_for(jobs.brand(), p.get('goal')), 'series': week_strategy.series(jobs.brand(), p.get('series')),
                           'request': {'text': posh_ai.request_text(card, said), 'urls': [], 'mode': 'make', 'format': fmt, 'effect': fx, **({'source': 'library'} if cinematic else {}),
                                       'session': {'title': p['title'], 'hook': p['hook']}, 'posh': {'thread': tid, 'card': cid}, 'knowledge_token': card.get('knowledge_token'),
                                       **({'footage_ids': [c['id'] for c in selected], 'footage_fixed': [s['clip_id'] for s in coverage]} if selected else {}),
@@ -1951,6 +1999,7 @@ def index():
 @app.get('/healthz')
 def health():
     return {'ok': True}
+
 
 
 

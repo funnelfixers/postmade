@@ -37,6 +37,8 @@ def name(thread, posts=None):
             if title.lower() not in _GENERIC: return title
             if item: return _remake(item)
             if card.get('type') == 'story': return 'My story'
+            if card.get('type') == 'brand_strategy': return 'Brand DNA'
+            if card.get('type') == 'week_plan': return 'Content week'
             if card.get('type') == 'project' and p.get('project'): return _short(f"{p['project']} update")
     linked = False
     for m in thread['messages']:
@@ -88,3 +90,4 @@ def change(tid, body):
 
 def forget(tid):
     db.delete(COLLECTION, tid)
+
