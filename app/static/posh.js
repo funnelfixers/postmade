@@ -309,6 +309,8 @@ function poshDrain() {
   if (turn && !POSH.queueError) poshSend(turn.text, false, false, turn);
 }
 
+const POSH_TAGS = text => text.replace(/\n\((Make it a (reel|carousel)|Make \d different posts(, all (reels|carousels))?|Create it now)\.\)/g, '');   // what the start buttons added to his words
+
 // Draft attachments stay with their own chat, including queued turns.
 const attachmentDrafts = new Map(), MAX_ATTACHMENTS = 8;
 function poshAttachments(id = POSH.id) {
@@ -316,9 +318,19 @@ function poshAttachments(id = POSH.id) {
   if (!attachmentDrafts.has(id)) attachmentDrafts.set(id, []);
   return attachmentDrafts.get(id);
 }
+const poshReplyTo = () => POSH.reply && POSH.reply.chat === POSH.id ? POSH.reply : null;
+/* what a reply is about, in a few words: the card he pulled, or the message itself */
+function poshQuote(r) {
+  const q = (POSH.t?.messages || []).find(x => x.id === r.reply_to), c = r.reply_card && (q?.cards || []).find(x => x.id === r.reply_card), p = c?.payload || {};
+  const said = c ? [c.item?.title || p.title || p.project, p.lines?.[0] || p.hook || p.story].filter(Boolean).join(' · ') : POSH_TAGS(q?.text || '');
+  return q ? {who: q.role === 'user' ? 'You' : 'Cue', text: said.replace(/\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 160)} : {who: '', text: 'Earlier message'};
+}
 const poshAbout = () => POSH.about && POSH.about.chat === POSH.id ? POSH.about : null;
 function poshAttachmentRender() {
-  const box = $('#poshAttachments'), list = poshAttachments(), about = poshAbout();
+  const box = $('#poshAttachments'), list = poshAttachments(), reply = poshReplyTo(), about = !reply && poshAbout(), rb = $('#poshReply'), q = reply && poshQuote(reply);
+  rb.classList.toggle('hidden', !reply);
+  rb.innerHTML = reply ? `<span><b>${q.who === 'You' ? 'Replying to yourself' : 'Replying to Cue'}</b><small>${esc(q.text)}</small></span><button type="button" aria-label="Cancel reply">×</button>` : '';
+  if (reply) rb.querySelector('button').onclick = () => { POSH.reply = null; poshComposer(); };
   box.classList.toggle('hidden', !list.length && !about);
   box.innerHTML = (about ? `<div class="posh-attachment">${about.thumb ? `<img src="${esc(about.thumb)}" alt="">` : ''}<span>${esc(about.title)}</span><button type="button" data-remove-about aria-label="Not about this post">×</button></div>` : '') + list.map((a,i) => `<div class="posh-attachment">${a.thumb ? `<img src="${esc(a.thumb)}" alt="">` : ''}<span>${esc(a.name)}</span><small>${esc(a.state || '')}</small><button type="button" data-remove-attachment="${i}" aria-label="Remove attachment">×</button></div>`).join('');
   box.querySelector('[data-remove-about]')?.addEventListener('click', () => {POSH.about = null; poshComposer();});
@@ -444,7 +456,7 @@ function poshSchedule() {
 
 /* make: he tapped Create, he wants the post. talk: he tapped Chat, he wants to think with Cue as his strategist (strategist.py) */
 async function poshSend(text, make, talk, queuedTurn) {
-  const t = $('#poshText');
+  const t = $('#poshText'), reply = text == null && POSH.t?.messages?.length ? poshReplyTo() : null;
   text = (text ?? t.value).trim(); const typed = text;
   const draft = queuedTurn ? [] : [...poshAttachments()];
   if (draft.some(a=>a.state)) return toast('Wait for attachments or remove failed ones.');
@@ -455,8 +467,8 @@ async function poshSend(text, make, talk, queuedTurn) {
   if (!text && (media_ids.length || reference_urls.length)) text = 'Use these attachments for the current post.';
   if (!text) return;
   if (media_ids.length + reference_urls.length > MAX_ATTACHMENTS) return toast('Attach up to 8 files or links per message.');
-  const attached = {...(media_ids.length ? {media_ids} : {}), ...(reference_urls.length ? {reference_urls} : {}), ...(followup && poshAbout() ? {selection: {kind: 'item', id: poshAbout().id}} : {})};
-  const clearAttached = () => {if (draft.length) attachmentDrafts.set(POSH.id, poshAttachments().filter(a=>!draft.includes(a)));};
+  const attached = {...(media_ids.length ? {media_ids} : {}), ...(reference_urls.length ? {reference_urls} : {}), ...(reply ? {reply_to: reply.reply_to, ...(reply.reply_card ? {reply_card: reply.reply_card} : {})} : followup && poshAbout() ? {selection: {kind: 'item', id: poshAbout().id}} : {})};
+  const clearAttached = () => {if (reply && POSH.reply === reply) POSH.reply = null; if (draft.length) attachmentDrafts.set(POSH.id, poshAttachments().filter(a=>!draft.includes(a)));};
   if (!queuedTurn && (POSH.busy || poshWaiting() || POSH.t?.pending || poshQueue().length)) {
     if (!POSH.id || !POSH.t?.messages?.length) return;
     if (poshQueue().length >= 20) return toast('You have 20 queued messages. Wait for Cue or remove one.');
@@ -498,7 +510,7 @@ async function poshSend(text, make, talk, queuedTurn) {
       if (queuedTurn) { POSH.queueError = e.message; }
       else {
         // Do not overwrite what he typed while the earlier request was running.
-        attachmentDrafts.set(POSH.id, [...draft, ...poshAttachments()]);
+        attachmentDrafts.set(POSH.id, [...draft, ...poshAttachments()]); if (reply && !POSH.reply) POSH.reply = reply;
         t.value = [typed, t.value].filter(Boolean).join('\n'); try { localStorage.poshDraft = t.value; } catch (_) {}
       }
       toast(e.message);
@@ -511,7 +523,7 @@ async function poshRetry() {
   if (!last || last.role !== 'user' || POSH.busy) return;
   POSH.busy = true; POSH.err = null; poshRender(true);
   const wish = POSH.t.messages.length === 1 && poshWish() || {};
-  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined, footage_ids: last.footage_ids, media_ids:last.media_ids, reference_urls:last.reference_urls, ...('snd' in wish ? {sound: wish.snd} : {}), ...(wish.fx ? {effect: wish.fx} : {})}); }
+  try { POSH.t = await post(`/api/posh/threads/${POSH.id}/turns`, {turn_id: last.turn_id, text: last.text, selection: last.selection || undefined, footage_ids: last.footage_ids, media_ids:last.media_ids, reference_urls:last.reference_urls, reply_to: last.reply_to, reply_card: last.reply_card, ...('snd' in wish ? {sound: wish.snd} : {}), ...(wish.fx ? {effect: wish.fx} : {})}); }
   catch (e) { POSH.err = e.message; }
   finally { POSH.busy = false; poshQueueSync(); poshRender(true); poshSchedule(); poshMakeNow(); poshDrain(); }
 }
@@ -720,6 +732,26 @@ function poshCard(c, old) {
   </article>`;
 }
 
+/* a message he can react to: it is stored, not cancelled, and not one of the private project notes (those never go to Cue again) */
+const poshCanReply = m => !!m.id && !m.cancelled && !(POSH.t?.messages || []).some(x => x.turn_id === m.turn_id && (x.cards || []).some(c => c.type === 'project'));
+const poshMid = m => poshCanReply(m) ? ` data-mid="${esc(m.id)}"` : '';
+const poshReplyBtn = m => poshCanReply(m) ? '<button class="pm-reply" type="button" aria-label="Reply to this message"><svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6v1"/></svg></button>' : '';
+function poshQuoted(m) {
+  if (!m.reply_to) return '';
+  const q = poshQuote(m);
+  return `<button class="pm-quote" type="button" data-goto="${esc(m.reply_card || m.reply_to)}"><b>${esc(q.who)}</b><span>${esc(q.text)}</span></button>`;
+}
+/* chatreply.js: he pulled this message (or this one card) to the left */
+function poshReply(mid, cid) {
+  POSH.reply = {chat: POSH.id, reply_to: mid, ...(cid ? {reply_card: cid} : {})};
+  poshComposer(); $('#poshText').focus({preventScroll: true});
+}
+function poshGoto(id) {
+  const el = $(`#poshLog [data-mid="${CSS.escape(id)}"], #poshLog [data-cid="${CSS.escape(id)}"]`); if (!el) return;
+  el.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
+  el.classList.remove('pm-flash'); el.offsetWidth; el.classList.add('pm-flash');
+}
+
 function poshRender(scroll) {
   const log = $('#poshLog'), msgs = POSH.t?.messages || [];
   const lastPosh = [...msgs].reverse().find(m => m.role === 'assistant' && (m.cards || []).length);   // older open proposals fold away
@@ -729,11 +761,11 @@ function poshRender(scroll) {
     poshHome();
   } else {
     log.innerHTML = msgs.map(m => m.role === 'user'
-      ? `<div class="pm-me">${esc(m.text.replace(/\n\((Make it a (reel|carousel)|Make \d different posts(, all (reels|carousels))?|Create it now)\.\)/g, '')).replace(/\n/g, '<br>')}${poshAttachmentLabel(m)}</div>`
-      : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"><span class="pm-av">${cueAvatar(cueMessageState(m))}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => poshCard(c, m !== lastPosh)).join('')}${poshBatch(m, m !== lastPosh)}</div></div>`).join('')
+      ? `<div class="pm-me"${poshMid(m)}>${poshQuoted(m)}${esc(POSH_TAGS(m.text)).replace(/\n/g, '<br>')}${poshAttachmentLabel(m)}${poshReplyBtn(m)}</div>`
+      : `<div class="pm-posh${m.cancelled ? ' cancelled' : ''}"${poshMid(m)}><span class="pm-av">${cueAvatar(cueMessageState(m))}</span><div>${m.cancelled ? '<p class="hint">Cancelled</p>' : `<p>${esc(m.text).replace(/\n/g, '<br>')}</p>`}${(m.cards || []).map(c => `<div class="pm-card" data-cid="${esc(c.id)}">${poshCard(c, m !== lastPosh)}${m.cards.length > 1 ? poshReplyBtn(m) : ''}</div>`).join('')}${poshBatch(m, m !== lastPosh)}</div>${poshReplyBtn(m)}</div>`).join('')
       + (POSH.busy || poshWaiting() ? `<div class="pm-posh"><span class="pm-av">${cueAvatar('scan')}</span><div>${POSH.t?.reference_processing ? '<p>Analyzing the Instagram post…</p>' : ''}<p class="pm-typing"><i></i><i></i><i></i></p></div></div>` : '')
       + (!POSH.busy && POSH.t?.pending && !poshWaiting() ? `<div class="pm-err"><p class="cue-error-line">${cueAvatar('error')}<span>${esc(POSH.err || 'Cue did not answer this one.')}</span></p><div><button class="btn small" data-retry type="button">Try again</button><button class="btn small ghost" data-cancel type="button">Cancel</button></div></div>` : '')
-      + poshQueue().filter(q => !msgs.some(m => m.turn_id === q.turn_id)).map(q => `<div class="pm-me pm-queued">${esc(q.text)}${poshAttachmentLabel(q)}<small>Queued · will send when Cue is ready <button type="button" data-unqueue="${esc(q.turn_id)}" aria-label="Remove queued message">×</button></small></div>`).join('')
+      + poshQueue().filter(q => !msgs.some(m => m.turn_id === q.turn_id)).map(q => `<div class="pm-me pm-queued">${poshQuoted(q)}${esc(q.text)}${poshAttachmentLabel(q)}<small>Queued · will send when Cue is ready <button type="button" data-unqueue="${esc(q.turn_id)}" aria-label="Remove queued message">×</button></small></div>`).join('')
       + (POSH.queueError ? '<div class="pm-err"><p>Queued message could not be sent.</p><button class="btn small" data-queue-retry type="button">Retry queue</button></div>' : '')
       + (POSH.t?.usage?.estimated_model_usd ? `<p class="pm-cost">This conversation ≈ $${POSH.t.usage.estimated_model_usd.toFixed(2)} in AI</p>` : '');
   }
@@ -753,6 +785,8 @@ function poshRender(scroll) {
     catch (e) { toast(e.message); b.disabled = false; }
   });
   log.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openItem(b.dataset.open));
+  log.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => poshGoto(b.dataset.goto));
+  log.querySelectorAll('.pm-reply').forEach(b => b.onclick = () => poshReply(b.closest('[data-mid]').dataset.mid, b.closest('[data-cid]')?.dataset.cid));
   log.querySelectorAll('[data-unqueue]').forEach(b => b.onclick = () => {
     poshQueueSave(POSH.id, poshQueue().filter(q => q.turn_id !== b.dataset.unqueue)); POSH.queueError = null; poshRender(); poshDrain();
   });

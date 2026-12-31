@@ -14,6 +14,7 @@ MAX_MESSAGES = 250
 MAX_TEXT = 12000
 CONTEXT_MESSAGES = 14
 CONTEXT_CHARS = 18000
+MAX_QUOTE = 2500
 _TURN = re.compile(r'[A-Za-z0-9_-]{1,80}\Z')
 _lock = threading.RLock()
 
@@ -105,7 +106,7 @@ def validate_attachments(media_ids=None, reference_urls=None, *, check_media=Tru
     return ids, list(dict.fromkeys(links))
 
 
-def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False, *, new_items=None, footage_ids=None, media_ids=None, reference_urls=None):
+def append_message(thread_id, turn_id, role, text, selection=None, cards=None, cancelled=False, *, new_items=None, footage_ids=None, media_ids=None, reference_urls=None, reply_to=None, reply_card=None):
     """Serialize writes in the current single-process server.
 
     Each turn has one user message and at most one assistant message.
@@ -135,7 +136,7 @@ def append_message(thread_id, turn_id, role, text, selection=None, cards=None, c
             equal_selection = selection == old_selection
             if isinstance(selection, dict) and isinstance(old_selection, dict) and 'version' not in selection:
                 equal_selection = selection == {k: v for k, v in old_selection.items() if k != 'version'}
-            if existing['text'] != text or not equal_selection or existing.get('media_ids', []) != media_ids or existing.get('reference_urls', []) != reference_urls:
+            if existing['text'] != text or not equal_selection or existing.get('media_ids', []) != media_ids or existing.get('reference_urls', []) != reference_urls or (existing.get('reply_to'), existing.get('reply_card')) != (reply_to, reply_card):
                 raise ValueError('Turn ID is already in use.')
             return existing
         if role == 'assistant' and not any(m['role'] == 'user' for m in matches):
@@ -149,6 +150,9 @@ def append_message(thread_id, turn_id, role, text, selection=None, cards=None, c
             raise ValueError('Conversation is full. Start a new conversation.')
         message = {'id': db.new_id(), 'turn_id': turn_id, 'role': role, 'text': text,
                    'selection': _selection(selection) if role == 'user' else None}
+        if reply_to is not None or reply_card is not None:
+            if role != 'user' or not quoted(messages, {'reply_to': reply_to, 'reply_card': reply_card}): raise ValueError('The message you reply to is no longer available.')
+            message.update({'reply_to': reply_to}, **({'reply_card': reply_card} if reply_card else {}))
         if role == 'user' and footage_ids: message['footage_ids'] = list(footage_ids)
         if media_ids or reference_urls: validate_attachments(media_ids, reference_urls)
         if media_ids: message['media_ids'] = media_ids
@@ -251,18 +255,49 @@ def content_messages(thread_id):
     return [m for m in messages if m['turn_id'] not in hidden]
 
 
+def quoted(messages, m):
+    """The earlier message m reacts to, or None. When it reacts to one card of an answer, only that card is left on it."""
+    q = next((x for x in messages if m.get('reply_to') and x['id'] == m['reply_to'] and not x.get('cancelled')), None)
+    if not q or not m.get('reply_card'): return q
+    cards = [c for c in q.get('cards') or [] if c['id'] == m['reply_card']]
+    return {**q, 'cards': cards} if cards else None
+
+
+def focused(messages):
+    """The conversation as it stood at the message he reacts to, with his new message behind it. So "make this one again", "yes" or a
+    question is about that message, and not about what came later. Without a reaction: just the conversation."""
+    q = quoted(messages[:-1], messages[-1]) if messages else None
+    if not q: return messages
+    end = max(i for i, x in enumerate(messages[:-1]) if x['turn_id'] == q['turn_id'])
+    return messages[:end + 1] + messages[-1:]
+
+
+def subject_messages(thread_id):
+    return focused(content_messages(thread_id))
+
+
+def said_line(m):
+    """One message of the conversation for a prompt, with what it reacts to."""
+    who = 'RAOUL' if m['role'] == 'user' else 'CUE'
+    if m.get('reply'): who += f" (reacting to this earlier message of {m['reply'][0]}, so it is about that one:\n<<{m['reply'][1]}>>)"
+    return f"{who}: {m['text']}"
+
+
 def recent_messages(thread_id, count=CONTEXT_MESSAGES, chars=CONTEXT_CHARS):
     """Return bounded, chronological text for the active thread only."""
     result = []
     remaining = chars
-    for m in reversed(content_messages(thread_id)[-count:]):
+    messages = content_messages(thread_id)
+    for m in reversed(messages[-count:]):
         if remaining <= 0:
             break
         if m.get('cancelled'):
             continue
         text = _with_cards(m)[-remaining:]
-        result.append({'role': m['role'], 'text': text})
-        remaining -= len(text)
+        row = {'role': m['role'], 'text': text}; q = quoted(messages, m)
+        if q: row['reply'] = ('him' if q['role'] == 'user' else 'you', _with_cards(q)[:MAX_QUOTE])   # apart from his text: what is quoted are not his words now
+        result.append(row)
+        remaining -= len(text) + len((row.get('reply') or ('', ''))[1])
     return list(reversed(result))
 
 
