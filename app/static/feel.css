@@ -158,3 +158,8 @@
 .spage.sb-drag{position:relative;z-index:2;background:var(--bg)}
 #setRoot.sb-under{z-index:1}
 .sb-swiped .sheet,.sb-swiped .sheet.out{animation:none!important}
+/* Chat: two bubbles on a calm picture */
+.tim[data-fx=chat]:not(.own){background:linear-gradient(160deg,#6b4038,#3b2521)}
+.tim[data-fx=chat]:not(.own)::before,.tim[data-fx=chat]:not(.own)::after{content:'';height:11%;border-radius:99px}
+.tim[data-fx=chat]:not(.own)::before{inset:24% 34% auto 12%;background:#3A3A3C}
+.tim[data-fx=chat]:not(.own)::after{inset:40% 12% auto 46%;background:#0A84FF}

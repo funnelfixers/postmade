@@ -121,7 +121,7 @@ async function openEditor(it) {
   ED.extras = (p.texts || []).map(t => ({...t, lines: [...(t.lines || [])], t1: Math.min(+t.t1, dur), t0: Math.max(0, Math.min(+t.t0, dur - 0.3))})); liftLayers();
   const au = $('#edAudio'); au.src = it.media?.audio || ''; au.muted = false; $('#edSound').classList.toggle('hidden', !it.media?.audio); $('#edSound').classList.remove('off');
   $('#edMusicName').textContent = it.sound ? soundName(it.sound) : it.ref?.music ? soundName(it.ref.music) : it.ref?.kind === 'reel' && it.media?.audio ? 'Example sound' : 'Sound';
-  ED.loading = false; draftRestore(ED); undoState(); redraw(); edSeek(0); warmCopies(); loadWave(it);
+  ED.loading = false; draftRestore(ED); undoState(); redraw(); edSeek(0); warmCopies(); loadWave(it); bubbleFont();
 }
 /* Another sound: the reel is cut again on its beat (server side) and rendered. Unsaved edits are saved first, so they stay. */
 function edMusic() {
@@ -151,6 +151,15 @@ async function warmCopies() {   // make sure every clip of this reel has its edi
     try { await fetch(c.edit + '&warm=1', {credentials: 'same-origin'}); } catch (e) {}
     if ($('#editor').classList.contains('hidden')) return;
   }
+}
+/* a bubble is as wide as its words, so it can only be put on its side once its font is here */
+async function bubbleFont() {
+  const id = ED.extras.find(t => t.bub && t.font_id)?.font_id, token = ED.openToken; if (!id) return;
+  try {
+    if (!FONTS.length) { const v = await api('/api/brand/font'); if (!FONTS.length && v.fonts) { FONTS = v.fonts; pickFaces(); } }
+    const f = fontOf(id); if (f) await document.fonts.load('400 24px "' + fontFam(f) + '"');
+    if (ED.openToken === token) drawText(ED.T, true);
+  } catch (e) {}   // the render does not need it
 }
 function closeEditor(force) {
   if (!force && ED.saving) return;
@@ -229,7 +238,7 @@ const rowsHtml = (b, first) => { const ls = rowSc(b), hd = headRows(b, first); r
    A layer is {lines, x, y, size?, w?, fx?}: x/y = its centre as a share of the frame, w = wrap width (share of the width).
    The render draws it with the same layout (render.free_text), so where it sits here is where it sits in the post. */
 const layerCopy = ls => (ls || []).map(t => ({...t, lines: [...(t.lines || [])]}));
-const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null, role: t.role || null, col: t.col || null, bg: t.bg || null, anim: t.anim || null, font_id: t.font_id || null}));
+const layersOut = ls => (ls || []).filter(t => t.lines?.some(l => l.trim())).map(t => ({lines: t.lines, x: t.x ?? 0.5, y: t.y ?? 0.5, size: t.size || null, w: t.w || null, role: t.role || null, col: t.col || null, bg: t.bg || null, anim: t.anim || null, font_id: t.font_id || null, bub: t.bub || null}));
 /* fisheye is a look for ONE text on the image (Raoul, 2026-12-14): only on the main text, and only while there are no extra texts */
 const fishOk = x => !(x.layers || []).some(t => t.lines?.some(l => l.trim())) && !(ED.blocks.includes(x) && ED.extras.some(t => t.t0 < x.t1 && t.t1 > x.t0));
 /* reel: texts on their own rows under the main text (plan.texts). Each is a layer with its own t0 and t1, so any number can be on
@@ -275,13 +284,14 @@ const wordsOf = b => { const n = plain(b.lines.join(' ')).split(/\s+/).filter(Bo
 function textUrl(b, size, w, first, words) {
   const reel = !$('#editor').classList.contains('hidden');
   const o = {lines: b.lines.filter(l => l.trim()), size: Math.round(size), w, fx: b.fx, ls: rowSc(b), head: headRows(b, first), reel_font: reel ? $('#edFrame').dataset.reelFont : null, caption_style: reel ? ED.it?.plan?.caption_style : null};
-  if (b.font_id) o.font_id = b.font_id; if (b.col) o.col = b.col; if (b.bg) o.bg = b.bg; if (words != null) o.words = words;
+  if (b.font_id) o.font_id = b.font_id; if (b.col) o.col = b.col; if (b.bg) o.bg = b.bg; if (b.bub) o.bub = b.bub; if (words != null) o.words = words;
   return `/api/textfx.png?v=${window.TYPOGRAPHY_VERSION || 'roles-1'}&t=${encodeURIComponent(JSON.stringify(o))}`;
 }
 function layerHtml(t, attrs, sc, size, sel, first) {
-  const sz = t.size || size, w = t.w || 0.8;
-  return `<div class="ed-blk free ${t.fx ? 'fxon' : ''} ${sel ? 'sel' : ''}" ${attrs} data-fx="${t.x ?? 0.5}" data-fy="${t.y ?? 0.5}" style="left:${(t.x ?? 0.5) * 100}%;top:${(t.y ?? 0.5) * 100}%;max-width:${w * 100}%;font-size:${sz * sc}px">${textInner(t, sz, sc, w, first)}</div>`;
+  const sz = t.size || size, w = t.bub ? BUB_W : t.w || 0.8;
+  return `<div class="ed-blk free ${t.bub ? 'bub ' + t.bub : ''} ${t.fx ? 'fxon' : ''} ${sel ? 'sel' : ''}" ${attrs} data-fx="${t.x ?? 0.5}" data-fy="${t.y ?? 0.5}" style="left:${(t.x ?? 0.5) * 100}%;top:${(t.y ?? 0.5) * 100}%;max-width:${w * 100}%;font-size:${sz * sc}px">${textInner(t, sz, sc, w, first)}</div>`;
 }
+const BUB_M = 0.118, BUB_W = 0.6;   // chat bubbles (render.BUBBLES): margin to their own side, widest text
 const ED_W = 0.82, C_W = 0.8;   // wrap width of the main text on a reel and on a slide (render._render_reel, render._slide)
 function inkRect(el) {   // the words themselves: the box of a wrapped text is wider than its longest row, which kept it away from the sides
   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange(); let b = null;
@@ -306,7 +316,8 @@ function keepClamped(el, o) { if (el.dataset.cx) { o.x = +(+el.dataset.cx).toFix
 function clampEl(el) {   // keep a free text inside the frame (3% margin), like render.free_text
   const box = el.parentElement, W = box?.clientWidth, H = box?.clientHeight, m = W * 0.03, k = inkRect(el), w = k ? k.r - k.l : el.offsetWidth, h = el.offsetHeight;
   if (!W || !H) return;   // as a share of the frame, so a frame that still changes size (opening the editor) keeps it in place
-  const x = clamp(+el.dataset.fx * W, m + w / 2, Math.max(m + w / 2, W - m - w / 2)) / W, y = clamp(+el.dataset.fy * H, m + h / 2, Math.max(m + h / 2, H - m - h / 2)) / H;
+  const bw = el.offsetWidth, x = el.classList.contains('bub') ? (el.classList.contains('l') ? BUB_M + bw / W / 2 : 1 - BUB_M - bw / W / 2)   // always on its own side
+    : clamp(+el.dataset.fx * W, m + w / 2, Math.max(m + w / 2, W - m - w / 2)) / W, y = clamp(+el.dataset.fy * H, m + h / 2, Math.max(m + h / 2, H - m - h / 2)) / H;
   el.style.left = x * 100 + '%'; el.style.top = y * 100 + '%'; el.dataset.cx = x; el.dataset.cy = y;
 }
 function freeClamp(box) { box.querySelectorAll('.ed-blk.free').forEach(clampEl); }

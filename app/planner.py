@@ -410,6 +410,9 @@ def revise(brand, item, feedback, media_ids=None):
     if (item.get('plan') or {}).get('template') == 'textpost':
         sysp += ('\n\nThis is a TEXT POST: one slide, his own words (lines = paragraphs) in a Threads-style card on one photo, with his profile picture '
                  'and handle. Keep exactly one slide; change the words only where the feedback asks, otherwise leave them word for word.')
+    if (item.get('plan') or {}).get('template') == 'chat':
+        sysp += ('\n\nThis is a CHAT reel: "texts" are the messages in order, "bub" says who sends one: "l" the other person, "r" Raoul. Change messages in '
+                 '"lines", add or remove whole entries only when the feedback asks. Lowercase, at most 7 words, no full stop, no emoji. The app sets times and places.')
     return ai.claude_json(sysp, [f'CURRENT PLAN:\n{json.dumps(item["plan"], ensure_ascii=False)}',
                                  f'CURRENT CAPTION:\n{item.get("caption", "")}\nHASHTAGS: {item.get("hashtags", [])}',
                                  f'FEEDBACK (may be Dutch):\n{feedback}', f'LIBRARY:\n{lib_txt}',

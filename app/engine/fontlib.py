@@ -6,6 +6,7 @@ import os
 
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', 'library')
 LIBRARY = {   # id (= file name): (name, group, scale)
+    'inter-regular': ('Inter', 'sans', 1),   # the chat bubbles (chatreel.py): closest free font to the one on an iPhone
     'dm-sans-medium': ('DM Sans', 'sans', 1), 'dm-sans-bold': ('DM Sans Bold', 'sans', 1),
     'instrument-sans-semibold': ('Instrument Sans', 'sans', 1), 'poppins-semibold': ('Poppins', 'sans', 0.95),
     'montserrat-bold': ('Montserrat', 'sans', 0.95), 'space-grotesk-bold': ('Space Grotesk', 'sans', 1),

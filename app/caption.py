@@ -155,7 +155,9 @@ def content(kind, plan):
     """The post as the viewer gets it, one entry per slide or text block: the words with what is in view at that moment."""
     out = []; shots = [s for s in plan.get('shots') or [] if isinstance(s, dict)]
     if kind == 'concept': return [t for t in (_words(t) for t in voice.texts_of(kind, plan)) if t]
-    if kind == 'reel':
+    if kind == 'reel' and plan.get('template') == 'chat':   # a made-up chat over one scene: the messages with who sends them
+        out = [(f'{"HIM" if t.get("bub") == "r" else "THE OTHER"}: {_words(t.get("lines"))}', _seen(shots)) for t in plan.get('texts') or []]
+    elif kind == 'reel':
         for b in plan.get('blocks') or []:
             a, z = float(b.get('t0') or 0), float(b.get('t1') or 0)
             out.append((_words(b.get('lines')), _seen([s for s in shots if float(s.get('t0') or 0) < z and float(s.get('t1') or 0) > a])))

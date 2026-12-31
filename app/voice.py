@@ -40,13 +40,16 @@ def texts_of(kind, plan):
     """On-screen text blocks of a plan or concept, as [[lines], ...]."""
     if kind == 'concept':
         return [[plan.get('hook', '')]] + [[t] for t in plan.get('texts') or []]
-    arr = plan.get('blocks' if kind == 'reel' else 'slides') or []
-    return [list(x.get('lines') or []) for x in arr]
+    return [list(x.get('lines') or []) for x in _rows(kind, plan)]
+
+def _rows(kind, plan):
+    """Where the words of a plan are. The messages of a chat reel stay on screen together, so they are texts instead of blocks."""
+    return plan.get('slides' if kind != 'reel' else 'texts' if plan.get('template') == 'chat' else 'blocks') or []
 
 def _set_texts(kind, plan, texts):
     if kind == 'concept':
         plan['hook'] = (texts[0] or [''])[0]; plan['texts'] = [' '.join(t) for t in texts[1:]]; return
-    for x, lines in zip(plan.get('blocks' if kind == 'reel' else 'slides') or [], texts):
+    for x, lines in zip(_rows(kind, plan), texts):
         if lines: x['lines'] = lines
 
 HOOKS = ('OPENING LINE: also write three different opening lines for the {first}, best first, each from a DIFFERENT formula below that truly fits this story. '

@@ -28,11 +28,12 @@ const PICK_STRUCTURE = [
 const structureName = key => PICK_STRUCTURE.find(x => x[0] === key)?.[1];
 const PICK_FMT = [['', 'Cue decides'], ['reel', 'Reel'], ['carousel', 'Slides']];
 const PICK_FX = [['', 'Standard'], ['silhouette', 'Silhouette', 'reel'], ['cinematic-bold', 'Cinematic Bold', 'reel'], ['cinematic-film', 'Cinematic Film', 'reel'],
-  ['daylife', 'Day in my life', 'reel'], ['week', 'My week', 'reel'], ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
+  ['daylife', 'Day in my life', 'reel'], ['week', 'My week', 'reel'], ['chat', 'Text messages', 'reel'], ['talkinghead', 'Talking head', 'reel'], ['voice', 'Voice-over', 'reel'], ['textpost', 'Text post', 'carousel'], ['btb', 'Behind the build', 'carousel']];
 /* styles where his own video, voice or words are the post: no proposal from Cue in between, Create makes it right away */
 const DIRECT = {
   daylife: {say: 'Optional: what kind of day was it?', hint: 'Your videos of today in the order you filmed them, with the time on screen. No uploads today? Then your last ones. Or choose them under Footage: videos of different days become one day, by the time on the clock.'},
   week: {say: 'Optional: what happened this week?', hint: 'Your videos of the last 7 days in the order you filmed them, with the day on screen. Or choose them under Footage.'},
+  chat: {say: 'What is the chat about?', hint: 'A short text conversation over one calm video, message by message. Cue writes it, or write it yourself: "them: …" and "me: …", each on its own line.'},
   talkinghead: {say: 'Optional: your idea, or what to cut', show: 'Optional: your idea, or what to show, like: show notion.com/pricing'},
   voice: {say: 'Optional: your script, to read while you record', ai: 'The exact words the voice should read…'},
   textpost: {say: 'Your text, exactly as it should appear…', hint: 'Your own words, unchanged, as a post on your photo.'},
@@ -86,7 +87,7 @@ function poshInit() {
 function poshPicks() {
   const k = POSH.pick, fx = PICK_FX.find(x => x[0] === (k.fx || '')), song = k.snd ? k.snd.song || 'Original audio' : 'snd' in k ? 'No music' : '';
   const b = (id, label, on) => `<button type="button" data-pick="${id}" class="${on ? 'on' : ''}" aria-haspopup="menu"><svg viewBox="0 0 24 24">${PICK_IC[id]}</svg><span>${esc(label)}</span></button>`;
-  const d = DIRECT[k.fx], video = k.fmt !== 'carousel' && (!d || k.fx === 'voice' || isDay(k.fx)), foot = (k.foot || []).length;
+  const d = DIRECT[k.fx], video = k.fmt !== 'carousel' && (!d || ['voice', 'chat'].includes(k.fx) || isDay(k.fx)), foot = (k.foot || []).length;
   $('#poshPicks').innerHTML = (d ? '' : b('fmt', k.fmt === 'reel' ? 'Reel' : k.fmt ? 'Slides' : 'Format', k.fmt) + b('structure', k.structure ? structureName(k.structure) : 'Content format', k.structure)) + b('fx', k.fx ? fx[1] : 'Style', k.fx)
     + (video ? b('foot', foot ? foot + (foot === 1 ? ' clip' : ' clips') : 'Footage', foot) + b('snd', song || 'Sound', 'snd' in k) : '') + (d ? '' : b('n', k.n > 1 ? k.n + ' posts' : '1 post', k.n > 1));
   $$('#poshPicks button').forEach(x => x.onclick = () => poshMenu(x.dataset.pick));
@@ -145,7 +146,7 @@ async function poshDirect() {
   }
   MK_WEEK = k.fx === 'week';
   $('#mkText').value = t.value.trim(); setDraftPillar('');
-  MK_FOOTAGE = k.fx === 'voice' || isDay(k.fx) ? k.foot || [] : []; MK_SOUND = 'snd' in k ? k.snd : undefined;
+  MK_FOOTAGE = ['voice', 'chat'].includes(k.fx) || isDay(k.fx) ? k.foot || [] : []; MK_SOUND = 'snd' in k ? k.snd : undefined;
   $$('#mkCreative select, #mkCreative input').forEach(x => { if (x.type === 'checkbox') x.checked = x.defaultChecked; else x.selectedIndex = Math.max(0, [...x.options].findIndex(o => o.defaultSelected)); });   // never an old setting he cannot see here
   try { await $('#mkGo').onclick(); } finally { POSH.busy = false; MK_WEEK = false; }
   const err = $('#mkErr').textContent;

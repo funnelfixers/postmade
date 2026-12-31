@@ -124,6 +124,8 @@ Post cards (type "post"):
   and in the brief only what he told about that day, with the times he named. The app makes the title and the labels.
   "week" for the same reel of his WEEK ("my week", "week 3 of 13", "weekreel", his weekly update towards his goal): the app takes his videos of the last seven days, counts the week and
   shows his goal, so leave uploads "" unless he chooses footage_ids (at least 4), and put in the brief what he told about this week.
+  "chat" when he asks for a text message / chat / iMessage / "appjes" reel: a short made-up text conversation in bubbles over one calm video, the last message is the joke.
+  The app writes the messages. Put in the brief what it is about; when he dictated the messages, put them there word for word, each on its own line as "them: ..." or "me: ...".
   "silhouette" (his outline as a window on other footage), "cinematic-bold" (big words, full frame) or "cinematic-film" (4:3 film frame, small white text) only when he asks for that look. Otherwise "".
 - footage_ids: for a reel, 0-8 ids from LIBRARY (videos only) that fit the moment, or [] to let the editor choose.
   Prefer clips with a low count in TIMES USED unless he asks for specific ones. "Yesterday's clips" means the "added" day.
@@ -284,7 +286,8 @@ def clean_cards(raw, brand, valid_clip):
                 payload['week'] = True; payload.pop('uploads', None)
             if not payload.get('uploads') and len(payload['footage_ids']) < daylife.MIN_CLIPS:
                 payload['uploads'] = footage.uploads('week', db.all('library')) if payload.get('week') else daylife.window(db.all('library'), time.time())
-        if fmt == 'reel' and x.get('style') in ('silhouette', 'cinematic-bold', 'cinematic-film'): payload['style'] = x['style']
+        if fmt == 'reel' and x.get('style') == 'chat': shots = []   # one calm video from his library
+        if fmt == 'reel' and x.get('style') in ('silhouette', 'chat', 'cinematic-bold', 'cinematic-film'): payload['style'] = x['style']
         payload['project'] = str(x.get('project') or '').strip()[:100]
         payload['shotlist'] = shots
         outline = x.get('slide_outline')

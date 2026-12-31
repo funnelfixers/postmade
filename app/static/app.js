@@ -232,7 +232,7 @@ function renderIdeas() {
 function showUrls(on) { $('#urlWrap').classList.toggle('hidden', !on); $('#mkAddUrl').classList.toggle('hidden', on); if (on) grow($('#mkUrls')); }
 seg('mkMode', v => {
   $('#options').classList.toggle('hidden',v==='concept');
-  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead','ownvoice','daylife','cinematic-bold','cinematic-film'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
+  if(v==='concept' || (v==='remake' && ['btb','textpost','talkinghead','ownvoice','daylife','chat','cinematic-bold','cinematic-film'].includes(segVal('mkFx')))) $('#mkFx button[data-v=""]').click();   // a remake always has a link; these templates take none
   partnerState();
   $('#modeHint').textContent = MODE_HINT[v]; $('#mkFmt').classList.toggle('hidden', v !== 'make'); $('#mkFx').classList.toggle('hidden', v === 'concept'); $('#mkGo').textContent = MODE_GO[v];
   $('#urlLbl').textContent = v === 'remake' ? 'Which posts do you want to recreate? One link per line' : 'One Instagram reference link';
@@ -246,14 +246,15 @@ function formatLabel(){
 }
 seg('mkFmt', () => { formatLabel(); mkState(); partnerState(); }); seg('mkFx', v => {
   formatLabel(); partnerState();
-  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','ownvoice','daylife','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
+  if ((v === 'silhouette' && segVal('mkFmt') === 'carousel') || ['talkinghead','ownvoice','daylife','chat','cinematic-bold','cinematic-film'].includes(v)) $('#mkFmt button[data-v=reel]').click();
   updateCinematicSource(v);
   if (v === 'btb' || v === 'textpost') $('#mkFmt button[data-v=carousel]').click();   // Behind The Build: the weekly magazine carousel; Text post: one image
-  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','ownvoice','daylife','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
-  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','ownvoice','daylife','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
+  $('#mkBg').classList.toggle('hidden', v !== 'textpost'); $('#mkIgW').classList.toggle('hidden', v !== 'textpost'); if (['talkinghead','ownvoice','daylife','chat','cinematic-bold','cinematic-film'].includes(v) && !$('#mkUrls').value) { showUrls(false); }
+  if (v === 'textpost' && !$('#mkIg').value) (BRAND.ig_handle !== undefined ? Promise.resolve(BRAND) : api('/api/brand')).then(b => { if (!$('#mkIg').value) $('#mkIg').value = b.ig_handle || ''; }).catch(() => {}); $('#mkAddUrl').classList.toggle('hidden', v === 'textpost' || ['talkinghead','ownvoice','daylife','chat','cinematic-bold','cinematic-film'].includes(v) || !$('#urlWrap').classList.contains('hidden'));
   $('#mkText').placeholder = v === 'btb' ? 'What happened this week? Work, building, family, training… I will use this weekly visuals from your library.'
     : isOwnVoice(v) ? 'Optional: put your script here and read it from the screen while you record.'
     : v === 'daylife' ? 'Optional: what kind of day was it? Your videos of today are used, or your last uploads.'
+    : v === 'chat' ? 'What is the chat about? Or write it yourself:\nthem: i saw you in my dream\nme: was i training?'
     : isCinematic(v) ? cinematicHint(v)
     : ['talkinghead','cinematic-bold','cinematic-film'].includes(v) ? TALK_NOTE
     : v === 'textpost' ? 'Enter your text. It appears as a Threads-style post on your photo, with your profile photo and @handle. Use *asterisks* for lime text.'
@@ -445,7 +446,7 @@ $('#mkGo').onclick = async () => {
   if($('#mkUrls').value.trim() && urls.length!==$('#mkUrls').value.trim().split(/\s+/).length) return $('#mkErr').textContent='Check your Instagram link.';
   if(urls.length>1 && segVal('mkMode')!=='remake') return $('#mkErr').textContent='Choose one reference, or Recreate for one post per link.';
   if(talkReel() && !urls.length) return $('#mkErr').textContent='Paste the link of the reel whose editing style you want.';
-  if(urls.length && ['btb','textpost','daylife','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Choose Freeform to use a reference or remove the link.';
+  if(urls.length && ['btb','textpost','daylife','chat','cinematic-bold','cinematic-film'].includes(segVal('mkFx'))) return $('#mkErr').textContent='Choose Freeform to use a reference or remove the link.';
   const body = {text: $('#mkText').value, urls, mode: segVal('mkMode'), format: segVal('mkFmt'), effect: segVal('mkFx'), pillar: MK_PILLAR};
   if (body.effect === 'daylife' && MK_WEEK) body.week = true;
   if (body.effect === 'talkinghead' || isCinematic(body.effect)) {
@@ -483,7 +484,7 @@ async function startMake(body) {
 
 /* ---------- trending sound: Cue picks one that fits while it makes the reel. Here he picks another one, before or after ---------- */
 const soundAuto = fx => !isOwnVoice(fx) && !usesSpeech(fx) && !usesVoiceover(fx);   // under a voice there is only music when he asks for it
-const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette', 'daylife'].includes(b.effect || '') || isCinematic(b.effect)) && b.format !== 'carousel';
+const soundFits = b => b.mode === 'make' && !b.urls.length && (['', 'silhouette', 'daylife', 'chat'].includes(b.effect || '') || isCinematic(b.effect)) && b.format !== 'carousel';
 let SND = {body:null, list:[], chart:[], niche:[], favorites:[], tab:'suggest', pending:new Set()}, SND_AU = null;
 const soundIcon = '<svg viewBox="0 0 24 24"><path class="pl" d="M8 5v14l11-7z"/><path class="pa" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
 /* One player for every sound. iOS only lets a player start by itself once a tap has started it, so a tap on a sound that still has to
@@ -711,8 +712,10 @@ async function saveAudio(it, part) {
     toast('Audio saved');
   } catch (e) { if (e.name !== 'AbortError') toast(e.name === 'NotAllowedError' ? 'Audio is ready, tap again' : e.message); }
 }
+/* where the words of a reel are: the messages of a chat stay on screen together, so those are texts (voice._rows) */
+const wordsIn = p => (p?.template === 'chat' ? p.texts : p?.blocks) || [];
 function swapSound(it) {
-  const words = (it.plan?.blocks || []).map(b => (b.lines || []).join(' ')).join('\n').replace(/\*/g, '');
+  const words = wordsIn(it.plan).map(b => (b.lines || []).join(' ')).join('\n').replace(/\*/g, '');
   openSounds({text: [it.title, words].filter(Boolean).join('\n'), effect: '', source: 'library'}, false, async sound => {
     try { await put(`/api/items/${it.id}/sound`, {sound}); toast(sound ? 'Cutting your reel to the new sound…' : 'Removing the music…'); refreshOpen(true); loadItems(); }
     catch (e) { toast(e.message); }
@@ -1161,13 +1164,13 @@ function feedbackView(it) {
   <button class="btn wide" id="sendFb" style="margin-top:10px" disabled>Apply changes</button></details>`;
 }
 function editorView(it) {
-  const p = it.plan, reel = it.kind === 'reel', arr = (reel ? p.blocks : p.slides) || [];
+  const p = it.plan, reel = it.kind === 'reel', chat = p.template === 'chat', arr = reel ? wordsIn(p) : p.slides || [];
   const pos = y => [['', 'Auto'], ['0.3', 'Higher'], ['0.5', 'Center'], ['0.7', 'Lower']].map(([v, l]) => `<option value="${v}" ${String(y ?? '') === v ? 'selected' : ''}>${l}</option>`).join('');
   return `<details class="more" id="txMore"><summary>${reel ? 'Quick edit text' : 'Edit text'}</summary>
-  <p class="hint">Use *asterisks* around text to highlight it in lime.</p>
-  ${arr.map((x, i) => `<div class="block"><div class="lbl"><span>${reel ? `Text ${i + 1} · ${(+x.t0).toFixed(1)}–${(+x.t1).toFixed(1)}s` : `Slide ${i + 1}`}</span><select data-y="${i}" aria-label="Position">${pos(x.y)}</select></div>
+  ${chat ? '' : '<p class="hint">Use *asterisks* around text to highlight it in lime.</p>'}
+  ${arr.map((x, i) => `<div class="block"><div class="lbl"><span>${chat ? (x.bub === 'r' ? 'Me' : 'Them') + ` · ${(+x.t0).toFixed(1)}s` : reel ? `Text ${i + 1} · ${(+x.t0).toFixed(1)}–${(+x.t1).toFixed(1)}s` : `Slide ${i + 1}`}</span>${chat ? '' : `<select data-y="${i}" aria-label="Position">${pos(x.y)}</select>`}</div>
   <textarea class="auto" rows="2" data-t="${i}">${esc((x.lines || []).join('\n'))}</textarea></div>`).join('')}
-  <div class="seg" id="tsize">${['small', 'medium', 'large'].map(s => `<button data-v="${s}" class="${(p.text_size || 'medium') === s ? 'on' : ''}">${{small: 'Small', medium: 'Medium', large: 'Larger'}[s]}</button>`).join('')}</div>
+  <div class="seg ${chat ? 'hidden' : ''}" id="tsize">${['small', 'medium', 'large'].map(s => `<button data-v="${s}" class="${(p.text_size || 'medium') === s ? 'on' : ''}">${{small: 'Small', medium: 'Medium', large: 'Larger'}[s]}</button>`).join('')}</div>
   <button class="btn primary wide" id="saveRender" style="margin-top:12px">Save and render again</button></details>`;
 }
 /* the opening lines Cue wrote for this reel: the one in use is marked, a tap swaps it */
