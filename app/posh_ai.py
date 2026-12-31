@@ -8,7 +8,7 @@ import re
 import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-from . import content_formats, ai, config, copycheck, daylife, db, footage, planner, posh, posh_reference, storage, strategy, knowledge, posh_remake, reference_copy, scripts, sounds, strategist, trends
+from . import brand_dna, week_strategy, content_formats, ai, config, copycheck, daylife, db, footage, planner, posh, posh_reference, storage, strategy, knowledge, posh_remake, reference_copy, scripts, sounds, strategist, trends
 
 MAX_CARDS = 5
 # added by the Create button on the start screen (posh.js)
@@ -99,6 +99,11 @@ His story (story card):
   offer: 1-2 sentences: what he ultimately wants to offer and for whom ("" if he has not said).
   He taps "Save as my story" to save it; until then nothing changes. In that turn make no post cards.
 - If he asks to see his story, show it in your reply (short) and ask what feels off.
+
+BRAND AND WEEKLY STRATEGY (explicit requests only; these review cards override ordinary post and story card rules):
+- When he explicitly asks to update, define or save his Brand DNA, mission, audience intelligence, brand IP, content series or strategy, propose one type "brand_strategy" card with "changes": an object containing only changed values. Use the existing profile and his own words. Do not overwrite unrelated fields. Ask one question if an important detail is missing. Do not propose changes from a reference post alone. Allowed keys: mission, beliefs, audience_pains, audience_desires, audience_language, brand_ip, series, cadence, growth_goal, positioning, mix, audience, values. For brand_ip and series use one line per entry: Name | meaning or promise. Preserve existing entries unless asked to remove them. Never put private excluded material in a card. Nothing changes until Save Brand DNA.
+- When explicitly asked for a weekly plan or to turn one brain dump into a content week, propose one "week_plan" card containing "slots". Use day offsets 0-6 from tomorrow (server local date), max one post per day, fewer if cadence or material calls for it. Propose only reels/carousels supported in Postmade. Each slot contains day, title, format, brief, pillar, goal, series, hook, evidence, ask. Avoid existing scheduled subjects/dates, favor deficit pillars, existing series and own winners/trends when actually supplied. Use distinct angles from his braindump, approved notes or facts; for unconfirmed details frame the idea as a question or experiment and put what is missing into ask, never in the hook as an assertion. Evidence explains which supplied note/moment or real trend supports the idea, not invented claims. Goal is reach, connection, trust or conversion (only conversion when an actual offer exists). Use exact configured pillar and series names, or empty when no series fits. Do not promise posts already created, scheduled or published. The user can save the draft week and then work out individual ideas. If the requested output is actual posts now, follow ordinary post rules instead.
+- For normal post cards add "goal" and "series" using the above rules. Keep metadata out of captions/on-screen words.
 
 Post cards (type "post"):
 
@@ -232,6 +237,21 @@ def clean_cards(raw, brand, valid_clip):
     for x in raw if isinstance(raw, list) else []:
         if not isinstance(x, dict):
             continue
+        if x.get('type') == 'brand_strategy':
+            changes = brand_dna.changes(x.get('changes'), brand)
+            if changes:
+                return [{'id': db.new_id(), 'type': 'brand_strategy', 'status': 'proposed',
+                         'payload': {'changes': changes, 'before': {k: brand.get(k, '') for k in changes}}}]
+            continue
+        if x.get('type') == 'week_plan':
+            from datetime import timedelta
+            start = datetime.now(ZoneInfo(config.TZ)).date() + timedelta(days=1)
+            slots = week_strategy.clean_plan(x.get('slots'), brand, start,
+                                                   week_strategy.scheduled_dates(db.all('items'), ZoneInfo(config.TZ)))
+            if slots:
+                return [{'id': db.new_id(), 'type': 'week_plan', 'status': 'proposed',
+                         'payload': {'slots': slots, 'strategy_key': strategy.fingerprint(brand)}}]
+            continue
         if x.get('type') == 'project':
             project = str(x.get('project') or '').strip()[:100]
             summary = str(x.get('text') or '').strip()[:2000]
@@ -262,7 +282,8 @@ def clean_cards(raw, brand, valid_clip):
         payload = {'title': str(x.get('title') or 'Post').strip()[:60], 'format': fmt,
                    'hook': str(x.get('hook') or '').strip()[:180], 'brief': brief[:1500],
                    'footage_ids': clips[:MAX_CARD_CLIPS], 'why': str(x.get('why') or '').strip()[:240],
-                   'pillar': strategy.normalize(brand, x.get('pillar'))}
+                   'pillar': strategy.normalize(brand, x.get('pillar')),
+                   'goal': week_strategy.goal_for(brand, x.get('goal')), 'series': week_strategy.series(brand, x.get('series'))}
         key = x.get('content_format')
         if isinstance(key, str) and key in content_formats.STRUCTURES:
             payload['content_format'] = key
@@ -375,6 +396,12 @@ def reply(brand, thread_id, reference=None, known=None):
               f'NOW: {datetime.now(ZoneInfo(config.TZ)).strftime("%A %d %B %Y (%Y-%m-%d), %H:%M")}']
     thread = posh.get_thread(thread_id)
     if strategist.is_talk(thread): parts += strategist.context(thread, brand, items, time.time(), (reference or {}).get('url'))
+    else:
+        parts.append(strategist.plan(brand, items, time.time()))
+    saved_week = db.get('settings', 'editorial_week') or {}
+    active_week = week_strategy.active_slots(saved_week, datetime.now(ZoneInfo(config.TZ)).date())
+    if active_week:
+        parts.append('SAVED WEEK IDEAS (not scheduled posts):\n' + json.dumps(active_week, ensure_ascii=False))
     sel = selection_text(ctx['selection'])
     if sel:
         parts.append(sel)
@@ -410,8 +437,8 @@ def reply(brand, thread_id, reference=None, known=None):
         parts.append('EXPLICIT TEXT COPY MODE: the latest user asked to preserve the visible source text. If the ordinary on-screen wording can be reused, give one post card matching the source format with copy_reference_text: true. Do not rewrite, translate, shorten, or generate replacement copy. The server will lock the source lines to the card. If there is a specific limitation, explain it briefly and produce no alternative card. This is text-only; use Raoul’s own media.')
     parts.append('CONVERSATION (the last RAOUL message is the one to answer):\n' + convo)
     parts.append('Return {"reply": your message, "cards": [{"type": "post", "title", "format": "reel|carousel", "hook", "brief", "core", "trend", "trend_note", '
-                 '"sound": "", "uploads": "", "chronological": false, "style": "", "content_format": "", "footage_ids": [], "why", "pillar", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false, "script": "", "script_lines": []} or {"type": "scripts", "count", "form": "text|spoken|", "wish"} or {"type": "story", "story", "offer"} '
-                 'or {"type": "revision", "feedback": "concrete changes to the active post, retaining everything else"} or {"type": "remake", "wish", "sound": "original|other|none or the name he gives"} or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"}]} (cards may be []).')
+                 '"sound": "", "uploads": "", "chronological": false, "style": "", "content_format": "", "footage_ids": [], "why", "pillar", "goal", "series", "project", "shotlist": [], "slide_outline": [], "copy_reference_text": false, "script": "", "script_lines": []} or {"type": "scripts", "count", "form": "text|spoken|", "wish"} or {"type": "story", "story", "offer"} '
+                 'or {"type": "revision", "feedback": "concrete changes to the active post, retaining everything else"} or {"type": "remake", "wish", "sound": "original|other|none or the name he gives"} or {"type": "project", "project", "stage": "idea|prototype|working|released", "text"} or {"type":"brand_strategy","changes":{}} or {"type":"week_plan","slots":[{"day":0,"title":"","format":"reel|carousel","brief":"","pillar":"","goal":"reach|connection|trust|conversion","series":"","hook":"","evidence":"","ask":""}]}]} (cards may be []).')
     r = ai.claude_json(POSH + '\n\n' + strategist.GUIDE + '\n\n' + content_formats.GUIDE + '\n\n' + planner.RULES + '\n\n' + copycheck.hooks_text(), parts, max_tokens=6500 if reference and reference.get('kind') == 'carousel' else 5000, model=config.CLAUDE_MODEL, prose='reply',
                        shared=ctx['brand_context'], ttl=planner.SHARED_TTL)
     text = str(r.get('reply') or '').strip()
@@ -494,6 +521,8 @@ def request_text(card, user_turns):
         return f'{p["brief"]}\nLOCKED ON-SCREEN TEXT (keep every line, in original order; exactly {len(p["locked_text"])} text entries; do not rewrite or translate):\n{seq}'
     structure = content_formats.STRUCTURES.get(p.get('content_format'))
     direction = f'{structure[0]}: {structure[1]}\n' if structure else ''
+    if p.get('goal'): direction += f"Strategic purpose: {p['goal']} (metadata, not on-screen copy).\n"
+    if p.get('series'): direction += f"Recurring series: {p['series']}.\n"
     outline = p.get('slide_outline') or []
     seq = ('\nOriginal slide outline (' + str(len(outline)) + ' slides, preserve order and count):\n' +
            '\n'.join(f'{i}. {s}' for i,s in enumerate(outline,1))) if outline else ''
@@ -504,6 +533,7 @@ def request_text(card, user_turns):
         ride = f"\nFormat to follow (a @{t['owner']} {t.get('kind') or 'post'} that does well now): {how or 'its opening and pace'}. Borrow the structure and pace only, never its words, story or claims."
     return (f"{evidence + chr(10) if evidence else ''}{direction}{p['brief']}{seq}\nOpen with (or close to): {p['hook']}{core}{ride}\n\n"
             f"SOURCE: what I told Cue in our chat. Use only what fits the post above.\n{said}")
+
 
 
 

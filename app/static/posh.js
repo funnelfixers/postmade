@@ -412,7 +412,7 @@ function poshReset(focus) {
 }
 /* ---------- Home ---------- */
 /* how much Cue has to go on: the share of the brand fields that are filled in */
-const POSH_KNOWS = ['story', 'offer', 'positioning', 'concept', 'audience', 'values', 'tone', 'style', 'pillars', 'voice', 'examples'];
+const POSH_KNOWS = ['story', 'offer', 'positioning', 'concept', 'audience', 'values', 'tone', 'style', 'pillars', 'voice', 'examples', 'mission', 'beliefs', 'audience_pains', 'audience_desires', 'audience_language', 'brand_ip', 'series', 'cadence', 'growth_goal'];
 async function poshKnows() {
   const b = await api('/api/brand').catch(() => null);
   if (b) { POSH.ig = b.ig_handle || ''; POSH.name = String(b.name || '').trim().split(/\s+/)[0]; POSH.pct = Math.round(POSH_KNOWS.filter(k => String(b[k] || '').trim()).length / POSH_KNOWS.length * 100); }
@@ -694,7 +694,52 @@ function poshAsked(p) {
   return [foot, snd].filter(Boolean).map(x => `<p class="pc-auto">${esc(x)}</p>`).join('');
 }
 
+const STRATEGY_FIELDS = {mission:'Mission', beliefs:'Beliefs', audience_pains:'Audience problems', audience_desires:'Audience desires', audience_language:'Audience words', brand_ip:'Brand IP', series:'Recurring series', cadence:'Cadence', growth_goal:'Growth goal', positioning:'Positioning', mix:'Content mix', audience:'Target audience', values:'Core values'};
+function poshStrategyCard(c, old) {
+  const p = c.payload || {}, week = c.type === 'week_plan', saved = c.status === 'saved';
+  const label = week ? 'Content week' : 'Brand DNA update';
+  if(old && !saved) return `<details class="posh-old"><summary>${label} · earlier proposal</summary>${poshStrategyCard(c, false)}</details>`;
+  const content = week ? (p.slots || []).map(weekSlotHtml).join('') :
+    Object.entries(p.changes || {}).map(([k,v]) => `<div class="scell sfield"><b>${esc(STRATEGY_FIELDS[k] || k)}</b>
+      ${p.before?.[k] ? `<details><summary>Previous</summary><p class="hint">${esc(p.before[k]).replace(/\n/g,'<br>')}</p></details>` : ''}
+      <p class="pc-story">${esc(v || 'Clear this field').replace(/\n/g,'<br>')}</p></div>`).join('');
+  return `<article class="posh-card story"><div class="pc-top"><span class="pc-kind">${label}</span>${saved ? '<span class="pc-pill">Saved</span>' : ''}</div>
+    ${week ? '<p class="pc-auto">Draft ideas only. Nothing is scheduled or published.</p>' : ''}
+    <div class="sgroup">${content}</div>
+    ${saved ? `<p class="pc-auto">${week ? 'Saved in Planning.' : 'Saved in Brand DNA. Cue uses these fields in new content.'}</p>` : `<button class="btn primary posh-go" data-strategy-save="${esc(c.id)}" type="button">${week ? 'Save draft week' : 'Save Brand DNA'}</button><p class="pc-auto">Review first, or tell Cue what to change.</p>`}</article>`;
+}
+async function poshSaveStrategy(cid, btn) {
+  const card = (POSH.t?.messages || []).flatMap(m => m.cards || []).find(c => c.id === cid);
+  if(card?.type === 'week_plan') {
+    const old = await api('/api/strategy/week').catch(() => null);
+    if(old?.slots?.length && old.card_id !== cid && !confirm('Replace your current draft content week? Scheduled posts will not change.')) return;
+  }
+  const tid = POSH.id; btn.disabled = true;
+  try {
+    const r = await post(`/api/posh/threads/${tid}/cards/${cid}/save-strategy`);
+    if(POSH.id === tid) { POSH.t = r; poshRender(); }
+    loadStrategy(); loadWeekPlan(); invalidateToday(); poshKnows();
+    toast(card?.type === 'week_plan' ? 'Draft week saved' : 'Brand DNA saved');
+  } catch(e) { toast(e.message); btn.disabled = false; }
+}
+window.startEditorialWeek = () => {
+  // Draft the instruction; user can append a voice recording before sending with Chat.
+  poshStart('Draft a reviewable plan for my next 7 days of content only (do not create or schedule posts). Use my Brand DNA, content mix, existing plans and recent results. Here is my weekly brain dump: ');
+};
+window.workWeekSlot = async (slot, tid, cid) => {
+  if(!slot || POSH.busy) return toast('Cue is still answering.');
+  const input = $('#poshText');
+  if(input.value.trim() && !confirm('Replace what you were typing?')) return;
+  if(tid && POSH.id !== tid) await poshOpen(tid);
+  const m = tid && POSH.id === tid && cid && (POSH.t?.messages || []).find(m => (m.cards || []).some(c => c.id === cid));
+  if(!m) { poshReset(); POSH.reply = null; POSH.about = null; }
+  else poshReply(m.id, cid);
+  tab('posh');
+  input.value = `Work out my draft week idea for ${slot.date}: ${slot.title} (${slot.format}, goal: ${slot.goal}${slot.series ? ', series: ' + slot.series : ''}). Proposed angle, not a confirmed event: ${slot.brief}${slot.hook ? '\nSuggested hook, if supported: ' + slot.hook : ''}${slot.ask ? '\nDetails I still need to tell you: ' + slot.ask : ''}`;
+  grow(input); input.focus({preventScroll:true}); input.dispatchEvent(new Event('input',{bubbles:true}));
+};
 function poshCard(c, old) {
+  if (c.type === 'brand_strategy' || c.type === 'week_plan') return poshStrategyCard(c, old);
   if (c.type === 'project') return poshProject(c);
   if (c.type === 'story') return poshStory(c);
   if (c.type === 'script') return poshScript(c, old);
@@ -722,6 +767,7 @@ function poshCard(c, old) {
     <div class="pc-top"><span class="pc-kind">${p.format === 'carousel' ? 'Carousel' : 'Reel'}</span>${structureName(p.content_format) ? `<span class="pc-pill">${esc(structureName(p.content_format))}</span>` : ''}${p.pillar ? `<span class="pc-pill">${esc(p.pillar)}</span>` : ''}</div>
     <h3>${esc(p.title)}</h3>
     ${p.own_script ? `<div class="pc-lines">${p.locked_text.map(t => `<p>${lime(t.join(' '))}</p>`).join('')}</div><p class="pc-why"><b>Look:</b> ${esc(p.brief)}</p>` : p.hook ? `<p class="pc-hook">${lime(p.hook)}</p>` : ''}
+    ${p.goal || p.series ? `<p class="pc-auto">${esc([p.goal, p.series].filter(Boolean).join(' · '))}</p>` : ''}
     ${p.core ? `<p class="pc-why"><b>About:</b> ${esc(p.core)}</p>` : ''}
     ${p.why ? `<p class="pc-why">${esc(p.why)}</p>` : ''}
     ${p.trend ? `<a class="pc-trend" href="${esc(p.trend.url || '')}" target="_blank" rel="noopener"><b>Format from @${esc(p.trend.owner)} ↗</b>${p.trend.note ? esc(p.trend.note) : ''}</a>` : ''}
@@ -779,6 +825,12 @@ function poshRender(scroll) {
   log.querySelectorAll('[data-look]').forEach(b => b.onclick = () => poshSend(b.dataset.look));
   log.querySelectorAll('[data-say]').forEach(b => b.onclick = () => poshSay(b.dataset.say));
   log.querySelectorAll('[data-voice]').forEach(b => b.onclick = () => poshSay(b.dataset.voice, true));
+  log.querySelectorAll('[data-strategy-save]').forEach(b => b.onclick = () => poshSaveStrategy(b.dataset.strategySave, b));
+  log.querySelectorAll('[data-week-slot]').forEach(b => b.onclick = () => {
+    const cid = b.closest('[data-cid]')?.dataset.cid;
+    const c = (POSH.t?.messages || []).flatMap(m => m.cards || []).find(c => c.id === cid);
+    window.workWeekSlot(c?.payload?.slots?.[+b.dataset.weekSlot], POSH.id, cid);
+  });
   log.querySelectorAll('[data-story]').forEach(b => b.onclick = () => poshSaveStory(b.dataset.story, b));
   log.querySelectorAll('[data-remake-sound]').forEach(b => b.onclick = async () => {
     b.disabled = true;
@@ -803,5 +855,6 @@ function poshRender(scroll) {
 
 /* boot() in app.js loads /api/status first; start Cue as soon as it is known */
 (function waitStatus() { if (STATUS && STATUS.authed && 'posh' in STATUS) return poshInit(); setTimeout(waitStatus, 250); })();
+
 
 
