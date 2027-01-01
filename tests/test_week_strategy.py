@@ -55,6 +55,27 @@ class WeekStrategyTests(unittest.TestCase):
         self.assertEqual(slots[0]["shotlist"], ["valid"])
         self.assertEqual(slots[0]["publish_time"], "")
 
+    def test_production_uses_only_selected_footage_and_no_publish(self):
+        slot = week_strategy.clean_plan([self.slot(shotlist=["Real screen capture"], ask="What changed?")], self.brand, date(2027, 1, 1))[0]
+        ready = {"id": "clip1", "kind": "video", "status": "ready", "file": "clip.mp4"}
+        draft = week_strategy.build_draft(slot, [ready], "The demo ran successfully", "card:2027-01-01")
+        self.assertEqual(draft["request"]["footage_ids"], ["clip1"])
+        self.assertEqual(draft["request"]["footage_fixed"], ["clip1"])
+        self.assertIn("The demo ran successfully", draft["request"]["text"])
+        self.assertIn("Real screen capture", draft["request"]["text"])
+        self.assertFalse(draft["request"]["sound_auto"])
+        self.assertNotIn("publish", draft)
+        self.assertEqual(draft["status"], "queued")
+        with self.assertRaises(ValueError):
+            week_strategy.build_draft(slot, [], "", "key")
+        with self.assertRaises(ValueError):
+            week_strategy.build_draft(slot, [{**ready, "status": "working"}], "", "key")
+        with self.assertRaises(ValueError):
+            week_strategy.build_draft({**slot, "format": "carousel"}, [ready], "", "key")
+        self.assertEqual(week_strategy.selected_ids(["x", "x", "y"]), ["x", "y"])
+        with self.assertRaises(ValueError):
+            week_strategy.selected_ids([str(i) for i in range(21)])
+
     def test_existing_schedule_and_conversion(self):
         at = datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp()
         occupied = week_strategy.scheduled_dates([{"publish": {"status": "planned", "at": at}}], timezone.utc)

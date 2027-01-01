@@ -954,7 +954,24 @@ function dayLabel(ts) {
   return d.toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'});
 }
 // Reviewable weekly ideas live separately from genuinely scheduled publications.
-function weekSlotHtml(slot, i) {
+const WEEK_NOTES = new Map(), WEEK_UPLOADS = new Map();
+let WEEK_TIMER;
+function weekProductionHtml(slot, i, cardId, stale) {
+  if (typeof cardId !== 'string' || !cardId || slot.format !== 'reel') return '';
+  const p = slot.production || {}, clips = p.clips || [], key = cardId + ':' + slot.date;
+  if (p.item_id) return `<div class="sfield"><small class="hint">${esc(p.status === 'ready' ? 'Draft ready for review' : p.status === 'error' ? 'Draft needs attention' : 'Draft production started')}</small>
+    <button class="btn small primary" type="button" data-week-open="${i}">Open draft in Studio</button></div>`;
+  const upload = WEEK_UPLOADS.get(key);
+  return `<div class="sfield"><b>Footage for this reel</b>
+    <small class="hint">${clips.length} video${clips.length===1?'':'s'} linked · ${clips.filter(c=>c.ready).length} ready. Only these videos will be used.</small>
+    ${clips.map(c => `<div class="row"><small>${esc(c.name)} · ${esc(c.ready ? 'Ready' : c.status || 'Unavailable')}</small><button class="btn small ghost" type="button" data-week-remove="${i}" data-clip="${esc(c.id)}" ${upload?'disabled':''} aria-label="Remove video">×</button></div>`).join('')}
+    <div class="row"><button class="btn small ghost" type="button" data-week-upload="${i}" ${upload?'disabled':''}>${esc(upload || 'Upload video')}</button>
+      <button class="btn small ghost" type="button" data-week-library="${i}" ${upload?'disabled':''}>Choose from Media</button></div>
+    <label class="hint">Optional: confirm real details or add a note<textarea rows="2" data-week-note="${i}" placeholder="What actually happened?">${esc(WEEK_NOTES.get(key)||'')}</textarea></label>
+    <button class="btn primary" type="button" data-week-create="${i}" ${stale || upload || !clips.length || !clips.every(c=>c.ready)?'disabled':''}>Create reel draft</button>
+    <small class="hint">Creates an editable draft, without adding music or publishing. Add your own sound in the editor.</small></div>`;
+}
+function weekSlotHtml(slot, i, cardId, stale) {
   const d = new Date(slot.date + 'T12:00:00');
   const label = d.toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'});
   const meta = [slot.format === 'carousel' ? 'Carousel' : 'Reel', slot.pillar, slot.goal, slot.series].filter(Boolean).join(' · ');
@@ -963,21 +980,56 @@ function weekSlotHtml(slot, i) {
     ${slot.shotlist?.length ? `<div class="hint"><b>Shot list</b><ul>${slot.shotlist.map(shot => `<li>${esc(shot)}</li>`).join('')}</ul></div>` : ''}
     ${slot.evidence ? `<small class="hint">Source: ${esc(slot.evidence)}</small>` : ''}
     ${slot.ask ? `<small class="hint">Still needed: ${esc(slot.ask)}</small>` : ''}
-    <button class="btn small ghost" data-week-slot="${i}" type="button">Work out with Cue</button></div>`;
+    ${weekProductionHtml(slot, i, cardId, stale)}<button class="btn small ghost" data-week-slot="${i}" type="button">Work out with Cue</button></div>`;
 }
 let WEEK_REQUEST = 0;
 async function loadWeekPlan() {
   const el = $('#editorialWeek'); if (!el) return;
-  const req = ++WEEK_REQUEST;
+  const req = ++WEEK_REQUEST; clearTimeout(WEEK_TIMER);
   try {
     const r = await api('/api/strategy/week');
     if (req !== WEEK_REQUEST) return;
     const slots = r.slots || [];
     el.innerHTML = `<div class="strategy-panel"><div class="row"><b>Content week</b><button class="btn small ghost" id="newWeek" type="button">${slots.length ? 'Plan a new week' : 'Plan with Cue'}</button></div>
       <p class="hint">${r.stale ? 'Brand DNA changed since this plan. Refresh it with Cue. ' : ''}Ideas only · not scheduled or published.</p>
-      ${slots.length ? `<div class="sgroup">${slots.map(weekSlotHtml).join('')}</div>` : '<p class="hint">Turn your weekly voice brain dump into a reviewable week of reels and carousels.</p>'}</div>`;
+      ${slots.length ? `<div class="sgroup">${slots.map((s,i)=>weekSlotHtml(s,i,r.card_id,r.stale)).join('')}</div>` : '<p class="hint">Turn your weekly voice brain dump into a reviewable week of reels and carousels.</p>'}</div>`;
     $('#newWeek').onclick = () => window.startEditorialWeek?.();
     el.querySelectorAll('[data-week-slot]').forEach(b => b.onclick = () => window.workWeekSlot?.(slots[+b.dataset.weekSlot], r.thread_id, r.card_id));
+    const act = (slot, action, fields={}) => post('/api/strategy/week/production',{card_id:r.card_id,date:slot.date,action,...fields});
+    const keyOf = slot => r.card_id + ':' + slot.date;
+    const run = async (b, fn) => { b.disabled=true; try { await fn(); } catch(e) { toast(e.message); } finally { loadWeekPlan(); } };
+    el.querySelectorAll('[data-week-note]').forEach(t => t.oninput = () => WEEK_NOTES.set(keyOf(slots[+t.dataset.weekNote]),t.value));
+    el.querySelectorAll('[data-week-remove]').forEach(b => b.onclick = () => run(b,()=>act(slots[+b.dataset.weekRemove],'remove',{clip_id:b.dataset.clip})));
+    el.querySelectorAll('[data-week-library]').forEach(b => b.onclick = () => {
+      const slot=slots[+b.dataset.weekLibrary];
+      pickClip(async ids => { if (!ids?.length) return; try { await act(slot,'attach',{clip_ids:ids}); } catch(e) {toast(e.message);} loadWeekPlan(); },null,{title:'Choose videos for '+slot.title,video:true,selectMany:true,max:20});
+    });
+    el.querySelectorAll('[data-week-upload]').forEach(b => b.onclick = () => {
+      const slot=slots[+b.dataset.weekUpload], key=keyOf(slot);
+      const input=document.createElement('input'); input.type='file'; input.accept='video/*'; input.multiple=true;
+      input.onchange=async () => {
+        const files=[...input.files]; if(!files.length || WEEK_UPLOADS.has(key)) return;
+        const remaining=20-(slot.production?.clips||[]).length;
+        if(files.length>remaining) return toast('Choose up to '+remaining+' more videos.');
+        WEEK_UPLOADS.set(key,'Uploading…'); b.disabled=true; b.textContent='Uploading…';
+        try {
+          for(const [i,f] of files.entries()) {
+            if(!f.type.startsWith('video/')&&!/\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(f.name)) {toast('Choose videos only.'); continue;}
+            const id=await uploadFile(f,'',pct=>{const label=`Uploading ${i+1}/${files.length} · ${pct}%`; WEEK_UPLOADS.set(key,label); const current=el.querySelector(`[data-week-upload="${slots.indexOf(slot)}"]`); if(current)current.textContent=label;});
+            await act(slot,'attach',{clip_ids:[id]});
+          }
+        } catch(e) {toast(e.message);} finally {WEEK_UPLOADS.delete(key); loadWeekPlan();}
+      }; input.click();
+    });
+    el.querySelectorAll('[data-week-create]').forEach(b => b.onclick = () => run(b,async()=>{
+      const slot=slots[+b.dataset.weekCreate]; b.textContent='Starting…';
+      await act(slot,'create',{note:WEEK_NOTES.get(keyOf(slot))||''}); WEEK_NOTES.delete(keyOf(slot)); toast('Reel draft started'); loadItems();
+    }));
+    el.querySelectorAll('[data-week-open]').forEach(b => b.onclick = async()=>{await loadItems(); openItem(slots[+b.dataset.weekOpen].production.item_id);});
+    if(slots.some(s=>s.production?.clips?.some(c=>!c.ready&&['queued','working','analysing'].includes(c.status)) || ['queued','working','rendering'].includes(s.production?.status))) {
+      WEEK_TIMER=setTimeout(()=>{if(!$('#tab-plan').classList.contains('hidden') && !WEEK_UPLOADS.size && !el.contains(document.activeElement))loadWeekPlan(); else if(!$('#tab-plan').classList.contains('hidden')) WEEK_TIMER=setTimeout(loadWeekPlan,8000);},4000);
+    }
+
   } catch(e) { if(req === WEEK_REQUEST) el.innerHTML = '<p class="hint">Could not load your content week.</p>'; }
 }
 function renderPlan() {
