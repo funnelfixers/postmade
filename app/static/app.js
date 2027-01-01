@@ -79,7 +79,7 @@ function tab(name) {
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
   if (name === 'content' || name === 'plan') loadItems();
   if (name === 'make' || name === 'plan') loadStrategy();
-  if (name === 'plan') loadWeekPlan();
+  if (name === 'plan') { loadWeekPlan(); loadWeeklyFeedback(); }
   if (name === 'make') loadToday(false);
   if (name === 'knowledge') { initKnowledge(); loadKnowledge(); }
   if (name === 'lib') loadLib(true);
@@ -981,6 +981,52 @@ function weekSlotHtml(slot, i, cardId, stale) {
     ${slot.evidence ? `<small class="hint">Source: ${esc(slot.evidence)}</small>` : ''}
     ${slot.ask ? `<small class="hint">Still needed: ${esc(slot.ask)}</small>` : ''}
     ${weekProductionHtml(slot, i, cardId, stale)}<button class="btn small ghost" data-week-slot="${i}" type="button">Work out with Cue</button></div>`;
+}
+// A read-only weekly review; private Insights are entered only when the creator has them.
+let FEEDBACK_REQUEST = 0;
+const INSIGHT_FIELDS = [['reach','Accounts reached'],['follows','Follows'],['saves','Saves'],['shares','Shares'],['avg_watch_seconds','Average watch time (seconds)']];
+function feedbackDate(value) {
+  return new Date(value + 'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+}
+function feedbackPost(p, names, i) {
+  const num = p.value == null ? 'No public count' : kfmt(p.value) + ' ' + p.metric;
+  const ratio = p.x == null ? (!p.mature ? 'Too new to score' : 'Not enough comparable data') : p.x + '× baseline (' + p.baseline_n + ' posts)';
+  return `<details class="scell sfield"><summary><b>${esc(p.title)}</b><small class="hint"> · ${esc(feedbackDate(p.date))} · ${esc(p.kind)} · ${esc(num)} · ${esc(ratio)}${p.series?' · '+esc(p.series):''}</small></summary>
+    <a href="${esc(p.url)}" target="_blank" rel="noopener">View Instagram post</a>
+    <form class="sfield" data-insight-row="${i}">
+      <label class="hint">Series <select name="series"><option value="">Unclassified / use linked post</option>${names.map(n=>`<option value="${esc(n)}" ${p.series===n?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
+      <label class="hint">Actual opening hook <input name="hook" maxlength="250" placeholder="As it appeared in your reel" value="${esc(p.hook||'')}"></label>
+      ${INSIGHT_FIELDS.map(([key,label])=>`<label class="hint">${label}<input type="number" name="${key}" min="0" max="1000000000" step="${key==='avg_watch_seconds'?'any':'1'}" inputmode="decimal" placeholder="Unknown" value="${esc(String(p.insights?.[key]??''))}"></label>`).join('')}
+      <small class="hint">${p.insights_at?'Last entered '+new Date(p.insights_at*1000).toLocaleDateString('en-GB')+'. ':''}Copy actual values from Instagram Insights. Blank = unknown, not zero. </small>
+      <button class="btn small primary" type="submit">Save insights</button>
+    </form></details>`;
+}
+async function loadWeeklyFeedback(keepOpen=false) {
+  const el=$('#weeklyFeedback'); if(!el)return;
+  const req=++FEEDBACK_REQUEST;
+  try {
+    const r=await api('/api/results/weekly'); if(req!==FEEDBACK_REQUEST)return;
+    const wasOpen=keepOpen || !!el.querySelector('details[open]');
+    const rows=r.rows||[], groups=r.groups||[];
+    const pick=(title,posts)=>posts?.length?`<div class="sfield"><b>${title}</b>${posts.map(p=>`<small class="hint">${esc(p.title)} · ${p.x}× ${esc(p.metric)} · ${p.baseline_n} comparable posts</small>`).join('')}</div>`:'';
+    el.innerHTML=`<div class="strategy-panel"><div class="row"><b>Weekly performance</b><button type="button" class="btn small ghost" id="feedbackRefresh">Refresh results</button></div>
+      <p class="hint">${esc(feedbackDate(r.start))} – ${esc(feedbackDate(r.end))} · ${r.week_count} observed posts · ${r.week_scored} scored. ${r.at?'Read '+new Date(r.at*1000).toLocaleDateString('en-GB')+'.':'No Instagram results yet.'} ${r.stale?'Data missing or older than 4 days. ':''}${!r.week_covered?'The last full week is not fully covered by this fetch. ':''}Cue uses the latest evidence in your next week plan.</p>
+      <details ${wasOpen?'open':''}><summary>Review performance &amp; add Insights</summary>
+      <small class="hint">Last 30 days at fetch time; compare mature posts (48h+) only within the same format, with at least 4 scored candidates. Counts are cumulative, not age-adjusted.</small>
+      ${pick('Above baseline · test a fresh angle',r.winners)}${pick('Below baseline · change one variable',r.weaker)}
+      ${r.follow_coverage?`<div class="sfield"><b>Observed follows</b><small class="hint">Entered for ${r.follow_coverage} mature posts; not all posts have Insights.</small>${r.follow_examples.map(p=>`<small class="hint">${esc(p.title)} · ${p.insights.follows} follows${p.follows_per_1000_reached==null?'':' · '+p.follows_per_1000_reached+' per 1,000 reached'}</small>`).join('')}</div>`:''}
+      ${groups.length?`<div class="sfield"><b>By series</b>${groups.map(g=>`<small class="hint">${esc(g.series)} · ${esc(g.kind)} · ${g.scored} scored · ${g.median_x==null?'No baseline':g.median_x+'× median'}${g.directional?' · directional only':' · too few to conclude'}${g.follows_n?' · '+g.follows+' follows ('+g.follows_n+'/'+g.n+' mature posts entered)':''}</small>`).join('')}</div>`:''}
+      <p class="hint">${r.unclassified} unclassified posts. Add series and actual hooks to learn which work. Private metrics are entered by you, never inferred from public views.</p>
+      <div class="sgroup">${rows.map((p,i)=>feedbackPost(p,r.series_names||[],i)).join('')||'<p class="hint">Refresh your Instagram results to get started.</p>'}</div>
+      </details></div>`;
+    $('#feedbackRefresh').onclick=async()=>{const b=$('#feedbackRefresh'); b.disabled=true;b.textContent='Refreshing…';try{await post('/api/results/refresh');await loadWeeklyFeedback(true);}catch(e){toast(e.message);b.disabled=false;b.textContent='Refresh results';}};
+    el.querySelectorAll('form[data-insight-row]').forEach(form=>form.onsubmit=async e=>{
+      e.preventDefault(); const row=rows[+form.dataset.insightRow], b=form.querySelector('button'); const fd=new FormData(form);
+      const data={series:fd.get('series'),hook:fd.get('hook')};
+      for(const [key] of INSIGHT_FIELDS){const raw=fd.get(key);data[key]=raw===''?null:Number(raw);}
+      b.disabled=true; try{await api('/api/results/insights/'+encodeURIComponent(row.code),{method:'PUT',body:JSON.stringify(data)});toast('Insights saved');await loadWeeklyFeedback(true);}catch(err){toast(err.message);b.disabled=false;}
+    });
+  } catch(e) {if(req===FEEDBACK_REQUEST)el.innerHTML='<p class="hint">Could not load weekly performance. Reopen Planning to retry.</p>';}
 }
 let WEEK_REQUEST = 0;
 async function loadWeekPlan() {
