@@ -3,7 +3,7 @@ median, and a short read of the patterns. The read goes into every writing promp
 plans lean towards what his audience actually watches and shares. Fetched every few days by itself, or when he asks (Merk > Wat
 werkt): every fetch is an Apify run."""
 import calendar, json, statistics, threading, time, httpx
-from . import ai, brand_dna, config, db, editorial, instagram, performance
+from . import ai, brand_dna, config, db, editorial, instagram, performance, meta_insights
 
 def _handle(brand):
     h = (brand.get('ig_handle') or '').strip().lstrip('@').split('instagram.com/')[-1].strip('/').split('/')[0].split('?')[0]
@@ -66,10 +66,10 @@ def _match_items(posts):
 READ = """You read a creator's own Instagram results and say plainly what works for HIS audience. Each post has its
 numbers and x = performance against his own median (1.0 = normal, 2.0 = twice his usual). Look at hook, topic/pillar,
 format, length of text, personal vs. advice, and timing. Base every point on specific posts; with few posts, say less.
-Recommend a fresh angle, a different format or concrete new evidence for a high performer instead of repeating it. Public views, likes and comments do not measure retention, new follows, saves or trust, and captions do not prove the actual on-screen hook. Describe hypotheses as such. No generic social media advice. English."""
+Recommend a fresh angle, a different format or concrete new evidence for a high performer instead of repeating it. Public views, likes and comments do not measure retention, new follows, saves or trust. Explicit Meta Insights are measured values; missing fields are unknown. Captions do not prove the actual on-screen hook. Describe hypotheses as such. No generic social media advice. English."""
 
 def analyze(brand, posts):
-    rows = [{k: p.get(k) for k in ('kind', 'ts', 'views', 'likes', 'comments', 'x')} | {'caption': p['caption'][:400]} for p in posts]
+    rows = [{k: p.get(k) for k in ('kind', 'ts', 'views', 'likes', 'comments', 'x', 'meta_insights', 'meta_at')} | {'caption': p['caption'][:400]} for p in posts]
     r = ai.claude_json(READ, [f'HIS PILLARS:\n{brand.get("pillars") or "-"}', f'HIS POSTS (newest first):\n{json.dumps(rows, ensure_ascii=False)}',
                               'Return {"summary": "2-3 zinnen", "more": ["wat vaker doen, met het voorbeeld"], "less": ["wat minder doen"], '
                               '"for_writer": "the same in English, 3-6 short lines, for the AI that writes his next posts"}'],
@@ -77,14 +77,33 @@ def analyze(brand, posts):
     return {'summary': str(r.get('summary') or '').strip(), 'more': [str(x) for x in r.get('more') or []][:5],
             'less': [str(x) for x in r.get('less') or []][:5], 'for_writer': str(r.get('for_writer') or '').strip()}
 
+_refresh_lock = threading.Lock()
+
 def refresh(brand):
+    if not _refresh_lock.acquire(blocking=False):
+        raise ai.AIError('A results sync is already running.')
+    try: return _refresh(brand)
+    finally: _refresh_lock.release()
+
+def _refresh(brand):
     h = _handle(brand)
-    posts = score(_match_items(fetch_posts(h)))
-    if not posts: raise ai.AIError(f'Geen posts gevonden voor @{h} (privé account?)')
+    use_meta = meta_insights.configured()
+    try: posts = score(_match_items(meta_insights.fetch(h) if use_meta else fetch_posts(h)))
+    except meta_insights.MetaError as e:
+        db.put('settings', 'meta_sync', {'status':'error','at':time.time(),'error':str(e)})
+        raise ai.AIError(str(e)) from None
+    if not posts:
+        if use_meta: db.put('settings','meta_sync',{'status':'error','at':time.time(),'error':'No media returned for this Instagram account.'})
+        raise ai.AIError(f'No posts found for @{h}. Previous results were kept.')
     mark_posted(posts)
     judged = [p for p in posts if p.get('x') is not None]
-    read = analyze(brand, posts) if len(judged) >= 4 else {'summary': 'Nog te weinig posts om patronen te zien. Kom terug na een paar posts.', 'more': [], 'less': [], 'for_writer': ''}
-    return db.put('settings', 'results', {'handle': h, 'at': time.time(), 'posts': posts, **read})
+    try:
+        read = analyze(brand, posts) if len(judged) >= 4 else {'summary': 'Not enough posts to identify patterns yet.', 'more': [], 'less': [], 'for_writer': ''}
+    except Exception:
+        read = {'summary':'Latest numbers synced; written analysis temporarily unavailable.', 'more':[], 'less':[], 'for_writer':''}
+    if use_meta:
+        db.put('settings','meta_sync',{'status':'connected','at':time.time(),'handle':h})
+    return db.put('settings', 'results', {'handle': h, 'at': time.time(), 'posts': posts, 'source': 'meta' if use_meta else 'apify', **read})
 
 EVERY = 3 * 86400   # his own numbers are read again this often; every read is one Apify run and one short model call
 
@@ -101,7 +120,11 @@ def mark_posted(posts):
 
 def due(brand, now=None):
     now = now or time.time(); tried = (db.get('settings', 'results_auto') or {}).get('tried') or 0
-    return bool(config.APIFY_TOKEN and (brand.get('ig_handle') or '').strip()) and now - max(tried, get().get('at') or 0) >= EVERY
+    meta = meta_insights.configured()
+    if not (brand.get('ig_handle') or '').strip(): return False
+    r = get()
+    if meta and r.get('source') != 'meta' and now - tried >= 3600: return True
+    return bool((meta or config.APIFY_TOKEN) and (brand.get('ig_handle') or '').strip()) and now - max(tried, r.get('at') or 0) >= (86400 if meta else EVERY)
 
 def auto():
     from . import jobs
@@ -148,8 +171,12 @@ def feedback(brand, now=None):
         if code:
             row = db.get('performance_insights', f'{handle}:{code}')
             if row: manual[code] = row
-    return performance.report(r, db.all('items'), manual, brand_dna.series_names(brand), config.TZ,
+    report = performance.report(r, db.all('items'), manual, brand_dna.series_names(brand), config.TZ,
                               time.time() if now is None else now)
+    status = db.get('settings', 'meta_sync') or {}
+    return {**report, 'source': r.get('source') or 'apify', 'meta': {
+        'configured': meta_insights.configured(), 'status': status.get('status') if meta_insights.configured() else 'not_configured',
+        'at':status.get('at') if meta_insights.configured() else None, 'error':status.get('error') if meta_insights.configured() else None}}
 
 
 def save_insights(brand, code, data):
