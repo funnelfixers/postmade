@@ -8,7 +8,7 @@ import re
 import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
-from . import brand_dna, week_strategy, content_formats, ai, config, copycheck, daylife, db, footage, planner, posh, posh_reference, storage, strategy, knowledge, posh_remake, reference_copy, scripts, sounds, strategist, trends
+from . import brand_dna, week_strategy, content_formats, ai, config, copycheck, daylife, db, footage, planner, posh, posh_reference, storage, strategy, knowledge, posh_remake, reference_copy, scripts, sounds, strategist, trends, results, performance
 
 MAX_CARDS = 5
 # added by the Create button on the start screen (posh.js)
@@ -395,6 +395,7 @@ def reply(brand, thread_id, reference=None, known=None):
     if strategist.is_talk(thread): parts += strategist.context(thread, brand, items, time.time(), (reference or {}).get('url'))
     else:
         parts.append(strategist.plan(brand, items, time.time()))
+    parts.append(performance.writer_context(results.feedback(brand)))
     saved_week = db.get('settings', 'editorial_week') or {}
     active_week = week_strategy.active_slots(saved_week, datetime.now(ZoneInfo(config.TZ)).date())
     if active_week:
