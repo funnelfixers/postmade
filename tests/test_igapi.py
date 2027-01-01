@@ -4,7 +4,7 @@ from unittest.mock import patch
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp())
 import httpx
 from fastapi.testclient import TestClient
-from app import ai, db, igapi, main, openings as op
+from app import ai, db, igapi, jobs, main, meta_insights, openings as op
 
 NOW = time.time(); TOKEN = 'IGAA' + 'x' * 40
 stamp = lambda t: time.strftime('%Y-%m-%dT%H:%M:%S+0000', time.gmtime(t))
@@ -74,5 +74,24 @@ class Sync(unittest.TestCase):
         with patch.object(igapi, 'sync_soon') as soon: r = c.put('/api/instagram', json={'token': ' ' + TOKEN + '\n'})
         self.assertEqual((r.json()['connected'], r.json()['username'], soon.called), (True, 'raoul', True)); self.assertNotIn(TOKEN, r.text + c.get('/api/instagram').text)
         self.assertEqual(c.put('/api/instagram', json={'token': 'x'}).status_code, 400); self.assertFalse(c.delete('/api/instagram').json()['connected'])
+
+    def test_one_connection_for_everything(self):
+        self.assertEqual(meta_insights.credentials(), (TOKEN, 'instagram')); self.assertTrue(meta_insights.configured())
+        igapi.disconnect(); self.assertFalse(meta_insights.configured())
+
+    def test_token_of_another_account(self):
+        igapi.disconnect()
+        with patch.object(jobs, 'brand', return_value={'ig_handle': '@someone'}), self.assertRaisesRegex(ai.AIError, '@raoul'): igapi.connect(TOKEN)
+        self.assertFalse(igapi.connected())
+
+    def test_token_on_the_server(self):
+        igapi.disconnect(); urls = []
+        def get(url, params=None, timeout=None):
+            urls.append(url); return reply(200, {'data': [media('1', 'I closed my laptop at four and went home.', 80)] if url.endswith('/media') else [{'name': 'views', 'values': [{'value': 7}]}]})
+        with patch.dict(os.environ, {'META_IG_ACCESS_TOKEN': TOKEN, 'META_IG_LOGIN': 'unified'}), patch.object(jobs, 'brand', return_value={'ig_handle': 'me'}), patch.object(meta_insights, 'account', return_value='42'), patch.object(igapi.httpx, 'get', side_effect=get):
+            self.assertEqual(igapi.sync(), 1); s = igapi.status()
+        self.assertEqual((s['connected'], s['server'], s['error']), (True, True, None)); self.assertNotIn(TOKEN, str(db.get('settings', igapi.KEY)))
+        self.assertTrue(urls[0].startswith('https://graph.facebook.com/') and urls[0].endswith('/42/media')); self.assertEqual(self.row('a')['views'], 7)
+        with patch.dict(os.environ, {'META_IG_ACCESS_TOKEN': TOKEN}), patch.object(jobs, 'brand', return_value={'ig_handle': 'me'}), patch.object(meta_insights, 'account', side_effect=meta_insights.MetaError('x', 190)): igapi.sync(); self.assertIn('server', igapi.status()['error'])
 
 if __name__ == '__main__': unittest.main()

@@ -30,7 +30,7 @@ colors-dark:
   primary: "#F7F5F0"
   on-primary: "#181816"
 typography:
-  family: "Inter (self-hosted)"
+  family: "Helvetica Neue (system), with self-hosted Inter fallback"
   display-family: "EB Garamond (self-hosted)"
   greeting: { fontSize: "clamp(35px, 8.8vw, 48px)", fontWeight: 400, lineHeight: 1.02, letterSpacing: "-0.025em" }
   title: { fontSize: "clamp(34px, 8.5vw, 46px)", fontWeight: 400, letterSpacing: "-0.028em" }
@@ -59,7 +59,7 @@ The assistant is called **Cue**, everywhere in the app. Code still uses the old 
 - Violet is a small "something is happening" dot. Red is for recording, errors and deleting.
 
 ## Typography
-EB Garamond regular for the main screen titles and greeting; Inter for body, controls, navigation, and compact labels. Existing content and editor font choices are preserved. Sentence case.
+EB Garamond regular for the main screen titles and greeting; Helvetica Neue for body, controls, navigation, and compact labels, with self-hosted Inter as the fallback. Body uses 400, buttons and navigation 500, and text-based brand labels 700; retain the existing graphic wordmark. Existing content and editor font choices are preserved. Sentence case.
 
 ## Layout
 - Home is Cue's chat, still empty: a greeting, the composer at the bottom and one quiet "No idea yet?". No blocks with ideas, trends, numbers or steps: Cue brings those up in the conversation. Daily Reel lives in Planning.

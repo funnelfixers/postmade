@@ -984,20 +984,20 @@ function weekSlotHtml(slot, i, cardId, stale) {
 }
 // A read-only weekly review; private Insights are entered only when the creator has them.
 let FEEDBACK_REQUEST = 0;
-const INSIGHT_FIELDS = [['reach','Accounts reached'],['follows','Follows'],['saves','Saves'],['shares','Shares'],['avg_watch_seconds','Average watch time (seconds)']];
+const INSIGHT_FIELDS = [['reach','Accounts reached'],['follows','Follows'],['saves','Saves'],['shares','Shares'],['avg_watch_seconds','Average watch time (seconds)'],['total_watch_seconds','Total watch time (seconds)'],['profile_visits','Profile visits']];
 function feedbackDate(value) {
   return new Date(value + 'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'});
 }
 function feedbackPost(p, names, i) {
-  const num = p.value == null ? 'No public count' : kfmt(p.value) + ' ' + p.metric;
+  const num = p.value == null ? 'No count available' : kfmt(p.value) + ' ' + p.metric;
   const ratio = p.x == null ? (!p.mature ? 'Too new to score' : 'Not enough comparable data') : p.x + '× baseline (' + p.baseline_n + ' posts)';
   return `<details class="scell sfield"><summary><b>${esc(p.title)}</b><small class="hint"> · ${esc(feedbackDate(p.date))} · ${esc(p.kind)} · ${esc(num)} · ${esc(ratio)}${p.series?' · '+esc(p.series):''}</small></summary>
     <a href="${esc(p.url)}" target="_blank" rel="noopener">View Instagram post</a>
     <form class="sfield" data-insight-row="${i}">
       <label class="hint">Series <select name="series"><option value="">Unclassified / use linked post</option>${names.map(n=>`<option value="${esc(n)}" ${p.series===n?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
       <label class="hint">Actual opening hook <input name="hook" maxlength="250" placeholder="As it appeared in your reel" value="${esc(p.hook||'')}"></label>
-      ${INSIGHT_FIELDS.map(([key,label])=>`<label class="hint">${label}<input type="number" name="${key}" min="0" max="1000000000" step="${key==='avg_watch_seconds'?'any':'1'}" inputmode="decimal" placeholder="Unknown" value="${esc(String(p.insights?.[key]??''))}"></label>`).join('')}
-      <small class="hint">${p.insights_at?'Last entered '+new Date(p.insights_at*1000).toLocaleDateString('en-GB')+'. ':''}Copy actual values from Instagram Insights. Blank = unknown, not zero. </small>
+      ${INSIGHT_FIELDS.map(([key,label])=>p.insight_sources?.[key]==='meta'? `<small class="hint">${label}: <b>${esc(String(p.insights[key]))}</b> · Meta</small>` : `<label class="hint">${label}<input type="number" name="${key}" min="0" max="1000000000" step="${key.endsWith('_seconds')?'any':'1'}" inputmode="decimal" placeholder="Unknown" value="${esc(String(p.manual_insights?.[key]??''))}"></label>`).join('')}
+      <small class="hint">${p.insights_at?'Last entered '+new Date(p.insights_at*1000).toLocaleDateString('en-GB')+'. ':''}Meta metrics are read-only; missing metrics can be entered manually. Blank = unknown, not zero. </small>
       <button class="btn small primary" type="submit">Save insights</button>
     </form></details>`;
 }
@@ -1010,20 +1010,24 @@ async function loadWeeklyFeedback(keepOpen=false) {
     const rows=r.rows||[], groups=r.groups||[];
     const pick=(title,posts)=>posts?.length?`<div class="sfield"><b>${title}</b>${posts.map(p=>`<small class="hint">${esc(p.title)} · ${p.x}× ${esc(p.metric)} · ${p.baseline_n} comparable posts</small>`).join('')}</div>`:'';
     el.innerHTML=`<div class="strategy-panel"><div class="row"><b>Weekly performance</b><button type="button" class="btn small ghost" id="feedbackRefresh">Refresh results</button></div>
+      <div class="sfield"><small class="hint"><b>${r.meta?.configured ? r.meta.status==='connected'?'Meta Insights connected':r.meta.status==='error'?'Meta connection needs attention':'Meta token configured · sync to verify' : 'Meta Insights not connected'}</b> · ${r.source==='meta'?'Official Meta API':'Apify public results'}</small>
+      ${r.meta?.error?`<small class="hint">${esc(r.meta.error)}</small>`:''}
+      ${!r.meta?.configured?`<button type="button" class="btn small" id="feedbackConnect">Connect Instagram</button>`:''}</div>
       <p class="hint">${esc(feedbackDate(r.start))} – ${esc(feedbackDate(r.end))} · ${r.week_count} observed posts · ${r.week_scored} scored. ${r.at?'Read '+new Date(r.at*1000).toLocaleDateString('en-GB')+'.':'No Instagram results yet.'} ${r.stale?'Data missing or older than 4 days. ':''}${!r.week_covered?'The last full week is not fully covered by this fetch. ':''}Cue uses the latest evidence in your next week plan.</p>
       <details ${wasOpen?'open':''}><summary>Review performance &amp; add Insights</summary>
       <small class="hint">Last 30 days at fetch time; compare mature posts (48h+) only within the same format, with at least 4 scored candidates. Counts are cumulative, not age-adjusted.</small>
       ${pick('Above baseline · test a fresh angle',r.winners)}${pick('Below baseline · change one variable',r.weaker)}
-      ${r.follow_coverage?`<div class="sfield"><b>Observed follows</b><small class="hint">Entered for ${r.follow_coverage} mature posts; not all posts have Insights.</small>${r.follow_examples.map(p=>`<small class="hint">${esc(p.title)} · ${p.insights.follows} follows${p.follows_per_1000_reached==null?'':' · '+p.follows_per_1000_reached+' per 1,000 reached'}</small>`).join('')}</div>`:''}
-      ${groups.length?`<div class="sfield"><b>By series</b>${groups.map(g=>`<small class="hint">${esc(g.series)} · ${esc(g.kind)} · ${g.scored} scored · ${g.median_x==null?'No baseline':g.median_x+'× median'}${g.directional?' · directional only':' · too few to conclude'}${g.follows_n?' · '+g.follows+' follows ('+g.follows_n+'/'+g.n+' mature posts entered)':''}</small>`).join('')}</div>`:''}
-      <p class="hint">${r.unclassified} unclassified posts. Add series and actual hooks to learn which work. Private metrics are entered by you, never inferred from public views.</p>
+      ${r.follow_coverage?`<div class="sfield"><b>Observed follows</b><small class="hint">Available for ${r.follow_coverage} mature posts; not all posts have Insights.</small>${r.follow_examples.map(p=>`<small class="hint">${esc(p.title)} · ${p.insights.follows} follows${p.follows_per_1000_reached==null?'':' · '+p.follows_per_1000_reached+' per 1,000 reached'}</small>`).join('')}</div>`:''}
+      ${groups.length?`<div class="sfield"><b>By series</b>${groups.map(g=>`<small class="hint">${esc(g.series)} · ${esc(g.kind)} · ${g.scored} scored · ${g.median_x==null?'No baseline':g.median_x+'× median'}${g.directional?' · directional only':' · too few to conclude'}${g.follows_n?' · '+g.follows+' follows ('+g.follows_n+'/'+g.n+' mature posts measured)':''}</small>`).join('')}</div>`:''}
+      <p class="hint">${r.unclassified} unclassified posts. Add series and actual hooks to learn which work. Private metrics come from Meta Insights or your manual entry, never inferred from public views.</p>
       <div class="sgroup">${rows.map((p,i)=>feedbackPost(p,r.series_names||[],i)).join('')||'<p class="hint">Refresh your Instagram results to get started.</p>'}</div>
       </details></div>`;
-    $('#feedbackRefresh').onclick=async()=>{const b=$('#feedbackRefresh'); b.disabled=true;b.textContent='Refreshing…';try{await post('/api/results/refresh');await loadWeeklyFeedback(true);}catch(e){toast(e.message);b.disabled=false;b.textContent='Refresh results';}};
+    if($('#feedbackConnect')) $('#feedbackConnect').onclick=()=>{tab('brand');openPage('results');};
+    $('#feedbackRefresh').onclick=async()=>{const b=$('#feedbackRefresh'); b.disabled=true;b.textContent='Refreshing…';try{await post('/api/results/refresh');await loadWeeklyFeedback(true);}catch(e){toast(e.message);await loadWeeklyFeedback(true);}};
     el.querySelectorAll('form[data-insight-row]').forEach(form=>form.onsubmit=async e=>{
       e.preventDefault(); const row=rows[+form.dataset.insightRow], b=form.querySelector('button'); const fd=new FormData(form);
       const data={series:fd.get('series'),hook:fd.get('hook')};
-      for(const [key] of INSIGHT_FIELDS){const raw=fd.get(key);data[key]=raw===''?null:Number(raw);}
+      for(const [key] of INSIGHT_FIELDS){const raw=fd.get(key);data[key]=raw===null?(row.manual_insights?.[key]??null):raw===''?null:Number(raw);}
       b.disabled=true; try{await api('/api/results/insights/'+encodeURIComponent(row.code),{method:'PUT',body:JSON.stringify(data)});toast('Insights saved');await loadWeeklyFeedback(true);}catch(err){toast(err.message);b.disabled=false;}
     });
   } catch(e) {if(req===FEEDBACK_REQUEST)el.innerHTML='<p class="hint">Could not load weekly performance. Reopen Planning to retry.</p>';}
@@ -2443,7 +2447,7 @@ function renderResults(r) {
   const row = p => `<a class="scell mem" href="${esc(p.url)}" target="_blank" rel="noopener"><span class="sl">${esc((p.caption || '(no caption)').split('\n')[0].slice(0, 90))}<small>${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Photo'} · ${kfmt(p[p.metric])} ${p.metric === 'views' ? 'views' : 'likes'}${p.item ? ' · created with Postmade' : ''}</small></span><span class="sv ${p.x >= 1.5 ? 'up' : p.x < 0.7 ? 'warn' : ''}">${p.x}×</span></a>`;
   $('#resBody').innerHTML = (r.summary ? `<p class="resum">${esc(r.summary)}</p>` : '') + list('More of this', r.more) + list('Less of this', r.less) +
     (posts.length ? `<h3 class="shead">Your posts vs your baseline</h3><div class="sgroup">${posts.slice(0, 5).map(row).join('')}${posts.length > 8 ? '<div class="scell"><span class="sl"><small>…</small></span></div>' + posts.slice(-3).map(row).join('') : posts.slice(5).map(row).join('')}</div>` : '');
-  $('#resFoot').textContent = `Fetched ${new Date(r.at * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'long'})} from @${r.handle}. 1× is your baseline. I use what works in your next ideas and posts. Each refresh uses one Apify run.`;
+  $('#resFoot').textContent = `Fetched ${new Date(r.at * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'long'})} from @${r.handle}. 1× is your baseline. I use what works in your next ideas and posts. Source: ${r.source==='meta'?'official Meta API':'Apify public results'}.`;
 }
 async function loadResults() { try { renderResults(await api('/api/results')); } catch (e) {} }
 $('#resGo').onclick = async () => {
@@ -2457,8 +2461,8 @@ $('#resGo').onclick = async () => {
 async function loadIg() { try { renderIg(await api('/api/instagram')); } catch (e) {} }
 function renderIg(s) {
   const ok = s.connected && !s.error;
-  $('#igState').textContent = ok ? `Connected${s.username ? ' as @' + s.username : ''}. Views and skip rate of your opening tests come in every hour.` : s.error || 'Connect once, and the numbers of your opening tests come in by themselves. Postmade only reads; it never posts.';
-  $('#igSteps').classList.toggle('hidden', ok); $('#igForm').classList.toggle('hidden', ok); $('#igOff').classList.toggle('hidden', !s.connected);
+  $('#igState').textContent = ok ? `Connected${s.username ? ' as @' + s.username : ''}. The numbers of your posts come in every day, those of your opening tests every hour.` : s.error || 'Connect once, and the numbers of your posts and opening tests come in by themselves. Postmade only reads; it never posts.';
+  $('#igSteps').classList.toggle('hidden', ok || s.server); $('#igForm').classList.toggle('hidden', ok || s.server); $('#igOff').classList.toggle('hidden', !s.connected || s.server);
 }
 $('#igForm').onsubmit = async e => {
   e.preventDefault(); const b = $('#igGo'), f = $('#igToken'); if (!f.value.trim()) return f.focus();

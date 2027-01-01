@@ -1,10 +1,10 @@
-/* App look: warm editorial canvas, quiet white cards, ink primary actions, Inter and EB Garamond.
+/* App look: warm editorial canvas, quiet white cards, ink primary actions, Helvetica Neue and EB Garamond.
    Loaded last: tokens per theme first, then the shared shapes. App chrome only; exported posts keep their own type and colour.
    Theme is set on <html data-theme> by the small script in index.html (localStorage pmTheme, default light). */
 @font-face{font-family:PMEditorial;src:url('/static/fonts/EBGaramond-Var.ttf') format('truetype');font-style:normal;font-weight:400 800;font-display:swap}
 @font-face{font-family:PMInter;src:url('/static/fonts/Inter-Var.ttf') format('truetype');font-style:normal;font-weight:100 900;font-display:swap}
 :root{
-  --hf:PMInter,IT,system-ui,sans-serif;--display:PMEditorial,Georgia,serif;--butter:#F5E5A1;--violet:#8B7CF6;--good:#2FA36B;
+  --hf:"Helvetica Neue",PMInter,system-ui,sans-serif;--display:PMEditorial,Georgia,serif;--butter:#F5E5A1;--violet:#8B7CF6;--good:#2FA36B;
   --bg:#F7F5F0;--dots:#E9E4DA;--card:#FFFFFF;--card2:#F0EDE7;--line:#E4E0D7;--text:#171714;--ink:#24231F;--mute:#69665E;--soft:#49473F;
   --acc:#171714;--on:#FFFFFF;--rec:#171714;--red:#D9342B;--warm:#A86200;--lime:#3E7A12;--hl:#F5E5A1;
   --glass:rgba(247,245,240,.9);--status:#171714;
@@ -23,7 +23,7 @@
 
 html{background:var(--bg)}
 body{background:var(--bg)}
-#app,#login{font-family:var(--hf)}
+#app,#login,#sheet,#sndSheet,#inSheet{font-family:var(--hf)}
 /* Keep editing/preview chrome on the original family; caption fonts stay controlled by their own styles. */
 .ed,.ed-texted,.ed-ai-overlay,.rv,.mo-stage,.pv{--hf:IT,system-ui,sans-serif;font-family:IT,system-ui,sans-serif}
 /* installed before this look, iOS keeps white status text over the page: give it a dark strip. New installs have no inset here. */
@@ -39,7 +39,9 @@ h1{font-weight:600;font-size:32px;letter-spacing:-.035em}
 @media(max-width:370px){.tab > .top h1{font-size:32px}#tab-brand > .top h1{font-size:30px}}
 h2{font-weight:600;letter-spacing:-.03em}
 h3{letter-spacing:-.005em}
-.brand b,.mo-t,.rv-bot h2,.posh-card h3{font-weight:600}
+.brand b{font-weight:700}
+.mo-t,.rv-bot h2,.posh-card h3{font-weight:600}
+#app .nav>button,#app .btn,#login .btn{font-weight:500}
 .lime{color:inherit;background:var(--hl);border-radius:.25em;padding:0 .16em;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 [data-theme=dark] .lime{color:var(--butter);background:none;padding:0}
 .mo-hook .lime,.ed .lime,.rv .lime{color:#E8FE84;background:none;padding:0}
