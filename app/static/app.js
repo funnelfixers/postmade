@@ -2563,7 +2563,7 @@ async function boot() {
 /* Brand & settings > Appearance: light (default) or dark, kept on this device */
 function setTheme(t) {
   localStorage.pmTheme = t; document.documentElement.dataset.theme = t;
-  $('meta[name=theme-color]').content = t === 'dark' ? '#141415' : '#ECECEE';
+  $('meta[name=theme-color]').content = t === 'dark' ? '#181816' : '#F7F5F0';
   $$('#themeSeg button').forEach(b => { const on = b.dataset.v === t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
 }
 $$('#themeSeg button').forEach(b => b.onclick = () => setTheme(b.dataset.v));
