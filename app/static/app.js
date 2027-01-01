@@ -958,8 +958,9 @@ function weekSlotHtml(slot, i) {
   const d = new Date(slot.date + 'T12:00:00');
   const label = d.toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'});
   const meta = [slot.format === 'carousel' ? 'Carousel' : 'Reel', slot.pillar, slot.goal, slot.series].filter(Boolean).join(' · ');
-  return `<div class="scell sfield"><span class="sl"><small>${esc(label)} · ${esc(meta)}</small><b>${esc(slot.title)}</b></span>
+  return `<div class="scell sfield"><span class="sl"><small>${esc(label)}${slot.publish_time ? ` · ${esc(slot.publish_time)} (suggested)` : ''} · ${esc(meta)}</small><b>${esc(slot.title)}</b></span>
     ${slot.hook ? `<p class="hk">${lime(slot.hook)}</p>` : ''}<p class="hint">${esc(slot.brief)}</p>
+    ${slot.shotlist?.length ? `<div class="hint"><b>Shot list</b><ul>${slot.shotlist.map(shot => `<li>${esc(shot)}</li>`).join('')}</ul></div>` : ''}
     ${slot.evidence ? `<small class="hint">Source: ${esc(slot.evidence)}</small>` : ''}
     ${slot.ask ? `<small class="hint">Still needed: ${esc(slot.ask)}</small>` : ''}
     <button class="btn small ghost" data-week-slot="${i}" type="button">Work out with Cue</button></div>`;
@@ -2640,7 +2641,7 @@ async function boot() {
 /* Brand & settings > Appearance: light (default) or dark, kept on this device */
 function setTheme(t) {
   localStorage.pmTheme = t; document.documentElement.dataset.theme = t;
-  $('meta[name=theme-color]').content = t === 'dark' ? '#141415' : '#ECECEE';
+  $('meta[name=theme-color]').content = t === 'dark' ? '#181816' : '#F7F5F0';
   $$('#themeSeg button').forEach(b => { const on = b.dataset.v === t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
 }
 $$('#themeSeg button').forEach(b => b.onclick = () => setTheme(b.dataset.v));

@@ -37,6 +37,24 @@ class WeekStrategyTests(unittest.TestCase):
         self.assertEqual(plan[0]["series"], "Build Log")
         self.assertEqual(week_strategy.active_slots({"slots": plan}, date(2027, 1, 2)), plan[1:])
 
+    def test_full_calendar_week_includes_sunday(self):
+        today = date(2027, 1, 1)
+        start = week_strategy.plan_start(None, today)
+        self.assertEqual(start, date(2027, 1, 4))
+        slots = week_strategy.clean_plan([self.slot(d, str(d), shotlist=["Desk close-up", "Screen recording"], publish_time="17:30") for d in (0, 2, 4, 6)], self.brand, start)
+        self.assertEqual([x["date"] for x in slots], ["2027-01-04", "2027-01-06", "2027-01-08", "2027-01-10"])
+        self.assertEqual(slots[-1]["shotlist"], ["Desk close-up", "Screen recording"])
+        self.assertEqual(slots[-1]["publish_time"], "17:30")
+
+    def test_explicit_start_and_invalid_draft_metadata(self):
+        today = date(2027, 1, 1)
+        self.assertEqual(week_strategy.plan_start("2027-01-11", today), date(2027, 1, 11))
+        for value in ("bad", "2026-12-31", "2027-04-01", True):
+            self.assertEqual(week_strategy.plan_start(value, today), date(2027, 1, 4))
+        slots = week_strategy.clean_plan([self.slot(shotlist=["valid", {}, "", 123], publish_time="25:30")], self.brand, today)
+        self.assertEqual(slots[0]["shotlist"], ["valid"])
+        self.assertEqual(slots[0]["publish_time"], "")
+
     def test_existing_schedule_and_conversion(self):
         at = datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp()
         occupied = week_strategy.scheduled_dates([{"publish": {"status": "planned", "at": at}}], timezone.utc)
