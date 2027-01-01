@@ -1,5 +1,6 @@
 """Reviewable seven-day editorial plan, not an automatic publishing schedule."""
 from datetime import date, datetime, timedelta
+import re
 from . import brand_dna, strategy
 
 GOALS = ("reach", "connection", "trust", "conversion")
@@ -37,6 +38,32 @@ def scheduled_dates(items, tz):
     return dates
 
 
+def next_week_start(today):
+    """The next complete Monday–Sunday week (never a truncated rolling week)."""
+    return today + timedelta(days=7 - today.weekday())
+
+
+def plan_start(value, today):
+    """Accept an explicit future start within four weeks; otherwise use next Monday."""
+    try:
+        start = date.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        start = None
+    if start is not None and today <= start <= today + timedelta(days=28):
+        return start
+    return next_week_start(today)
+
+
+def _shotlist(value):
+    if not isinstance(value, list):
+        return []
+    return [s for x in value[:12] if (s := _text(x, 300))]
+
+
+def _publish_time(value):
+    return value if isinstance(value, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value) else ""
+
+
 def clean_plan(raw, brand, start, blocked_dates=()):
     """A model suggests offsets; the server supplies actual dates and validates every slot."""
     if not isinstance(raw, list):
@@ -65,7 +92,8 @@ def clean_plan(raw, brand, start, blocked_dates=()):
         out.append({"date": when, "title": title, "brief": brief,
                     "format": fmt, "goal": purpose, "pillar": pillar, "series": series(brand, x.get("series")),
                     "hook": _text(x.get("hook"), 180), "evidence": _text(x.get("evidence"), 300),
-                    "ask": _text(x.get("ask"), 240)})
+                    "ask": _text(x.get("ask"), 240),
+                    "shotlist": _shotlist(x.get("shotlist")), "publish_time": _publish_time(x.get("publish_time"))})
     return sorted(out, key=lambda x: x["date"])
 
 
