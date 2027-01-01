@@ -1026,6 +1026,20 @@ async def results_refresh():
     try: return await asyncio.to_thread(results.refresh, jobs.brand())
     except ai.AIError as e: raise HTTPException(400, str(e))
 
+@app.get('/api/results/weekly')
+def results_weekly():
+    brand = jobs.brand()
+    return {**results.feedback(brand), 'series_names': brand_dna.series_names(brand)}
+
+
+@app.put('/api/results/insights/{code}')
+async def results_insights(code: str, req: Request):
+    brand = jobs.brand()
+    try: report = results.save_insights(brand, code, await req.json())
+    except (ValueError, ai.AIError) as e: raise HTTPException(422, str(e))
+    return {**report, 'series_names': brand_dna.series_names(brand)}
+
+
 # ---------- Personal Knowledge Bank: consented, dated source material ----------
 @app.get('/api/knowledge')
 def knowledge_list():
