@@ -20,8 +20,8 @@
 </style>
 <link rel="stylesheet" href="/static/editor.css?v=33">
 <link rel="stylesheet" href="/static/feel.css?v=7">
-<link rel="stylesheet" href="/static/posh.css?v=15">
-<link rel="stylesheet" href="/static/look.css?v=14">
+<link rel="stylesheet" href="/static/posh.css?v=16">
+<link rel="stylesheet" href="/static/look.css?v=15">
 <link rel="stylesheet" href="/static/prompter.css?v=2">
 </head>
 <body>
@@ -231,6 +231,7 @@
   <!-- PLANNING -->
   <section id="tab-plan" class="tab hidden">
     <header class="top"><h1>Planning</h1></header>
+    <div id="autopilot" aria-live="polite"></div>
     <div id="dailyToday" aria-live="polite"></div>
     <div id="strategyPlan" class="hidden"></div>
     <div id="weeklyFeedback"></div>
@@ -380,7 +381,7 @@
     <button data-tab="make" class="on" aria-current="page"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/></svg>Home</button>
     <button data-tab="discover"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>Discover</button>
     <button data-tab="content"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Studio<i class="badge hidden" id="busyBadge"></i></button>
-    <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Planning</button>
+    <button data-tab="plan"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>Planning<em id="navWaits"></em></button>
     <button data-tab="lib"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 012 2v12"/><path d="M3 16l4-4 4 4 2-2 4 4"/></svg>Media</button>
     <button class="dk" data-tab="knowledge"><svg viewBox="0 0 24 24"><path d="M4 5h10a3 3 0 0 1 3 3v12H7a3 3 0 0 1-3-3zM7 16h10M20 5v15"/></svg>Knowledge</button>
     <div class="nav-chats"><p>Chats<button id="chatFind" type="button" aria-label="Search chats" aria-expanded="false" aria-controls="chatQ"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button></p><input id="chatQ" class="hidden" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off"><div id="navChats"></div></div>
@@ -499,6 +500,7 @@
 <script src="/static/posh.js?v=36"></script>
 <script src="/static/prompter.js?v=3"></script>
 <script src="/static/daily.js?v=4"></script>
+<script src="/static/autopilot.js?v=1"></script>
 </body>
 </html>
 
