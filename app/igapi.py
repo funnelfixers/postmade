@@ -1,10 +1,12 @@
-"""His own numbers from Instagram itself (the official API with Instagram Login), so he keeps no lists. Reading only: nothing is posted.
-He pastes a token from his own Meta app once (Brand & settings > What works); it is kept in the database on the volume, never sent back
+"""His own numbers from Instagram itself (the official API with Instagram Login), so he keeps no lists. Reading only, except for a reply to a comment
+that he approved (comments.py).
+He connects once (Brand & settings > What works): with a login at Meta when his Meta app is set on the server (META_APP_ID, META_APP_SECRET and
+META_CONFIG_ID, a Unified Login configuration), else with a token he pastes. The token is kept in the database on the volume, never sent back
 to the browser and never printed. A token lives 60 days and is renewed here long before that. The same connection feeds his results
 (meta_insights.py); a token set on the server (META_IG_ACCESS_TOKEN) goes before it, and then there is nothing for him to connect.
 Every hour the versions of a running opening test (openings.py) are looked up among his posts and get their views and skip rate.
 Meta does not document whether a trial reel is in that list. A version that stays away for a day is shown as such, and he can still type."""
-import calendar, threading, time, httpx
+import calendar, hmac, os, secrets, threading, time, urllib.parse, httpx
 from . import ai, db, meta_insights, openings
 
 API = 'https://graph.instagram.com'
@@ -19,13 +21,23 @@ class Refused(ai.AIError):
     def __init__(self, text, code=None): super().__init__(text); self.code = code
 
 def _get(path, token, base=API, **params):
-    try: r = httpx.get(f'{base}/{path}', params={**params, 'access_token': token}, timeout=30)
+    try: r = httpx.get(f'{base}/{path}', params={**params, **({'access_token': token} if token else {})}, timeout=30)
     except httpx.HTTPError as e: raise Refused(f'Instagram did not answer ({type(e).__name__})') from None   # the message of e can hold the address with the token
+    return _read(r, token)
+
+def _send(path, token, base=API, **data):
+    """The only thing that writes: a reply he approved (comments.py)."""
+    try: r = httpx.post(f'{base}/{path}', data={**data, 'access_token': token}, timeout=30)
+    except httpx.ConnectError: raise Refused('Instagram could not be reached') from None
+    except httpx.HTTPError: raise Refused('Instagram did not answer', 'silent') from None
+    return _read(r, token)
+
+def _read(r, token):
     try: d = r.json()
     except ValueError: d = {}
     if r.status_code >= 300 or not isinstance(d, dict) or d.get('error'):
         e = (d.get('error') if isinstance(d, dict) else None) or {}
-        raise Refused(str(e.get('message') or f'Instagram error {r.status_code}').replace(token, '…')[:300], e.get('code'))
+        raise Refused(str(e.get('message') or f'Instagram error {r.status_code}').replace(token or '\0', '…')[:300], e.get('code'))
     return d
 
 def _state(): return db.get('settings', KEY) or {}
@@ -34,7 +46,7 @@ def _note(**k): db.update('settings', KEY, **k)
 
 def status():
     s = _state()
-    return {'connected': connected(), 'server': meta_insights.from_server(), 'username': s.get('username'), 'error': s.get('error'), 'at': s.get('synced')}
+    return {'connected': connected(), 'server': meta_insights.from_server(), 'app': bool(app()), 'expires': s.get('expires') if s.get('login') == 'unified' else None, 'username': s.get('username'), 'error': s.get('error'), 'at': s.get('synced')}
 
 def connect(token):
     token = ''.join(str(token or '').split())
@@ -50,10 +62,52 @@ def connect(token):
     db.put('settings', KEY, {'token': token, 'username': me.get('username'), 'renewed': time.time()})
     return status()
 
+# ---------- connecting with a login at Meta (Unified Login) ----------
+FB = 'https://graph.facebook.com/v26.0'
+STATE = 'instagram_login'
+INSIGHTS = 'instagram_manage_insights'
+
+def app():
+    """(id, secret, configuration) of his Meta app, or None."""
+    a = [os.environ.get(k, '').strip() for k in ('META_APP_ID', 'META_APP_SECRET', 'META_CONFIG_ID')]
+    return a if all(a) else None
+
+def login_url(back):
+    """Where he logs in. The state comes back with him once, so the callback needs no cookie (an iPhone may open Meta in another browser)."""
+    if not app(): raise ai.AIError('Set META_APP_ID, META_APP_SECRET and META_CONFIG_ID on the server first.')
+    state = secrets.token_urlsafe(32); db.put('settings', STATE, {'state': state, 'at': time.time()})
+    return 'https://www.facebook.com/dialog/oauth?' + urllib.parse.urlencode({'client_id': app()[0], 'config_id': app()[2], 'redirect_uri': back, 'response_type': 'code', 'state': state})
+
+def finish(state, code, back):
+    """He is back from Meta: swap the code for a token and keep it, once it is his account and may read the numbers."""
+    s = db.get('settings', STATE) or {}
+    if not s.get('state') or not hmac.compare_digest(s['state'].encode(), str(state or '').encode()) or time.time() - s['at'] > 900:
+        raise ai.AIError('This login is no longer valid. Tap Connect Instagram in Postmade again.')
+    db.delete('settings', STATE)
+    if not code: raise ai.AIError('Meta did not finish the login. Tap Connect Instagram in Postmade again.')
+    aid, secret, _ = app() or ('', '', '')
+    hide = lambda e: ai.AIError('Meta says: ' + (str(e).replace(secret, '…') if secret else str(e)))
+    try:
+        token = _get('oauth/access_token', '', FB, client_id=aid, client_secret=secret, redirect_uri=back, code=code).get('access_token')
+        if not token: raise ai.AIError('Meta gave no access. Tap Connect Instagram in Postmade again.')
+        info = _get('debug_token', f'{aid}|{secret}', FB, input_token=token).get('data') or {}
+        his = _handle(); shared = _get('me/assigned_instagram_accounts', token, FB, fields='id,username', limit=100).get('data') or []
+    except Refused as e: raise hide(e) from None
+    me = next((a for a in shared if str(a.get('username') or '').casefold() == his.casefold()), None)
+    if not shared: raise ai.AIError('No Instagram account was shared. Connect again and select your account at Meta.')
+    if not me: raise ai.AIError(f'You shared @{shared[0].get("username")}, but your brand uses @{his}. Connect again and select @{his}.')
+    if INSIGHTS not in (info.get('scopes') or []): raise ai.AIError(f'Postmade may not read your numbers yet. Add {INSIGHTS} to the permissions of your configuration at Meta, and connect again.')
+    db.put('settings', KEY, {'token': token, 'login': 'unified', 'username': me['username'], 'scopes': info['scopes'], 'expires': info.get('expires_at') or None, 'renewed': time.time()})
+    return status()
+
+def _handle():
+    from . import results, jobs
+    return results._handle(jobs.brand())
+
 def disconnect(): db.delete('settings', KEY)
 
 def _renew(s):
-    if time.time() - (s.get('renewed') or 0) < RENEW: return s
+    if s.get('login') == 'unified' or time.time() - (s.get('renewed') or 0) < RENEW: return s   # a Unified Login token is made anew by logging in
     try: new = _get('refresh_access_token', s['token'], grant_type='ig_refresh_token').get('access_token')
     except Refused as e:
         if e.code == 190: raise
@@ -106,11 +160,11 @@ def match(rows, items, media):
 
 def _source():
     """(token, address, account) to read from."""
-    if not meta_insights.from_server(): return _renew(_state())['token'], API, 'me'
-    from . import results, jobs
+    token, login = meta_insights.credentials()
+    if login == 'instagram': return _renew(_state())['token'], API, 'me'
     try:
-        c = meta_insights.Client(meta_insights.credentials()[0])
-        try: return c.token, c.base, meta_insights.account(c, results._handle(jobs.brand()))
+        c = meta_insights.Client(token, login=login)
+        try: return c.token, c.base, meta_insights.account(c, _handle())
         finally: c.close()
     except (meta_insights.MetaError, ai.AIError) as e: raise Refused(str(e), getattr(e, 'code', None)) from None
 

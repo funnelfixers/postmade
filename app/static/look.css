@@ -263,6 +263,12 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
 #tab-posh .posh-hello .cue-avatar{border-radius:50%;background:var(--butter);padding:4px;box-sizing:content-box}
 #tab-posh .posh-hello button[data-noidea]{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line)}
 
+/* comments under his posts */
+.cms{display:grid;gap:14px;margin-top:14px}
+.cm{background:var(--card);border-radius:18px;padding:16px;display:grid;gap:10px;min-width:0}
+.cm p{margin:0;overflow-wrap:anywhere}
+.cm .row{justify-content:flex-start}
+
 /* a proposal waits for his yes in Planning */
 body:not(.posh-on) #navWaits{display:none}
 body:not(.posh-on).auto-waits nav button[data-tab=plan]{position:relative}body:not(.posh-on).auto-waits nav button[data-tab=plan]::after{content:"";position:absolute;top:6px;right:calc(50% - 16px);width:8px;height:8px;border-radius:50%;background:var(--violet,#8B7CF6)}

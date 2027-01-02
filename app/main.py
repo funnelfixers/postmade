@@ -1,11 +1,11 @@
 """Postmade Studio: Raoul's content app. FastAPI + one background worker."""
-import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
+import asyncio, functools, hashlib, hmac, html, json, os, re, shutil, subprocess, threading, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from . import autopilot, week_strategy, brand_dna, clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts, chatreel
 from .engine import fontlib, render
-from . import igapi, openings
+from . import comments, igapi, openings
 
 app = FastAPI(title='Postmade Studio')
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
@@ -22,6 +22,7 @@ def authed(req: Request):
 async def guard(req: Request, call_next):
     p = req.url.path
     if p == '/api/shortcut/upload': return await call_next(req)   # iPhone Shortcut: checks its own key
+    if p == '/api/instagram/callback': return await call_next(req)   # back from Meta, maybe in another browser: checks its own one-time state
     if p.startswith(('/api/', '/media/')) and not p.startswith('/api/login') and not authed(req):
         return JSONResponse({'error': 'login'}, status_code=401)
     return await call_next(req)
@@ -1048,8 +1049,45 @@ async def results_insights(code: str, req: Request):
 
 # ---------- his own Instagram, read with his token (igapi.py). The token never leaves the server again ----------
 @app.get('/api/instagram')
-def instagram_status():
-    return igapi.status()
+def instagram_status(req: Request):
+    s = igapi.status(); return {**s, 'redirect': _ig_back(req), 'more': comments.allowed() if s['connected'] else None}
+
+def _ig_back(req):
+    host = os.environ.get('RAILWAY_PUBLIC_DOMAIN')
+    return (f'https://{host}' if host else str(req.base_url).rstrip('/')) + '/api/instagram/callback'
+
+# ---------- comments under his posts (comments.py): drafts by Cue, sent only when he taps Reply ----------
+def _comments(f, *a):
+    try: return f(*a)
+    except ai.AIError as e: raise HTTPException(400, str(e))
+
+@app.get('/api/comments')
+def comments_list(): return _comments(comments.fetch)
+
+@app.post('/api/comments/drafts')
+def comments_drafts(): return _comments(comments.draft, jobs.brand())
+
+@app.post('/api/comments/{cid}/reply')
+async def comments_reply(cid: str, req: Request):
+    b = await req.json()
+    return await asyncio.to_thread(_comments, comments.reply, cid, b.get('text') if isinstance(b, dict) else '')
+
+@app.delete('/api/comments/{cid}')
+def comments_skip(cid: str): return _comments(comments.skip, cid)
+
+@app.get('/api/instagram/login')
+def instagram_login(req: Request):
+    try: return RedirectResponse(igapi.login_url(_ig_back(req)), status_code=303)
+    except ai.AIError as e: raise HTTPException(400, str(e))
+
+@app.get('/api/instagram/callback')
+def instagram_callback(req: Request):
+    q = req.query_params
+    try: s = igapi.finish(q.get('state'), q.get('code'), _ig_back(req)); igapi.sync_soon(); head, text = 'Instagram connected', f'@{s["username"]} is connected to Postmade.'
+    except ai.AIError as e: head, text = 'Not connected yet', str(e)
+    return HTMLResponse(f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{head}</title>
+<style>:root{{color-scheme:light dark}}body{{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:26rem;margin:22vh auto 0;padding:0 24px}}a{{color:inherit;font-weight:600}}</style>
+<h1>{head}</h1><p>{html.escape(text)}</p><p><a href="/">Open Postmade</a></p></html>''', headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
 
 @app.put('/api/instagram')
 async def instagram_connect(req: Request):

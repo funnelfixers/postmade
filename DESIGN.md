@@ -78,6 +78,7 @@ No outlines. `lift` for cards and chips, `float` for the composer and the naviga
 - **Clip picker**: search on top (what the clips show, Dutch or English). When replacing a clip, Best matches come first, then everything, newest first; clips already in the post say In use. Everywhere else the order is that of Photos: newest at the bottom.
 - **Autopilot** (top of Planning): one card per posting day, each an outlier worked out as his own reel. A card has one black button, for the one thing he does next: Approve, then Upload videos, then Review reel. Change opens a sheet: tell Cue (text or voice) or edit the words himself. A violet dot on the Planning icon means a card waits for his yes.
 - **Selected chip**: black fill. **Segmented control**: grey track, white thumb.
+- **Comments** (menu panel): one card per open comment with who, when and the post, the comment, Cue's draft in a text field, and Reply (black) and Skip. What only he can answer stands under the draft. Nothing is sent without Reply.
 - **Settings**: short grouped rows that open their own screen.
 
 ## Do

@@ -23,9 +23,10 @@ def from_server():
 
 
 def credentials():
-    """(token, login): the server's token first, then the one he pasted in the app, which is always Instagram Login."""
+    """(token, login): the server's token first, then the one from the connection he made in the app."""
     if from_server(): return os.environ['META_IG_ACCESS_TOKEN'].strip(), None
-    return (db.get('settings', 'instagram') or {}).get('token') or '', 'instagram'
+    s = db.get('settings', 'instagram') or {}
+    return s.get('token') or '', s.get('login') or 'instagram'
 
 
 def configured():
