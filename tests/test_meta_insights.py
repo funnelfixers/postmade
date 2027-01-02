@@ -30,6 +30,31 @@ class MetaTest(unittest.TestCase):
             with self.assertRaises(meta_insights.MetaError):meta_insights.fetch('wrong',client=c)
         self.assertNotIn('123/media',c.calls)
 
+    def test_facebook_page_matches_only_configured_profile(self):
+        def get(path, **params):
+            self.assertEqual(path, 'me/accounts')
+            return {'data': [
+                {'access_token':'other-secret','instagram_business_account':{'id':'12','username':'else'}},
+                {'access_token':'page-secret','instagram_business_account':{'id':'34','username':'Raoul'}}]}
+        self.assertEqual(meta_insights.facebook_page_account(get,'raoul'),('34','page-secret'))
+        with self.assertRaisesRegex(meta_insights.MetaError,'No Instagram account'):
+            meta_insights.facebook_page_account(get,'wrong')
+
+    def test_facebook_client_stored_id_and_verification(self):
+        from app import db
+        db.put('settings','instagram',{'login':'facebook','account_id':'34','token':'page-secret'})
+        self.addCleanup(db.delete,'settings','instagram')
+        class Facebook:
+            login='facebook'
+            token='page-secret'
+            def get(self,path,**params):
+                if path != '34': raise AssertionError(path)
+                return {'username':'Raoul'}
+        with patch.dict(os.environ, {'META_IG_ACCESS_TOKEN':''}):
+            self.assertEqual(meta_insights.account(Facebook(),'raoul'),'34')
+            with self.assertRaises(meta_insights.MetaError):
+                meta_insights.account(Facebook(),'wrong')
+
     def test_watch_units_and_no_missing_invention(self):
         data={'data':[{'name':'ig_reels_avg_watch_time','values':[{'value':3500}]},{'name':'follows','values':[{'value':0}]},{'name':'saved','values':[]}]}
         self.assertEqual(meta_insights.metric_values(data),{'avg_watch_seconds':3.5,'follows':0})
