@@ -886,14 +886,77 @@ def content_strategy():
     return strategy.summary(jobs.brand(), db.all('items'))
 
 
+def _week_production(card_id, slot):
+    rec = db.get('week_production', week_strategy.production_key(card_id, slot['date'])) or {}
+    clips = []
+    for cid in rec.get('clip_ids', []):
+        c = db.get('library', cid) or {}
+        clips.append({'id': cid, 'name': c.get('name') or 'Unavailable video',
+                      'status': c.get('status') if c.get('kind') in (None, 'video') else 'error',
+                      'ready': c.get('status') == 'ready' and c.get('kind') == 'video' and bool(c.get('file'))})
+    it = db.get('items', rec['item_id']) if rec.get('item_id') else None
+    if it and it.get('archived'): it = None
+    return {'clips': clips, 'item_id': it['id'] if it else None, 'status': it.get('status') if it else None,
+            'error': it.get('error') if it else None}
+
+
 @app.get('/api/strategy/week')
 def editorial_week():
     from datetime import datetime
     from zoneinfo import ZoneInfo
     saved = db.get('settings', 'editorial_week') or {}
-    return {'slots': week_strategy.active_slots(saved, datetime.now(ZoneInfo(config.TZ)).date()),
+    slots = week_strategy.active_slots(saved, datetime.now(ZoneInfo(config.TZ)).date())
+    return {'slots': [{**slot, 'production': _week_production(saved.get('card_id'), slot)} for slot in slots],
             'thread_id': saved.get('thread_id'), 'card_id': saved.get('card_id'),
             'stale': bool(saved and saved.get('strategy_key') != strategy.fingerprint(jobs.brand()))}
+
+
+@app.post('/api/strategy/week/production')
+async def editorial_production(req: Request):
+    """Persist footage per saved slot; explicit create queues exactly one reviewable draft."""
+    _posh_on()
+    b = await req.json()
+    if not isinstance(b, dict): raise HTTPException(422, 'Invalid request.')
+    saved = db.get('settings', 'editorial_week') or {}
+    card_id, day = b.get('card_id'), b.get('date')
+    slot = next((s for s in saved.get('slots', []) if s.get('date') == day), None)
+    if not card_id or card_id != saved.get('card_id') or not slot:
+        raise HTTPException(409, 'This week changed. Refresh Planning.')
+    if slot.get('format') != 'reel': raise HTTPException(422, 'Choose a planned reel.')
+    key = week_strategy.production_key(card_id, day)
+    rec = db.get('week_production', key) or {'clip_ids': []}
+    it = db.get('items', rec['item_id']) if rec.get('item_id') else None
+    if it and not it.get('archived'):
+        if b.get('action') == 'create': return _week_production(card_id, slot)
+        raise HTTPException(409, 'This reel already has a draft. Open it in Studio to edit.')
+    if b.get('action') == 'attach':
+        try:
+            incoming = week_strategy.selected_ids(b.get('clip_ids'))
+            ids = week_strategy.selected_ids(rec.get('clip_ids', []) + incoming)
+            for cid in incoming:
+                c = db.get('library', cid)
+                if not c or (c.get('kind') not in (None, 'video')) or c.get('status') == 'error':
+                    raise ValueError('Choose an available video.')
+            db.put('week_production', key, {**rec, 'clip_ids': ids})
+        except ValueError as e: raise HTTPException(422, str(e))
+    elif b.get('action') == 'remove':
+        db.put('week_production', key, {**rec, 'clip_ids': [cid for cid in rec.get('clip_ids', []) if cid != b.get('clip_id')]})
+    elif b.get('action') == 'create':
+        if saved.get('strategy_key') != strategy.fingerprint(jobs.brand()):
+            raise HTTPException(409, 'Brand DNA changed. Refresh your week with Cue first.')
+        note = b.get('note', '')
+        if not isinstance(note, str) or len(note) > 2000: raise HTTPException(422, 'Use up to 2,000 characters for your note.')
+        try:
+            ids = week_strategy.selected_ids(rec.get('clip_ids', []))
+            clips = [db.get('library', cid) or {'id': cid} for cid in ids]
+            item = week_strategy.build_draft(slot, clips, note.strip(), key)
+            footage.validate(ids, lambda cid: db.get('library', cid))
+        except ValueError as e: raise HTTPException(409, str(e))
+        iid = db.new_id()
+        db.put_many([('items', iid, item), ('week_production', key, {**rec, 'item_id': iid})])
+        jobs.enqueue('create', iid)
+    else: raise HTTPException(422, 'Unknown production action.')
+    return _week_production(card_id, slot)
 
 
 _today_lock = asyncio.Lock()
@@ -967,6 +1030,20 @@ def results_get():
 async def results_refresh():
     try: return await asyncio.to_thread(results.refresh, jobs.brand())
     except ai.AIError as e: raise HTTPException(400, str(e))
+
+@app.get('/api/results/weekly')
+def results_weekly():
+    brand = jobs.brand()
+    return {**results.feedback(brand), 'series_names': brand_dna.series_names(brand)}
+
+
+@app.put('/api/results/insights/{code}')
+async def results_insights(code: str, req: Request):
+    brand = jobs.brand()
+    try: report = results.save_insights(brand, code, await req.json())
+    except (ValueError, ai.AIError) as e: raise HTTPException(422, str(e))
+    return {**report, 'series_names': brand_dna.series_names(brand)}
+
 
 # ---------- Personal Knowledge Bank: consented, dated source material ----------
 @app.get('/api/knowledge')

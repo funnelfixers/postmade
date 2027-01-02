@@ -1,38 +1,39 @@
 ---
 version: alpha
 name: Postmade
-description: "App interface of Postmade: a light grey dotted canvas, floating white cards, near-black primary actions, one tight grotesque. Light by default, dark as an option. Covers the app chrome only, never the reels and carousels it makes."
+description: "App interface of Postmade: a warm off-white canvas, quiet white cards, near-black primary actions, editorial serif headings and neutral sans-serif UI. Light by default, dark as an option. Covers the app chrome only, never the reels and carousels it makes."
 colors:
-  canvas: "#ECECEE"
-  canvas-dot: "#DADADE"
+  canvas: "#F7F5F0"
+  canvas-dot: "#E9E4DA"
   surface: "#FFFFFF"
-  surface-soft: "#F1F1F3"
-  hairline: "#E3E3E7"
-  ink: "#0D0D0F"
-  ink-body: "#1C1C1F"
-  ink-soft: "#46464D"
-  ink-muted: "#6C6C74"
-  primary: "#0D0D0F"
+  surface-soft: "#F0EDE7"
+  hairline: "#E4E0D7"
+  ink: "#171714"
+  ink-body: "#24231F"
+  ink-soft: "#49473F"
+  ink-muted: "#69665E"
+  primary: "#171714"
   on-primary: "#FFFFFF"
-  highlight: "#D9F98A"
+  highlight: "#F5E5A1"
   activity: "#8B7CF6"
   success: "#2FA36B"
   danger: "#D9342B"
   recording: "#FF453A"
 colors-dark:
-  canvas: "#141415"
-  canvas-dot: "#262628"
-  surface: "#1F1F21"
-  surface-soft: "#2A2A2D"
-  hairline: "#323236"
-  ink: "#F5F5F6"
-  ink-muted: "#A0A0A8"
-  primary: "#F5F5F6"
-  on-primary: "#141415"
+  canvas: "#181816"
+  canvas-dot: "#2B2A26"
+  surface: "#23221F"
+  surface-soft: "#302E29"
+  hairline: "#393730"
+  ink: "#F7F5F0"
+  ink-muted: "#A8A49A"
+  primary: "#F7F5F0"
+  on-primary: "#181816"
 typography:
-  family: "Inter Tight (self-hosted)"
-  greeting: { fontSize: "clamp(28px, 8.7vw, 42px)", fontWeight: 600, lineHeight: 1.06, letterSpacing: "-0.05em" }
-  title: { fontSize: 32px, fontWeight: 600, letterSpacing: "-0.045em" }
+  family: "Helvetica Neue (system), with self-hosted Inter fallback"
+  display-family: "EB Garamond (self-hosted)"
+  greeting: { fontSize: "clamp(35px, 8.8vw, 48px)", fontWeight: 400, lineHeight: 1.02, letterSpacing: "-0.025em" }
+  title: { fontSize: "clamp(34px, 8.5vw, 46px)", fontWeight: 400, letterSpacing: "-0.028em" }
   card-title: { fontSize: 14.5px, fontWeight: 600, letterSpacing: "-0.02em" }
   body: { fontSize: 16px, fontWeight: 400, lineHeight: 1.45 }
   caption: { fontSize: 13px, fontWeight: 400 }
@@ -52,13 +53,13 @@ Calm and light, like cards laid on a desk. The person's own footage is the only 
 The assistant is called **Cue**, everywhere in the app. Code still uses the old names `posh` and `pim`.
 
 ## Colors
-- White cards on the grey dotted canvas. Grey (`surface-soft`) is for things on a white card: inputs, chips, secondary buttons.
+- White cards on the warm off-white canvas. Warm grey (`surface-soft`) is for things on a white card: inputs, chips, secondary buttons.
 - Near-black is the only action colour. One black primary button per view.
-- Lime is a marker behind a highlighted word in light mode, and lime text in dark mode. Never a button or an icon.
+- Butter yellow is a restrained highlight in the app chrome; media preview and editor retain their existing content-specific colors. Never a primary action.
 - Violet is a small "something is happening" dot. Red is for recording, errors and deleting.
 
 ## Typography
-One family, Inter Tight. Hierarchy comes from size and from ink against muted ink, as in the greeting: first line black, second line grey. Sentence case.
+EB Garamond regular for the main screen titles and greeting; Helvetica Neue for body, controls, navigation, and compact labels, with self-hosted Inter as the fallback. Body uses 400, buttons and navigation 500, and text-based brand labels 700; retain the existing graphic wordmark. Existing content and editor font choices are preserved. Sentence case.
 
 ## Layout
 - Home is Cue's chat, still empty: a greeting, the composer at the bottom and one quiet "No idea yet?". No blocks with ideas, trends, numbers or steps: Cue brings those up in the conversation. Daily Reel lives in Planning.

@@ -61,9 +61,41 @@ class WeekStrategyAPI(unittest.TestCase):
         self.assertEqual(self.client.get("/api/strategy/week").json()["slots"], [])
         self.assertEqual(self.client.post(url).status_code, 200)
         saved = self.client.get("/api/strategy/week").json()
-        self.assertEqual(saved["slots"], card["payload"]["slots"])
+        self.assertEqual([{k:v for k,v in x.items() if k != "production"} for x in saved["slots"]], card["payload"]["slots"])
         self.assertEqual(db.all("items"), pre)
         self.assertEqual(self.client.post(url).status_code, 200)
+
+    def test_week_production_attachment_and_idempotent_creation(self):
+        url, card = self.propose({"type": "week_plan", "slots": [
+            {"day": 0, "title": "Product demo", "format": "reel", "brief": "Show the actual feature",
+             "pillar": "Build", "goal": "trust", "series": "Build Log", "ask": "Which feature?"}
+        ]})
+        self.assertEqual(self.client.post(url).status_code, 200)
+        day = card["payload"]["slots"][0]["date"]
+        body = {"card_id": card["id"], "date": day}
+        endpoint = "/api/strategy/week/production"
+        clip = db.new_id()
+        key = card["id"] + ":" + day
+        item_id = None
+        try:
+            db.put("library", clip, {"kind": "video", "status": "working", "name": "Demo.mp4"})
+            self.assertEqual(self.client.post(endpoint, json={**body, "action":"attach", "clip_ids":[clip]}).status_code, 200)
+            self.assertEqual(self.client.post(endpoint, json={**body, "action":"create"}).status_code, 409)
+            db.update("library", clip, status="ready", file="/tmp/demo.mp4")
+            with patch.object(jobs, "enqueue") as enqueue:
+                response = self.client.post(endpoint, json={**body, "action":"create", "note":"Actual test"})
+                self.assertEqual(response.status_code, 200)
+                item_id = response.json()["item_id"]
+                item = db.get("items", item_id)
+                self.assertEqual(item["request"]["footage_ids"], [clip])
+                self.assertNotIn("publish", item)
+                self.assertEqual(self.client.post(endpoint, json={**body, "action":"create"}).json()["item_id"], item_id)
+                enqueue.assert_called_once_with("create", item_id)
+                self.assertEqual(self.client.post(endpoint, json={**body, "action":"remove", "clip_id":clip}).status_code, 409)
+        finally:
+            db.delete("library", clip)
+            db.delete("week_production", key)
+            if item_id: db.delete("items", item_id)
 
 
 if __name__ == "__main__":

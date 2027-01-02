@@ -724,7 +724,7 @@ async function poshSaveStrategy(cid, btn) {
 }
 window.startEditorialWeek = () => {
   // Draft the instruction; user can append a voice recording before sending with Chat.
-  poshStart('Draft a reviewable plan for my next 7 days of content only (do not create or schedule posts). Use my Brand DNA, content mix, existing plans and recent results. Here is my weekly brain dump: ');
+  poshStart('Draft a reviewable plan for my next full Monday–Sunday content week (do not create or schedule posts). Follow my Brand DNA cadence and recurring formats, existing plans and recent results. Include a practical shot list per reel and suggested publishing times. Here is my weekly brain dump: ');
 };
 window.workWeekSlot = async (slot, tid, cid) => {
   if(!slot || POSH.busy) return toast('Cue is still answering.');
@@ -735,7 +735,7 @@ window.workWeekSlot = async (slot, tid, cid) => {
   if(!m) { poshReset(); POSH.reply = null; POSH.about = null; }
   else poshReply(m.id, cid);
   tab('posh');
-  input.value = `Work out my draft week idea for ${slot.date}: ${slot.title} (${slot.format}, goal: ${slot.goal}${slot.series ? ', series: ' + slot.series : ''}). Proposed angle, not a confirmed event: ${slot.brief}${slot.hook ? '\nSuggested hook, if supported: ' + slot.hook : ''}${slot.ask ? '\nDetails I still need to tell you: ' + slot.ask : ''}`;
+  input.value = `Work out my draft week idea for ${slot.date}: ${slot.title} (${slot.format}, goal: ${slot.goal}${slot.series ? ', series: ' + slot.series : ''}). Proposed angle, not a confirmed event: ${slot.brief}${slot.hook ? '\nSuggested hook, if supported: ' + slot.hook : ''}${slot.ask ? '\nDetails I still need to tell you: ' + slot.ask : ''}${slot.shotlist?.length ? '\nRequired shots:\n' + slot.shotlist.join('\n') : ''}`;
   grow(input); input.focus({preventScroll:true}); input.dispatchEvent(new Event('input',{bubbles:true}));
 };
 function poshCard(c, old) {

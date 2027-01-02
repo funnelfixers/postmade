@@ -1,17 +1,19 @@
-/* App look (2026-12-21): light grey dotted canvas, floating white cards, black primary actions, one tight grotesque.
+/* App look: warm editorial canvas, quiet white cards, ink primary actions, Helvetica Neue and EB Garamond.
    Loaded last: tokens per theme first, then the shared shapes. App chrome only; exported posts keep their own type and colour.
    Theme is set on <html data-theme> by the small script in index.html (localStorage pmTheme, default light). */
+@font-face{font-family:PMEditorial;src:url('/static/fonts/EBGaramond-Var.ttf') format('truetype');font-style:normal;font-weight:400 800;font-display:swap}
+@font-face{font-family:PMInter;src:url('/static/fonts/Inter-Var.ttf') format('truetype');font-style:normal;font-weight:100 900;font-display:swap}
 :root{
-  --hf:IT,system-ui,sans-serif;--violet:#8B7CF6;--good:#2FA36B;
-  --bg:#ECECEE;--dots:#DADADE;--card:#FFFFFF;--card2:#F1F1F3;--line:#E3E3E7;--text:#0D0D0F;--ink:#1C1C1F;--mute:#6C6C74;--soft:#46464D;
-  --acc:#0D0D0F;--on:#FFFFFF;--rec:#0D0D0F;--red:#D9342B;--warm:#A86200;--lime:#3E7A12;--hl:#D9F98A;
-  --glass:rgba(236,236,238,.86);--status:#0D0D0F;
+  --hf:"Helvetica Neue",PMInter,system-ui,sans-serif;--display:PMEditorial,Georgia,serif;--butter:#F5E5A1;--violet:#8B7CF6;--good:#2FA36B;
+  --bg:#F7F5F0;--dots:#E9E4DA;--card:#FFFFFF;--card2:#F0EDE7;--line:#E4E0D7;--text:#171714;--ink:#24231F;--mute:#69665E;--soft:#49473F;
+  --acc:#171714;--on:#FFFFFF;--rec:#171714;--red:#D9342B;--warm:#A86200;--lime:#3E7A12;--hl:#F5E5A1;
+  --glass:rgba(247,245,240,.9);--status:#171714;
   --lift:0 1px 2px rgba(15,15,20,.05),0 6px 20px rgba(15,15,20,.06);--float:0 2px 4px rgba(15,15,20,.05),0 14px 40px rgba(15,15,20,.12);
   color-scheme:light}
 :root[data-theme=dark]{
-  --bg:#141415;--dots:#262628;--card:#1F1F21;--card2:#2A2A2D;--line:#323236;--text:#F5F5F6;--ink:#E6E6E8;--mute:#A0A0A8;--soft:#CBCBD0;
-  --acc:#F5F5F6;--on:#141415;--rec:#F5F5F6;--red:#FF6A5F;--warm:#F5A524;--lime:#D9F98A;--hl:transparent;
-  --glass:rgba(20,20,21,.86);--status:#141415;
+  --bg:#181816;--dots:#2B2A26;--card:#23221F;--card2:#302E29;--line:#393730;--text:#F7F5F0;--ink:#E9E5DC;--mute:#A8A49A;--soft:#D0CBC0;
+  --acc:#F7F5F0;--on:#181816;--rec:#F7F5F0;--red:#FF6A5F;--warm:#F5A524;--lime:#D9F98A;--hl:transparent;
+  --glass:rgba(24,24,22,.9);--status:#181816;
   --lift:0 0 0 1px #2b2b2f;--float:0 0 0 1px #313136,0 14px 40px rgba(0,0,0,.4);
   color-scheme:dark}
 /* always-dark media surfaces: editors, reveal, viewer, making-of */
@@ -20,19 +22,30 @@
 .rv,.mo-stage,.pv{color-scheme:dark}
 
 html{background:var(--bg)}
-body{background:radial-gradient(circle,var(--dots) 1px,transparent 1.3px) 0 0/20px 20px var(--bg)}
+body{background:var(--bg)}
+#app,#login,#sheet,#sndSheet,#inSheet{font-family:var(--hf)}
+/* Keep editing/preview chrome on the original family; caption fonts stay controlled by their own styles. */
+.ed,.ed-texted,.ed-ai-overlay,.rv,.mo-stage,.pv{--hf:IT,system-ui,sans-serif;font-family:IT,system-ui,sans-serif}
 /* installed before this look, iOS keeps white status text over the page: give it a dark strip. New installs have no inset here. */
 body::before{background:var(--status);z-index:13}
 body.editing::before{display:none}
 
 /* type */
-h1{font-weight:600;font-size:32px;letter-spacing:-.045em}
+h1{font-weight:600;font-size:32px;letter-spacing:-.035em}
+.tab > .top h1{font-family:var(--display);font-weight:400;font-size:clamp(34px,8.5vw,46px);line-height:1.04;letter-spacing:-.028em;overflow-wrap:normal}
+#tab-posh .posh-hello h1{font-family:var(--display);font-weight:400;font-size:clamp(35px,8.8vw,48px);line-height:1.02;letter-spacing:-.025em;text-wrap:balance}
+#tab-posh .posh-hello h1 span{margin-top:5px;color:var(--mute);opacity:1}
+@media(min-width:900px){#tab-posh .posh-hello h1{font-size:clamp(48px,4.2vw,64px)}}
+@media(max-width:370px){.tab > .top h1{font-size:32px}#tab-brand > .top h1{font-size:30px}}
 h2{font-weight:600;letter-spacing:-.03em}
 h3{letter-spacing:-.005em}
-.brand b,.mo-t,.rv-bot h2,.posh-card h3{font-weight:600}
+.brand b{font-weight:700}
+.mo-t,.rv-bot h2,.posh-card h3{font-weight:600}
+#app .nav>button,#app .btn,#login .btn{font-weight:500}
 .lime{color:inherit;background:var(--hl);border-radius:.25em;padding:0 .16em;-webkit-box-decoration-break:clone;box-decoration-break:clone}
-[data-theme=dark] .lime,.mo-hook .lime,.ed .lime,.rv .lime{color:#E8FE84;background:none;padding:0}
-.pc-hook .lime{color:inherit}[data-theme=dark] .pc-hook .lime{color:#E8FE84}
+[data-theme=dark] .lime{color:var(--butter);background:none;padding:0}
+.mo-hook .lime,.ed .lime,.rv .lime{color:#E8FE84;background:none;padding:0}
+.pc-hook .lime{color:inherit}[data-theme=dark] .pc-hook .lime{color:var(--butter)}
 
 /* brand */
 .brand .mark,.brand .mark .pim{color:var(--text)}
@@ -234,3 +247,7 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
 .cap-sec [hidden]{display:none}.cap-sec .cap-q{margin:16px 0 0;font-size:17px;font-weight:600;line-height:1.35}.cap-sec .hint{margin:8px 0 0}.cap-sec .hint:empty{display:none}.cap-sec .err{color:var(--red)}.cap-sec #storyGo{margin-top:10px}
 .cap-undo{display:block;margin:6px auto 0;padding:12px 14px;background:none;border:0;color:var(--mute);font:inherit;font-size:14px}
 .mk-rec audio{width:100%;margin:8px 0}.mk-rec #mkRec{min-height:48px}.mk-rec #mkRec.on{background:var(--live);color:#fff}.mk-rec label.addlink{cursor:pointer}
+
+/* Butter is a restrained identity accent, never a primary action or media-caption setting. */
+#tab-posh .posh-hello .cue-avatar{border-radius:50%;background:var(--butter);padding:4px;box-sizing:content-box}
+#tab-posh .posh-hello button[data-noidea]{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line)}

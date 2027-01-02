@@ -79,7 +79,7 @@ function tab(name) {
   $$('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + name));
   if (name === 'content' || name === 'plan') loadItems();
   if (name === 'make' || name === 'plan') loadStrategy();
-  if (name === 'plan') loadWeekPlan();
+  if (name === 'plan') { loadWeekPlan(); loadWeeklyFeedback(); }
   if (name === 'make') loadToday(false);
   if (name === 'knowledge') { initKnowledge(); loadKnowledge(); }
   if (name === 'lib') loadLib(true);
@@ -957,29 +957,131 @@ function dayLabel(ts) {
   return d.toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'});
 }
 // Reviewable weekly ideas live separately from genuinely scheduled publications.
-function weekSlotHtml(slot, i) {
+const WEEK_NOTES = new Map(), WEEK_UPLOADS = new Map();
+let WEEK_TIMER;
+function weekProductionHtml(slot, i, cardId, stale) {
+  if (typeof cardId !== 'string' || !cardId || slot.format !== 'reel') return '';
+  const p = slot.production || {}, clips = p.clips || [], key = cardId + ':' + slot.date;
+  if (p.item_id) return `<div class="sfield"><small class="hint">${esc(p.status === 'ready' ? 'Draft ready for review' : p.status === 'error' ? 'Draft needs attention' : 'Draft production started')}</small>
+    <button class="btn small primary" type="button" data-week-open="${i}">Open draft in Studio</button></div>`;
+  const upload = WEEK_UPLOADS.get(key);
+  return `<div class="sfield"><b>Footage for this reel</b>
+    <small class="hint">${clips.length} video${clips.length===1?'':'s'} linked · ${clips.filter(c=>c.ready).length} ready. Only these videos will be used.</small>
+    ${clips.map(c => `<div class="row"><small>${esc(c.name)} · ${esc(c.ready ? 'Ready' : c.status || 'Unavailable')}</small><button class="btn small ghost" type="button" data-week-remove="${i}" data-clip="${esc(c.id)}" ${upload?'disabled':''} aria-label="Remove video">×</button></div>`).join('')}
+    <div class="row"><button class="btn small ghost" type="button" data-week-upload="${i}" ${upload?'disabled':''}>${esc(upload || 'Upload video')}</button>
+      <button class="btn small ghost" type="button" data-week-library="${i}" ${upload?'disabled':''}>Choose from Media</button></div>
+    <label class="hint">Optional: confirm real details or add a note<textarea rows="2" data-week-note="${i}" placeholder="What actually happened?">${esc(WEEK_NOTES.get(key)||'')}</textarea></label>
+    <button class="btn primary" type="button" data-week-create="${i}" ${stale || upload || !clips.length || !clips.every(c=>c.ready)?'disabled':''}>Create reel draft</button>
+    <small class="hint">Creates an editable draft, without adding music or publishing. Add your own sound in the editor.</small></div>`;
+}
+function weekSlotHtml(slot, i, cardId, stale) {
   const d = new Date(slot.date + 'T12:00:00');
   const label = d.toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short'});
   const meta = [slot.format === 'carousel' ? 'Carousel' : 'Reel', slot.pillar, slot.goal, slot.series].filter(Boolean).join(' · ');
-  return `<div class="scell sfield"><span class="sl"><small>${esc(label)} · ${esc(meta)}</small><b>${esc(slot.title)}</b></span>
+  return `<div class="scell sfield"><span class="sl"><small>${esc(label)}${slot.publish_time ? ` · ${esc(slot.publish_time)} (suggested)` : ''} · ${esc(meta)}</small><b>${esc(slot.title)}</b></span>
     ${slot.hook ? `<p class="hk">${lime(slot.hook)}</p>` : ''}<p class="hint">${esc(slot.brief)}</p>
+    ${slot.shotlist?.length ? `<div class="hint"><b>Shot list</b><ul>${slot.shotlist.map(shot => `<li>${esc(shot)}</li>`).join('')}</ul></div>` : ''}
     ${slot.evidence ? `<small class="hint">Source: ${esc(slot.evidence)}</small>` : ''}
     ${slot.ask ? `<small class="hint">Still needed: ${esc(slot.ask)}</small>` : ''}
-    <button class="btn small ghost" data-week-slot="${i}" type="button">Work out with Cue</button></div>`;
+    ${weekProductionHtml(slot, i, cardId, stale)}<button class="btn small ghost" data-week-slot="${i}" type="button">Work out with Cue</button></div>`;
+}
+// A read-only weekly review; private Insights are entered only when the creator has them.
+let FEEDBACK_REQUEST = 0;
+const INSIGHT_FIELDS = [['reach','Accounts reached'],['follows','Follows'],['saves','Saves'],['shares','Shares'],['avg_watch_seconds','Average watch time (seconds)'],['total_watch_seconds','Total watch time (seconds)'],['profile_visits','Profile visits']];
+function feedbackDate(value) {
+  return new Date(value + 'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+}
+function feedbackPost(p, names, i) {
+  const num = p.value == null ? 'No count available' : kfmt(p.value) + ' ' + p.metric;
+  const ratio = p.x == null ? (!p.mature ? 'Too new to score' : 'Not enough comparable data') : p.x + '× baseline (' + p.baseline_n + ' posts)';
+  return `<details class="scell sfield"><summary><b>${esc(p.title)}</b><small class="hint"> · ${esc(feedbackDate(p.date))} · ${esc(p.kind)} · ${esc(num)} · ${esc(ratio)}${p.series?' · '+esc(p.series):''}</small></summary>
+    <a href="${esc(p.url)}" target="_blank" rel="noopener">View Instagram post</a>
+    <form class="sfield" data-insight-row="${i}">
+      <label class="hint">Series <select name="series"><option value="">Unclassified / use linked post</option>${names.map(n=>`<option value="${esc(n)}" ${p.series===n?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
+      <label class="hint">Actual opening hook <input name="hook" maxlength="250" placeholder="As it appeared in your reel" value="${esc(p.hook||'')}"></label>
+      ${INSIGHT_FIELDS.map(([key,label])=>p.insight_sources?.[key]==='meta'? `<small class="hint">${label}: <b>${esc(String(p.insights[key]))}</b> · Meta</small>` : `<label class="hint">${label}<input type="number" name="${key}" min="0" max="1000000000" step="${key.endsWith('_seconds')?'any':'1'}" inputmode="decimal" placeholder="Unknown" value="${esc(String(p.manual_insights?.[key]??''))}"></label>`).join('')}
+      <small class="hint">${p.insights_at?'Last entered '+new Date(p.insights_at*1000).toLocaleDateString('en-GB')+'. ':''}Meta metrics are read-only; missing metrics can be entered manually. Blank = unknown, not zero. </small>
+      <button class="btn small primary" type="submit">Save insights</button>
+    </form></details>`;
+}
+async function loadWeeklyFeedback(keepOpen=false) {
+  const el=$('#weeklyFeedback'); if(!el)return;
+  const req=++FEEDBACK_REQUEST;
+  try {
+    const r=await api('/api/results/weekly'); if(req!==FEEDBACK_REQUEST)return;
+    const wasOpen=keepOpen || !!el.querySelector('details[open]');
+    const rows=r.rows||[], groups=r.groups||[];
+    const pick=(title,posts)=>posts?.length?`<div class="sfield"><b>${title}</b>${posts.map(p=>`<small class="hint">${esc(p.title)} · ${p.x}× ${esc(p.metric)} · ${p.baseline_n} comparable posts</small>`).join('')}</div>`:'';
+    el.innerHTML=`<div class="strategy-panel"><div class="row"><b>Weekly performance</b><button type="button" class="btn small ghost" id="feedbackRefresh">Refresh results</button></div>
+      <div class="sfield"><small class="hint"><b>${r.meta?.configured ? r.meta.status==='connected'?'Meta Insights connected':r.meta.status==='error'?'Meta connection needs attention':'Meta token configured · sync to verify' : 'Meta Insights not connected'}</b> · ${r.source==='meta'?'Official Meta API':'Apify public results'}</small>
+      ${r.meta?.error?`<small class="hint">${esc(r.meta.error)}</small>`:''}
+      ${!r.meta?.configured?`<details><summary>Connect Instagram Insights</summary><p class="hint">Create or open your Meta developer app, choose Instagram API with Unified Login, grant instagram_basic and instagram_manage_insights, then generate an access token for your professional account. Add it privately in Railway Variables as META_IG_ACCESS_TOKEN (optional META_IG_ACCOUNT_ID if required). For an existing Instagram Login app set META_IG_LOGIN=instagram. Then refresh.</p><a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener">Meta developer apps</a> · <a href="https://railway.com/project/8ac03031-e24d-4d65-90ca-16d606d3a624/service/83bed4fe-a313-4b89-af32-fc8ff9b848b0?environmentId=013f9868-90d4-49ef-8817-1e94ab64c478" target="_blank" rel="noopener">Railway variables</a></details>`:''}</div>
+      <p class="hint">${esc(feedbackDate(r.start))} – ${esc(feedbackDate(r.end))} · ${r.week_count} observed posts · ${r.week_scored} scored. ${r.at?'Read '+new Date(r.at*1000).toLocaleDateString('en-GB')+'.':'No Instagram results yet.'} ${r.stale?'Data missing or older than 4 days. ':''}${!r.week_covered?'The last full week is not fully covered by this fetch. ':''}Cue uses the latest evidence in your next week plan.</p>
+      <details ${wasOpen?'open':''}><summary>Review performance &amp; add Insights</summary>
+      <small class="hint">Last 30 days at fetch time; compare mature posts (48h+) only within the same format, with at least 4 scored candidates. Counts are cumulative, not age-adjusted.</small>
+      ${pick('Above baseline · test a fresh angle',r.winners)}${pick('Below baseline · change one variable',r.weaker)}
+      ${r.follow_coverage?`<div class="sfield"><b>Observed follows</b><small class="hint">Available for ${r.follow_coverage} mature posts; not all posts have Insights.</small>${r.follow_examples.map(p=>`<small class="hint">${esc(p.title)} · ${p.insights.follows} follows${p.follows_per_1000_reached==null?'':' · '+p.follows_per_1000_reached+' per 1,000 reached'}</small>`).join('')}</div>`:''}
+      ${groups.length?`<div class="sfield"><b>By series</b>${groups.map(g=>`<small class="hint">${esc(g.series)} · ${esc(g.kind)} · ${g.scored} scored · ${g.median_x==null?'No baseline':g.median_x+'× median'}${g.directional?' · directional only':' · too few to conclude'}${g.follows_n?' · '+g.follows+' follows ('+g.follows_n+'/'+g.n+' mature posts measured)':''}</small>`).join('')}</div>`:''}
+      <p class="hint">${r.unclassified} unclassified posts. Add series and actual hooks to learn which work. Private metrics come from Meta Insights or your manual entry, never inferred from public views.</p>
+      <div class="sgroup">${rows.map((p,i)=>feedbackPost(p,r.series_names||[],i)).join('')||'<p class="hint">Refresh your Instagram results to get started.</p>'}</div>
+      </details></div>`;
+    $('#feedbackRefresh').onclick=async()=>{const b=$('#feedbackRefresh'); b.disabled=true;b.textContent='Refreshing…';try{await post('/api/results/refresh');await loadWeeklyFeedback(true);}catch(e){toast(e.message);await loadWeeklyFeedback(true);}};
+    el.querySelectorAll('form[data-insight-row]').forEach(form=>form.onsubmit=async e=>{
+      e.preventDefault(); const row=rows[+form.dataset.insightRow], b=form.querySelector('button'); const fd=new FormData(form);
+      const data={series:fd.get('series'),hook:fd.get('hook')};
+      for(const [key] of INSIGHT_FIELDS){const raw=fd.get(key);data[key]=raw===null?(row.manual_insights?.[key]??null):raw===''?null:Number(raw);}
+      b.disabled=true; try{await api('/api/results/insights/'+encodeURIComponent(row.code),{method:'PUT',body:JSON.stringify(data)});toast('Insights saved');await loadWeeklyFeedback(true);}catch(err){toast(err.message);b.disabled=false;}
+    });
+  } catch(e) {if(req===FEEDBACK_REQUEST)el.innerHTML='<p class="hint">Could not load weekly performance. Reopen Planning to retry.</p>';}
 }
 let WEEK_REQUEST = 0;
 async function loadWeekPlan() {
   const el = $('#editorialWeek'); if (!el) return;
-  const req = ++WEEK_REQUEST;
+  const req = ++WEEK_REQUEST; clearTimeout(WEEK_TIMER);
   try {
     const r = await api('/api/strategy/week');
     if (req !== WEEK_REQUEST) return;
     const slots = r.slots || [];
     el.innerHTML = `<div class="strategy-panel"><div class="row"><b>Content week</b><button class="btn small ghost" id="newWeek" type="button">${slots.length ? 'Plan a new week' : 'Plan with Cue'}</button></div>
       <p class="hint">${r.stale ? 'Brand DNA changed since this plan. Refresh it with Cue. ' : ''}Ideas only · not scheduled or published.</p>
-      ${slots.length ? `<div class="sgroup">${slots.map(weekSlotHtml).join('')}</div>` : '<p class="hint">Turn your weekly voice brain dump into a reviewable week of reels and carousels.</p>'}</div>`;
+      ${slots.length ? `<div class="sgroup">${slots.map((s,i)=>weekSlotHtml(s,i,r.card_id,r.stale)).join('')}</div>` : '<p class="hint">Turn your weekly voice brain dump into a reviewable week of reels and carousels.</p>'}</div>`;
     $('#newWeek').onclick = () => window.startEditorialWeek?.();
     el.querySelectorAll('[data-week-slot]').forEach(b => b.onclick = () => window.workWeekSlot?.(slots[+b.dataset.weekSlot], r.thread_id, r.card_id));
+    const act = (slot, action, fields={}) => post('/api/strategy/week/production',{card_id:r.card_id,date:slot.date,action,...fields});
+    const keyOf = slot => r.card_id + ':' + slot.date;
+    const run = async (b, fn) => { b.disabled=true; try { await fn(); } catch(e) { toast(e.message); } finally { loadWeekPlan(); } };
+    el.querySelectorAll('[data-week-note]').forEach(t => t.oninput = () => WEEK_NOTES.set(keyOf(slots[+t.dataset.weekNote]),t.value));
+    el.querySelectorAll('[data-week-remove]').forEach(b => b.onclick = () => run(b,()=>act(slots[+b.dataset.weekRemove],'remove',{clip_id:b.dataset.clip})));
+    el.querySelectorAll('[data-week-library]').forEach(b => b.onclick = () => {
+      const slot=slots[+b.dataset.weekLibrary];
+      pickClip(async ids => { if (!ids?.length) return; try { await act(slot,'attach',{clip_ids:ids}); } catch(e) {toast(e.message);} loadWeekPlan(); },null,{title:'Choose videos for '+slot.title,video:true,selectMany:true,max:20});
+    });
+    el.querySelectorAll('[data-week-upload]').forEach(b => b.onclick = () => {
+      const slot=slots[+b.dataset.weekUpload], key=keyOf(slot);
+      const input=document.createElement('input'); input.type='file'; input.accept='video/*'; input.multiple=true;
+      input.onchange=async () => {
+        const files=[...input.files]; if(!files.length || WEEK_UPLOADS.has(key)) return;
+        const remaining=20-(slot.production?.clips||[]).length;
+        if(files.length>remaining) return toast('Choose up to '+remaining+' more videos.');
+        WEEK_UPLOADS.set(key,'Uploading…'); b.disabled=true; b.textContent='Uploading…';
+        try {
+          for(const [i,f] of files.entries()) {
+            if(!f.type.startsWith('video/')&&!/\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(f.name)) {toast('Choose videos only.'); continue;}
+            const id=await uploadFile(f,'',pct=>{const label=`Uploading ${i+1}/${files.length} · ${pct}%`; WEEK_UPLOADS.set(key,label); const current=el.querySelector(`[data-week-upload="${slots.indexOf(slot)}"]`); if(current)current.textContent=label;});
+            await act(slot,'attach',{clip_ids:[id]});
+          }
+        } catch(e) {toast(e.message);} finally {WEEK_UPLOADS.delete(key); loadWeekPlan();}
+      }; input.click();
+    });
+    el.querySelectorAll('[data-week-create]').forEach(b => b.onclick = () => run(b,async()=>{
+      const slot=slots[+b.dataset.weekCreate]; b.textContent='Starting…';
+      await act(slot,'create',{note:WEEK_NOTES.get(keyOf(slot))||''}); WEEK_NOTES.delete(keyOf(slot)); toast('Reel draft started'); loadItems();
+    }));
+    el.querySelectorAll('[data-week-open]').forEach(b => b.onclick = async()=>{await loadItems(); openItem(slots[+b.dataset.weekOpen].production.item_id);});
+    if(slots.some(s=>s.production?.clips?.some(c=>!c.ready&&['queued','working','analysing'].includes(c.status)) || ['queued','working','rendering'].includes(s.production?.status))) {
+      WEEK_TIMER=setTimeout(()=>{if(!$('#tab-plan').classList.contains('hidden') && !WEEK_UPLOADS.size && !el.contains(document.activeElement))loadWeekPlan(); else if(!$('#tab-plan').classList.contains('hidden')) WEEK_TIMER=setTimeout(loadWeekPlan,8000);},4000);
+    }
+
   } catch(e) { if(req === WEEK_REQUEST) el.innerHTML = '<p class="hint">Could not load your content week.</p>'; }
 }
 function renderPlan() {
@@ -2284,7 +2386,7 @@ function renderResults(r) {
   const row = p => `<a class="scell mem" href="${esc(p.url)}" target="_blank" rel="noopener"><span class="sl">${esc((p.caption || '(no caption)').split('\n')[0].slice(0, 90))}<small>${p.kind === 'reel' ? 'Reel' : p.kind === 'carousel' ? 'Carousel' : 'Photo'} · ${kfmt(p[p.metric])} ${p.metric === 'views' ? 'views' : 'likes'}${p.item ? ' · created with Postmade' : ''}</small></span><span class="sv ${p.x >= 1.5 ? 'up' : p.x < 0.7 ? 'warn' : ''}">${p.x}×</span></a>`;
   $('#resBody').innerHTML = (r.summary ? `<p class="resum">${esc(r.summary)}</p>` : '') + list('More of this', r.more) + list('Less of this', r.less) +
     (posts.length ? `<h3 class="shead">Your posts vs your baseline</h3><div class="sgroup">${posts.slice(0, 5).map(row).join('')}${posts.length > 8 ? '<div class="scell"><span class="sl"><small>…</small></span></div>' + posts.slice(-3).map(row).join('') : posts.slice(5).map(row).join('')}</div>` : '');
-  $('#resFoot').textContent = `Fetched ${new Date(r.at * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'long'})} from @${r.handle}. 1× is your baseline. I use what works in your next ideas and posts. Each refresh uses one Apify run.`;
+  $('#resFoot').textContent = `Fetched ${new Date(r.at * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'long'})} from @${r.handle}. 1× is your baseline. I use what works in your next ideas and posts. Source: ${r.source==='meta'?'official Meta API':'Apify public results'}.`;
 }
 async function loadResults() { try { renderResults(await api('/api/results')); } catch (e) {} }
 $('#resGo').onclick = async () => {
@@ -2565,7 +2667,7 @@ async function boot() {
 /* Brand & settings > Appearance: light (default) or dark, kept on this device */
 function setTheme(t) {
   localStorage.pmTheme = t; document.documentElement.dataset.theme = t;
-  $('meta[name=theme-color]').content = t === 'dark' ? '#141415' : '#ECECEE';
+  $('meta[name=theme-color]').content = t === 'dark' ? '#181816' : '#F7F5F0';
   $$('#themeSeg button').forEach(b => { const on = b.dataset.v === t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
 }
 $$('#themeSeg button').forEach(b => b.onclick = () => setTheme(b.dataset.v));
