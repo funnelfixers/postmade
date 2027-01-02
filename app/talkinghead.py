@@ -145,8 +145,9 @@ def _ranges(xs, n):
         except (TypeError, ValueError, IndexError): pass
     return out
 
-def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None, images=False, sounds=False, logos=False, screens=False, script='', idea=''):
-    """Reel plan from the clip (library record) and Whisper's words. script: what he read from the teleprompter, if he did. idea: what he typed before it became that script. style: a talkstyle dict, or None for the calm captions."""
+def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None, images=False, sounds=False, logos=False, screens=False, script='', idea='', screen=False):
+    """Reel plan from the clip (library record) and Whisper's words. script: what he read from the teleprompter, if he did. idea: what he typed before it became that script. style: a talkstyle dict, or None for the calm captions.
+    screen: a recording of his screen with his voice. It stays whole and in view: no zooms, no b-roll over it."""
     f = clip['file']; dur = float(clip.get('dur') or media_dur(f)); n = len(words)
     fps = render.native_fps(f) or 30
     everything = planner.catalog()
@@ -187,7 +188,7 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None
         return None
     run_of = {i: ri for ri, r in enumerate(runs) for i in r}
 
-    face = face_pos(f, dur)
+    face = None if screen else face_pos(f, dur)
     small = face and face['w'] < 0.16   # far from the camera: start a little closer
     z0 = 1.12 if small else 1.0
 
@@ -195,14 +196,14 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None
         c = min(T + [total], key=lambda y: abs(y - x))
         return c if abs(c - x) <= tol else x
     # punch-ins on stressed words, b-roll over the words it covers (reel time)
-    emph = []; zooms = emph_z > 1.0   # a style without zooms has no punch-ins either
+    emph = []; zooms = emph_z > 1.0 and not screen   # a style without zooms has no punch-ins either
     for i in sorted({int(x) for x in (e.get('emph') or []) if str(x).lstrip('-').isdigit()}):
         if zooms and i in run_of and i > 0:
             ri = run_of[i]; t0 = at(i); t1 = snap(min(T[ri] + src[ri][1] - src[ri][0], at(i, 'e') + 1.0))
             if t1 - t0 >= 0.4 and (not emph or t0 >= emph[-1][1] + 1.5): emph.append((t0, t1))
     if cinema: emph = []  # calmer, footage-led cuts instead of digital punch-ins
     broll = []; used = set(); libd = {c['id']: c for c in lib}
-    for x in e.get('broll') or []:
+    for x in [] if screen else e.get('broll') or []:
         try: a, b2, cid = int(x['a']), int(x['b']), str(x['clip_id'])
         except (KeyError, TypeError, ValueError): continue
         c = db.get('library', cid)
@@ -270,7 +271,7 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None
         else:
             hit = any(a <= m < b2 for a, b2 in emph)
             z = 1.0 if cinema else emph_z if hit else (punch if ri % 2 and ri not in calm else 1.0)
-            fr, fpos = frame_for(f, face, z0 * z)
+            fr, fpos = ({'fit': render.auto_fit(*render.dims(f), W, H), 'sc': 1.0}, (0.5, FACE_Y)) if screen else frame_for(f, face, z0 * z)
             sh = {'clip_id': clip['id'], 'start': vo[0], 't0': t0, 't1': t1, 'sync': True, 'th': list(fpos), **fr}
             if hit and style: sh['emph'] = True
             prev = shots[-1] if shots else None
@@ -312,13 +313,16 @@ def make_plan(b, clip, words, note='', log=print, caption_style=None, style=None
         tall = talkstyle.style_blocks(blocks, style)
         y = caption_y(f, shots, size, tall, style['y'])
     else: y = 0.5 if caption_style == 'cinematic-film' else caption_y(f, shots, size)
+    if screen:   # the words never cover what he shows: under a recording that leaves room, else low
+        w, h = render.dims(f); y = 0.76
+        if w and h and render.auto_fit(w, h, W, H) == 'fit': y = round(min(0.76, 0.5 + min(1, h / w * W / H) / 2 + 0.06), 3)
     for bl in blocks:
         bl['y'] = y
         if cinema: bl['size'] = size
 
     p = {'template': 'talkinghead', 'kind': 'reel', 'dur': round(total, 3), 'fps': fps, 'shots': shots, 'blocks': blocks, 'text_size': 'large',
          'pillar': e.get('pillar'), 'title': e.get('title') or 'Talking head', 'caption': e.get('caption', ''), 'hashtags': e.get('hashtags') or [],
-         'th': {'v': TH_V, 'clip_id': clip['id'], 'runs': runs_of(shots), 'face': face, 'dropped': sorted(drop)}}
+         'th': {'v': TH_V, 'clip_id': clip['id'], 'runs': runs_of(shots), 'face': face, 'dropped': sorted(drop), **({'screen': True} if screen else {})}}
     if cinema: p['caption_style'] = caption_style
     if style:
         p['th'].update(style=style, images=images, logos=logos, screens=screens, sounds=bool(sounds), pops=pop)
