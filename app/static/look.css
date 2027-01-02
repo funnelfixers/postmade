@@ -264,5 +264,7 @@ main{padding-bottom:calc(env(safe-area-inset-bottom) + 120px)}
 #tab-posh .posh-hello button[data-noidea]{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line)}
 
 /* a proposal waits for his yes in Planning */
+body:not(.posh-on) #navWaits{display:none}
+body:not(.posh-on).auto-waits nav button[data-tab=plan]{position:relative}body:not(.posh-on).auto-waits nav button[data-tab=plan]::after{content:"";position:absolute;top:6px;right:calc(50% - 16px);width:8px;height:8px;border-radius:50%;background:var(--violet,#8B7CF6)}
 #navWaits{margin-left:auto;font-style:normal;font-size:13px;color:var(--mute)}
 .auto-waits .nav-fast{position:relative}.auto-waits .nav-fast::after{content:"";position:absolute;top:8px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--violet,#8B7CF6)}
