@@ -77,6 +77,7 @@ No outlines. `lift` for cards and chips, `float` for the composer and the naviga
 - **Ready screen**: the result, the sound on one line (name, start moment, Change; a tap unfolds save, copy and Instagram), Share (the one black button), under it Edit and Continue with Cue (back to the chat the post came from, with that post as the subject; not there when it has no chat), the caption with three buttons (Copy, Rewrite, Speak) and nothing under it unless something is wrong, one line to ask Cue for a change. Everything else goes under More, which starts closed. Once he made other openings of a reel, their test (the versions, their numbers, the verdict) stands above the caption.
 - **Clip picker**: search on top (what the clips show, Dutch or English). When replacing a clip, Best matches come first, then everything, newest first; clips already in the post say In use. Everywhere else the order is that of Photos: newest at the bottom.
 - **Selected chip**: black fill. **Segmented control**: grey track, white thumb.
+- **Comments** (menu panel): one card per open comment with who, when and the post, the comment, Cue's draft in a text field, and Reply (black) and Skip. What only he can answer stands under the draft. Nothing is sent without Reply.
 - **Settings**: short grouped rows that open their own screen.
 
 ## Do

@@ -82,6 +82,7 @@ function tab(name) {
   if (name === 'plan') { loadWeekPlan(); loadWeeklyFeedback(); }
   if (name === 'make') loadToday(false);
   if (name === 'knowledge') { initKnowledge(); loadKnowledge(); }
+  if (name === 'comments') loadComments();
   if (name === 'lib') loadLib(true);
   if (name === 'brand') { setPage(null); loadBrand(); }
   if (name === 'discover') loadInspo();
@@ -2460,16 +2461,55 @@ $('#resGo').onclick = async () => {
   b.disabled = false; b.textContent = 'Refresh my results';
 };
 
+/* Comments: what people wrote under his posts, with a draft from Cue. Only Reply sends something. */
+let CM_TEXT = {}, CM_RUN = 0;   // what he typed himself survives a reload of the list
+async function loadComments() {
+  const run = ++CM_RUN, now = () => run === CM_RUN, st = $('#cmState');
+  st.textContent = 'Reading your comments…'; $('#cmConnect').classList.add('hidden');
+  try {
+    let r = await api('/api/comments'); if (!now()) return;
+    renderComments(r);
+    if (r.rows.some(x => x.draft == null)) {
+      st.textContent = 'Cue is writing replies…';
+      r = await post('/api/comments/drafts'); if (!now()) return;
+      renderComments(r);
+    }
+    st.textContent = r.rows.length ? '' : 'No open comments in the last 30 days.';
+  } catch (e) { if (now()) { st.textContent = e.message; $('#cmConnect').classList.toggle('hidden', !/connect/i.test(e.message)); } }
+}
+$('#cmConnect').onclick = () => { tab('brand'); openPage('results'); };
+function renderComments(r) {
+  const el = $('#cmList');
+  el.innerHTML = r.rows.map(x => `<article class="cm" data-id="${esc(x.id)}"><p class="hint"><b>@${esc(x.username)}</b> · ${ago((Date.now() / 1000 - x.at) / 3600)} · <a href="${esc(x.url || '#')}" target="_blank" rel="noopener">${esc((x.caption || 'Your post').split('\n')[0].slice(0, 60))}</a></p>
+    <p class="cmt">${esc(x.text)}</p>
+    <textarea class="auto" rows="2" maxlength="1000" aria-label="Reply to ${esc(x.username)}" placeholder="${x.draft == null ? 'Cue is writing…' : 'Your reply'}">${esc(CM_TEXT[x.id] ?? x.draft ?? '')}</textarea>
+    ${x.ask ? `<p class="hint cmask">Only you know: ${esc(x.ask)}</p>` : ''}
+    <div class="row"><button class="btn small primary" data-send type="button">Reply</button><button class="btn small ghost" data-skip type="button">Skip</button></div></article>`).join('');
+  el.querySelectorAll('.cm').forEach(c => {
+    const id = c.dataset.id, t = c.querySelector('textarea'), bs = c.querySelectorAll('button');
+    t.oninput = () => { CM_TEXT[id] = t.value; grow(t); };
+    const go = async (f, ok) => {
+      bs.forEach(b => b.disabled = true);
+      try { await f(); delete CM_TEXT[id]; c.remove(); if (ok) { toast(ok); haptic('success'); } if (!$('#cmList .cm')) $('#cmState').textContent = 'All done.'; }
+      catch (e) { toast(e.message); bs.forEach(b => b.disabled = false); }
+    };
+    c.querySelector('[data-send]').onclick = () => t.value.trim() ? go(() => post(`/api/comments/${id}/reply`, {text: t.value}), 'Reply sent') : t.focus();
+    c.querySelector('[data-skip]').onclick = () => go(() => api('/api/comments/' + id, {method: 'DELETE'}));
+  });
+  growAll(el);
+}
+
 /* Brand > What works: his own Instagram, connected once with a login at Meta, or a token from his Meta app when the server has no app */
 document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#igState').offsetParent) loadIg(); });
 async function loadIg() { try { renderIg(await api('/api/instagram')); } catch (e) {} }
 function renderIg(s) {
   const ok = s.connected && !s.error;
-  $('#igState').textContent = ok ? `Connected${s.username ? ' as @' + s.username : ''}. The numbers of your posts come in every day, those of your opening tests every hour.` : s.error || 'Connect once, and the numbers of your posts and opening tests come in by themselves. Postmade only reads; it never posts.';
+  $('#igState').textContent = ok ? `Connected${s.username ? ' as @' + s.username : ''}. The numbers of your posts come in every day, those of your opening tests every hour.` : s.error || 'Connect once, and the numbers of your posts and opening tests come in by themselves. Nothing is posted or answered without your tap.';
   const byHand = !ok && !s.server && !s.app, login = !ok && !s.server && s.app;
   $('#igSteps').classList.toggle('hidden', !byHand); $('#igForm').classList.toggle('hidden', !byHand); $('#igLogin').classList.toggle('hidden', !login); $('#igBack').classList.toggle('hidden', !login);
   if (login) $('#igBack').textContent = `Meta only lets you in when this is the redirect URL of your configuration: ${s.redirect}`;
   if (ok && s.expires && s.expires * 1000 - Date.now() < 14 * 864e5) { $('#igState').textContent += ` Access ends on ${new Date(s.expires * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'long'})}: connect again before then.`; $('#igLogin').classList.toggle('hidden', !s.app); }
+  if (ok && s.more) { $('#igState').textContent += ' ' + s.more; $('#igLogin').classList.toggle('hidden', !s.app); }
   $('#igOff').classList.toggle('hidden', !s.connected || s.server);
 }
 $('#igForm').onsubmit = async e => {

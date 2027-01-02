@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from . import week_strategy, brand_dna, clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts, chatreel
 from .engine import fontlib, render
-from . import igapi, openings
+from . import comments, igapi, openings
 
 app = FastAPI(title='Postmade Studio')
 STATIC = os.path.join(os.path.dirname(__file__), 'static')
@@ -1050,11 +1050,30 @@ async def results_insights(code: str, req: Request):
 # ---------- his own Instagram, read with his token (igapi.py). The token never leaves the server again ----------
 @app.get('/api/instagram')
 def instagram_status(req: Request):
-    return {**igapi.status(), 'redirect': _ig_back(req)}
+    s = igapi.status(); return {**s, 'redirect': _ig_back(req), 'more': comments.allowed() if s['connected'] else None}
 
 def _ig_back(req):
     host = os.environ.get('RAILWAY_PUBLIC_DOMAIN')
     return (f'https://{host}' if host else str(req.base_url).rstrip('/')) + '/api/instagram/callback'
+
+# ---------- comments under his posts (comments.py): drafts by Cue, sent only when he taps Reply ----------
+def _comments(f, *a):
+    try: return f(*a)
+    except ai.AIError as e: raise HTTPException(400, str(e))
+
+@app.get('/api/comments')
+def comments_list(): return _comments(comments.fetch)
+
+@app.post('/api/comments/drafts')
+def comments_drafts(): return _comments(comments.draft, jobs.brand())
+
+@app.post('/api/comments/{cid}/reply')
+async def comments_reply(cid: str, req: Request):
+    b = await req.json()
+    return await asyncio.to_thread(_comments, comments.reply, cid, b.get('text') if isinstance(b, dict) else '')
+
+@app.delete('/api/comments/{cid}')
+def comments_skip(cid: str): return _comments(comments.skip, cid)
 
 @app.get('/api/instagram/login')
 def instagram_login(req: Request):

@@ -1,4 +1,5 @@
-"""His own numbers from Instagram itself (the official API with Instagram Login), so he keeps no lists. Reading only: nothing is posted.
+"""His own numbers from Instagram itself (the official API with Instagram Login), so he keeps no lists. Reading only, except for a reply to a comment
+that he approved (comments.py).
 He connects once (Brand & settings > What works): with a login at Meta when his Meta app is set on the server (META_APP_ID, META_APP_SECRET and
 META_CONFIG_ID, a Unified Login configuration), else with a token he pastes. The token is kept in the database on the volume, never sent back
 to the browser and never printed. A token lives 60 days and is renewed here long before that. The same connection feeds his results
@@ -22,6 +23,16 @@ class Refused(ai.AIError):
 def _get(path, token, base=API, **params):
     try: r = httpx.get(f'{base}/{path}', params={**params, **({'access_token': token} if token else {})}, timeout=30)
     except httpx.HTTPError as e: raise Refused(f'Instagram did not answer ({type(e).__name__})') from None   # the message of e can hold the address with the token
+    return _read(r, token)
+
+def _send(path, token, base=API, **data):
+    """The only thing that writes: a reply he approved (comments.py)."""
+    try: r = httpx.post(f'{base}/{path}', data={**data, 'access_token': token}, timeout=30)
+    except httpx.ConnectError: raise Refused('Instagram could not be reached') from None
+    except httpx.HTTPError: raise Refused('Instagram did not answer', 'silent') from None
+    return _read(r, token)
+
+def _read(r, token):
     try: d = r.json()
     except ValueError: d = {}
     if r.status_code >= 300 or not isinstance(d, dict) or d.get('error'):
