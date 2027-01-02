@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, html, json, os, re, shutil, subprocess
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import week_strategy, brand_dna, clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts, chatreel
+from . import autopilot, week_strategy, brand_dna, clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts, chatreel
 from .engine import fontlib, render
 from . import comments, igapi, openings
 
@@ -2135,6 +2135,38 @@ async def daily_use(req: Request):
     except ValueError as e: raise HTTPException(409,str(e))
     return JSONResponse(daily.view(),headers=NO_STORE)
 
+# ---------- autopilot: outliers worked out as his own reel, made after his yes ----------
+@app.get('/api/autopilot')
+def autopilot_view(): return JSONResponse(autopilot.view(), headers=NO_STORE)
+
+@app.put('/api/autopilot/settings')
+async def autopilot_settings(req: Request):
+    try: autopilot.configure(await req.json())
+    except ValueError as e: raise HTTPException(422, str(e))
+    return autopilot_view()
+
+@app.post('/api/autopilot/pick')
+def autopilot_pick():
+    try: autopilot.pick_now()
+    except ValueError as e: raise HTTPException(409, str(e))
+    return autopilot_view()
+
+@app.post('/api/autopilot/{pid}/{action}')
+async def autopilot_action(pid: str, action: str, req: Request):
+    """edit {date?, pillar?, take?, text?} | approve | skip | change {wish} | film {clip_ids?}: nothing is made before approve and film."""
+    try: b = await req.json()
+    except ValueError: b = {}
+    if not isinstance(b, dict): raise HTTPException(422, 'Invalid request.')
+    try:
+        if action == 'edit': autopilot.edit(pid, b)
+        elif action == 'approve': autopilot.approve(pid)
+        elif action == 'skip': autopilot.skip(pid)
+        elif action == 'change': autopilot.change(pid, b.get('wish'))
+        elif action == 'film': autopilot.film(pid, b.get('clip_ids'))
+        else: raise HTTPException(404, 'Unknown action.')
+    except ValueError as e: raise HTTPException(409, str(e))
+    return autopilot_view()
+
 # ---------- app ----------
 @app.on_event('startup')
 def _start():
@@ -2145,7 +2177,7 @@ def _start():
             except OSError: pass
     import threading
     threading.Thread(target=storage.check_bucket, daemon=True).start()
-    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); inspo.schedule_explore(); results.schedule(); igapi.schedule(); daily.start()
+    jobs.brand(); db.schedule_snapshots(); jobs.start(); sounds.schedule_trending(); inspo.schedule_explore(); results.schedule(); igapi.schedule(); daily.start(); autopilot.start()
     def _warm_look():   # Merk > Huislook grid ready before Raoul opens it (first build measures 9 clips, ~30 s)
         from .engine import look
         for st in [look.style_key()] + [k for k in look.STYLES if k != look.style_key()]:   # every style, the saved one first
