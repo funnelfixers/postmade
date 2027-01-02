@@ -21,6 +21,15 @@ def matches(lines, source):
         return set(re.findall(r"[\w%']+", ' '.join(rows).replace('*', '').lower()))
     return words(lines) == words(source)
 
+def extra_version(item):
+    """A copy of a reel with another opening, made for a test (openings.py). It is the same post, so it does not count as one more."""
+    return bool((item.get('test') or {}).get('n'))
+
+def other_version(item, iid):
+    """Not another post for iid: an extra version of a reel, or the reel that iid is a version of. All versions tell the same story."""
+    test = (item.get('test') or {}).get('id')
+    return item['id'] != iid and (extra_version(item) or bool(test and test == ((db.get('items', iid) or {}).get('test') or {}).get('id')))
+
 def resume(item):
     job = item.get('pending') or {}
     if job.get('kind') in ('create', 'render', 'revise'):

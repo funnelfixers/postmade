@@ -35,7 +35,7 @@ def posts(skip=None, n=N):
     """The last posts that say something, newest first. skip: the post that is being written (default: the one this thread works on)."""
     skip = skip or getattr(studio.local, 'item', None); out = []
     for i in sorted(db.all('items'), key=lambda i: i.get('created') or 0, reverse=True):
-        if i['id'] == skip or i.get('status') == 'error' or not (i.get('caption') or i.get('plan') or i.get('concept')): continue
+        if i['id'] == skip or studio.other_version(i, skip) or i.get('status') == 'error' or not (i.get('caption') or i.get('plan') or i.get('concept')): continue
         s = i.get('cap_story') or {}
         out.append({'title': i.get('title') or '', 'screen': _screen(i), 'caption': (i.get('caption') or '').strip(), 'core': s.get('core') or '',
                     'evidence': s.get('evidence') or '', 'form': s.get('form') or ''})

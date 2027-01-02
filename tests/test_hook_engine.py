@@ -39,7 +39,7 @@ class HookEngineTests(unittest.TestCase):
         response = {'texts': [['Different opening.'], ['The *answer*.']],
                     'hooks': [candidate(20, 'I stopped *waiting*.')]}
         # Isolate the writing pass from the video engine and the paid model.
-        planner = SimpleNamespace(RULES=copycheck.HOOK_GUIDE, brand_text=lambda b: '', shared=lambda b: '')
+        planner = SimpleNamespace(RULES=copycheck.HOOK_GUIDE, brand_text=lambda b, **k: '', shared=lambda b: '')
         with patch.dict(sys.modules, {'app.planner': planner}), patch.object(app, 'planner', planner, create=True), \
              patch.object(voice.ai, 'claude_json', return_value=response) as model:
             voice.polish({}, 'reel', plan, 'My opening.', hooks='offer')
