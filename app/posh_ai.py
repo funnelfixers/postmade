@@ -165,7 +165,8 @@ def library(now=None, only=None, counts=True):
 
 
 def recent_posts(items, n=10):
-    live = [i for i in items if not i.get('archived') and i.get('title')]
+    from . import studio
+    live = [i for i in items if not i.get('archived') and i.get('title') and not studio.extra_version(i)]
     live.sort(key=lambda i: i.get('created') or 0, reverse=True)
     return [{'title': i['title'], 'kind': i.get('kind'), 'status': i.get('status'), 'posted': (i.get('publish') or {}).get('status') == 'posted'} for i in live[:n]]
 

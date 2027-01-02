@@ -1,10 +1,10 @@
-"""Read-only Instagram API with Instagram Login. Credentials stay in server environment."""
+"""Read-only Instagram API. The token comes from the server environment, or else from the connection he made in the app (igapi.py)."""
 import math
 import os
 import re
 import time
 import httpx
-from . import performance
+from . import db, performance
 
 GRAPH = {'unified': 'https://graph.facebook.com', 'instagram': 'https://graph.instagram.com'}
 METRICS = {'reach': 'reach', 'follows': 'follows', 'saved': 'saves', 'shares': 'shares',
@@ -18,8 +18,18 @@ class MetaError(Exception):
         self.code = code
 
 
-def configured():
+def from_server():
     return bool(os.environ.get('META_IG_ACCESS_TOKEN', '').strip())
+
+
+def credentials():
+    """(token, login): the server's token first, then the one he pasted in the app, which is always Instagram Login."""
+    if from_server(): return os.environ['META_IG_ACCESS_TOKEN'].strip(), None
+    return (db.get('settings', 'instagram') or {}).get('token') or '', 'instagram'
+
+
+def configured():
+    return bool(credentials()[0])
 
 
 def number(value):
@@ -44,8 +54,8 @@ def metric_values(body):
 
 
 class Client:
-    def __init__(self, token, http=None):
-        self.login = os.environ.get('META_IG_LOGIN', 'unified').strip().lower()
+    def __init__(self, token, http=None, login=None):
+        self.login = login or os.environ.get('META_IG_LOGIN', 'unified').strip().lower()
         if self.login not in GRAPH: raise MetaError('META_IG_LOGIN must be unified or instagram.')
         version = os.environ.get('META_IG_API_VERSION', 'v26.0' if self.login == 'unified' else 'v24.0')
         if not re.fullmatch(r'v\d{1,2}\.0', version):
@@ -69,7 +79,7 @@ class Client:
             raise MetaError('Unexpected Instagram API response.')
         if resp.status_code >= 300 or body.get('error'):
             code = (body.get('error') or {}).get('code')
-            message = ('Instagram access token expired or invalid. Renew the Railway token.' if code == 190 else
+            message = ('Instagram access token expired or invalid. ' + ('Renew the Railway token.' if from_server() else 'Connect Instagram again.') if code == 190 else
                        'Instagram Insights permission missing. Check instagram_manage_insights (Unified Login) or instagram_business_manage_insights (Instagram Login).' if code in (10, 200) else
                        'Instagram rate limit reached. Try again later.' if code in (4, 17, 32, 613) or resp.status_code == 429 else
                        'Instagram API could not return this request.')
@@ -90,27 +100,33 @@ class Client:
         return batch(metrics)
 
 
+def account(c, handle):
+    """The id to read media from, once the connected account is known to be his."""
+    if c.login == 'instagram':
+        me = c.get('me', fields='user_id,username')
+        owner = 'me'
+    else:
+        owner = os.environ.get('META_IG_ACCOUNT_ID', '').strip()
+        if owner and not owner.isdecimal(): raise MetaError('META_IG_ACCOUNT_ID must be numeric.')
+        if not owner:
+            accounts = c.get('me/assigned_instagram_accounts', fields='id,username', limit=100).get('data', [])
+            found = [a for a in accounts if str(a.get('username') or '').casefold() == handle.casefold()]
+            if len(found) != 1: raise MetaError('No matching assigned Instagram account. Set META_IG_ACCOUNT_ID in Railway.')
+            owner = str(found[0].get('id') or '')
+            if not owner.isdecimal(): raise MetaError('Invalid Instagram account ID.')
+        me = c.get(owner, fields='id,username')
+    if str(me.get('username') or '').casefold() != handle.casefold():
+        raise MetaError('The connected Instagram account does not match your Brand Instagram username.')
+    return owner
+
+
 def fetch(handle, limit=30, client=None):
     """Verify account identity before reading media. Never follow untrusted paging URLs."""
-    token = os.environ.get('META_IG_ACCESS_TOKEN', '').strip()
-    if not client and not token: raise MetaError('Set META_IG_ACCESS_TOKEN in Railway first.')
-    c = client or Client(token)
+    token, login = credentials()
+    if not client and not token: raise MetaError('Connect Instagram first.')
+    c = client or Client(token, login=login)
     try:
-        if c.login == 'instagram':
-            me = c.get('me', fields='user_id,username')
-            owner = 'me'
-        else:
-            owner = os.environ.get('META_IG_ACCOUNT_ID', '').strip()
-            if owner and not owner.isdecimal(): raise MetaError('META_IG_ACCOUNT_ID must be numeric.')
-            if not owner:
-                accounts = c.get('me/assigned_instagram_accounts', fields='id,username', limit=100).get('data', [])
-                found = [a for a in accounts if str(a.get('username') or '').casefold() == handle.casefold()]
-                if len(found) != 1: raise MetaError('No matching assigned Instagram account. Set META_IG_ACCOUNT_ID in Railway.')
-                owner = str(found[0].get('id') or '')
-                if not owner.isdecimal(): raise MetaError('Invalid Instagram account ID.')
-            me = c.get(owner, fields='id,username')
-        if str(me.get('username') or '').casefold() != handle.casefold():
-            raise MetaError('The connected Instagram account does not match your Brand Instagram username.')
+        owner = account(c, handle)
         fields = 'id,caption,media_type,media_product_type,permalink,timestamp,like_count,comments_count'
         data = c.get(owner + '/media', fields=fields, limit=min(limit, 50)).get('data', [])
         out = []

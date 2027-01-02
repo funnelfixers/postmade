@@ -98,6 +98,7 @@ def _note(run):
 
 def _plan(run):
     """Run an isolated, bounded generation call; inputs are approved dated notes and real footage."""
+    from . import studio
     note = _note(run)
     token = knowledge.fingerprint()
     if not note:
@@ -105,7 +106,7 @@ def _plan(run):
                 'reason':'No unused approved update from the last 30 days.'}
     brand = jobs.brand()
     desired = strategy.next_pillars(strategy.summary(brand, db.all('items')))
-    recent = [i.get('title') for i in db.all('items') if i.get('title')][:15]
+    recent = [i.get('title') for i in db.all('items') if i.get('title') and not studio.extra_version(i)][:15]
     profile = {k:brand.get(k) for k in ('positioning','tone','audience','mix','style','lang','private','pillars','values','offer', *brand_dna.FIELDS) if brand.get(k)}
     source = {k:note.get(k) for k in ('date','kind','topic','text','stage')}
     source['text'] = str(source.get('text') or '')[:4000]
