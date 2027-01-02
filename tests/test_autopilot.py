@@ -3,7 +3,7 @@ import time, unittest
 from datetime import datetime, timedelta
 from unittest.mock import patch
 from fastapi.testclient import TestClient
-from app import autopilot as ap, config, db, inspo, instagram, jobs, main, text_layout, told
+from app import ai, autopilot as ap, config, db, inspo, instagram, jobs, main, text_layout, told
 
 REF = {'kind': 'reel', 'url': 'u', 'music': None, 'analysis': {'duration': 8, 'audio': 'music', 'cuts': [2, 4],
        'text_blocks': [{'t0': 0, 't1': 4, 'lines': ['one', 'two']}, {'t0': 4, 't1': 8, 'lines': ['three']}]}}
@@ -23,13 +23,14 @@ class Autopilot(unittest.TestCase):
         self.posts = [post(c) for c in 'ABCDEFG']; self.queued = []; self.refs = {}
         def claude(system, parts, **kw):
             if 'choose which proven' in system: return {'picks': [{'code': p['code'], 'pillar': 'Build' if i % 2 == 0 else 'Life'} for i, p in enumerate(ap.candidates())]}
+            if 'prepare the filming' in system: return {'title': 'The wrong call', 'shots': ['Open the page', 'Show the answer']}
             self.prompt = '\n'.join(str(p) for p in parts); return dict(WRITTEN)
         ps = [patch.object(config, 'APP_PASSWORD', ''), patch.object(config, 'ANTHROPIC_API_KEY', 'x'), patch.object(ap.ai, 'claude_json', side_effect=claude),
               patch.object(inspo, 'feed', lambda: {'posts': self.posts}), patch.object(ap.refs, 'get', side_effect=lambda u: (self.refs.get(ap._code(u), REF), True)),
               patch.object(jobs, 'enqueue', side_effect=lambda k, i, **kw: self.queued.append(i))]
         for p in ps: p.start(); self.addCleanup(p.stop)
         self.client = TestClient(main.app); ap._busy.clear()
-        ap.configure({'enabled': True, 'days': [1, 3, 6], 'time': '18:00'})
+        ap.configure({'enabled': True, 'plan': {'1': 'outlier', '3': 'outlier', '6': 'outlier'}, 'time': '18:00'})
 
     def tearDown(self):
         self.client.close()
@@ -128,8 +129,77 @@ class Autopilot(unittest.TestCase):
         self.assertEqual(ap._open()[0]['check'], ['9000'])
 
     def test_off_means_nothing_is_picked(self):
-        ap.configure({'enabled': False, 'days': [1], 'time': '18:00'}); ap.tick()
-        self.assertEqual(ap._open(), []); self.assertEqual(self.client.put('/api/autopilot/settings', json={'enabled': True, 'days': [], 'time': '18:00'}).status_code, 422)
+        ap.configure({'enabled': False, 'plan': {'1': 'outlier'}, 'time': '18:00'}); ap.tick()
+        self.assertEqual(ap._open(), []); self.assertEqual(self.client.put('/api/autopilot/settings', json={'enabled': True, 'plan': {}, 'time': '18:00'}).status_code, 422)
+
+
+    def week(self, **plan):
+        ap.configure({'enabled': True, 'plan': {k[1:]: v for k, v in plan.items()}, 'time': '18:00'})
+
+    def talk(self, **kw): return patch.object(ap.prompter, 'script', return_value={'script': 'I was wrong.\n\nHere is why.', 'hooks': [], 'question': 'Who was it?'}, **kw)
+
+    def test_every_day_gets_what_it_is_for(self):
+        self.week(d1='lesson', d3='demo', d5='outlier', d6='week')
+        with self.talk(): self.assertEqual(ap.fill(), 4)
+        by = {datetime.fromisoformat(d['date']).weekday(): d for d in ap._open()}
+        self.assertEqual({k: d['kind'] for k, d in by.items()}, {1: 'lesson', 3: 'demo', 5: 'outlier', 6: 'week'})
+        self.assertEqual(by[6]['state'], 'approved'); self.assertEqual(by[1]['shots'], []); self.assertEqual(len(by[3]['shots']), 2)
+        v = self.client.get('/api/autopilot').json(); self.assertEqual(v['waiting'], 3); self.assertEqual(v['settings']['plan']['3'], 'demo')
+        self.assertEqual(ap.refs.get.call_count, 1)   # only the outlier day looks an example up
+
+    def test_lesson_and_demo_are_edited_from_one_video(self):
+        self.week(d1='lesson', d3='demo'); self.video('c1'); self.video('c2')
+        with self.talk(): ap.fill()
+        for d in ap._open():
+            self.act(d['id'], 'approve')
+            self.assertEqual(self.act(d['id'], 'film').status_code, 409); self.assertEqual(self.act(d['id'], 'film', clip_ids=['c1', 'c2']).status_code, 409)
+            self.assertEqual(self.act(d['id'], 'film', clip_ids=['c1'], script='As I read it.').status_code, 200)
+        with patch.object(ap, 'fill'): ap.tick()
+        reqs = [db.get('items', i)['request'] for i in self.queued]; self.assertEqual(len(reqs), 2)
+        self.assertTrue(all(q['effect'] == 'talkinghead' and q['clip'] == {'clip_id': 'c1', 'script': 'As I read it.'} and not q['urls'] for q in reqs))
+        self.assertEqual(sorted(bool(q.get('screen')) for q in reqs), [False, True])
+
+    def test_my_week(self):
+        self.week(d6='week'); ap.fill(); d = ap._open()[0]
+        self.assertEqual(self.act(d['id'], 'film').status_code, 409)   # no videos yet
+        for i in range(4): self.video(f'w{i}'); db.update('library', f'w{i}', created=time.time() - 60)
+        self.assertEqual(self.act(d['id'], 'edit', take='Two meetings, no deal.').status_code, 200)
+        self.assertEqual(self.act(d['id'], 'film').status_code, 200)
+        with patch.object(ap, 'fill'): ap.tick()
+        q = db.get('items', self.queued[0])['request']
+        self.assertEqual((q['effect'], q['week'], q['text'], q['uploads']['n']), ('daylife', True, 'Two meetings, no deal.', 4))
+
+    def test_skipped_or_missed_week_does_not_come_back(self):
+        self.week(d6='week'); ap.fill(); d = ap._open()[0]
+        with patch.object(ap, '_wake'): ap.skip(d['id'])
+        ap.fill(); self.assertEqual(ap._open(), [])
+        db.update(ap.COLL, d['id'], state='approved', date=(ap.now().date() - timedelta(days=3)).isoformat())
+        with patch.object(ap, 'fill'): ap.tick()
+        self.assertEqual(db.get(ap.COLL, d['id'])['state'], 'skipped')
+
+    def test_days_with_another_purpose_move_untouched_proposals(self):
+        ap.fill(); mine = next(d for d in ap._open() if datetime.fromisoformat(d['date']).weekday() == 3); ap.edit(mine['id'], {'take': 'Mine'})
+        self.week(d1='lesson', d3='demo', d5='outlier')
+        rows = ap._open(); self.assertEqual(len(rows), 3)   # nothing Cue worked out is thrown away
+        self.assertEqual(db.get(ap.COLL, mine['id'])['date'], mine['date'])
+        self.assertTrue(all(datetime.fromisoformat(d['date']).weekday() == 5 for d in rows if d['id'] != mine['id'])); self.assertEqual(len({d['date'] for d in rows}), 3)
+
+    def test_settings_from_before_days_had_a_purpose(self):
+        db.put('settings', ap.SETTINGS, {'enabled': True, 'days': [1, 3], 'time': '18:00'})
+        self.assertEqual(ap.settings()['plan'], {1: 'outlier', 3: 'outlier'})
+        db.delete('settings', ap.SETTINGS); self.assertEqual(ap.settings()['plan'], {})
+
+    def test_script_failure_leaves_the_other_days_alone(self):
+        self.week(d1='lesson', d5='outlier')
+        with self.talk(side_effect=ai.AIError('x')): self.assertEqual(ap.fill(), 1)
+        self.assertIn('lesson', ap.view()['note'])
+
+    def test_cue_changes_a_script(self):
+        self.week(d1='lesson')
+        with self.talk() as w:
+            ap.fill(); d = ap._open()[0]; ap._change_job(d, 'korter')
+            self.assertEqual((w.call_args.kwargs['current'], w.call_args.kwargs['change']), (d['script'], 'korter'))
+        self.assertEqual(self.act(d['id'], 'edit', script='My words').status_code, 200); self.assertEqual(db.get(ap.COLL, d['id'])['script'], 'My words')
 
 
 if __name__ == '__main__': unittest.main()

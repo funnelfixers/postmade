@@ -214,6 +214,7 @@
 .au-part p{margin:0 0 4px}.au-part ul{margin:0;padding-left:18px}.au-part li{margin:0 0 4px}.au-part .lime{color:inherit;font-weight:600}
 .au-why summary{font-size:13px;color:var(--mute);cursor:pointer;min-height:40px;display:flex;align-items:center}
 .au-go{flex-wrap:wrap;gap:8px}.au-go .btn{min-height:40px}
-.au-days{display:flex;flex-wrap:wrap;gap:6px}.au-days button{min-width:44px;min-height:40px;padding:0 10px;border-radius:999px;background:var(--card2);color:var(--soft);font-size:14px;font-weight:500}
-.au-days button[aria-pressed=true]{background:var(--acc);color:var(--on)}
+.au-week{display:grid;gap:6px}.au-week label{display:flex;align-items:center;gap:12px}.au-week b{width:44px;font-weight:500}.au-week select{flex:1;min-width:0;min-height:44px}
+.au-kinds{margin:0 0 16px;padding-left:18px}.au-kinds b{font-weight:600;color:var(--text)}
+.au-say p{white-space:pre-line;font-size:15px;line-height:1.45}
 .au-self{margin-top:26px}.au-self>b{display:block;margin:0 0 12px;font-weight:600}

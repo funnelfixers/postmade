@@ -2135,7 +2135,7 @@ async def daily_use(req: Request):
     except ValueError as e: raise HTTPException(409,str(e))
     return JSONResponse(daily.view(),headers=NO_STORE)
 
-# ---------- autopilot: outliers worked out as his own reel, made after his yes ----------
+# ---------- autopilot: a proposal per posting day, of the kind that day is for, made after his yes ----------
 @app.get('/api/autopilot')
 def autopilot_view(): return JSONResponse(autopilot.view(), headers=NO_STORE)
 
@@ -2153,7 +2153,7 @@ def autopilot_pick():
 
 @app.post('/api/autopilot/{pid}/{action}')
 async def autopilot_action(pid: str, action: str, req: Request):
-    """edit {date?, pillar?, take?, text?} | approve | skip | change {wish} | film {clip_ids?}: nothing is made before approve and film."""
+    """edit {date?, pillar?, take?, text?, script?} | approve | skip | change {wish} | film {clip_ids?, script?}: nothing is made before approve and film."""
     try: b = await req.json()
     except ValueError: b = {}
     if not isinstance(b, dict): raise HTTPException(422, 'Invalid request.')
@@ -2162,7 +2162,7 @@ async def autopilot_action(pid: str, action: str, req: Request):
         elif action == 'approve': autopilot.approve(pid)
         elif action == 'skip': autopilot.skip(pid)
         elif action == 'change': autopilot.change(pid, b.get('wish'))
-        elif action == 'film': autopilot.film(pid, b.get('clip_ids'))
+        elif action == 'film': autopilot.film(pid, b.get('clip_ids'), b.get('script'))
         else: raise HTTPException(404, 'Unknown action.')
     except ValueError as e: raise HTTPException(409, str(e))
     return autopilot_view()

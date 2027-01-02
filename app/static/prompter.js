@@ -3,13 +3,22 @@
    Opened from Home > Style > Talking head. The recording stays on the phone until it is uploaded, so a lost connection loses nothing. */
 const TP = {step: '', stream: null, video: null, rec: null, take: null, ready: null, raw: true, run: 0, y: 0, busy: false, hooks: [], ex: null, mic: {}};
 const TP_MAX = 300, TP_WPM = [90, 230], TP_SIZES = [24, 29, 35];
-const tpStore = (k, v) => { try { if (v === undefined) return localStorage['tp' + k]; localStorage['tp' + k] = v; } catch (e) {} };
+const tpStore = (k, v) => { try { if (v !== undefined && TP.done && ['Script', 'Idea', 'Ex'].includes(k)) return;   // a script from Autopilot leaves the one on Home alone
+  if (v === undefined) return localStorage['tp' + k]; localStorage['tp' + k] = v; } catch (e) {} };
 const tpWpm = () => Math.min(TP_WPM[1], Math.max(TP_WPM[0], Number(tpStore('Wpm')) || 150));
 const tpWords = () => ($('#tpScript').value.trim().match(/\S+/g) || []).length;
 const tpWait = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
 
 /* ---------- open, close, steps ---------- */
+/* from Autopilot: this script, and done(clip id, the words as he read them) instead of a new reel on Home */
+async function tpScripted(script, done) {
+  if (TP.take || await capture.store('take').catch(() => null)) return toast('You still have a recording in the teleprompter on Home. Use it or record it again there first.');
+  TP.done = done; TP.ex = null; TP.idea = ''; TP.asked = ' '; TP.undo = null; TP.hooks = [];
+  $('#tpScript').value = script; $('#tpAsk').textContent = 'Something to change? Tell Cue.'; $('#tpChange').value = '';
+  $('#tp').classList.remove('hidden'); document.body.classList.add('editing', 'tp-on'); tpStep('script'); tpScript(); $('#tpEx').innerHTML = '';
+}
 async function tpOpen() {
+  TP.done = null;
   const idea = $('#poshText').value.trim(), t = $('#tpScript');
   const fresh = idea && idea !== tpStore('Idea');   // something new typed on Home wins from the script that was left here
   t.value = fresh ? idea : tpStore('Script') || idea; TP.idea = idea || tpStore('Idea') || ''; TP.asked = ''; TP.undo = null; TP.hooks = [];
@@ -23,7 +32,7 @@ function tpClose() {
   if (TP.busy) return;
   if (TP.mic.recording) return $(TP.asked === '' ? '#tpMic' : '#tpMic2').click();   // first keep what he said
   if (TP.rec) { if (!confirm('Stop and throw away this recording?')) return; tpStop(true); }
-  clearTimeout(TP.exT); tpCamOff(); tpStep(''); $('#tp').classList.add('hidden'); document.body.classList.remove('editing', 'tp-on');
+  clearTimeout(TP.exT); TP.done = null; tpCamOff(); tpStep(''); $('#tp').classList.add('hidden'); document.body.classList.remove('editing', 'tp-on');
 }
 function tpStep(step) {
   TP.step = step; $('#tp').dataset.step = step;
@@ -264,7 +273,9 @@ async function tpUse() {
   try {
     const d = new Date(), stamp = d.toISOString().slice(0, 19).replace(/\D/g, ''), name = `postmade-take-${stamp}.${/webm/.test(run.type) ? 'webm' : 'mp4'}`;
     const id = await uploadFile(new File([run], name, {type: run.type}), 'Talking to the camera', pct => { b.textContent = `Uploading ${pct}%`; });
-    TP.take = null; capture.store('take', null).catch(() => {}); tpStore('Script', ''); tpStore('Idea', ''); tpStore('Ex', ''); TP.ex = null;
+    TP.take = null; capture.store('take', null).catch(() => {});
+    if (TP.done) { const done = TP.done; TP.busy = false; tpClose(); return done(id, script); }
+    tpStore('Script', ''); tpStore('Idea', ''); tpStore('Ex', ''); TP.ex = null;
     MK_VID = {clip_id: id, ...(script ? {script} : {}), ...(script && TP.idea ? {idea: TP.idea} : {})};
     $('#mkVidTh').style.backgroundImage = ''; $('#mkVidLbl').textContent = 'Your recording · tap to change';
     const t = $('#poshText'); if (t.value.trim() === TP.idea) { t.value = ''; grow(t); localStorage.removeItem('poshDraft'); }   // it became the script; it is not a note for the edit

@@ -1042,7 +1042,7 @@ def _create_talkinghead(item_id, b, req):
         # not stored as item['ref']: that would time the reel on the example's cuts and music, and his voice leads here
     p = talkinghead.make_plan(b, c, tr['words'], note, log=lambda m: log(item_id, m), caption_style=req.get('effect'), style=style,
                               images=bool(talk.get('images')), logos=bool(talk.get('logos')), screens=bool(talk.get('screens')), sounds=bool(talk.get('sounds')),
-                              script=(req.get('clip') or {}).get('script') or '', idea=(req.get('clip') or {}).get('idea') or '')
+                              script=(req.get('clip') or {}).get('script') or '', idea=(req.get('clip') or {}).get('idea') or '', screen=bool(req.get('screen')))
     said = ' '.join(w['w'] for w in tr['words']) + '\n' + note
     db.update('items', item_id, said=said[:4000])   # how he talks: caption.spoken learns from it
     _prog(item_id, {**p, 'blocks': p['blocks'][:1]})
@@ -1148,7 +1148,7 @@ def engine_plan(it):
             e = {'t0': round(t0, 3), 't1': round(t1, 3), 'clip': c['file'], 'start': start}
             if c.get('kind') == 'photo':
                 e.update(still=True, start=0.0); sp = None
-            if s.get('sync') and s.get('clip_id') == c['id']: e['sync'] = True; e['th'] = s.get('th') or [0.5, 0.4]
+            if s.get('sync') and s.get('clip_id') == c['id']: e.update({'sync': True, 'original_color': True} if (p.get('th') or {}).get('screen') else {'sync': True, 'th': s.get('th') or [0.5, 0.4]})   # a screen recording: no light on a face, its own colours
             if sp: e['speed'] = sp
             if s.get('zoom') and not e.get('still'): e['zoom'] = s['zoom']
             if s.get('tr') and shots: e['tr'] = s['tr']
@@ -1180,7 +1180,7 @@ def engine_plan(it):
         if p.get('reel_style'):
             out['reel_style'] = p['reel_style']
             if p['reel_style'].get('grade') == 'original': out['vig'] = 0
-        if p.get('template') == 'talkinghead': out['vig'] = 0.5   # a close-up face: half the house vignette (dark corners looked heavy)
+        if p.get('template') == 'talkinghead': out['vig'] = 0 if (p.get('th') or {}).get('screen') else 0.5   # a close-up face: half the house vignette (dark corners looked heavy)
         if p.get('template') == 'talkinghead' and (p.get('th') or {}).get('pops'):
             from . import logos, screens, talkstyle
             c = _clip(p['th'].get('clip_id'))
