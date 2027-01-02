@@ -46,7 +46,7 @@ def _note(**k): db.update('settings', KEY, **k)
 
 def status():
     s = _state()
-    return {'connected': connected(), 'server': meta_insights.from_server(), 'app': bool(app()), 'expires': s.get('expires') if s.get('login') == 'unified' else None, 'username': s.get('username'), 'error': s.get('error'), 'at': s.get('synced')}
+    return {'connected': connected(), 'server': meta_insights.from_server(), 'app': bool(app()), 'expires': s.get('expires') if s.get('login') in ('unified','facebook') else None, 'username': s.get('username'), 'error': s.get('error'), 'at': s.get('synced')}
 
 def connect(token):
     token = ''.join(str(token or '').split())
@@ -91,13 +91,36 @@ def finish(state, code, back):
         token = _get('oauth/access_token', '', FB, client_id=aid, client_secret=secret, redirect_uri=back, code=code).get('access_token')
         if not token: raise ai.AIError('Meta gave no access. Tap Connect Instagram in Postmade again.')
         info = _get('debug_token', f'{aid}|{secret}', FB, input_token=token).get('data') or {}
-        his = _handle(); shared = _get('me/assigned_instagram_accounts', token, FB, fields='id,username', limit=100).get('data') or []
+        his = _handle()
+        try:
+            shared = _get('me/assigned_instagram_accounts', token, FB, fields='id,username', limit=100).get('data') or []
+        except Refused as e:
+            if e.code not in (10, 100, 200): raise
+            shared = []  # Classic Facebook Login uses /me/accounts instead.
     except Refused as e: raise hide(e) from None
     me = next((a for a in shared if str(a.get('username') or '').casefold() == his.casefold()), None)
-    if not shared: raise ai.AIError('No Instagram account was shared. Connect again and select your account at Meta.')
-    if not me: raise ai.AIError(f'You shared @{shared[0].get("username")}, but your brand uses @{his}. Connect again and select @{his}.')
     if INSIGHTS not in (info.get('scopes') or []): raise ai.AIError(f'Postmade may not read your numbers yet. Add {INSIGHTS} to the permissions of your configuration at Meta, and connect again.')
-    db.put('settings', KEY, {'token': token, 'login': 'unified', 'username': me['username'], 'scopes': info['scopes'], 'expires': info.get('expires_at') or None, 'renewed': time.time()})
+    if shared and not me: raise ai.AIError(f'You shared @{shared[0].get("username")}, but your brand uses @{his}. Connect again and select @{his}.')
+    connection = {'token': token, 'login': 'unified', 'username': me['username'] if me else his, 'scopes': info['scopes'], 'expires': info.get('expires_at') or None, 'renewed': time.time()}
+    if not shared:
+        # Only use assets already authorized by the same login. No permission is silently broadened.
+        try:
+            owner, page_token = meta_insights.facebook_page_account(lambda path, **params: _get(path, token, FB, **params), his)
+            actual = _get(owner, page_token, FB, fields='id,username')
+            if str(actual.get('username') or '').casefold() != his.casefold():
+                raise ai.AIError('The Facebook Page does not link to your configured Instagram account.')
+            # Verify Insights access with the token that will actually be used if any media exists.
+            media = _media(page_token, FB, owner)
+            if media:
+                _get(str(media[0]['id']) + '/insights', page_token, FB, metric='reach')
+            connection.update(token=page_token, login='facebook', account_id=owner, username=actual['username'])
+        except meta_insights.MetaError as e: raise ai.AIError(str(e)) from None
+        except Refused as e:
+            # Never include the parent or page access token in a callback error.
+            if e.code in (10, 100, 200):
+                raise ai.AIError('Facebook could not discover your linked Instagram Page or read its Insights. Check pages_show_list, pages_read_engagement, instagram_basic and instagram_manage_insights, then reconnect.') from None
+            raise ai.AIError('Facebook could not verify the linked Instagram Page. Please reconnect later.') from None
+    db.put('settings', KEY, connection)
     return status()
 
 def _handle():
@@ -107,7 +130,7 @@ def _handle():
 def disconnect(): db.delete('settings', KEY)
 
 def _renew(s):
-    if s.get('login') == 'unified' or time.time() - (s.get('renewed') or 0) < RENEW: return s   # a Unified Login token is made anew by logging in
+    if s.get('login') in ('unified','facebook') or time.time() - (s.get('renewed') or 0) < RENEW: return s   # a Unified Login token is made anew by logging in
     try: new = _get('refresh_access_token', s['token'], grant_type='ig_refresh_token').get('access_token')
     except Refused as e:
         if e.code == 190: raise

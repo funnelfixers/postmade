@@ -98,7 +98,7 @@ class Login(unittest.TestCase):
     """Connecting with a login at Meta: one-time state, his own account, and no secret in sight."""
     SECRET = 's3cr3t' * 5
     def setUp(self):
-        self.addCleanup(igapi.disconnect); igapi.disconnect(); self.scopes = ['instagram_basic', 'instagram_manage_insights']; self.accounts = [{'id': '9', 'username': 'else'}, {'id': '42', 'username': 'Raoul'}]; self.bad = None
+        self.addCleanup(igapi.disconnect); igapi.disconnect(); self.scopes = ['instagram_basic', 'instagram_manage_insights']; self.accounts = [{'id': '9', 'username': 'else'}, {'id': '42', 'username': 'Raoul'}]; self.bad = None; self.pages = []
         for p in (patch.dict(os.environ, {'META_APP_ID': '11', 'META_APP_SECRET': self.SECRET, 'META_CONFIG_ID': '22', 'RAILWAY_PUBLIC_DOMAIN': 'pm.test'}), patch.object(jobs, 'brand', return_value={'ig_handle': '@raoul'}), patch.object(igapi, 'sync_soon'), patch.object(igapi.httpx, 'get', side_effect=self.get)): self.enterContext(p)
         self.web = TestClient(main.app, base_url='https://testserver', follow_redirects=False)
     def get(self, url, params=None, timeout=None):
@@ -107,6 +107,9 @@ class Login(unittest.TestCase):
             self.assertNotIn('access_token', params); self.assertEqual((params['code'], params['redirect_uri']), ('c0de', 'https://pm.test/api/instagram/callback'))
             return self.bad or reply(200, {'access_token': TOKEN})
         if path == 'debug_token': return reply(200, {'data': {'scopes': self.scopes, 'expires_at': 0}})
+        if path == 'me/accounts': return reply(200, {'data': self.pages})
+        if path == '42': return reply(200, {'id':'42','username':'Raoul'})
+        if path == '42/media': return reply(200, {'data':[]})
         self.assertEqual((path, params['access_token']), ('me/assigned_instagram_accounts', TOKEN)); return reply(200, {'data': self.accounts})
     def state(self):
         self.web.cookies.set('pm', main._sign('ok')); r = self.web.get('/api/instagram/login'); self.web.cookies.clear()
@@ -120,6 +123,15 @@ class Login(unittest.TestCase):
         with patch.object(meta_insights, 'account', return_value='42'):
             db.put('settings', igapi.KEY, {'token': TOKEN, 'login': 'unified', 'renewed': 1}); self.assertEqual(igapi._source(), (TOKEN, igapi.FB, '42'))
             self.assertEqual(igapi._renew(igapi._state())['renewed'], 1)
+
+    def test_facebook_fallback(self):
+        self.accounts=[]
+        self.pages=[{'access_token':'PAGE'+TOKEN,'instagram_business_account':{'id':'42','username':'Raoul'}}]
+        r=self.back(state=self.state(),code='c0de')
+        self.assertIn('Instagram connected',r.text)
+        self.assertNotIn(TOKEN,r.text)
+        self.assertEqual(meta_insights.credentials(),('PAGE'+TOKEN,'facebook'))
+        self.assertEqual(db.get('settings', igapi.KEY)['account_id'],'42')
 
     def test_refuses(self):
         with patch.object(main.config, 'APP_PASSWORD', 'x'): self.assertEqual(self.web.get('/api/instagram/login').status_code, 401); self.assertEqual(self.back(state='x').status_code, 200)
