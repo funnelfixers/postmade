@@ -297,6 +297,8 @@
       <h3 class="shead">Instagram connection</h3>
       <p class="sfoot" id="igState" role="status"></p>
       <ol class="sfoot igsteps" id="igSteps"><li>Open <a href="https://developers.facebook.com/apps" target="_blank" rel="noopener">Meta for Developers</a>, create an app and choose managing content on Instagram.</li><li>Open API setup with Instagram login and add the permission instagram_business_manage_insights.</li><li>Tap Generate token next to your account, and paste it here.</li></ol>
+      <div class="sgroup hidden" id="igLogin"><a class="srow sact" style="text-decoration:none" href="/api/instagram/login">Connect Instagram</a></div>
+      <p class="sfoot hidden" id="igBack"></p>
       <form class="sgroup" id="igForm"><div class="scell when"><input id="igToken" type="password" placeholder="Token" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Instagram token"><button class="btn small" id="igGo" type="submit">Connect</button></div></form>
       <button class="btn small ghost hidden" id="igOff" type="button">Disconnect</button>
     </div>
@@ -492,7 +494,7 @@
 <script src="/static/chatreply.js?v=1"></script>
 <script src="/static/capture.js?v=8"></script>
 <script src="/static/caption.js?v=2"></script>
-<script src="/static/app.js?v=123"></script>
+<script src="/static/app.js?v=124"></script>
 <script src="/static/pick.js?v=1"></script>
 <script src="/static/editor.js?v=45"></script>
 <script src="/static/editor-extra.js?v=3"></script>

@@ -1,5 +1,5 @@
 """Postmade Studio: Raoul's content app. FastAPI + one background worker."""
-import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, threading, time
+import asyncio, functools, hashlib, hmac, html, json, os, re, shutil, subprocess, threading, time
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +22,7 @@ def authed(req: Request):
 async def guard(req: Request, call_next):
     p = req.url.path
     if p == '/api/shortcut/upload': return await call_next(req)   # iPhone Shortcut: checks its own key
+    if p == '/api/instagram/callback': return await call_next(req)   # back from Meta, maybe in another browser: checks its own one-time state
     if p.startswith(('/api/', '/media/')) and not p.startswith('/api/login') and not authed(req):
         return JSONResponse({'error': 'login'}, status_code=401)
     return await call_next(req)
@@ -1048,8 +1049,26 @@ async def results_insights(code: str, req: Request):
 
 # ---------- his own Instagram, read with his token (igapi.py). The token never leaves the server again ----------
 @app.get('/api/instagram')
-def instagram_status():
-    return igapi.status()
+def instagram_status(req: Request):
+    return {**igapi.status(), 'redirect': _ig_back(req)}
+
+def _ig_back(req):
+    host = os.environ.get('RAILWAY_PUBLIC_DOMAIN')
+    return (f'https://{host}' if host else str(req.base_url).rstrip('/')) + '/api/instagram/callback'
+
+@app.get('/api/instagram/login')
+def instagram_login(req: Request):
+    try: return RedirectResponse(igapi.login_url(_ig_back(req)), status_code=303)
+    except ai.AIError as e: raise HTTPException(400, str(e))
+
+@app.get('/api/instagram/callback')
+def instagram_callback(req: Request):
+    q = req.query_params
+    try: s = igapi.finish(q.get('state'), q.get('code'), _ig_back(req)); igapi.sync_soon(); head, text = 'Instagram connected', f'@{s["username"]} is connected to Postmade.'
+    except ai.AIError as e: head, text = 'Not connected yet', str(e)
+    return HTMLResponse(f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{head}</title>
+<style>:root{{color-scheme:light dark}}body{{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:26rem;margin:22vh auto 0;padding:0 24px}}a{{color:inherit;font-weight:600}}</style>
+<h1>{head}</h1><p>{html.escape(text)}</p><p><a href="/">Open Postmade</a></p></html>''', headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
 
 @app.put('/api/instagram')
 async def instagram_connect(req: Request):

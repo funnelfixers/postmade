@@ -94,4 +94,40 @@ class Sync(unittest.TestCase):
         self.assertTrue(urls[0].startswith('https://graph.facebook.com/') and urls[0].endswith('/42/media')); self.assertEqual(self.row('a')['views'], 7)
         with patch.dict(os.environ, {'META_IG_ACCESS_TOKEN': TOKEN}), patch.object(jobs, 'brand', return_value={'ig_handle': 'me'}), patch.object(meta_insights, 'account', side_effect=meta_insights.MetaError('x', 190)): igapi.sync(); self.assertIn('server', igapi.status()['error'])
 
+class Login(unittest.TestCase):
+    """Connecting with a login at Meta: one-time state, his own account, and no secret in sight."""
+    SECRET = 's3cr3t' * 5
+    def setUp(self):
+        self.addCleanup(igapi.disconnect); igapi.disconnect(); self.scopes = ['instagram_basic', 'instagram_manage_insights']; self.accounts = [{'id': '9', 'username': 'else'}, {'id': '42', 'username': 'Raoul'}]; self.bad = None
+        for p in (patch.dict(os.environ, {'META_APP_ID': '11', 'META_APP_SECRET': self.SECRET, 'META_CONFIG_ID': '22', 'RAILWAY_PUBLIC_DOMAIN': 'pm.test'}), patch.object(jobs, 'brand', return_value={'ig_handle': '@raoul'}), patch.object(igapi, 'sync_soon'), patch.object(igapi.httpx, 'get', side_effect=self.get)): self.enterContext(p)
+        self.web = TestClient(main.app, base_url='https://testserver', follow_redirects=False)
+    def get(self, url, params=None, timeout=None):
+        path = url.split('/v26.0/')[1]
+        if path == 'oauth/access_token':
+            self.assertNotIn('access_token', params); self.assertEqual((params['code'], params['redirect_uri']), ('c0de', 'https://pm.test/api/instagram/callback'))
+            return self.bad or reply(200, {'access_token': TOKEN})
+        if path == 'debug_token': return reply(200, {'data': {'scopes': self.scopes, 'expires_at': 0}})
+        self.assertEqual((path, params['access_token']), ('me/assigned_instagram_accounts', TOKEN)); return reply(200, {'data': self.accounts})
+    def state(self):
+        self.web.cookies.set('pm', main._sign('ok')); r = self.web.get('/api/instagram/login'); self.web.cookies.clear()
+        q = dict(httpx.URL(r.headers['location']).params); self.assertEqual((q['client_id'], q['config_id'], q['response_type']), ('11', '22', 'code')); self.assertNotIn(self.SECRET, str(r.headers)); return q['state']
+    def back(self, **q): return self.web.get('/api/instagram/callback', params=q)
+
+    def test_connects_without_a_cookie_and_only_once(self):
+        st = self.state(); r = self.back(state=st, code='c0de'); self.assertIn('Instagram connected', r.text); self.assertNotIn(TOKEN, r.text)
+        s = igapi.status(); self.assertEqual((s['connected'], s['username'], s['expires']), (True, 'Raoul', None)); self.assertEqual(meta_insights.credentials(), (TOKEN, 'unified'))
+        igapi.disconnect(); self.assertIn('no longer valid', self.back(state=st, code='c0de').text); self.assertFalse(igapi.connected())
+        with patch.object(meta_insights, 'account', return_value='42'):
+            db.put('settings', igapi.KEY, {'token': TOKEN, 'login': 'unified', 'renewed': 1}); self.assertEqual(igapi._source(), (TOKEN, igapi.FB, '42'))
+            self.assertEqual(igapi._renew(igapi._state())['renewed'], 1)
+
+    def test_refuses(self):
+        with patch.object(main.config, 'APP_PASSWORD', 'x'): self.assertEqual(self.web.get('/api/instagram/login').status_code, 401); self.assertEqual(self.back(state='x').status_code, 200)
+        self.state(); self.assertIn('no longer valid', self.back(state='x', code='c0de').text); self.assertIn('no longer valid', self.back(code='c0de').text)
+        self.assertIn('did not finish', self.back(state=self.state(), error='access_denied').text)
+        self.scopes = ['instagram_basic']; self.assertIn('instagram_manage_insights', self.back(state=self.state(), code='c0de').text)
+        self.accounts = [{'id': '9', 'username': '<b>else'}]; r = self.back(state=self.state(), code='c0de').text; self.assertIn('@&lt;b&gt;else', r); self.accounts = []; self.assertIn('No Instagram account', self.back(state=self.state(), code='c0de').text)
+        self.bad = reply(400, {'error': {'message': 'wrong ' + self.SECRET, 'code': 1}}); r = self.back(state=self.state(), code='c0de').text; self.assertIn('Meta says: wrong', r); self.assertNotIn(self.SECRET, r); self.assertFalse(igapi.connected())
+        st = self.state(); db.update('settings', igapi.STATE, at=NOW - 1000); self.assertIn('no longer valid', self.back(state=st, code='c0de').text)
+
 if __name__ == '__main__': unittest.main()

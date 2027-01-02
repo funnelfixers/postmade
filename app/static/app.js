@@ -2460,12 +2460,17 @@ $('#resGo').onclick = async () => {
   b.disabled = false; b.textContent = 'Refresh my results';
 };
 
-/* Brand > What works: his own Instagram, connected once with a token from his Meta app */
+/* Brand > What works: his own Instagram, connected once with a login at Meta, or a token from his Meta app when the server has no app */
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#igState').offsetParent) loadIg(); });
 async function loadIg() { try { renderIg(await api('/api/instagram')); } catch (e) {} }
 function renderIg(s) {
   const ok = s.connected && !s.error;
   $('#igState').textContent = ok ? `Connected${s.username ? ' as @' + s.username : ''}. The numbers of your posts come in every day, those of your opening tests every hour.` : s.error || 'Connect once, and the numbers of your posts and opening tests come in by themselves. Postmade only reads; it never posts.';
-  $('#igSteps').classList.toggle('hidden', ok || s.server); $('#igForm').classList.toggle('hidden', ok || s.server); $('#igOff').classList.toggle('hidden', !s.connected || s.server);
+  const byHand = !ok && !s.server && !s.app, login = !ok && !s.server && s.app;
+  $('#igSteps').classList.toggle('hidden', !byHand); $('#igForm').classList.toggle('hidden', !byHand); $('#igLogin').classList.toggle('hidden', !login); $('#igBack').classList.toggle('hidden', !login);
+  if (login) $('#igBack').textContent = `Meta only lets you in when this is the redirect URL of your configuration: ${s.redirect}`;
+  if (ok && s.expires && s.expires * 1000 - Date.now() < 14 * 864e5) { $('#igState').textContent += ` Access ends on ${new Date(s.expires * 1000).toLocaleDateString('en-GB', {day: 'numeric', month: 'long'})}: connect again before then.`; $('#igLogin').classList.toggle('hidden', !s.app); }
+  $('#igOff').classList.toggle('hidden', !s.connected || s.server);
 }
 $('#igForm').onsubmit = async e => {
   e.preventDefault(); const b = $('#igGo'), f = $('#igToken'); if (!f.value.trim()) return f.focus();
