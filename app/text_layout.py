@@ -101,7 +101,7 @@ def reflow(plan):
     intervals (including already-created layers). No replanning or AI call."""
     blocks = plan.get('blocks') or []
     texts = plan.get('texts') or []
-    if not (blocks or texts) or plan.get('narration') or plan.get('template') in ('talkinghead','daylife'): return False
+    if not (blocks or texts) or plan.get('narration') or plan.get('template') in ('talkinghead','daylife','chat'): return False
     valid = lambda b: isinstance(b,dict) and isinstance(b.get('t0'),(int,float)) and isinstance(b.get('t1'),(int,float)) and b['t1']>b['t0']
     spans = [b for b in blocks+texts if valid(b)]
     times = sorted({t for b in spans for t in (b['t0'],b['t1'])})
@@ -165,7 +165,7 @@ def apply(plan, ref=None, explicit=False):
     Do this after copy/timing work; ordinary stacked captions stay exactly as planned."""
     src = (ref or {}).get('analysis', {}).get('text_blocks') or []
     blocks = plan.get('blocks') or []
-    if not blocks or plan.get('narration') or plan.get('template') in ('talkinghead','daylife'): return False
+    if not blocks or plan.get('narration') or plan.get('template') in ('talkinghead','daylife','chat'): return False
     if (explicit or (len(src) == 1 and scatter_reference(ref))) and len(blocks) > 1 and not any(b.get('layers') for b in blocks):
         # A text-only revision of a sequential list: keep all unique words visible together.
         lines = list(dict.fromkeys(l for b in blocks for l in b.get('lines') or [] if isinstance(l,str) and l.strip()))

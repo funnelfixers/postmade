@@ -1,7 +1,7 @@
 """Background workers. Several posts are made at the same time: the slow part is waiting for the AI, which costs the server
 nothing. Rendering takes turns (see RENDER): one render already peaks at 6.6 of the server's 8 GB (measured 2026-12-19)."""
 import contextlib, copy, heapq, math, os, queue, re, shutil, subprocess, tempfile, threading, time, traceback, zipfile
-from . import week_strategy, studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext, prompter, daylife, scripts, text_layout
+from . import week_strategy, studio, ai, caption, config, copycheck, db, instagram, media, memory, planner, refs, sounds, voice, narration, strategy, storage, maintenance, footage, reel_style, timing, diag, reel_exports, ownvoice, reference_copy, screentext, prompter, daylife, scripts, text_layout, chatreel
 from contextlib import nullcontext
 from .engine import render
 
@@ -702,7 +702,7 @@ def _reel_sound(item_id, b, req):
         try:
             log(item_id, 'Picking a sound that fits')
             pick, _ = sounds.auto(b, req.get('text') or '', prefer=req.get('trend_sound'), pool=req.get('sound_pool'), claim=lambda sid: _claim_sound(item_id, sid), log=lambda m: print(m, flush=True),
-                                  **({'seconds': daylife.TARGET} if req.get('effect') == 'daylife' else {}))
+                                  **({'seconds': {'daylife': daylife.TARGET, 'chat': chatreel.TARGET}[req['effect']]} if req.get('effect') in ('daylife', 'chat') else {}))
             if pick:
                 req = {**req, 'sound': pick}; db.update('items', item_id, request=req, sound=pick)
                 log(item_id, f'Sound: {pick.get("song") or "original audio"}')
@@ -716,6 +716,11 @@ def _reel_sound(item_id, b, req):
             else: log(item_id, 'Sound not found: reel has no music timing (choose the sound in Instagram)')
         except Exception as e: traceback.print_exc(); log(item_id, 'Sound not fetched: ' + str(e)[:160])
     return req, snd, sinfo
+
+def _sound_info(it):
+    """The beats of the sound a finished reel is made on, or None."""
+    try: a = music_of(it); return sounds.info(a) if a else None
+    except Exception: traceback.print_exc(); return None
 
 def _create_daylife(item_id, b, req):
     """Day in my life: his videos of one day in filming order, a quick opening with the title, then every moment with its name and time.
@@ -746,6 +751,41 @@ def _create_daylife(item_id, b, req):
                 + (' The clips are from different days: write about his days in general, never as if it all happened today or on one date.' if days else ''),
                 title=p['title'])
 
+def _place_chat(it, p):
+    """The messages at the height where they leave his face free, looking at every shot they stand on."""
+    try: faces = [(s['t0'], s['t1'], render._shot_faces(s, 1080, 1920)) for s in engine_plan({**it, 'plan': p})['shots']]
+    except Exception: traceback.print_exc(); faces = None   # then at the usual height
+    chatreel.place(p, faces)
+
+def _create_chat(item_id, b, req):
+    """Chat: a short conversation in bubbles over one calm video, message by message (chatreel.py)."""
+    db.update('items', item_id, kind='reel'); text = req.get('text') or ''
+    his = footage.validate(req.get('footage_ids'), lambda cid: db.get('library', cid)); msgs = chatreel.written(text)
+    if not his and _PICKING.locked(): log(item_id, 'Waiting for your other post to pick its clips')
+    with nullcontext() if his else _PICKING:
+        lib = planner.catalog([c['id'] for c in his] if his else None)
+        lib = [c for c in lib if c.get('type') != 'photo' and _clip(c['id'])]
+        if not lib: raise ai.AIError('Your library has no videos yet. Upload one first.')
+        log(item_id, 'Choosing a video for your chat' if msgs else 'Writing the chat')
+        r = chatreel.ask(b, text, lib, msgs); msgs = msgs or chatreel.messages(r.get('messages'))
+        req, _, sinfo = _reel_sound(item_id, b, req)
+        at, dur = chatreel.times([t for _, t in msgs], sinfo)
+        by = {c['id']: c for c in lib}; picks = [by[i] for i in dict.fromkeys(i for i in r.get('clips') or [] if isinstance(i, str)) if i in by]
+        if his:
+            clips = his[:len(msgs)]   # his choice, in his order: at most one video per message
+            if len(his) > len(clips): log(item_id, f'Using the first {len(clips)} of your {len(his)} videos: one per message')
+        else: clips = [_clip(c['id']) for c in chatreel.choose(at, dur, picks, lib)]
+        p = chatreel.build(msgs, clips, at, dur, _day_start)
+        p.update(start_v=START_V, beat_v=BEAT_V, pillar=r.get('pillar'), caption=r.get('caption') or '', hashtags=r.get('hashtags') or [])
+        p.update({k: r[k] for k in ('goal', 'series') if r.get(k)})
+        if req.get('sound'): p['sound'] = ' · '.join(x for x in (req['sound'].get('song') or 'Original audio', req['sound'].get('artist')) if x)
+        if his: ids = [c['id'] for c in clips]; req = {**req, 'footage_ids': ids, 'footage_fixed': ids}
+        it = db.update('items', item_id, request=req, plan=p)
+    _prog(item_id, {'shots': p['shots'], 'blocks': p['texts'][:1]})
+    _place_chat(it, p)
+    _render_new(item_id, b, 'reel', p, text, 'the words on screen are a made-up text conversation, a joke: never write as if it really happened, do not repeat or explain it. Write about what is true behind it for him.',
+                title=str(r.get('title') or '').strip()[:60] or 'Chat')
+
 def create(item_id, **_):
     it = db.get('items', item_id); req = it['request']
     try:
@@ -775,6 +815,7 @@ def create(item_id, **_):
         if req.get('effect') == 'btb': return _create_btb(item_id, b, req)
         if req.get('effect') == 'textpost': return _create_textpost(item_id, b, req)
         if req.get('effect') == 'daylife': return _create_daylife(item_id, b, req)
+        if req.get('effect') == 'chat': return _create_chat(item_id, b, req)
         cinematic = req.get('effect') if req.get('effect') in render.CAPTION_STYLES else None
         if req.get('effect') == 'talkinghead' or (cinematic and (req.get('source') == 'speech' or (req.get('source') is None and req.get('clip')))):
             return _create_talkinghead(item_id, b, req)
@@ -1633,6 +1674,9 @@ def do_revise(item_id, feedback='', media_ids=None, **_):
                     n.pop('ls', None); n.pop('size', None); talkstyle.style_blocks([n], st)
             p = {**old, 'blocks': blocks, **{k: p[k] for k in ('caption', 'hashtags', 'title') if p.get(k)}}
         if old.get('template') == 'daylife': p = daylife.revised(old, p)
+        if old.get('template') == 'chat':
+            p = chatreel.revised(old, p, _sound_info(it))
+            if voice.texts_of('reel', p) != voice.texts_of('reel', old) or [s['clip_id'] for s in p['shots']] != [s['clip_id'] for s in old['shots']]: _place_chat(it, p)
         if old.get('narration'):
             # Keep the existing spoken script and its timings; only replace visual choices with the same shot count.
             ns, os_ = p.get('shots') or [], old.get('shots') or []
@@ -1655,7 +1699,7 @@ def do_revise(item_id, feedback='', media_ids=None, **_):
         if old.get('reel_style'): p['reel_style'] = old['reel_style']
         if old.get('reel_style') and not it.get('edited') and old.get('text_layout') != 'scattered': reel_style.apply(p, old['reel_style'])
         p.pop('hooks', None); p.pop('text_v', None)   # a changed remake is put on the example's word changes again
-        fixed = (it.get('request') or {}).get('mode') == 'remake' or old.get('narration') or old.get('template') in ('textpost', 'talkinghead', 'daylife')
+        fixed = (it.get('request') or {}).get('mode') == 'remake' or old.get('narration') or old.get('template') in ('textpost', 'talkinghead', 'daylife', 'chat')
         # what was already there stays unless the feedback asks: only new wording is checked
         before = '\n'.join([' '.join(t) for t in voice.texts_of(it['kind'], old)] + [it.get('caption') or '', (it.get('request') or {}).get('text') or '', feedback])
         voice.tidy(brand(), it['kind'], p, before, words=not fixed)
@@ -1696,7 +1740,8 @@ def resound(item_id, **_):
             snd = sounds.audio_for(sd, log=lambda m: print(m, flush=True))
             if snd:
                 sinfo = sounds.info(snd)
-                if p.get('template') != 'daylife' or not daylife.retime(p, sinfo):
+                own = {'daylife': daylife, 'chat': chatreel}.get(p.get('template'))   # these have a form of their own on the beat
+                if not own or not own.retime(p, sinfo):
                     if sinfo.get('dur') and float(p.get('dur') or 0) > sinfo['dur']: _trim(p, sinfo['dur'])
                     _beat_timing(p, snd)
                 db.update('items', item_id, plan=p, custom_timing=True); log(item_id, f'Cuts aligned to the new beat ({sinfo.get("bpm") or "?"} BPM)')

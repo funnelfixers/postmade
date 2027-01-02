@@ -3,7 +3,7 @@ import asyncio, functools, hashlib, hmac, json, os, re, shutil, subprocess, thre
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import week_strategy, brand_dna, clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts
+from . import week_strategy, brand_dna, clipsearch, explore, studio, ai, caption, config, db, inspo, instagram, jobs, knowledge, memory, partner, refs, results, sounds, voice, narration, strategy, viral, storage, maintenance, footage, reel_style, posh, posh_ai, posh_remake, posh_reference, daily, timing, reel_exports, soundstart, talkstyle, ownvoice, trends, chats, prompter, example, daylife, strategist, scripts, chatreel
 from .engine import fontlib, render
 from . import igapi, openings
 
@@ -691,16 +691,21 @@ async def new_items(req: Request):
     """{text, urls[], mode: concept|make|remake, format: auto|reel|carousel}. 'remake' makes one item per url."""
     b = await req.json(); urls = [u.strip() for u in b.get('urls', []) if u.strip()]
     mode = b.get('mode', 'make'); fmt = b.get('format', 'auto'); text = b.get('text', '')
-    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'ownvoice', 'daylife', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
+    fx = b.get('effect') if b.get('effect') in ('silhouette', 'btb', 'textpost', 'talkinghead', 'ownvoice', 'daylife', 'chat', 'cinematic-bold', 'cinematic-film') and mode != 'concept' else None
     talk = None
     if fx == 'talkinghead':   # a link is the example of the editing style, never of the content
         try: talk = talkstyle.options(b.get('talk'))
         except ValueError as e: raise HTTPException(400, str(e))
         if talk['style'] == 'reel' and len(urls) != 1: raise HTTPException(400, 'Paste one reel link to use its editing style')
         if talk['style'] != 'reel' and urls: raise HTTPException(400, 'Choose "Like a reel" to use a reference link')
-    if fx in ('textpost','btb','cinematic-bold','cinematic-film') and urls:
+    if fx in ('textpost','btb','chat','cinematic-bold','cinematic-film') and urls:
         raise HTTPException(400, 'This template does not support reference links.')
     if fx == 'silhouette' and fmt == 'auto': fmt = 'reel'   # the silhouette is a reel effect
+    if fx == 'chat':   # a text conversation over a calm video; he can write the messages himself
+        fmt, mode = 'reel', 'make'
+        if not text.strip(): raise HTTPException(400, chatreel.NEEDS)
+        try: chatreel.written(text)
+        except ValueError as e: raise HTTPException(400, str(e))
     day, week = None, fx == 'daylife' and b.get('week') is True   # the same form for his week
     if fx == 'daylife':   # his videos of one day: the ones he chose, else what he uploaded today or last
         fmt, mode, urls = 'reel', 'make', []
@@ -743,8 +748,8 @@ async def new_items(req: Request):
     if not text.strip() and not urls and not own and fx != 'daylife': raise HTTPException(400, 'Record an idea or paste a link')
     if len(urls)>1 and mode!='remake':
         raise HTTPException(400, 'Choose one reference, or Recreate for one post per link.')
-    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette', 'daylife') or cinematic or own) and fmt != 'carousel' else None
-    auto = b.get('sound_auto') is True and not snd and mode == 'make' and not urls and not own and not speech and not vo and fmt != 'carousel' and (fx in (None, 'silhouette', 'daylife') or cinematic)
+    snd = sounds.chosen(b.get('sound')) if mode == 'make' and not urls and (fx in (None, 'silhouette', 'daylife', 'chat') or cinematic or own) and fmt != 'carousel' else None
+    auto = b.get('sound_auto') is True and not snd and mode == 'make' and not urls and not own and not speech and not vo and fmt != 'carousel' and (fx in (None, 'silhouette', 'daylife', 'chat') or cinematic)
     try: creative = reel_style.normalize(b.get('reel_style')) if mode == 'make' and fmt != 'carousel' and not speech else None
     except ValueError as e: raise HTTPException(400, str(e))
     pillar = strategy.normalize(jobs.brand(), b.get('pillar'))
@@ -1219,13 +1224,13 @@ async def edit_item(iid: str, req: Request):
     if 'title' in b: upd['title'] = b['title']
     if 'archived' in b: upd['archived'] = bool(b['archived'])
     if 'texts' in b and it.get('plan'):
-        p = it['plan']; arr = p.get('blocks') if it['kind'] == 'reel' else p.get('slides')
+        p = it['plan']; arr = voice._rows(it['kind'], p); chat = p.get('template') == 'chat'
         for i, lines in enumerate(b['texts']):
             if i < len(arr):
                 arr[i]['lines'] = [l for l in lines if l.strip()]
                 if len(arr[i].get('ls') or []) != len(arr[i]['lines']): arr[i].pop('ls', None)   # row sizes only fit the same rows
         for i, y in enumerate(b.get('ys', [])):
-            if i < len(arr): arr[i]['y'] = 0.5 if y is None and it['kind'] == 'reel' else y
+            if i < len(arr) and not chat: arr[i]['y'] = 0.5 if y is None and it['kind'] == 'reel' else y
         if 'text_size' in b: p['text_size'] = b['text_size']
         upd['plan'] = p
     voice.learn(db.update('items', iid, **upd))
@@ -2031,7 +2036,7 @@ def _posh_make_card(t, cid, b):
     auto = fmt == 'reel' and 'sound' not in b and not snd and p.get('music') is not False
     ride = (p.get('trend') or {}).get('sound')
     fx = b.get('effect') or p.get('style'); cinematic = fx in render.CAPTION_STYLES
-    if not (fmt == 'reel' and (cinematic or fx in ('silhouette', 'daylife'))): fx, cinematic = None, False   # a style only fits its own format; a Text post is his own words and goes straight to /api/items
+    if not (fmt == 'reel' and (cinematic or fx in ('silhouette', 'daylife', 'chat'))): fx, cinematic = None, False   # a style only fits its own format; a Text post is his own words and goes straight to /api/items
     iid = db.new_id()
     db.put('items', iid, {'title': p['title'], 'status': 'queued', 'kind': fmt, 'pillar': p.get('pillar'),
                           'goal': week_strategy.goal_for(jobs.brand(), p.get('goal')), 'series': week_strategy.series(jobs.brand(), p.get('series')),

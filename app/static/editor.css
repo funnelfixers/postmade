@@ -342,3 +342,6 @@ body.ph .ed-frame:not(.cinematic-bold):not(.cinematic-film)[data-reel-font=brand
 /* Per-text font picker in the editor */
 .ed-font-label{display:flex;align-items:center;gap:12px;padding:8px 0;font-size:13px;font-weight:600}
 .ed-font-label select{min-width:0;flex:1;background:var(--surface,#252525);color:var(--text,#fff);border:1px solid #8886;border-radius:8px;padding:8px 10px;font:inherit}
+/* chat bubbles (render.bubble_plate): the box is the bubble itself, so a tap and the outline fit it */
+.ed-blk.free.bub{padding:.55em .82em;text-align:left;line-height:1.2!important;border-radius:1.15em}
+.ed-blk.free.bub .hd,.ed-blk.free.bub{letter-spacing:0!important}

@@ -382,7 +382,30 @@ def text_style(b):
     out = {k: b[k].upper() for k in ('col', 'bg') if isinstance(b.get(k), str) and HEX.fullmatch(b[k])}
     if b.get('anim') in ANIMS: out['anim'] = b['anim']
     if valid_text_font(b.get('font_id')): out['font_id'] = b['font_id']
+    if b.get('bub') in BUBBLES: out['bub'] = b['bub']
     return out
+
+# ---------- chat bubbles (app/chatreel.py) ----------
+# Measured on the post Raoul sent (2026-12-31), as shares of the font size: a pill of 90 px around 39 px type, 32 px beside the words.
+# editor.css .ed-blk.bub and editor.js BUB_M must match.
+BUBBLES = {'l': '#3A3A3C', 'r': '#0A84FF'}   # left: the other person, right: he himself
+BUB_M, BUB_W, BUB_X, BUB_Y, BUB_LH = .118, .60, .82, .55, 1.2   # margin and widest text (share of the frame); space beside and above the words, line height
+
+def bubble_layout(lines, size, W, font_id=None):
+    """(items, width, height) of the words in a bubble, left aligned; width and height are of the whole bubble."""
+    items, tw, th = layout(lines, int(size), W * BUB_W, lh=BUB_LH, font_id=font_id)
+    left = {}
+    for it in items:
+        with manual_font(font_id): left[it['dy']] = min(left.get(it['dy'], 0), it['dx'] - text_width(it['text'], it['size'], it['highlight']) / 2)
+    for it in items: it['dx'] -= tw / 2 + left[it['dy']]
+    return items, tw + 2 * BUB_X * size, th + 2 * BUB_Y * size
+
+def bubble_plate(items, anchor, W, H):
+    x0, _, x1, _ = text_box(items); sz = items[0]['size']; dys = [it['dy'] for it in items]
+    up = (BUB_LH / 2 + BUB_Y) * sz; k = 3   # drawn larger and scaled down: a smooth round edge
+    box = (anchor[0] + x0 - BUB_X * sz, anchor[1] + min(dys) - up, anchor[0] + x1 + BUB_X * sz, anchor[1] + max(dys) + up)
+    m = Image.new('L', (W * k, H * k), 0); ImageDraw.Draw(m).rounded_rectangle([v * k for v in box], up * k, fill=255)
+    return m.resize((W, H), Image.LANCZOS)
 
 def _lum(c):
     r, g, b = (int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)); return .2126 * r ** 2.2 + .7152 * g ** 2.2 + .0722 * b ** 2.2
@@ -393,6 +416,7 @@ def paint(items, b):
     st = text_style(b)
     if 'col' not in st and 'bg' not in st: return items
     for it in items:
+        if 'bub' in st: it['bub'] = st['bub']
         if 'col' in st and not it.get('highlight'): it['color'] = st['col']
         if 'bg' in st:
             it['bg'] = st['bg']
@@ -470,7 +494,7 @@ def draw_text(a, items, anchor, fx=None):
     fm = fish_map(items, anchor, W, H) if fx == 'fish' else None
     bg = next((it['bg'] for it in items if it.get('bg')), None)
     if bg:   # on its own background a text needs no shadow
-        m = text_plate(items, anchor, W, H)
+        m = (bubble_plate if items[0].get('bub') else text_plate)(items, anchor, W, H)
         if fm is not None: m = Image.fromarray(cv2.remap(np.asarray(m), fm[0], fm[1], cv2.INTER_LINEAR, borderValue=0))
         M = np.asarray(m, np.float32)[..., None] / 255
         a = a * (1 - M) + np.array([int(bg[i:i + 2], 16) for i in (1, 3, 5)], np.float32) * M
@@ -510,10 +534,14 @@ def draw_text(a, items, anchor, fx=None):
     for part, M, C in late: a[part] = a[part] * (1 - M) + C * M
     return a
 
-def free_text(lines, size, W, H, x, y, w=None, ls=None, fx=None, head=None, font_id=None):
+def free_text(lines, size, W, H, x, y, w=None, ls=None, fx=None, head=None, font_id=None, bub=None):
     """A text placed anywhere (editor: dragged, snapped to a collage tile or the centre): (items, anchor).
     x, y: the centre as a share of the frame; w: wrap width as a share of the width (0.8 = like a normal block).
     The centre is pulled in so the whole text stays inside the frame (3% margin), the same way the editor does."""
+    if bub in BUBBLES:   # a chat bubble always hangs on its own side: other words make it wider, never crooked
+        items, bw, th = bubble_layout(lines, size, W, font_id); m = W * 0.03
+        cx = W * BUB_M + bw / 2 if bub == 'l' else W * (1 - BUB_M) - bw / 2
+        return items, (cx, min(max(m + th / 2, H * float(0.5 if y is None else y)), H - m - th / 2))
     items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx), head=head, font_id=font_id)
     m = W * 0.03
     cx = min(max(m + tw / 2, W * float(0.5 if x is None else x)), W - m - tw / 2)
@@ -525,7 +553,7 @@ def layers(a, ls, size, W, H):
     for t in ls or []:
         lines = [l for l in (t.get('lines') or []) if l.strip()]
         if not lines: continue
-        items, anchor = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), head=head_rows({**t, 'lines': lines}), font_id=t.get('font_id'))
+        items, anchor = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), head=head_rows({**t, 'lines': lines}), font_id=t.get('font_id'), bub=t.get('bub'))
         a = draw_text(a, paint(items, t), anchor)
     return a
 
@@ -545,7 +573,8 @@ def text_png(lines, size, w=None, fx=None, ls=None, W=1080, caption_style=None, 
 def _text_png(lines, size, w=None, fx=None, ls=None, W=1080, head=None, style=None, words=None):
     """Editor preview of a text with an effect: transparent PNG, W wide, the text's anchor in the middle.
     Same layout + draw_text as the render, so the preview is exactly what the slide/reel gets."""
-    items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx), head=head, font_id=(style or {}).get('font_id'))
+    if (style or {}).get('bub') in BUBBLES: items, tw, th = bubble_layout(lines, size, W, style.get('font_id'))
+    else: items, tw, th = layout(lines, int(size), W * float(w or 0.8), ls=ls, lh=lh_of(fx), head=head, font_id=(style or {}).get('font_id'))
     paint(items, style or {})
     if words is not None: items = first_words(items, words)
     H = int(max(th * 2.4, size * 3)) // 2 * 2
@@ -1501,7 +1530,7 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
         def extra(t, size, t0, t1):
             lines = [l for l in (t.get('lines') or []) if l.strip()]
             if not lines: return
-            its, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), ls=t.get('ls'), head=head_rows({**t, 'lines': lines}), font_id=t.get('font_id'))
+            its, anc = free_text(lines, t.get('size') or size, W, H, t.get('x'), t.get('y'), t.get('w'), ls=t.get('ls'), head=head_rows({**t, 'lines': lines}), font_id=t.get('font_id'), bub=t.get('bub'))
             laid.append(({**text_style(t), 't0': t0, 't1': t1}, paint(its, t), anc, None))
         for b in blocks:
             size = int(b.get('size') or plan.get('text_size') or 42)
@@ -1550,6 +1579,7 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
                 cmd += ['-i', png]
                 graph.append(f'[{k}:v]format=yuva420p,loop=loop={f1 - f0 - 1}:size=1:start=0,setpts=N/{fps}/TB[o{j}]'); k += 1
             graph.append(''.join(f'[o{j}]' for j in range(len(ovs))) + f'concat=n={len(ovs)}:v=1:a=0[ov]')
+        crisp = not bold and (plan.get('reel_style') or {}).get('grade') != 'original' and any(t.get('bub') for t in plan.get('texts') or [])   # chat bubbles look like the phone's own, without the colour fringes of the film look
         matte = ''
         if plan.get('caption_style') == 'cinematic-film':
             h = min(H, (W * 3 // 4) // 2 * 2)
@@ -1565,11 +1595,11 @@ def _render_reel(plan, out, audio=None, W=1080, H=1920, log=print, base=None):
             graph.append('[v0][ov]overlay=format=rgb:eof_action=repeat,format=gbrp[normal]')
             graph.append('[normal][mask]blend=all_mode=exclusion,format=yuv420p[w]')   # A+B-2AB/255: the words turn the picture under them to its negative
         else:
-            graph.append('[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
+            graph.append(f'[v0]{retro_vf() or "null,"}null[v1];[v1][ov]overlay=format=yuv420:eof_action=repeat[w]' if crisp else '[v0][ov]overlay=format=yuv420:eof_action=repeat[w]')
         # light grain: monochrome, temporal, on luma only (same strength as the old per-pixel gaussian, sd ~2.5 in RGB)
         gr = max(0, round(4 * look.grain())) if look.ON else 4   # grain: style x Grain slider on Merk
         if (plan.get('reel_style') or {}).get('grade') == 'original': graph.append('[w]null[vout]')
-        else: graph.append(f'[w]{retro_vf()}' + (f'noise=c0s={gr}:c0f=t' if gr else 'null') + '[vout]')
+        else: graph.append(f'[w]{"" if crisp else retro_vf()}' + (f'noise=c0s={gr}:c0f=t' if gr else 'null') + '[vout]')
         # The video owns the clock. -shortest on millisecond audio durations
         # can discard the last video frame (e.g. 1.033 s -> 30 instead of 31).
         length = f'{N/fps:.9f}'
