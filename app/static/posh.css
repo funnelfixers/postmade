@@ -206,3 +206,14 @@
 .posh-replying button{flex:none;width:40px;height:40px;font-size:22px;line-height:1;color:var(--mute)}
 .pm-flash{animation:pmFlash 1.2s ease-out}@keyframes pmFlash{0%,40%{box-shadow:0 0 0 6px var(--card2)}100%{box-shadow:0 0 0 6px transparent}}
 @media(prefers-reduced-motion:reduce){.pm-back{transition:none}}
+
+/* Autopilot (Planning) */
+.au-head{display:flex;gap:12px;align-items:center}.au-head>div{min-width:0}.au-head .pc-auto{margin:4px 0 0}
+.au-head a{flex:none;width:54px;height:96px;border-radius:12px;background:var(--card) center/cover}
+.au-part{font-size:15px;line-height:1.4;color:var(--text)}.au-part b{display:block;font-size:13px;font-weight:600;color:var(--mute);margin:4px 0}
+.au-part p{margin:0 0 4px}.au-part ul{margin:0;padding-left:18px}.au-part li{margin:0 0 4px}.au-part .lime{color:inherit;font-weight:600}
+.au-why summary{font-size:13px;color:var(--mute);cursor:pointer;min-height:40px;display:flex;align-items:center}
+.au-go{flex-wrap:wrap;gap:8px}.au-go .btn{min-height:40px}
+.au-days{display:flex;flex-wrap:wrap;gap:6px}.au-days button{min-width:44px;min-height:40px;padding:0 10px;border-radius:999px;background:var(--card2);color:var(--soft);font-size:14px;font-weight:500}
+.au-days button[aria-pressed=true]{background:var(--acc);color:var(--on)}
+.au-self{margin-top:26px}.au-self>b{display:block;margin:0 0 12px;font-weight:600}
